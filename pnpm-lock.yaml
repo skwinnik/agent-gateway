@@ -201,6 +201,8 @@ importers:
         specifier: 'catalog:'
         version: 1.12.0(@vitest/ui@5.1.2)(yaml@2.9.1)
 
+  apps/gateway: {}
+
 packages:
 
   '@babel/code-frame@7.29.20':

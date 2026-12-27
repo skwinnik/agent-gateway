@@ -1,0 +1,177 @@
+name: Public delivery
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      checksum: ${{ steps.image.outputs.checksum }}
+      manifest: ${{ steps.image.outputs.manifest }}
+      source: ${{ github.sha }}
+      run: ${{ github.run_id }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      - name: Bootstrap pnpm
+        run: |
+          bash scripts/bootstrap.sh "$RUNNER_TEMP/pnpm"
+          echo "$RUNNER_TEMP/pnpm/bin" >> "$GITHUB_PATH"
+      - name: Validate and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm check
+          pnpm test
+          pnpm build
+      - name: Package and build one image
+        run: |
+          bash scripts/package.sh "$RUNNER_TEMP/context"
+          # BEGIN BUILDX
+          buildx="$RUNNER_TEMP/buildx-v0.33.0"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            https://github.com/docker/buildx/releases/download/v0.33.0/buildx-v0.33.0.linux-amd64 -o "$buildx"
+          printf '%s  %s\n' 9426a15411f35f635afef3f5d3bae53155c3e30d26dee430cc968e13d34be49f "$buildx" | sha256sum --check --status
+          chmod +x "$buildx"
+          "$buildx" create --name delivery --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:60bfb07e39a6e524e78e6c4723114902c6b61ee36714493e357e39861bea753b --use
+          epoch=$(git show -s --format=%ct HEAD)
+          [[ $epoch =~ ^[0-9]+$ ]]
+          "$buildx" build --platform linux/amd64 --provenance=false --sbom=false \
+            --build-arg SOURCE_DATE_EPOCH="$epoch" \
+            --output type=oci,dest=image.tar,rewrite-timestamp=true "$RUNNER_TEMP/context"
+          # END BUILDX
+      - name: Smoke original image
+        id: image
+        env:
+          SOURCE: ${{ github.sha }}
+        run: |
+          # BEGIN SMOKE
+          checksum=$(sha256sum image.tar | cut -d ' ' -f 1)
+          bash scripts/bootstrap-regctl.sh "$RUNNER_TEMP/regctl"
+          export PATH="$RUNNER_TEMP/regctl:$PATH"
+          layout="ocidir://$RUNNER_TEMP/layout:checked"
+          regctl image import "$layout" image.tar
+          manifest=$(regctl manifest head "$layout")
+          config=$(regctl manifest get "$layout" --format raw-body | python3 -c '
+          import json, sys
+          manifest = json.load(sys.stdin)
+          if manifest.get("mediaType") != "application/vnd.oci.image.manifest.v1+json" or "manifests" in manifest:
+              sys.exit("Expected a single OCI image manifest")
+          print(manifest["config"]["digest"])')
+          [[ $manifest =~ ^sha256:[a-f0-9]{64}$ && $config =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '%s  image.tar\n' "$checksum" | sha256sum --check --status
+          bash scripts/smoke.sh "ocidir://$RUNNER_TEMP/layout@$manifest" "$manifest" "$SOURCE" "$config"
+          printf '%s  image.tar\n' "$checksum" | sha256sum --check --status
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          # END SMOKE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: image.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.check.result == 'success'
+    runs-on: ubuntu-24.04
+    environment: dockerhub
+    permissions:
+      actions: read
+    concurrency:
+      group: publication-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Require current successful producer
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RESULT: ${{ needs.check.result }}
+          SOURCE: ${{ needs.check.outputs.source }}
+          EXPECTED_SOURCE: ${{ github.sha }}
+          RUN: ${{ needs.check.outputs.run }}
+          EXPECTED_RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ needs.check.outputs.attempt }}
+          EXPECTED_ATTEMPT: ${{ github.run_attempt }}
+          ARTIFACT: ${{ needs.check.outputs.artifact_id }}
+          CHECKSUM: ${{ needs.check.outputs.checksum }}
+          MANIFEST: ${{ needs.check.outputs.manifest }}
+        run: |
+          # BEGIN BINDING
+          set -euo pipefail
+          [[ $EVENT == push && $REF == refs/heads/main && $RESULT == success ]]
+          [[ $SOURCE =~ ^[a-f0-9]{40}$ && $SOURCE == "$EXPECTED_SOURCE" ]]
+          [[ $RUN =~ ^[1-9][0-9]*$ && $RUN == "$EXPECTED_RUN" ]]
+          [[ $ATTEMPT =~ ^[1-9][0-9]*$ && $ATTEMPT == "$EXPECTED_ATTEMPT" ]]
+          [[ $ARTIFACT =~ ^[1-9][0-9]*$ && $CHECKSUM =~ ^[a-f0-9]{64}$ ]]
+          [[ $MANIFEST =~ ^sha256:[a-f0-9]{64}$ ]]
+          # END BINDING
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.check.outputs.artifact_id }}
+          path: incoming
+          merge-multiple: true
+      - name: Bootstrap regctl
+        run: |
+          mkdir "$RUNNER_TEMP/regctl"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            https://github.com/regclient/regclient/releases/download/v0.10.0/regctl-linux-amd64 -o "$RUNNER_TEMP/regctl/regctl"
+          printf '%s  %s\n' b2450ad4ed69ed668ffc168d1b9e0b1371ac038e3d645eed3858791bf828909c "$RUNNER_TEMP/regctl/regctl" | sha256sum --check --status
+          chmod +x "$RUNNER_TEMP/regctl/regctl"
+          echo "$RUNNER_TEMP/regctl" >> "$GITHUB_PATH"
+      - name: Verify original archive
+        working-directory: incoming
+        env:
+          CHECKSUM: ${{ needs.check.outputs.checksum }}
+          MANIFEST: ${{ needs.check.outputs.manifest }}
+        run: |
+          # BEGIN ARCHIVE
+          set -euo pipefail
+          printf '%s  image.tar\n' "$CHECKSUM" | sha256sum --check --status
+          regctl image import "ocidir://$RUNNER_TEMP/layout:checked" image.tar
+          [[ $(regctl manifest head "ocidir://$RUNNER_TEMP/layout:checked") == "$MANIFEST" ]]
+          # END ARCHIVE
+      - name: Publish verified identity
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          MANIFEST: ${{ needs.check.outputs.manifest }}
+          SOURCE: ${{ github.sha }}
+        run: |
+          # BEGIN PUBLISH
+          set -euo pipefail
+          exec >/dev/null 2>&1
+          [[ $DOCKERHUB_USERNAME =~ ^[a-z0-9][a-z0-9_-]*$ && -n $DOCKERHUB_TOKEN ]]
+          auth=$(mktemp -d "$RUNNER_TEMP/auth.XXXXXXXX")
+          trap 'rm -rf "$auth"' EXIT
+          export REGCTL_CONFIG="$auth/regctl.json" DOCKER_CONFIG="$auth/docker"
+          mkdir "$DOCKER_CONFIG"
+          printf '%s' "$DOCKERHUB_TOKEN" | regctl registry login docker.io --user "$DOCKERHUB_USERNAME" --pass-stdin
+          unset DOCKERHUB_TOKEN
+          repository="docker.io/$DOCKERHUB_USERNAME/agent-gateway"
+          tag="sha-$SOURCE"
+          tags=$(regctl tag ls "$repository" --format '{{json .Tags}}')
+          exists=$(python3 -c 'import json, sys; tags = json.loads(sys.argv[1]); assert tags is None or isinstance(tags, list); print("yes" if sys.argv[2] in (tags or []) else "no")' "$tags" "$tag")
+          if [[ $exists == yes ]]; then
+            [[ $(regctl manifest head "$repository:$tag") == "$MANIFEST" ]]
+          else
+            regctl image copy "ocidir://$RUNNER_TEMP/layout@$MANIFEST" "$repository:$tag"
+          fi
+          [[ $(regctl manifest head "$repository:$tag") == "$MANIFEST" ]]
+          # END PUBLISH

@@ -26,7 +26,7 @@
 - [ ] Implement [capacity limits and backpressure](architecture/components.md#capacity-and-backpressure), safe retention, and operator visibility into queue depth, age, disk space, and blocked or failed work.
 - [ ] Verify [chat isolation and shared access](architecture.md#access-model), [user-initiated conversations](architecture.md#human-initiated-interaction), and [agent-initiated interactions](architecture.md#agent-initiated-interaction) end to end.
 - [ ] Exercise the [gateway outage scenario](architecture.md#recovery) and all [failure checks](architecture/routing.md#failure-checks) across the agent, gateway, and adapter.
-- [ ] Prepare [public releases](architecture.md#public-repository-and-releases) and Kubernetes deployment.
-  - [ ] Set up GitHub Actions workflows and store any required npm and Docker Hub credentials in GitHub Actions secrets.
-  - [ ] Build versioned npm packages, container images, or both for selected components. Check package contents, image layers, and metadata for private information before publishing to the public npm registry and Docker Hub.
-  - [ ] Reference the published image versions in the Kubernetes manifests in `homelab-config` and verify that Flux rolls them out successfully.
+- [ ] Prepare [public releases](architecture.md#public-repository-and-releases).
+  - [ ] Verify immutable Docker Hub publication tags before the first push.
+  - [ ] Verify GitHub Actions checks, image smoke, and publication of the exact checked artifact to Docker Hub with a matching manifest digest. See [publication instructions](publication.md).
+  - [ ] In later work, build selected packages, inspect their actual tarballs and publish them to public npm. No npm release now.
