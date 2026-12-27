@@ -100,26 +100,352 @@ test.each(["matching", "checksum mismatch", "manifest mismatch"])(
     expect(result.status === 0).toBe(scenario === "matching");
   },
 );
-test.each(["empty", "identical", "conflict"])("publication with %s repository", (scenario) => {
+const manifestBody = JSON.stringify({
+  schemaVersion: 2,
+  mediaType: "application/vnd.oci.image.manifest.v1+json",
+  config: { mediaType: "application/vnd.oci.image.config.v1+json", digest, size: 12 },
+  layers: [],
+});
+const nameUnknownCases = [
+  .../** @type {Array<[string, unknown]>} */ ([
+    ["without detail", undefined],
+    ["null detail", null],
+    ["string detail", "repository unavailable"],
+    ["numeric detail", 7],
+    ["boolean detail", false],
+    ["empty object detail", {}],
+    ["alternative object detail", { reason: "not created" }],
+    ["array detail", ["not created", { reason: null }]],
+    ["matching Name", { Name: "example/agent-gateway" }],
+    ["matching array identity", [{ Name: "example/agent-gateway" }]],
+  ]).map(([label, detail]) => ({
+    label: `NAME_UNKNOWN ${label}`,
+    success: true,
+    status: 404,
+    body: { errors: [{ code: "NAME_UNKNOWN", ...(detail === undefined ? {} : { detail }) }] },
+  })),
+  .../** @type {Array<[string, unknown]>} */ ([
+    ["wrong Name", { Name: "other/agent-gateway" }],
+    ["conflicting names", { name: "example/agent-gateway", Name: "other/agent-gateway" }],
+    ["array identity", { name: ["example/agent-gateway"] }],
+    ["object identity", { Name: { name: "example/agent-gateway" } }],
+    ["null identity", { name: null }],
+    ["nested array contradiction", [{ Name: "other/agent-gateway" }]],
+    ["nested object contradiction", { context: { name: "other/agent-gateway" } }],
+  ]).map(([label, detail]) => ({
+    label: `NAME_UNKNOWN ${label}`,
+    success: false,
+    status: 404,
+    body: { errors: [{ code: "NAME_UNKNOWN", detail }] },
+  })),
+  ...[200, 204, 301, 401, 403, 500, "404"].map((status) => ({
+    label: `NAME_UNKNOWN status ${JSON.stringify(status)}`,
+    success: false,
+    status,
+    body: { errors: [{ code: "NAME_UNKNOWN" }] },
+  })),
+  .../** @type {Array<[string, unknown]>} */ ([
+    ["mixed errors without detail", { errors: [{ code: "NAME_UNKNOWN" }, { code: "DENIED" }] }],
+    ["duplicate errors", { errors: [{ code: "NAME_UNKNOWN" }, { code: "NAME_UNKNOWN" }] }],
+    ["empty errors", { errors: [] }],
+    ["object errors", { errors: { code: "NAME_UNKNOWN" } }],
+    ["null error", { errors: [null] }],
+    ["missing code", { errors: [{}] }],
+    ["wrong code type", { errors: [{ code: ["NAME_UNKNOWN"] }] }],
+    [
+      "contradictory error identity",
+      { errors: [{ code: "NAME_UNKNOWN", Name: "other/agent-gateway" }] },
+    ],
+    ["ambiguous listing", { errors: [{ code: "NAME_UNKNOWN" }], tags: [] }],
+  ]).map(([label, body]) => ({
+    label: `NAME_UNKNOWN ${label}`,
+    success: false,
+    status: 404,
+    body,
+  })),
+];
+const publicationCases = [
+  ...nameUnknownCases.map(({ label }) => label),
+  "uncreated",
+  "empty",
+  "null tags",
+  "other tags",
+  "identical",
+  "conflict",
+  "unauthorized",
+  "forbidden",
+  "network",
+  "server",
+  "redirect",
+  "unknown 404",
+  "mixed errors",
+  "wrong error name",
+  "invalid json",
+  "duplicate json",
+  "wrong name",
+  "missing tags",
+  "bad tags",
+  "bad tag",
+  "duplicate tags",
+  "pagination",
+  "empty pagination",
+  "bad status",
+  "errors on success",
+  "pull only",
+  "push only",
+  "no grants",
+  "wrong grant",
+  "bad jwt",
+  "conflicting token",
+  "token denied",
+  "bad digest",
+  "copy failure",
+  "post-copy mismatch",
+  "anonymous denied",
+  "anonymous unavailable",
+  "anonymous malformed",
+  "anonymous mismatch",
+  "digest denied",
+  "digest mismatch",
+  "identical anonymous denied",
+  "invalid source",
+  "invalid manifest",
+  "invalid username",
+  "http error uncreated",
+  "ambiguous content type",
+  "malformed status",
+  "non-object json",
+  "head unavailable",
+  "termination",
+  "checked malformed",
+  "checked schema",
+  "identical anonymous unavailable",
+  "identical anonymous malformed",
+  "identical anonymous mismatch",
+  "identical digest denied",
+  "identical digest mismatch",
+];
+test.each(publicationCases)("publication fails closed or verifies public bytes: %s", (scenario) => {
   const root = scratch();
-  registryStub(root);
-  const result = shell(
-    block("PUBLISH"),
-    {
-      PATH: `${root}:/usr/bin:/bin`,
+  const code = block("PUBLISH").split("<<'PY'\n")[1]?.split("\nPY")[0];
+  expect(code, "publisher must retain raw HTTP status and JSON").toBeTruthy();
+  const harness = `
+import base64, io, json, os, pathlib, signal, socket, subprocess, sys, urllib.request, urllib.error
+socket.create_connection = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("network forbidden"))
+from email.message import Message
+root = pathlib.Path(os.environ["RUNNER_TEMP"])
+scenario = os.environ["SCENARIO"]
+repository = "example/agent-gateway"
+tag = "sha-" + "a" * 40
+expected = os.environ["MANIFEST"]
+body = os.environ["BODY"].encode()
+events = []
+def record(value):
+    events.append(value)
+    (root / "events.json").write_text(json.dumps(events))
+def require(value):
+    if not value: raise RuntimeError("synthetic raw error example synthetic-secret")
+def response(status, data, link=None):
+    result = io.BytesIO(data if isinstance(data, bytes) else json.dumps(data).encode())
+    result.status = status
+    result.headers = Message()
+    result.headers["Content-Type"] = "application/json"
+    if scenario == "ambiguous content type": result.headers["Content-Type"] = "text/plain"
+    if link is not None: result.headers["Link"] = link
+    return result
+class Opener:
+    def open(self, request, timeout=None):
+        url = urllib.parse.urlsplit(request.full_url)
+        require(url.scheme == "https" and timeout is not None)
+        if url.hostname == "auth.docker.io":
+            record("token")
+            require(url.path == "/token")
+            require(urllib.parse.parse_qs(url.query) == {"service": ["registry.docker.io"], "scope": ["repository:" + repository + ":pull,push"]})
+            require(request.get_header("Authorization") == "Basic " + base64.b64encode(b"example:synthetic-secret").decode())
+            if scenario == "token denied": return response(401, {})
+            actions = ["pull", "push"]
+            if scenario == "pull only": actions = ["pull"]
+            if scenario == "push only": actions = ["push"]
+            grants = [{"type": "repository", "name": "wrong" if scenario == "wrong grant" else repository, "actions": actions}]
+            if scenario == "no grants": grants = []
+            payload = base64.urlsafe_b64encode(json.dumps({"access": grants}).encode()).decode().rstrip("=")
+            token = "e30." + payload + ".c2ln"
+            if scenario == "bad jwt": token = "invalid"
+            data = {"token": token}
+            if scenario == "conflicting token": data["access_token"] = "different"
+            self.token = token
+            return response(200, data)
+        require(url.hostname == "registry-1.docker.io" and url.path == "/v2/" + repository + "/tags/list" and not url.query)
+        require(request.get_header("Authorization") == "Bearer " + self.token)
+        record("listing")
+        if scenario.startswith("NAME_UNKNOWN "):
+            fixture = json.loads(os.environ["ERROR_FIXTURE"])
+            value = response(fixture["status"], fixture["body"])
+            if fixture["status"] == 404:
+                raise urllib.error.HTTPError(request.full_url, 404, "synthetic raw error", value.headers, value)
+            return value
+        if scenario == "network": raise OSError("synthetic-secret")
+        if scenario == "http error uncreated":
+            value = response(404, {"errors": [{"code": "NAME_UNKNOWN", "detail": {"name": repository}}]})
+            raise urllib.error.HTTPError(request.full_url, 404, "synthetic raw error", value.headers, value)
+        if scenario == "malformed status": return response("200", {"name": repository, "tags": []})
+        if scenario == "non-object json": return response(200, [])
+        statuses = {"unauthorized": 401, "forbidden": 403, "server": 500, "redirect": 302, "bad status": 204}
+        if scenario in statuses: return response(statuses[scenario], {})
+        if scenario in ["uncreated", "unknown 404", "mixed errors", "wrong error name"]:
+            error = {"code": "NAME_UNKNOWN", "message": "synthetic raw error", "detail": {"name": repository}}
+            if scenario == "unknown 404": error["code"] = "MANIFEST_UNKNOWN"
+            if scenario == "wrong error name": error["detail"]["name"] = "wrong"
+            errors = [error]
+            if scenario == "mixed errors": errors.append({"code": "DENIED"})
+            return response(404, {"errors": errors})
+        if scenario == "invalid json": return response(200, b"not json")
+        if scenario == "duplicate json": return response(200, b'{"name":"wrong","name":"example/agent-gateway","tags":[]}')
+        data = {"name": repository, "tags": []}
+        if scenario.startswith("identical") or scenario in ["conflict", "bad digest", "head unavailable"]: data["tags"] = [tag]
+        if scenario == "null tags": data["tags"] = None
+        if scenario == "other tags": data["tags"] = ["other"]
+        if scenario == "wrong name": data["name"] = "wrong"
+        if scenario == "missing tags": del data["tags"]
+        if scenario == "bad tags": data["tags"] = "wrong"
+        if scenario == "bad tag": data["tags"] = [1]
+        if scenario == "duplicate tags": data["tags"] = ["other", "other"]
+        if scenario == "errors on success": data["errors"] = []
+        return response(200, data, "" if scenario == "empty pagination" else '<https://other.invalid/>; rel="next"' if scenario == "pagination" else None)
+def opener(*handlers):
+    require(any(isinstance(h, urllib.request.ProxyHandler) and h.proxies == {} for h in handlers))
+    redirects = [h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    require(len(redirects) == 1)
+    try:
+        redirected = redirects[0].redirect_request(urllib.request.Request("https://auth.docker.io/token"), None, 302, "redirect", {}, "https://other.invalid/")
+        require(redirected is None)
+    except (urllib.error.HTTPError, ValueError):
+        pass
+    return Opener()
+urllib.request.build_opener = opener
+# No test path can reach a real transport or executable.
+urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("network forbidden"))
+import shutil
+shutil.which = lambda name: "/synthetic/regctl"
+def run(args, **kwargs):
+    require(args[0] == "/synthetic/regctl")
+    require("synthetic-secret" not in " ".join(args))
+    env = kwargs["env"]
+    require(set(env) == {"PATH", "HOME", "DOCKER_CONFIG", "REGCTL_CONFIG"})
+    require(env["PATH"] == "/usr/bin:/bin")
+    docker = json.loads((pathlib.Path(env["DOCKER_CONFIG"]) / "config.json").read_text())
+    require(json.loads(pathlib.Path(env["REGCTL_CONFIG"]).read_text()) == {})
+    require(kwargs.get("check") and kwargs.get("stderr") == subprocess.DEVNULL)
+    if args[1:3] == ["config", "set"]:
+        require(args[3:] == ["--docker-cred=false", "--docker-cert=false", "--default-cred-helper="])
+        require(docker == {"auths": {}})
+        record("anonymous configured")
+        return subprocess.CompletedProcess(args, 0, stdout=b"")
+    if args[1:3] == ["manifest", "get"]:
+        require("anonymous configured" in events)
+        require(docker == {"auths": {}})
+        require(args[4:] == ["--format", "raw-body"])
+        ref = args[3]
+        kind = "digest" if "@" in ref else "tag"
+        require(ref == "docker.io/" + repository + ("@" + expected if kind == "digest" else ":" + tag))
+        record("anonymous " + kind)
+        if scenario in ["anonymous denied", "anonymous unavailable", "identical anonymous denied", "identical anonymous unavailable"] or (scenario in ["digest denied", "identical digest denied"] and kind == "digest"):
+            raise RuntimeError("synthetic raw error example synthetic-secret")
+        output = body
+        if scenario in ["anonymous malformed", "identical anonymous malformed"]: output = b"not json"
+        if scenario in ["anonymous mismatch", "identical anonymous mismatch"] or (scenario in ["digest mismatch", "identical digest mismatch"] and kind == "digest"): output += b" "
+        return subprocess.CompletedProcess(args, 0, stdout=output)
+    require(docker == {"auths": {"https://index.docker.io/v1/": {"auth": base64.b64encode(b"example:synthetic-secret").decode()}}})
+    if args[1:3] == ["image", "copy"]:
+        require(args[3:] == ["ocidir://" + str(root) + "/layout@" + expected, "docker.io/" + repository + ":" + tag])
+        record("copy")
+        if scenario == "copy failure": raise RuntimeError("synthetic-secret")
+        if scenario == "termination": os.kill(os.getpid(), signal.SIGTERM)
+        return subprocess.CompletedProcess(args, 0, stdout=b"")
+    require(args[1:] == ["manifest", "head", "docker.io/" + repository + ":" + tag])
+    record("head")
+    if scenario == "head unavailable": raise RuntimeError("synthetic-secret")
+    output = "invalid" if scenario == "bad digest" else "sha256:" + "f" * 64 if scenario in ["conflict", "post-copy mismatch"] else expected
+    return subprocess.CompletedProcess(args, 0, stdout=(output + "\\n").encode())
+subprocess.run = run
+exec(compile(sys.stdin.read(), "publisher", "exec"))
+`;
+  const checkedBody =
+    scenario === "checked malformed"
+      ? "not json"
+      : scenario === "checked schema"
+        ? "{}"
+        : manifestBody;
+  const checkedDigest = `sha256:${createHash("sha256").update(checkedBody).digest("hex")}`;
+  const result = spawnSync("python3", ["-c", harness], {
+    input: code,
+    encoding: "utf8",
+    env: {
+      PATH: "/usr/bin:/bin",
       RUNNER_TEMP: root,
-      MANIFEST: digest,
-      SOURCE: sha,
-      DOCKERHUB_USERNAME: "example",
-      DOCKERHUB_TOKEN: "synthetic",
-      TAGS: scenario === "empty" ? "null" : JSON.stringify([`sha-${sha}`]),
-      ACTUAL_DIGEST: scenario === "conflict" ? `sha256:${"e".repeat(64)}` : digest,
+      SCENARIO: scenario,
+      ERROR_FIXTURE: JSON.stringify(
+        nameUnknownCases.find(({ label }) => label === scenario) ?? null,
+      ),
+      SOURCE: scenario === "invalid source" ? "bad" : sha,
+      MANIFEST: scenario === "invalid manifest" ? "bad" : checkedDigest,
+      DOCKERHUB_USERNAME: scenario === "invalid username" ? "bad/name" : "example",
+      DOCKERHUB_TOKEN: "synthetic-secret",
+      BODY: checkedBody,
+      REGCTL_CONFIG: "inherited",
+      DOCKER_CONFIG: "inherited",
+      HOME: "inherited",
     },
-    root,
-  );
-  expect(result.status === 0, result.stderr).toBe(scenario !== "conflict");
-  expect(readdirSync(root).includes("copied")).toBe(scenario === "empty");
-  expect(readdirSync(root).some((name) => name.startsWith("auth."))).toBe(false);
+  });
+  const acceptedErrors = nameUnknownCases
+    .filter(({ success }) => success)
+    .map(({ label }) => label);
+  const success = [
+    ...acceptedErrors,
+    "uncreated",
+    "http error uncreated",
+    "empty",
+    "null tags",
+    "other tags",
+    "identical",
+  ].includes(scenario);
+  expect(result.status === 0, result.stderr).toBe(success);
+  expect(result.stdout + result.stderr).toBe("");
+  const files = readdirSync(root);
+  expect(files.filter((name) => name !== "events.json")).toEqual([]);
+  const events = files.includes("events.json")
+    ? JSON.parse(readFileSync(join(root, "events.json")))
+    : [];
+  const copied = [
+    ...acceptedErrors,
+    "uncreated",
+    "empty",
+    "null tags",
+    "other tags",
+    "copy failure",
+    "http error uncreated",
+    "termination",
+    "checked malformed",
+    "checked schema",
+    "post-copy mismatch",
+    "anonymous denied",
+    "anonymous unavailable",
+    "anonymous malformed",
+    "anonymous mismatch",
+    "digest denied",
+    "digest mismatch",
+  ].includes(scenario);
+  expect(events.includes("copy")).toBe(copied);
+  if (success) expect(events.slice(-2)).toEqual(["anonymous tag", "anonymous digest"]);
+});
+
+test("publication serializes across commits without cancelling active publication", () => {
+  const workflow = readFileSync(".github/workflows/delivery.yml", "utf8");
+  const concurrency = workflow.split("    concurrency:\n")[1].split("    steps:")[0];
+  expect(concurrency).toContain("group: publication-dockerhub-agent-gateway");
+  expect(concurrency).not.toContain("${{");
+  expect(concurrency).toContain("cancel-in-progress: false");
+  expect(concurrency).not.toContain("queue:");
 });
 test.each(["valid", "extra", "metadata", "duplicate", "link", "optimized extra"])(
   "packed package: %s",

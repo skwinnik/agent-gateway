@@ -95,7 +95,7 @@ jobs:
     permissions:
       actions: read
     concurrency:
-      group: publication-${{ github.sha }}
+      group: publication-dockerhub-agent-gateway
       cancel-in-progress: false
     steps:
       - name: Require current successful producer
@@ -157,21 +157,157 @@ jobs:
           # BEGIN PUBLISH
           set -euo pipefail
           exec >/dev/null 2>&1
-          [[ $DOCKERHUB_USERNAME =~ ^[a-z0-9][a-z0-9_-]*$ && -n $DOCKERHUB_TOKEN ]]
-          auth=$(mktemp -d "$RUNNER_TEMP/auth.XXXXXXXX")
-          trap 'rm -rf "$auth"' EXIT
-          export REGCTL_CONFIG="$auth/regctl.json" DOCKER_CONFIG="$auth/docker"
-          mkdir "$DOCKER_CONFIG"
-          printf '%s' "$DOCKERHUB_TOKEN" | regctl registry login docker.io --user "$DOCKERHUB_USERNAME" --pass-stdin
-          unset DOCKERHUB_TOKEN
-          repository="docker.io/$DOCKERHUB_USERNAME/agent-gateway"
-          tag="sha-$SOURCE"
-          tags=$(regctl tag ls "$repository" --format '{{json .Tags}}')
-          exists=$(python3 -c 'import json, sys; tags = json.loads(sys.argv[1]); assert tags is None or isinstance(tags, list); print("yes" if sys.argv[2] in (tags or []) else "no")' "$tags" "$tag")
-          if [[ $exists == yes ]]; then
-            [[ $(regctl manifest head "$repository:$tag") == "$MANIFEST" ]]
-          else
-            regctl image copy "ocidir://$RUNNER_TEMP/layout@$MANIFEST" "$repository:$tag"
-          fi
-          [[ $(regctl manifest head "$repository:$tag") == "$MANIFEST" ]]
+          python3 -I - <<'PY'
+          import base64, hashlib, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
+          import urllib.error, urllib.parse, urllib.request
+
+
+          def require(condition):
+              if not condition:
+                  raise ValueError("Publication verification failed")
+
+
+          def unique_object(pairs):
+              result = {}
+              for key, value in pairs:
+                  require(key not in result)
+                  result[key] = value
+              return result
+
+
+          def parse(data):
+              return json.loads(data, object_pairs_hook=unique_object,
+                                parse_constant=lambda value: require(False))
+
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  raise ValueError("Redirect refused")
+
+
+          # Only these two fixed HTTPS endpoints receive authentication. No proxies or redirects.
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
+          def request(url, authorization):
+              req = urllib.request.Request(url, headers={"Authorization": authorization,
+                                                        "Accept": "application/json"})
+              try:
+                  response = opener.open(req, timeout=30)
+              except urllib.error.HTTPError as error:
+                  response = error
+              with response:
+                  require(response.headers.get_all("Link") is None)
+                  require(len(response.headers.get_all("Content-Type", [])) == 1)
+                  require(response.headers.get_content_type() == "application/json")
+                  data = response.read(4 * 1024 * 1024 + 1)
+                  require(len(data) <= 4 * 1024 * 1024)
+                  return response.status, parse(data)
+
+
+          def publish():
+              username = os.environ.pop("DOCKERHUB_USERNAME")
+              password = os.environ.pop("DOCKERHUB_TOKEN")
+              source, expected = os.environ["SOURCE"], os.environ["MANIFEST"]
+              require(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", username) and password)
+              require(re.fullmatch(r"[a-f0-9]{40}", source))
+              require(re.fullmatch(r"sha256:[a-f0-9]{64}", expected))
+              repository = username + "/agent-gateway"
+              target = "docker.io/" + repository + ":sha-" + source
+              regctl = shutil.which("regctl")
+              require(regctl is not None)
+              basic = base64.b64encode((username + ":" + password).encode()).decode()
+              query = urllib.parse.urlencode({"service": "registry.docker.io",
+                                             "scope": "repository:" + repository + ":pull,push"})
+              status, tokens = request("https://auth.docker.io/token?" + query, "Basic " + basic)
+              require(status == 200 and isinstance(tokens, dict) and "errors" not in tokens)
+              token = tokens.get("token", tokens.get("access_token"))
+              require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token))
+              require(tokens.get("token", token) == tokens.get("access_token", token))
+              # The token comes directly from Docker's HTTPS token endpoint. Inspect effective
+              # grants, not requested scope: HTTP 200 can still grant only a subset.
+              payload = token.split(".")[1]
+              claims = parse(base64.b64decode(payload + "=" * (-len(payload) % 4), altchars=b"-_", validate=True))
+              require(isinstance(claims, dict) and isinstance(claims.get("access"), list))
+              grants = claims["access"]
+              require(len(grants) == 1 and isinstance(grants[0], dict))
+              grant = grants[0]
+              require(grant.get("type") == "repository" and grant.get("name") == repository)
+              actions = grant.get("actions")
+              require(isinstance(actions, list) and all(isinstance(action, str) for action in actions))
+              require(len(actions) == len(set(actions)) and {"pull", "push"}.issubset(actions))
+              status, listing = request("https://registry-1.docker.io/v2/" + repository + "/tags/list", "Bearer " + token)
+              require(isinstance(listing, dict))
+              if status == 404:
+                  require(set(listing) == {"errors"} and isinstance(listing["errors"], list) and len(listing["errors"]) == 1)
+                  error = listing["errors"][0]
+                  require(isinstance(error, dict) and error.get("code") == "NAME_UNKNOWN")
+                  # The fixed request path and verified grants establish identity.
+                  # Error detail is optional arbitrary JSON; reject explicit contradictions.
+                  pending = [error]
+                  while pending:
+                      value = pending.pop()
+                      if isinstance(value, dict):
+                          require(all(value[key] == repository for key in ("name", "Name") if key in value))
+                          pending.extend(value.values())
+                      elif isinstance(value, list):
+                          pending.extend(value)
+                  state, tags = "uncreated", []
+              else:
+                  require(status == 200 and set(listing) == {"name", "tags"} and listing["name"] == repository)
+                  # Registry v2 represents an existing repository with no tags as null or [].
+                  tags = [] if listing["tags"] is None else listing["tags"]
+                  require(isinstance(tags, list))
+                  require(all(isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", tag) for tag in tags))
+                  require(len(tags) == len(set(tags)))
+                  state = "existing-empty" if not tags else "existing-nonempty"
+              with tempfile.TemporaryDirectory(prefix="publication-", dir=os.environ["RUNNER_TEMP"]) as temporary:
+                  def environment(name, auths):
+                      home = pathlib.Path(temporary) / name
+                      docker = home / "docker"
+                      docker.mkdir(parents=True, mode=0o700)
+                      (docker / "config.json").write_text(json.dumps({"auths": auths}))
+                      config = home / "regctl.json"
+                      config.write_text("{}")
+                      return {"PATH": "/usr/bin:/bin", "HOME": str(home),
+                              "DOCKER_CONFIG": str(docker), "REGCTL_CONFIG": str(config)}
+
+                  authenticated = environment("authenticated", {"https://index.docker.io/v1/": {"auth": basic}})
+                  anonymous = environment("anonymous", {})
+
+                  def run(arguments, env):
+                      return subprocess.run([regctl, *arguments], env=env, check=True,
+                                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300).stdout
+
+                  def verify_head():
+                      value = run(["manifest", "head", target], authenticated).decode().removesuffix("\n")
+                      require(re.fullmatch(r"sha256:[a-f0-9]{64}", value) and value == expected)
+
+                  run(["config", "set", "--docker-cred=false", "--docker-cert=false",
+                       "--default-cred-helper="], anonymous)
+                  if state == "existing-nonempty" and "sha-" + source in tags:
+                      verify_head()
+                  else:
+                      run(["image", "copy", "ocidir://" + os.environ["RUNNER_TEMP"] + "/layout@" + expected, target], authenticated)
+                  verify_head()
+                  for reference in (target, "docker.io/" + repository + "@" + expected):
+                      raw = run(["manifest", "get", reference, "--format", "raw-body"], anonymous)
+                      require("sha256:" + hashlib.sha256(raw).hexdigest() == expected)
+                      manifest = parse(raw)
+                      require(isinstance(manifest, dict) and manifest.get("schemaVersion") == 2)
+                      require(manifest.get("mediaType") == "application/vnd.oci.image.manifest.v1+json")
+                      require(isinstance(manifest.get("config"), dict) and isinstance(manifest.get("layers"), list))
+
+
+          def terminate(signum, frame):
+              raise SystemExit(1)
+
+
+          signal.signal(signal.SIGTERM, terminate)
+          signal.signal(signal.SIGINT, terminate)
+          try:
+              publish()
+          except Exception:
+              sys.exit(1)
+          PY
           # END PUBLISH

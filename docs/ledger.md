@@ -27,6 +27,6 @@
 - [ ] Verify [chat isolation and shared access](architecture.md#access-model), [user-initiated conversations](architecture.md#human-initiated-interaction), and [agent-initiated interactions](architecture.md#agent-initiated-interaction) end to end.
 - [ ] Exercise the [gateway outage scenario](architecture.md#recovery) and all [failure checks](architecture/routing.md#failure-checks) across the agent, gateway, and adapter.
 - [ ] Prepare [public releases](architecture.md#public-repository-and-releases).
-  - [ ] Verify immutable Docker Hub publication tags before the first push.
-  - [ ] Verify GitHub Actions checks, image smoke, and publication of the exact checked artifact to Docker Hub with a matching manifest digest. See [publication instructions](publication.md).
+  - [ ] Confirm the main-only publication environment before the first push. Use ordinary registry pull,push access and allow repository auto-creation with the first real artifact; precreation and immutable tags are not prerequisites.
+  - [ ] Verify GitHub Actions checks, image smoke, and publication of the exact checked artifact to Docker Hub with a matching manifest digest and anonymous readback of both the exact tag and checked digest reference. Consume the immutable digest; participating publishers serialize across commits, but external writers can still race. Server-side immutable tags are optional additional protection. See [publication instructions](publication.md).
   - [ ] In later work, build selected packages, inspect their actual tarballs and publish them to public npm. No npm release now.

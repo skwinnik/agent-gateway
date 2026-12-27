@@ -96,27 +96,83 @@ Publication SHALL run only after successful main-push checks in a fresh job with
 - **WHEN** environment restrictions are unverified or the event is not a main push
 - **THEN** publication cannot proceed, and unverified setup also prevents the first push
 
-### Requirement: Immutable publication tags
+### Requirement: Ordinary publisher access
 
-Before first push, a Docker Hub administrator SHALL configure and verify immutable tags matching `^sha-[0-9a-f]{40}$`. Listing and concurrency SHALL NOT substitute for server-enforced immutability. Tags SHALL never be overwritten.
+Publication SHALL use ordinary registry pull,push access and support Docker Hub repository auto-creation on the first real image push. Management/admin access, repository precreation, dummy images and server-side immutable tags SHALL NOT be prerequisites.
 
-#### Scenario: First push prerequisite
+#### Scenario: Repository not yet created
 
-- **WHEN** immutable tag configuration has not been verified
-- **THEN** the first push remains blocked
+- **WHEN** an authenticated registry response establishes HTTP 404 with structured `NAME_UNKNOWN` for the intended repository
+- **THEN** the checked real artifact may be pushed to its exact SHA tag, allowing Docker Hub to create the repository
+
+### Requirement: Explicit registry state
+
+The publisher SHALL distinguish authenticated HTTP 404 `NAME_UNKNOWN` from a successful empty repository and from unavailable state using status and validated structured data. Authentication, permission, network and other errors, malformed data or ambiguous responses SHALL fail closed without copy. Error text alone SHALL NOT establish absence.
+
+#### Scenario: Existing empty repository
+
+- **WHEN** an authenticated successful response contains a validated repository identity and an empty tag collection
+- **THEN** it is classified as existing and empty, separately from an uncreated repository, and permits the checked artifact's exact SHA tag
+
+#### Scenario: Unknown availability
+
+- **WHEN** authentication or permission fails, a network or other registry error occurs, a 404 lacks valid `NAME_UNKNOWN`, or a response has invalid JSON, schema, repository identity, tag entries or digest
+- **THEN** publication fails without copy rather than interpreting the result as absence or an empty repository
+
+#### Scenario: Existing repository without the target tag
+
+- **WHEN** a complete validated tag listing contains other tags but not the exact target
+- **THEN** only the target tag may be copied, and unrelated tags remain untouched
+
+### Requirement: Serialized exact-target publication
+
+Publishers SHALL serialize across commits for the destination repository without cancelling active publication. The only write target SHALL be `DOCKERHUB_USERNAME/agent-gateway:sha-<full sha>`, using the full lowercase 40-character source SHA. Known conflicting digests SHALL fail without copy; identical existing digests SHALL be handled idempotently without copy.
+
+#### Scenario: Concurrent commits
+
+- **WHEN** publishers for different commits or repeated attempts overlap
+- **THEN** the same destination-wide concurrency group serializes them with active cancellation disabled
+
+#### Scenario: Known conflict or identical tag
+
+- **WHEN** the exact target exists
+- **THEN** a differing valid digest fails without overwrite, while an identical digest proceeds without copy to the same required success verification
 
 ### Requirement: Verified publication
 
-Publication SHALL target only `DOCKERHUB_USERNAME/agent-gateway:sha-<full sha>` and verify the registry manifest digest against the producer digest. Same-SHA publication SHALL be serialized; identical existing digests SHALL succeed and conflicts SHALL fail without overwrite. Temporary authentication SHALL be cleaned on every exit. No npm release SHALL occur.
+After copy, the target tag's valid registry manifest digest SHALL equal the checked producer digest. Both copied and identical-existing success paths SHALL require credential-free anonymous manifest readback of the exact tag and immutable digest reference with content matching that digest. Anonymous failure or mismatch SHALL prevent success. Consumers SHALL use the verified immutable digest reference. No npm release SHALL occur.
 
-#### Scenario: Registry result
+#### Scenario: New image or identical existing image
 
-- **WHEN** publication completes or finds an existing tag
-- **THEN** only a matching registry digest establishes success; partial or conflicting results remain incomplete
+- **WHEN** copy completes or the exact tag already matches
+- **THEN** success requires matching tag identity and anonymous manifest bytes matching the checked digest at both the tag and digest reference; consumers use the digest reference
+
+#### Scenario: Readback fails
+
+- **WHEN** post-copy identity differs or anonymous access is denied, unavailable, malformed or returns mismatched content
+- **THEN** publication remains incomplete, even if authenticated access succeeded or the copy already occurred
+
+### Requirement: Publication credentials and output
+
+Anonymous readback SHALL use no publisher credentials, authenticated token, inherited registry configuration or credential helper; an anonymously obtained pull token is permitted. Temporary authentication SHALL be cleaned on every exit. Logs and outputs SHALL NOT expose usernames, secrets or raw registry errors, including through image references or tool diagnostics.
+
+#### Scenario: Success or failure cleanup
+
+- **WHEN** publication succeeds or any step fails
+- **THEN** temporary authentication is removed, anonymous checks cannot reuse publisher authentication, and output contains no username, secret or raw registry error
+
+### Requirement: External writer limitation
+
+Documentation SHALL state that serialization coordinates only participating publishers; registry checks and copy are not atomic against external writers. Known conflicts SHALL be rejected and detected readback mismatches SHALL fail, but the workflow SHALL NOT claim absolute overwrite prevention. Server-side immutable tags SHALL remain optional additional protection, and consumption SHALL use immutable digests.
+
+#### Scenario: External write races with publication
+
+- **WHEN** an external writer changes a tag between checks and copy or after readback
+- **THEN** detectable mismatches fail verification, and documentation acknowledges the remaining race rather than promising tag immutability
 
 ### Requirement: Publication completion
 
-The final ledger section SHALL contain publication tasks only, with explicit later work to build, inspect actual package tarballs and publish selected packages to public npm. External environment setup SHALL remain a distinct prerequisite before the first push. Completion SHALL require first-push live Actions smoke and registry digest verification; local results SHALL NOT complete external tasks.
+The final ledger section SHALL contain publication tasks only, with explicit later work to build, inspect actual package tarballs and publish selected packages to public npm. External environment setup SHALL remain a distinct prerequisite before the first push. Completion SHALL require first-push live Actions smoke, registry digest verification and anonymous manifest readback; local results SHALL NOT complete external tasks.
 
 #### Scenario: Local work is complete
 

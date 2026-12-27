@@ -49,14 +49,16 @@ binary path, retaining the pinned BuildKit image.
 Before the first push, a repository administrator must create and independently
 verify the `dockerhub` environment with deployment branches restricted to `main`,
 excluding pull-request refs. Put only `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
-in that environment, with no repository or organization fallback. Precreate the
-public `agent-gateway` Docker Hub repository; an empty tag list is supported.
-Before the first push, a Docker Hub administrator must configure and verify
-immutable tags matching `^sha-[0-9a-f]{40}$`. Listing tags and serializing attempts
-cannot close the race between checking and publishing; server-enforced
-immutability is required. Never overwrite an existing tag.
-Give the token push access to that repository. Pending setup blocks the first
-push; workflow conditions do not replace these external restrictions.
+in that environment, with no repository or organization fallback. Give the token
+ordinary registry pull,push access for the intended repository. The publisher
+requires both effective grants from Docker Hub's token response; a successful
+token response alone does not establish access. Pending environment setup blocks
+the first push; workflow conditions do not replace these external restrictions.
+
+Docker Hub can [create a repository on the first real image push](https://docs.docker.com/docker-hub/settings/).
+The publisher needs no management/admin access, precreated repository, dummy
+image or mandatory immutable-tag configuration. Auto-creation does not prove
+public access: publication succeeds only after anonymous verification.
 
 PRs and every main push run checks, tests, build, actual package validation and
 smoke tests of one linux/amd64 image. CI needs Docker and downloads the checksum-pinned standalone Buildx binary. It keeps the
@@ -77,13 +79,50 @@ run and attempt, source SHA, archive SHA-256 and imported manifest digest before
 the publish step receives environment values.
 
 Publication targets `DOCKERHUB_USERNAME/agent-gateway:sha-<full-source-sha>`.
-Same-SHA attempts are serialized. An identical existing digest succeeds; a
-conflicting tag fails without overwrite. Registry errors fail publication. Temporary regctl and Docker authentication
-use separate paths and are removed on exit.
-Success requires the registry manifest digest to equal the checked digest.
-Rerun the entire workflow after a failure; stale producer attempts are rejected.
+One stable concurrency group serializes participating publishers across commits
+and attempts with active cancellation disabled. Actions does not guarantee FIFO
+ordering or execution of every pending run.
+
+The publisher requests a token from `auth.docker.io/token` for service
+`registry.docker.io` and exactly the intended repository's `pull,push` scope.
+It checks the returned JWT's effective repository grants before reading the raw
+authenticated `registry-1.docker.io/v2/<namespace>/agent-gateway/tags/list`
+response. These HTTPS requests use fixed hosts and refuse redirects.
+HTTP 404 with a single structured `NAME_UNKNOWN` error means uncreated for this
+exact authenticated request. The fixed path and verified grants establish the
+repository identity; optional error `detail` may contain any JSON value. Explicit
+`name` or `Name` fields in the error must match the repository, including fields
+nested in arrays or objects. HTTP 200 with matching identity and `tags: []` or
+`tags: null` means existing-empty. A complete valid nonempty listing without the exact target also
+permits copy. Authentication failures, unavailable state, malformed or ambiguous
+responses and any pagination `Link` header fail before copy. Paginated listings
+are deliberately unsupported rather than treated as complete.
+
+Only the full-SHA target can be written. An identical existing digest skips copy;
+a known conflicting digest fails without copy. Pinned regctl copies the original
+checked OCI content, then the publisher verifies the tag's digest. Both copied
+and identical-existing paths require anonymous raw manifest readback of the exact
+tag and checked digest reference, with bytes hashing to the producer's digest.
+Anonymous reads use an isolated environment and fresh registry configuration,
+with [Docker credential loading and the default helper disabled](https://regclient.org/cli/regctl/config/set/).
+They receive no publisher credentials or inherited credential helpers. Temporary authentication is removed
+on success, failure and handled termination; tool diagnostics and references
+containing the namespace are suppressed.
+
+Consume `docker.io/<namespace>/agent-gateway@sha256:<checked-digest>` after
+verification, replacing the placeholders with the published namespace and checked
+digest. Serialization coordinates only participating publishers. Checks and copy
+are not atomic against external writers, who can race between operations or
+change a tag after readback. Detected mismatches fail publication; server-side
+immutable tags remain optional additional protection, not an absolute guarantee
+provided by this workflow.
+
+A copy can succeed before verification fails. Publication then remains incomplete.
+Correct the cause and rerun the entire workflow; stale producer attempts are
+rejected. Do not force an overwrite or delete the image as a recovery step.
 
 Local validation does not complete external setup or live publication. Verify
-the first main-push Actions run and matching registry digest, and confirm the
+the first main-push Actions run, matching registry digest and anonymous readback
+of both references, and confirm the
 PR path cannot publish. Later work will build selected packages, inspect their
 actual tarballs and publish them to public npm. No npm release occurs now.
