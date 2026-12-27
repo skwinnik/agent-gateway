@@ -1,6 +1,6 @@
 # Agent Gateway implementation plan
 
-- [ ] Prepare the [public open-source repository](architecture.md#public-repository-and-releases). Review existing history and check new changes for personal data, secrets, and private deployment details. Use synthetic examples and test fixtures.
+- [x] Prepare the [public open-source repository](architecture.md#public-repository-and-releases). Review existing history and check new changes for personal data, secrets, and private deployment details. Use synthetic examples and test fixtures.
 - [ ] Set up the [gateway, Agent Host, Telegram adapter, and admin UI](architecture/components.md#proposed-workspace-layout) as independent applications with shared contracts and no provider or runtime SDKs in the gateway.
 - [ ] Give each process [its own durable storage](architecture/components.md#storage-durability) with atomic writes, restart recovery, and acknowledgements only after commit.
 - [ ] Protect the [admin UI and API](architecture/channels.md#administrative-access) with Cloudflare Access for one administrator and validate every administrative request.
@@ -27,6 +27,6 @@
 - [ ] Verify [chat isolation and shared access](architecture.md#access-model), [user-initiated conversations](architecture.md#human-initiated-interaction), and [agent-initiated interactions](architecture.md#agent-initiated-interaction) end to end.
 - [ ] Exercise the [gateway outage scenario](architecture.md#recovery) and all [failure checks](architecture/routing.md#failure-checks) across the agent, gateway, and adapter.
 - [ ] Prepare [public releases](architecture.md#public-repository-and-releases).
-  - [ ] Confirm the main-only publication environment before the first push. Use ordinary registry pull,push access and allow repository auto-creation with the first real artifact; precreation and immutable tags are not prerequisites.
-  - [ ] Verify GitHub Actions checks, image smoke, and publication of the exact checked artifact to Docker Hub with a matching manifest digest and anonymous readback of both the exact tag and checked digest reference. Consume the immutable digest; participating publishers serialize across commits, but external writers can still race. Server-side immutable tags are optional additional protection. See [publication instructions](publication.md).
+  - [x] Confirm the main-only publication environment before the first push. Use ordinary registry pull,push access and allow repository auto-creation with the first real artifact; precreation and immutable tags are not prerequisites.
+  - [x] Verify GitHub Actions checks, image smoke, and publication of the exact checked artifact to Docker Hub with a matching manifest digest and anonymous readback of both the exact tag and checked digest reference. Consume the immutable digest; participating publishers serialize across commits, but external writers can still race. Server-side immutable tags are optional additional protection. See [publication instructions](publication.md).
   - [ ] In later work, build selected packages, inspect their actual tarballs and publish them to public npm. No npm release now.
