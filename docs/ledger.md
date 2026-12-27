@@ -1,0 +1,27 @@
+# Agent Gateway implementation plan
+
+- [ ] Set up the [gateway, Agent Host, Telegram adapter, and admin UI](architecture/components.md#proposed-workspace-layout) as independent applications with shared contracts and no provider or runtime SDKs in the gateway.
+- [ ] Give each process [its own durable storage](architecture/components.md#storage-durability) with atomic writes, restart recovery, and acknowledgements only after commit.
+- [ ] Protect the [admin UI and API](architecture/channels.md#administrative-access) with Cloudflare Access for one administrator and validate every administrative request.
+- [ ] Implement the [gateway registry](architecture/components.md#gateway-registry), enrollment defaults, single-use links, and persistent identities for Agent Hosts and native agents.
+- [ ] Authenticate [tunnel upgrades and event submissions](architecture/agent-protocol.md#registration) with HTTP Message Signatures and support [origin-scoped proxy headers](architecture/components.md#optional-http-headers).
+- [ ] Register channels, adapter credentials, and destinations. Enforce [per-chat agent access](architecture/routing.md#destination-access), inherited topic permissions, and immediate revocation.
+- [ ] Establish [outbound WSS tunnels](architecture/agent-protocol.md#establishing-a-connection) with the gateway as AHP client and the agent as server. Reconnect without interrupting execution.
+- [ ] Build the [session index](architecture/agent-protocol.md#operations), negotiate capabilities, and recover active turns and pending input through AHP replay, snapshots, or fresh discovery.
+- [ ] Persist significant events in the agent outbox and implement [ordered HTTPS submission](architecture/agent-protocol.md#event-ingress), retries, deduplication, and durable receipts independently of AHP.
+- [ ] Expose the [Gateway API](architecture/channels.md#gateway-api-responsibilities) and shared client for Telegram, Web, and CLI. Support agent discovery, session creation, history, resume, and live attachment.
+- [ ] Manage [bindings and subscriptions](architecture/routing.md#identity-and-relationships). Pin each binding to its original destination, agent, session, and chat. Reject stale or replaced targets.
+- [ ] Record [commands before dispatch](architecture/routing.md#command-recovery). Support messages, steering, cancellation, and status lookup. Distinguish acceptance from completion and reconcile uncertain outcomes without repeating actions.
+- [ ] Stream [authorized snapshots and live updates](architecture/channels.md#gateway-api-responsibilities) over SSE and correlate partial responses with durable final replies.
+- [ ] Provide [runtime tools](architecture/agent-protocol.md#human-interaction-tools) for one-way notifications, requests for attention, and questions that wait for an answer.
+- [ ] Implement [durable event routing](architecture/routing.md#delivery-guarantees) across bindings and subscriptions. Merge overlapping routes, share pending topic requests, and track each destination independently.
+- [ ] Implement [channel delivery](architecture/channels.md#channel-delivery) with long polling, expiring leases, idempotent result reports, delayed retries, and visible permanent failures.
+- [ ] List and answer [pending requests](architecture/routing.md#routing-human-interactions) across authorized destinations. Verify live AHP state, enforce [one decision per tool call](architecture/agent-protocol.md#tool-approvals), and propagate resolutions.
+- [ ] Integrate [runtime drivers](architecture/components.md#agent-environment) through the Agent Host for user-initiated and autonomous work. Keep runtime configuration, credentials, and execution inside the agent environment.
+- [ ] Implement [Telegram polling](architecture/channels.md#telegram-deployment), private chat and group verification, update deduplication, and recovery of saved commands and polling offsets.
+- [ ] Add [Telegram session controls](architecture/channels.md#proposed-telegram-experience), subscription management, pending requests, topic bindings, and single-session support for groups without topics.
+- [ ] Handle [agent-initiated topics](architecture/routing.md#routing-an-incident), streaming edits, final replies, [verified callbacks](architecture/channels.md#answering-an-agent), broken destinations, and recovery of unconfirmed provider results.
+- [ ] Build the [admin dashboard](architecture.md#admin-ui) with shadcn/ui for [registrations, sessions, channels, access grants, routes, and gateway defaults](architecture/components.md#administration), including offline and disabled agents.
+- [ ] Implement [capacity limits and backpressure](architecture/components.md#capacity-and-backpressure), safe retention, and operator visibility into queue depth, age, disk space, and blocked or failed work.
+- [ ] Verify [chat isolation and shared access](architecture.md#access-model), [user-initiated conversations](architecture.md#human-initiated-interaction), and [agent-initiated interactions](architecture.md#agent-initiated-interaction) end to end.
+- [ ] Exercise the [gateway outage scenario](architecture.md#recovery) and all [failure checks](architecture/routing.md#failure-checks) across the agent, gateway, and adapter.
