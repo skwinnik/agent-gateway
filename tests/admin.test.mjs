@@ -22,3 +22,10 @@ test("admin development and preview bind only to loopback", async () => {
     start: "vp preview --host 127.0.0.1",
   });
 });
+
+test("admin has no storage dependency or database access", () => {
+  const manifest = JSON.parse(readFileSync("apps/gateway-admin/package.json", "utf8"));
+  expect(JSON.stringify(manifest)).not.toMatch(/process-storage|sqlite/);
+  const html = readFileSync("apps/gateway-admin/index.html", "utf8");
+  expect(html).not.toMatch(/process-storage|node:sqlite|indexedDB|fetch\(/);
+});

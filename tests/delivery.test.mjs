@@ -457,6 +457,10 @@ const packageCases = [
   "missing bundle",
   "missing dependency",
   "wrong dependency",
+  "missing storage",
+  "wrong storage",
+  "unrewritten storage",
+  "hardlink",
   "unknown dependency",
   "unknown field",
   "unrewritten",
@@ -470,6 +474,7 @@ test.each(packageCases.flatMap((scenario) => [0, 1].map((optimized) => ({ scenar
     const archive = join(root, "gateway.tgz");
     const manifest = readFileSync("apps/gateway/package.json", "utf8");
     const shared = JSON.parse(readFileSync("packages/gateway-probes/package.json", "utf8"));
+    const storage = JSON.parse(readFileSync("packages/process-storage/package.json", "utf8"));
     const fixture = spawnSync(
       "python3",
       [
@@ -479,8 +484,11 @@ import io, json, sys, tarfile
 manifest = json.loads(sys.argv[2])
 scenario = sys.argv[3]
 if scenario != 'unrewritten': manifest['devDependencies']['@agent-gateway/gateway-probes'] = sys.argv[4]
+if scenario != 'unrewritten storage': manifest['devDependencies']['@agent-gateway/process-storage'] = sys.argv[5]
+if scenario == 'missing storage': del manifest['devDependencies']['@agent-gateway/process-storage']
+if scenario == 'wrong storage': manifest['devDependencies']['@agent-gateway/process-storage'] = '9.9.9'
 if scenario == 'metadata': manifest['version'] = '9.9.9'
-if scenario == 'missing dependency': del manifest['devDependencies']
+if scenario == 'missing dependency': del manifest['devDependencies']['@agent-gateway/gateway-probes']
 if scenario == 'wrong dependency': manifest['devDependencies']['@agent-gateway/gateway-probes'] = '9.9.9'
 if scenario == 'unknown dependency': manifest['devDependencies']['@agent-gateway/unknown'] = '0.0.0'
 if scenario == 'unknown field': manifest['unexpected'] = True
@@ -495,14 +503,15 @@ if scenario == 'missing bundle': entries = entries[:1]
 with tarfile.open(sys.argv[1], 'w:gz') as archive:
  for name, value in entries:
   member = tarfile.TarInfo(name); data = value.encode(); member.size = len(data)
-  if scenario == 'link' and name.endswith('index.mjs'):
-   member.type = tarfile.SYMTYPE; member.linkname = 'other'; member.size = 0
+  if scenario in ('link', 'hardlink') and name.endswith('index.mjs'):
+   member.type = tarfile.LNKTYPE if scenario == 'hardlink' else tarfile.SYMTYPE; member.linkname = 'other'; member.size = 0
   archive.addfile(member, io.BytesIO(data))
 `,
         archive,
         manifest,
         scenario,
         shared.version,
+        storage.version,
       ],
       { encoding: "utf8", timeout: 5000 },
     );

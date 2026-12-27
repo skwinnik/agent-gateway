@@ -1,0 +1,10 @@
+import { readSync, writeSync } from "node:fs";
+import { openStore } from "../../packages/process-storage/src/index.mjs";
+const store = openStore({ role: "gateway", stateDir: process.argv[2], create: true });
+writeSync(1, "READY\n");
+const gate = Buffer.alloc(1);
+if (readSync(0, gate, 0, 1, null) !== 1) throw new Error("Missing reader gate");
+for (let i = 0; i < 2200; i++) store.transaction((tx) => tx.advanceGeneration());
+writeSync(1, "ACK 2201\n");
+readSync(0, gate, 0, 1, null);
+throw new Error("Expected SIGKILL");

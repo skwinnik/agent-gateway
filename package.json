@@ -8,7 +8,8 @@
     "check": "vp check",
     "fmt": "vp fmt",
     "lint": "vp lint",
-    "test": "vp test"
+    "test": "vp test",
+    "test:storage-bundles": "STORAGE_BUNDLES=1 vp test --mode storage-bundles"
   },
   "devDependencies": {
     "@fission-ai/openspec": "2.4.2",

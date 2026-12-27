@@ -206,12 +206,18 @@ importers:
       '@agent-gateway/gateway-probes':
         specifier: workspace:*
         version: link:../../packages/gateway-probes
+      '@agent-gateway/process-storage':
+        specifier: workspace:*
+        version: link:../../packages/process-storage
 
   apps/gateway:
     devDependencies:
       '@agent-gateway/gateway-probes':
         specifier: workspace:*
         version: link:../../packages/gateway-probes
+      '@agent-gateway/process-storage':
+        specifier: workspace:*
+        version: link:../../packages/process-storage
 
   apps/gateway-admin: {}
 
@@ -220,8 +226,13 @@ importers:
       '@agent-gateway/gateway-probes':
         specifier: workspace:*
         version: link:../../packages/gateway-probes
+      '@agent-gateway/process-storage':
+        specifier: workspace:*
+        version: link:../../packages/process-storage
 
   packages/gateway-probes: {}
+
+  packages/process-storage: {}
 
 packages:
 

@@ -2,7 +2,7 @@ import { test, expect } from "vite-plus/test";
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync, rmSync, openSync, closeSync, constants } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fixture, launch, stop } from "./source-fixture.mjs";
 
 const revision = "a".repeat(40);
@@ -33,7 +33,11 @@ async function server(handler) {
 }
 async function run(app, args) {
   const { dir, entry } = fixture(app);
-  const process = launch(entry, args);
+  const process = launch(entry, args, {
+    NODE_OPTIONS: `--require=${JSON.stringify(resolve("tests/fixtures/storage-offline.cjs"))}`,
+    FORBID_SQLITE: "1",
+    ...(args[0] === "check" ? { ALLOW_NETWORK: "1" } : {}),
+  });
   try {
     return await process.done;
   } finally {
@@ -178,6 +182,7 @@ syncBuiltinESMExports();
     async ({ args }) => {
       const result = await run(app, args);
       expect(result.code).toBe(0);
+      expect(result.stderr).toBe("");
       expect(result.stdout).toContain(app);
       expect(result.stdout).toContain("check --gateway <origin>");
       expect(result.elapsed).toBeLessThan(2000);

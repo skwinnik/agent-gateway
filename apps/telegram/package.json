@@ -8,7 +8,8 @@
     "start": "node dist/index.mjs"
   },
   "devDependencies": {
-    "@agent-gateway/gateway-probes": "workspace:*"
+    "@agent-gateway/gateway-probes": "workspace:*",
+    "@agent-gateway/process-storage": "workspace:*"
   },
   "engines": {
     "node": ">=24 <25"

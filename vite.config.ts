@@ -1,6 +1,12 @@
 import { defineConfig } from "vite-plus";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  test: {
+    include:
+      mode === "storage-bundles" ? ["tests/storage-bundles.test.mjs"] : ["tests/**/*.test.mjs"],
+    exclude: mode === "storage-bundles" ? [] : ["tests/storage-bundles.test.mjs"],
+    fileParallelism: false,
+  },
   fmt: {
     ignorePatterns: [".agents/skills/**"],
   },
@@ -38,4 +44,4 @@ export default defineConfig({
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     options: { typeAware: true, typeCheck: true },
   },
-});
+}));

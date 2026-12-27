@@ -6,12 +6,15 @@ import { spawn } from "node:child_process";
 export function fixture(app, revision = "a".repeat(40)) {
   const dir = mkdtempSync(join(tmpdir(), "app-test-"));
   try {
-    const bundled = process.env.DIAGNOSTIC_BUNDLES && app !== "gateway";
-    const shared = join(dir, "node_modules/@agent-gateway/gateway-probes");
+    const bundled = process.env.STORAGE_BUNDLES === "1";
+
     if (!bundled) {
-      mkdirSync(shared, { recursive: true });
-      cpSync("packages/gateway-probes/src", join(shared, "src"), { recursive: true });
-      cpSync("packages/gateway-probes/package.json", join(shared, "package.json"));
+      for (const name of ["gateway-probes", "process-storage"]) {
+        const shared = join(dir, "node_modules/@agent-gateway", name);
+        mkdirSync(shared, { recursive: true });
+        cpSync(`packages/${name}/src`, join(shared, "src"), { recursive: true });
+        cpSync(`packages/${name}/package.json`, join(shared, "package.json"));
+      }
     }
     const entry = join(dir, "index.mjs");
     writeFileSync(

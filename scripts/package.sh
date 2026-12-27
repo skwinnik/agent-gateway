@@ -41,17 +41,20 @@ def equal(actual, expected):
     return actual == expected
 
 expected = read_json(pathlib.Path(manifest).read_text())
-shared = read_json(pathlib.Path('packages/gateway-probes/package.json').read_text())
-require(shared['name'] == '@agent-gateway/gateway-probes', 'Unexpected shared package')
-require(isinstance(shared['version'], str) and re.fullmatch(r'0|[1-9][0-9]*', shared['version'].split('.')[0])
-        and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', shared['version']), 'Invalid shared version')
-# Pinned pnpm rewrites only this workspace development dependency in the real pack.
-for field in ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'):
-    for name, version in expected.get(field, {}).items():
-        if isinstance(version, str) and version.startswith('workspace:'):
-            require(field == 'devDependencies' and name == shared['name'] and version == 'workspace:*',
-                    'Unexpected workspace dependency')
-            expected[field][name] = shared['version']
+shared_versions = {}
+for name in ('gateway-probes', 'process-storage'):
+    shared = read_json(pathlib.Path('packages', name, 'package.json').read_text())
+    require(shared['name'] == '@agent-gateway/' + name, 'Unexpected shared package')
+    require(isinstance(shared['version'], str) and
+            re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', shared['version']),
+            'Invalid shared version')
+    shared_versions[shared['name']] = shared['version']
+require(equal(expected.get('devDependencies'), {name: 'workspace:*' for name in shared_versions}),
+        'Unexpected gateway dependencies')
+for field in ('dependencies', 'optionalDependencies', 'peerDependencies'):
+    require(field not in expected, 'Unexpected dependency field')
+# Pinned pnpm rewrites exactly these two workspace development dependencies.
+expected['devDependencies'] = shared_versions
 with tarfile.open(archive, 'r:gz') as package:
     members = package.getmembers()
     require(sorted(m.name for m in members) == ['package/dist/index.mjs', 'package/package.json'], 'Unexpected package members')

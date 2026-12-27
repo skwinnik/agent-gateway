@@ -1,0 +1,16 @@
+{
+  "name": "@agent-gateway/process-storage",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./command": "./src/command.mjs"
+  },
+  "scripts": {
+    "build": "vp pack"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  }
+}

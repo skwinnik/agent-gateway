@@ -2,7 +2,7 @@
 
 - [x] Prepare the [public open-source repository](architecture.md#public-repository-and-releases). Review existing history and check new changes for personal data, secrets, and private deployment details. Use synthetic examples and test fixtures.
 - [x] Set up the [gateway, Agent Host, Telegram adapter, and admin UI](architecture/components.md#proposed-workspace-layout) as independent applications with shared contracts and no provider or runtime SDKs in the gateway.
-- [ ] Give each process [its own durable storage](architecture/components.md#storage-durability) with atomic writes, restart recovery, and acknowledgements only after commit.
+- [x] Give each process [its own durable storage](architecture/components.md#storage-durability) with atomic writes, restart recovery, and acknowledgements only after commit.
 - [ ] Protect the [admin UI and API](architecture/channels.md#administrative-access) with Cloudflare Access for one administrator and validate every administrative request.
 - [ ] Implement the [gateway registry](architecture/components.md#gateway-registry), enrollment defaults, single-use links, and persistent identities for Agent Hosts and native agents.
 - [ ] Authenticate [tunnel upgrades and event submissions](architecture/agent-protocol.md#registration) with HTTP Message Signatures and support [origin-scoped proxy headers](architecture/components.md#optional-http-headers).

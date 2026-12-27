@@ -1,0 +1,85 @@
+// Private capability adapter shared by production metadata operations and test
+// fixtures. Only the package entrypoint is exported to application consumers.
+export function createTransactions(db, operations) {
+  let active = false;
+  let retired = false;
+  let closed = false;
+  function transaction(callback) {
+    if (retired) throw new Error("Storage handle retired; reopen and reconcile");
+    if (closed) throw new Error("Storage handle closed");
+    if (active) throw new Error("Nested transaction");
+    if (
+      typeof callback !== "function" ||
+      callback.constructor?.name === "AsyncFunction" ||
+      callback.constructor?.name === "AsyncGeneratorFunction" ||
+      callback.constructor?.name === "GeneratorFunction"
+    )
+      throw new Error("Transaction callback must be synchronous");
+    active = true;
+    let live = true;
+    let storageError;
+    let operationFailed = false;
+    let phase = "begin";
+    const tx = Object.freeze(
+      Object.fromEntries(
+        Object.entries(operations).map(([name, operation]) => [
+          name,
+          (...args) => {
+            if (!live) throw new Error("Transaction handle expired");
+            if (operationFailed) throw storageError;
+            try {
+              return operation(...args);
+            } catch (error) {
+              operationFailed = true;
+              storageError = error;
+              throw error;
+            }
+          },
+        ]),
+      ),
+    );
+    try {
+      db.exec("BEGIN IMMEDIATE");
+      phase = "callback";
+      const result = callback(tx);
+      live = false;
+      if (operationFailed) throw storageError;
+      if (result != null && typeof result.then === "function") {
+        // Consume a native rejected Promise without allowing it to govern commit.
+        if (result instanceof Promise) result.catch(() => {});
+        throw new Error("Transaction result must be synchronous");
+      }
+      phase = "commit";
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      live = false;
+      try {
+        if (db.isTransaction) db.exec("ROLLBACK");
+      } catch {
+        retired = true;
+      }
+      // Error values belong to callers; never read properties to classify them.
+      if (operationFailed || phase !== "callback") retired = true;
+      throw error;
+    } finally {
+      live = false;
+      active = false;
+    }
+  }
+  return Object.freeze({
+    transaction,
+    close() {
+      if (active) throw new Error("Cannot close during transaction");
+      if (!closed) {
+        try {
+          db.close();
+          closed = true;
+        } catch (error) {
+          retired = true;
+          throw error;
+        }
+      }
+    },
+  });
+}
