@@ -11,13 +11,34 @@ inside a conversation.
 | Owner               | Authoritative data                                                                                     | Recovery after restart                                         |
 | ------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
 | Agent or Agent Host | Key, sessions, history, active turns, requests, outcomes, event outbox                                 | Restore local state and retry unconfirmed events               |
-| Gateway             | Registry, routes, commands, accepted events, jobs, leases, results                                     | Resume pending routing and make expired leases available again |
+| Gateway             | Registry, access policies, routes, commands, accepted events, jobs, leases, results                    | Resume pending routing and make expired leases available again |
 | Channel adapter     | Provider account, topic, message and callback mappings, polling offset, processed updates, job results | Resume recorded work and report saved results                  |
 
 Each component uses [its own persistent storage](components.md#storage-durability).
 The gateway and adapter communicate through the [channel API](channels.md#channel-delivery).
 A disconnect removes the live tunnel while the registration and saved
 work survive. No component needs another component to restart first.
+
+## Destination access
+
+The gateway checks the [administrator's allowlist](components.md#gateway-routing-policy)
+for the pair of authenticated channel and top-level destination. In Telegram,
+this destination represents a private chat or group. The AHP chat URI
+identifies a conversation inside the agent, independent of Telegram.
+
+1. Require an enabled channel and a destination registered to that channel.
+   A topic inherits its parent's grants. Record the parent when creating
+   the topic mapping and reject attempts to change it.
+2. Limit discovery, session history, pending requests, and subscriptions
+   to allowed agents. Apply the same check to direct lookups by ID, commands,
+   binding changes, and decisions. A known ID grants no access.
+3. Keep bindings, subscriptions, command results, and streams scoped to
+   their originating destination. Two chats sharing an agent can see the
+   same sessions but cannot manage each other's routes.
+4. Check current access before dispatch, routing, and delivery claims.
+   After revocation, stop streaming the agent's updates to that chat,
+   reject further commands and callbacks, and mark unauthorized queued
+   jobs obsolete. A late topic report cannot restore access.
 
 ## Identity and relationships
 
@@ -42,20 +63,22 @@ A **binding** has a gateway-issued `bindingId` that permanently identifies
 one channel, destination, agent, session, and chat URI. An interactive
 destination has at most one active binding. Removing or replacing it
 retires its ID permanently, even if the same route is later recreated.
-For owner-initiated bindings, verify the selected chat against the
-session's current default. For alerts, pin the chat named in the event.
-An alert without a chat can only produce a notification.
+For user-initiated bindings, verify the selected chat against the
+session's current default. For agent-initiated conversations, pin the chat
+named in the event.
 
 Before dispatch, verify the original binding is active, the channel and
 agent are enabled, and current AHP state confirms that chat belongs to
-the session. Reject a missing or changed default for an owner-selected
+the session. Reject a missing or changed default for a user-selected
 default chat. If verification is unavailable, block dispatch. Never
 substitute the destination's latest binding or another chat.
 
 The pair `(agentId, eventId)` identifies an event across retries. A Gateway API
-request ID identifies one decision across all bindings. The gateway
-persists the mapping from `req-5` to its agent, session, chat, turn, and
-tool call, including the action, arguments, and choices shown to the owner.
+request ID identifies one pending question or decision across all bindings.
+For a question, map it to the agent, session, chat, and AHP input request ID.
+For a tool approval, the gateway persists the mapping from `req-5` to its
+agent, session, chat, turn, and tool call, including the action, arguments,
+and choices shown to the user.
 Save this record before exposing the request. Reuse this ID on redelivery and never
 assign it to another decision. The [host's approval rule](agent-protocol.md#tool-approvals)
 ensures the same tool call cannot prompt twice.
@@ -68,6 +91,19 @@ A binding can exist without a subscription, and vice versa. AHP channel
 subscriptions control which state the gateway observes. They confer no
 delivery rights and do not limit which events an agent submits over HTTPS.
 
+## Routing human interactions
+
+For each authorized route, follow the [intent recorded by the host](agent-protocol.md#human-interaction-tools).
+
+- **Notification.** Queue the message directly for the destination, even
+  when the event includes a chat URI. Leave existing bindings unchanged.
+- **Attention.** Use a matching binding or establish one for the specified
+  chat. In Telegram, create a topic if needed and supported. A reply is optional.
+- **Question.** Use the same interactive route as an attention request.
+  Verify the pending AHP request before accepting an answer. If no route
+  matches, the question remains pending and discoverable through
+  `request.list` in authorized destinations.
+
 ## Routing an incident
 
 The [incident example](agent-protocol.md#an-agent-contacts-a-person) starts
@@ -77,7 +113,7 @@ with no Telegram topic for `(infrastructure, incident-7)`.
 2. The attention event `evt-101` matches the subscription for `tg-personal`. The gateway checks the channel and destination and queues a destination request for `tg-personal` with ID `delivery-101`.
 3. The adapter claims the job, creates or reuses the topic, and [reports its reference](channels.md#channel-delivery), `tg-incident-7`. The gateway commits binding `binding-7` and the outgoing alert job together. The adapter claims the alert job separately, sends it, and reports the result.
 4. The permission event `evt-102` can arrive while topic creation is pending. Reuse the pending destination request or binding only for the same agent, session, chat, and parent destination. Merge matching routes into one delivery per destination. Check the current AHP request before showing buttons.
-5. The owner responds to `req-5`. The gateway checks the channel and binding and forwards the decision. Once the agent resolves it, the gateway queues an update for each destination showing the request.
+5. The user responds to `req-5`. The gateway checks the channel and binding and forwards the decision. Once the agent resolves it, the gateway queues an update for each destination showing the request.
 
 The resulting bindings could look like this. The first row comes from the
 [user-initiated flow](channels.md#opening-a-session).
@@ -88,8 +124,8 @@ The resulting bindings could look like this. The first row comes from the
 | `binding-7`  | `infrastructure` | `incident-7` | `ahp-chat:/incident-chat` | `tg-incident-7` |
 
 If no route is authorized, the gateway must not send the event to an
-arbitrary default chat. An outstanding request remains discoverable to the
-owner through the Gateway API. Removing a binding does not
+arbitrary default chat. An outstanding request remains discoverable through the
+Gateway API in destinations with access to that agent. Removing a binding does not
 remove the subscription for future alerts.
 
 ## Disconnections and retries
@@ -107,10 +143,11 @@ independently.
 
 ### Command recovery
 
-The gateway keeps a SQLite command record keyed by authenticated channel
-and `commandId`. A retry with the same payload returns the recorded status
-and any authorized result. Reject reuse with different content. Keep the
-record across restarts and binding changes.
+The gateway keys each SQLite command record by authenticated channel and
+`commandId`. Save the originating destination with the command. For retries
+and status reads, require the same destination and current agent access
+before returning any status or result. Reject reuse with different content.
+Keep the record across restarts and binding changes.
 
 1. **Before sending**, validate the target and atomically insert a unique
    `dispatching` record with the payload, agent, binding and pinned chat
@@ -118,7 +155,7 @@ record across restarts and binding changes.
    unique `turnId` for a new turn now. For a decision, save the original request
    and choice. Only the worker that created the record may send the
    command, once, after commit. Serialize validation and handoff with
-   binding changes.
+   binding and access policy changes.
 2. **On response**, persist `accepted` or `rejected` before reporting it.
    Acceptance of a turn only confirms its start. For gateway-local changes
    such as `binding.create`, commit the change and its result together.
@@ -127,9 +164,9 @@ record across restarts and binding changes.
    authoritative state using the saved target and turn or request ID.
    A matching turn proves acceptance. A decision by another client closes
    the request without proving this command succeeded.
-4. **If evidence is incomplete**, keep `unknown` visible to the owner.
+4. **If evidence is incomplete**, keep `unknown` visible to the user.
    Neither the gateway nor the adapter may automatically resubmit the
-   action with a new ID. Only an explicit new owner action after reviewing
+   action with a new ID. Only an explicit new user action after reviewing
    the uncertain outcome can initiate new work.
 
 ### Delivery guarantees
@@ -167,8 +204,9 @@ Use one stable `deliveryId` per logical job. Enforce uniqueness for content
 jobs by agent, event ID, channel, logical destination, and operation.
 Merge overlapping routes. Keep only one open destination request for a
 given channel, parent, agent, session, and chat.
-If a topic is missing, persist each waiting delivery against the shared
-destination request. When that request succeeds, commit its result, the
+If an interactive delivery needs a new topic, persist each waiting
+delivery against the shared destination request. When that request
+succeeds, commit its result, the
 binding, and the newly eligible jobs together. A permanent failure must
 also resolve dependent work visibly. Other destinations progress independently.
 
@@ -177,7 +215,7 @@ with the delivery job. Use the saved provider mapping to finish the partial
 message. A provider operation can still happen twice if it succeeds but
 the adapter crashes before saving the result. Use provider idempotency
 keys where available. A receipt proves event storage, and a completed job
-records provider success. Neither proves the owner read the message.
+records provider success. Neither proves the user read the message.
 
 ### Recovering the incident
 
@@ -206,9 +244,12 @@ numbers, event receipts, and job results advance independently.
 
 | Interruption                                                                            | Expected result                                                                                                   |
 | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Request a private agent's history or command status from the family group.              | The gateway returns no private data, even with a valid session or command ID.                                     |
+| Two group members answer the same approval.                                             | Both have permission to answer. The host applies only the first valid decision.                                   |
+| Revoke a chat's access while a topic is open and a delivery is queued.                  | Updates stop, old buttons fail, and the adapter cannot claim the queued content.                                  |
 | Resolve `req-5` elsewhere, then press its old button while another approval is pending. | The host accepts no second decision for `tc-5`. The new request stays pending.                                    |
 | Queue a message, then replace its binding or change the selected default chat.          | The gateway rejects the stale message. Neither chat receives it.                                                  |
-| Raise and clear an alert while gateway storage is unavailable. Restart the host.        | The outbox retains both events. The alert can reach the owner before AHP reconnects.                              |
+| Raise and clear an alert while gateway storage is unavailable. Restart the host.        | The outbox retains both events. The alert can reach the user before AHP reconnects.                               |
 | Cut power after the gateway commits `evt-101` but before the host receives the receipt. | Retrying the same payload returns the original receipt. Changing its content produces a conflict.                 |
 | Restart after the host drops `evt-101` or during routing.                               | The gateway resumes pending work or finds committed jobs, with one alert per matching destination.                |
 | Stop the adapter after it claims a job.                                                 | The same job becomes available after lease expiry. A stale lease cannot overwrite a newer claim.                  |

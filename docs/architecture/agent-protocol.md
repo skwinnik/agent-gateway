@@ -92,6 +92,32 @@ Reading a transcript, continuing a saved conversation, and observing
 an active turn are distinct capabilities. Subscribing to an active chat
 must never start a second execution. Detaching leaves the runtime running.
 
+### Human interaction tools
+
+The driver provides tools for contacting a person whether a user message
+or an external trigger started the work. Each driver chooses the tool
+names and how to implement and expose them in its runtime. The following
+three intents have the same meaning across drivers.
+
+| Intent              | Example                                         | Expected behavior                                                                                                                             |
+| ------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Send a notification | “The backup finished.”                          | Deliver a single message without opening a topic or creating a binding. The agent continues.                                                  |
+| Request attention   | “Disk space is low. I'm checking what changed.” | Open or reuse a conversation where the person can reply. The agent can continue without an answer.                                            |
+| Ask a question      | “Which backup should I restore?”                | Present the question in an interactive conversation. The agent waits for the pending request to resolve before continuing the dependent work. |
+
+The agent supplies the message or question. The driver identifies the
+originating session and, for interactive requests, the chat. The Agent
+Host records the intent in the event it saves to its [outbox](#event-ingress).
+The gateway applies [routing rules](routing.md#routing-human-interactions)
+to select authorized destinations.
+
+An explicit request for attention produces `attention.requested`.
+Completing a turn alone does not request attention. For a question, the
+driver exposes the pending input request through AHP. The gateway returns
+the answer to that request in the originating chat. A delivery receipt
+cannot resolve the question. [Tool approvals](#tool-approvals) remain a
+separate decision.
+
 ### Tool approvals
 
 AHP allows a running tool to [request confirmation again](https://microsoft.github.io/agent-host-protocol/reference/chat.html#chat-toolcallready).
@@ -116,7 +142,7 @@ pre-execution decision per `(agent, session, chat, turnId, toolCallId)`.
 The [Telegram binding](channels.md#opening-a-session) selects the developer
 session `tests-42` and chat `ahp-chat:/tests-chat`. The gateway subscribes
 to that chat, [persists the command and turn ID](routing.md#command-recovery),
-and submits the owner's message as a [chat action](https://microsoft.github.io/agent-host-protocol/reference/chat.html).
+and submits the user's message as a [chat action](https://microsoft.github.io/agent-host-protocol/reference/chat.html).
 
 ```json
 {
@@ -195,10 +221,10 @@ from its outbox after a restart without waiting for AHP.
 
 ## An agent contacts a person
 
-The infrastructure agent creates session `incident-7` before the owner
-has opened it. Its host submits the following two event bodies in separate
-HTTPS requests under the same registered identity. The first is a
-standalone alert.
+A monitoring trigger starts session `incident-7` before the user has
+opened it. The infrastructure agent uses a [human interaction tool](#human-interaction-tools)
+to request attention. The driver associates the call with `incident-7`
+and `incident-chat`. The host posts the following alert over HTTPS.
 
 ```json
 {
@@ -212,7 +238,9 @@ standalone alert.
 }
 ```
 
-The second points to the AHP tool call that needs a decision.
+When the runtime requests permission to collect a diagnostic snapshot,
+the host posts a separate event under the same registered identity.
+It points to the AHP tool call that needs a decision.
 
 ```json
 {
@@ -234,7 +262,7 @@ exposes the request as `req-5` and checks the matching confirmation in
 before showing buttons. Render the action and available choices from
 the current AHP confirmation. An event alone cannot authorize a decision.
 
-When the owner chooses **Allow**, the gateway
+When the user chooses **Allow**, the gateway
 dispatches the standard AHP action to the owning chat.
 
 ```json

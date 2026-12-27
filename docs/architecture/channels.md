@@ -2,7 +2,7 @@
 
 [Architecture overview](../architecture.md) · [Components](components.md) · [Agent protocol](agent-protocol.md) · [Routing](routing.md)
 
-A channel adapter presents conversations to the owner. The gateway owns access
+A channel adapter presents conversations to the user. The gateway owns access
 checks and routing. It accepts agent tunnels, acts as the AHP client,
 and receives agent events over HTTPS. The Telegram application receives
 authorized work by long polling the Gateway API over HTTPS.
@@ -14,12 +14,15 @@ The gateway validates the adapter's [bearer token](https://www.rfc-editor.org/rf
 on each request, including SSE connections. The token identifies one
 registered channel. The bot token is used exclusively with Telegram.
 
-The adapter verifies the owner before forwarding an action. The gateway
-derives the channel from the service token and checks that the channel is
-enabled and the destination belongs to it. Commands carry no account or
-user ID. Delivery operations use the same channel identity and the assigned job.
+The adapter verifies the sender and resolves the originating destination
+from the provider update. Every interactive request, including discovery,
+history, and SSE, carries this destination. The gateway derives the channel
+from the service token and enforces [destination access](routing.md#destination-access).
+The adapter is trusted to identify the chat. The gateway receives no
+provider user IDs. Delivery workers use the channel identity and the
+destination recorded on each job.
 
-| Owner intent                | Example calls                               | What the gateway does                                            |
+| User intent                 | Example calls                               | What the gateway does                                            |
 | --------------------------- | ------------------------------------------- | ---------------------------------------------------------------- |
 | Find work                   | `agent.list`, `session.list`, `session.get` | List agents and retrieve session metadata and history            |
 | Start a conversation        | `session.create`                            | Ask a capable agent to create a session                          |
@@ -28,20 +31,20 @@ user ID. Delivery operations use the same channel identity and the assigned job.
 | Send or redirect work       | `message.send`, `turn.steer`, `turn.cancel` | Resolve the binding and check the channel and agent capabilities |
 | Follow progress             | `events.subscribe`                          | Stream authorized updates for display                            |
 | Review pending actions      | `request.list`, `request.respond`           | Return outstanding requests and forward a decision to its source |
-| Check a previous command    | `command.get`                               | Read the saved status by command ID within this channel          |
+| Check a previous command    | `command.get`                               | Read the status of a command from this destination               |
 
 Commands on an existing binding carry its original `bindingId` and
 `destination`. The gateway checks both against the authenticated channel
 and [pinned target](routing.md#identity-and-relationships). This applies
 to messages, steering, cancellation, decisions, and binding removal.
 Steering and cancellation must also identify the intended turn.
-Reject stale targets and ask the owner to reopen the session.
+Reject stale targets and ask the user to reopen the session.
 
-Clients open `GET /events` as an authenticated
+Clients open `GET /events?destination=tg-personal` for that chat as an authenticated
 [SSE stream](https://html.spec.whatwg.org/multipage/server-sent-events.html).
 Each connection starts with current authorized state and continues with
 changes since that snapshot. The gateway buffers changes during the handoff.
-The adapter receives only progress for authorized bindings on its channel.
+The stream covers only authorized bindings in the requested chat or topic.
 Disconnecting ends the stream and leaves saved notification subscriptions
 and queued deliveries intact.
 
@@ -52,7 +55,7 @@ routes under one hostname, for example `admin.example.com` and
 `admin.example.com/api/admin/*`. Protect the entire hostname with one
 [Cloudflare Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/).
 Use a single [Allow policy](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/)
-for the owner's exact email address. Cloudflare handles sign-in. The gateway
+for the administrator's exact email address. Cloudflare handles sign-in. The gateway
 has no login form, user directory, or role checks.
 
 Keep the origin private and expose administrative routes only through this
@@ -62,7 +65,11 @@ from `Cf-Access-Jwt-Assertion`, checking its signature, team issuer, admin
 application audience, and validity period. Reject missing or invalid tokens.
 Agent and adapter credentials cannot authorize administrative operations.
 The [optional service token](components.md#optional-http-headers) for agent
-ingress is independent of the owner's browser sign-in.
+ingress is independent of the administrator's browser sign-in.
+
+The administrator can inspect sessions across all agents and set the
+agent allowlist for each chat. A channel token cannot grant access,
+including through a binding or subscription change.
 
 The gateway validates configuration changes against registered agents,
 channels, and destinations before saving them. Rejected changes leave the
@@ -81,10 +88,19 @@ mappings, callbacks, and job results in its own environment. It restores
 Restarting the adapter leaves AHP connections and the Web and CLI interfaces
 available.
 
-Configure the adapter with the owner's numeric Telegram ID. Accept messages
-and button callbacks only from that ID in the owner's private chat. Reject
-other senders and group chats. Until the ID is configured, accept no commands
-and send no notifications. A first message cannot claim ownership.
+Configure a mapping from each allowed Telegram chat to a gateway destination
+for this bot. Check incoming messages and button callbacks against the mapping.
+
+- **Private chat.** Match both the private chat ID and the configured
+  Telegram user ID. Each private conversation has its own destination.
+- **Group.** Check the group ID and verify that the sender is a member.
+  All members have equal access in the group, including approvals.
+  Membership grants no access in private chats. In a group without topics, bind the group
+  itself to at most one active session at a time.
+
+Reject unknown chats and unverifiable updates. Never select a destination
+from user-supplied command text. Send notifications only to mapped chats
+and their verified topics. A first message cannot register a chat.
 
 The adapter uses outbound [long polling](https://core.telegram.org/bots/api#getupdates)
 without a public webhook. It records each update and the work to perform
@@ -93,7 +109,7 @@ bot and `update_id`. Telegram retains [incoming updates](https://core.telegram.o
 for at most 24 hours. The saved work includes the original command ID,
 payload, and binding ID for each bound update. Never
 look up a replacement binding on retry. If the topic has no verified
-mapping, ask the owner to reopen the session. Use a fresh topic when
+mapping, ask the user to reopen the session. Use a fresh topic when
 replacing a binding so delayed Telegram updates cannot cross routes.
 
 After a lost HTTP response the adapter can retry the identical command
@@ -125,7 +141,7 @@ token. The adapter has no access to the gateway database or raw agent events.
 
 Wait outside the database transaction. When work is available, select a
 due job and reserve it atomically in SQLite. Check channel status,
-destination ownership, the original binding or subscription, and any
+destination access to the agent, the original binding or subscription, and any
 pending decision before returning content. Hold work while required
 state is unavailable. Mark obsolete work explicitly and never redirect
 it. A disabled channel receives no new leases.
@@ -191,7 +207,7 @@ commit. The adapter saves the mapping before accepting replies.
   `(deliveryId, leaseId)`. It does not complete the job.
 - For permanent failure, persist and report the reason with
   `retryable: false`. Commit a terminal failure, flag a broken destination
-  when applicable, and expose the failure to the owner. Never retry
+  when applicable, and expose the failure to the user. Never retry
   completed, permanently failed, or obsolete jobs.
 
 For example, the topic exists but Telegram temporarily rejects the
@@ -212,11 +228,11 @@ of deduplication at the provider boundary.
 
 ## Proposed Telegram experience
 
-The [owner has already contacted the bot](https://core.telegram.org/bots#how-are-bots-different-from-users)
+In this private chat example, the [user has already contacted the bot](https://core.telegram.org/bots#how-are-bots-different-from-users)
 from the configured account. The bot has [private chat topics](https://core.telegram.org/bots/api#createforumtopic)
 enabled. This lets the adapter create a topic for an alert before the
-owner has opened that session. The main chat is for discovery and
-account-wide actions. A bound topic selects a session for ordinary replies.
+user has opened that session. Use the main chat to discover allowed
+agents and manage subscriptions. A bound topic selects a session for ordinary replies.
 
 ```text
 Agent Gateway
@@ -228,7 +244,7 @@ Agent Gateway
     /pending      Review unanswered requests
 
   Developer - Authentication tests
-    Owner: Why is the authentication test failing?
+    User: Why is the authentication test failing?
     Developer: The fixture still uses the old token format.
 
   Infrastructure - Payment service memory usage
@@ -243,14 +259,16 @@ Bot credentials and callback payloads stay inside this adapter.
 
 ## Opening a session
 
-The owner chooses `developer` and `tests-42` from the session list. The
-gateway verifies the channel before returning history. The adapter opens or
-reuses a topic, represented here as `tg-tests-42`, and requests a binding.
+The user chooses `developer` and `tests-42` from the session list. The
+gateway verifies access from `tg-personal` before returning history.
+The adapter opens or reuses a topic under `tg-personal`, represented here
+as `tg-tests-42`, and requests a binding.
 
 ```json
 {
   "type": "binding.create",
   "commandId": "command-16",
+  "parent": "tg-personal",
   "destination": "tg-tests-42",
   "agentId": "developer",
   "sessionId": "tests-42",
@@ -258,9 +276,10 @@ reuses a topic, represented here as `tg-tests-42`, and requests a binding.
 }
 ```
 
-The gateway checks the selected default chat and returns `binding-42`
+The gateway checks the parent's access to `developer` and the selected
+default chat. It records the topic under that parent and returns `binding-42`
 as the binding ID. The adapter stores it with the topic and verifies the
-sender and chat on every update. The owner can now send a message.
+sender and chat on every update. The user can now send a message.
 
 ```json
 {
@@ -278,7 +297,7 @@ pinned chat `ahp-chat:/tests-chat`. The host sees the chat URI and user message.
 Telegram destination identifiers stay in the adapter.
 
 ```text
-Owner          apps/telegram          Gateway              Developer
+User           apps/telegram          Gateway              Developer
    | send text        |                  |                      |
    |----------------->| message.send     |                      |
    |                  |----------------->| check binding        |
@@ -316,9 +335,9 @@ unavailable, the UI should clearly identify the view as saved history.
 ## Answering an agent
 
 In the [incident flow](routing.md#routing-an-incident), an alert creates
-a route before the owner sends a message. The adapter renders the choices
+a route before a user sends a message. The adapter renders the choices
 for `req-5` as buttons and stores the original destination, binding ID,
-request ID, and choice for each callback. It verifies the sender, private
+request ID, and choice for each callback. It verifies the sender, originating
 chat, topic, and message before forwarding the stored choice.
 
 ```json
@@ -334,7 +353,7 @@ chat, topic, and message before forwarding the stored choice.
 
 The gateway verifies that the original binding is active and that the
 exact request is still pending in its pinned chat with the same action,
-arguments, and choices shown to the owner.
+arguments, and choices shown to the user.
 It rejects a stale or unsupported decision. For a valid choice it maps
 `req-5` to the [AHP tool confirmation](agent-protocol.md#an-agent-contacts-a-person)
 and dispatches `chat/toolCallConfirmed` to the originating chat. The host
@@ -344,6 +363,6 @@ callback should show the outcome only if still authorized. Otherwise,
 indicate that the button expired. Neither case repeats the action.
 
 If a topic disappears, the adapter reports the broken destination. The
-owner can bind the existing session again. Channel failures must not
+user can bind the existing session again. Channel failures must not
 cancel turns, resolve pending requests, or redirect private messages to
 another chat.
