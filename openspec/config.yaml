@@ -15,6 +15,9 @@ context: |
   categories whose requirements change. Keep the full path in both delta and
   main specs, for example specs/technical/event-delivery/spec.md.
 
+  If a change affects user-facing behavior, you must use the `write-public-docs`
+  skill to update the relevant sections in `public-docs/` as part of the change.
+
 rules:
   proposal:
     - List each affected capability with its category prefix under New or Modified Capabilities.
@@ -24,3 +27,5 @@ rules:
     - When both categories change, write separate specs and reference related capability paths instead of duplicating requirements.
   design:
     - Explain the rationale for implementation choices and reference the technical specs for lasting constraints.
+  tasks:
+    - If the change affects user-facing behavior, include a task to use the `write-public-docs` skill to update the affected pages in `public-docs/` and verify them against the implementation.
