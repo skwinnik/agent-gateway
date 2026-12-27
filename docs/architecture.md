@@ -1,0 +1,199 @@
+# Agent Gateway architecture
+
+Agent Gateway gives a person one place to discover and interact with agents
+running in isolated environments on local computers or in a cluster.
+A person can start a task, join an existing session, or respond to an
+agent that needs attention.
+Telegram is the first channel. The same session can also be exposed through
+other channels, such as a web application or CLI.
+
+## Design guide
+
+The design fixes the responsibilities of the layers, the ownership of
+session state, and how people and agents can initiate conversations. The
+examples below illustrate those decisions. Package names, configuration
+keys, event payloads, and Telegram commands are proposals. The examples
+do not describe a working deployment or a published Gateway API.
+
+| Document                                                       | Questions it answers                                                                                   |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [Project layout and configuration](architecture/components.md) | How does an agent register and connect? Who configures the runtime and notification destinations?      |
+| [Agent protocol](architecture/agent-protocol.md)               | What must an agent expose? How does the gateway distinguish an accepted command from a completed turn? |
+| [Session state and routing](architecture/routing.md)           | How does an event reach the right person? What survives a disconnect?                                  |
+| [Gateway API and Telegram](architecture/channels.md)           | How does a user open a session, follow progress, and respond to a request?                             |
+
+The examples follow the same operator across two agents. The operator asks
+`developer` to investigate a test failure. Separately, `infrastructure`
+detects a memory alert and contacts the operator before any channel has
+been bound to its session.
+
+## Architecture decisions
+
+- **Agent connection.** Every Agent Host and native agent enrolls with a
+  [one-time link](architecture/components.md#gateway-registry) and initiates
+  all connections to the gateway on port 443. Local and cluster agents use
+  the same flow. They need no inbound port, VPN, or broker credentials.
+  Agent Hosts can send [custom HTTP headers](architecture/components.md#optional-http-headers)
+  to pass through access proxies such as Cloudflare Access.
+- **Agent protocol.** The agent opens a reverse WebSocket tunnel (WSS).
+  Inside it, the gateway remains the [Agent Host Protocol (AHP) client](architecture/agent-protocol.md#protocol-choice)
+  and the agent serves sessions, commands, live progress, and human input.
+- **Event delivery.** Agents submit [significant events](architecture/agent-protocol.md#event-ingress)
+  over HTTPS. The gateway publishes them to private NATS JetStream and
+  confirms receipt after broker acknowledgement. A separate consumer in
+  the gateway [records pending deliveries](architecture/routing.md#publication-and-acknowledgement)
+  in SQLite before acknowledging each event.
+- **Channels.** Telegram runs as an [independent application](architecture/channels.md#telegram-deployment).
+  It uses the Gateway API over HTTPS for commands and delivery results,
+  Server-Sent Events (SSE) for live progress, and a separate JetStream
+  queue for [delivery jobs](architecture/channels.md#channel-delivery).
+  Web and CLI clients use the same HTTPS API and SSE.
+
+## Layers
+
+```text
+  Telegram bot             Web UI           CLI
+       |                      |              |
+  apps/telegram               |              |
+     ^    |                   |              |
+     |    +--------- Gateway API (HTTPS/SSE)-+
+     |                        |
+  JetStream             +-----+-----------+
+  delivery jobs <-------|  apps/gateway   |
+                        |  Access control |
+                        |  Session index  |
+                        |  Event routing  |
+                        |  Delivery state |
+                        |  Tunnel relay   |
+                        |  Event ingress  |----> JetStream
+                        |  Event consumer |<---- agent events
+                        +-----------------+
+                           ^           ^
+                           |           |
+                      WSS tunnel   HTTPS events
+                           |           |
+                  +--------+-----------+-------+
+                  |              |             |
+             Agent Host     Agent Host    Custom agent
+                  |              |
+                Codex            Pi
+```
+
+### Agents and Agent Hosts
+
+Each agent has a logical identity, a role, and its own execution environment.
+Two agents can use the same runtime with different workspaces, credentials,
+and tools. An agent may wait for tasks, act autonomously, or do both.
+All three behaviors use the same contract.
+
+An **Agent Host** exposes a runtime such as Codex, Claude Code, or Pi
+through an AHP server and submits significant events to the gateway.
+It runs inside the agent's isolation boundary and maintains the local
+connection to the runtime. For example, a host can keep a Pi RPC process
+running while the host reconnects. A custom agent can implement both
+interfaces directly.
+
+The agent side owns execution, conversation history, and outstanding requests
+for human input. Disconnecting a channel or restarting the gateway must not
+cancel a running task. Runtime credentials and direct workspace access stay
+inside the agent's environment.
+
+### Gateway
+
+The gateway accepts outbound tunnels from registered agents. It maintains
+a durable registry of identities and a live mapping to authenticated
+connections. It indexes sessions and routes commands and events. It checks
+which users can discover, observe, or control a session and which destinations
+may receive its contents.
+
+The gateway owns user identities, channel accounts, bindings, subscriptions,
+and delivery progress. It can rebuild its view of sessions from connected
+agents. It must persist routing and delivery data independently because
+agents cannot reconstruct that information.
+
+### Channels
+
+A channel adapter translates between a human-facing interface and the
+Gateway API. The gateway runs without any channel SDK or bot credentials.
+It authorizes deliveries and tracks their outcomes using opaque account
+and destination references. Each adapter owns its provider identifiers,
+credentials, and storage.
+
+The Telegram application handles bot updates, topics, message formatting,
+streaming edits, and action buttons. It can restart independently while
+the gateway maintains its agent connections and serves other clients.
+
+Telegram uses one topic per bound session in the operator's private chat.
+Removing a topic or binding only affects that destination. Stopping a task
+requires an explicit action on the session.
+
+## Contracts
+
+| Contract               | Client                     | Responsibilities                                                                                                                     |
+| ---------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Agent ingress          | Agent Host or native agent | Register once, open the reverse tunnel, and submit events over HTTPS                                                                 |
+| AHP                    | Gateway                    | Discover sessions, synchronize live state, send input, and respond to requests                                                       |
+| JetStream agent events | Gateway                    | Consume significant events across all agents and acknowledge durable receipt                                                         |
+| Channel delivery       | Channel adapter            | Consume assigned jobs, resolve destinations, and report provider results through the Gateway API                                     |
+| Gateway API            | Channel adapter            | List accessible agents and sessions, manage bindings and subscriptions, send messages, receive updates, and resolve pending requests |
+
+Agents advertise supported operations. Reading saved history, resuming a
+conversation, and attaching to a running turn are distinct capabilities.
+The gateway exposes only actions that the agent supports and the user is
+authorized to perform.
+
+## Sessions and routing
+
+A **session** is a conversation owned by one agent. The gateway identifies it
+by the agent identity and the AHP session URI. The session's default AHP
+chat carries the conversation. A **turn** is one cycle of work in that chat.
+Messages, tool activity, and requests for human input can occur during a turn.
+
+Two relationships determine where the gateway delivers events.
+
+| Relationship | Meaning                                                                                               | Example                                                                  |
+| ------------ | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Binding      | Connects an existing session to a channel destination. A session can have several bindings.           | Show the developer's current session in a Telegram topic and a web view. |
+| Subscription | Selects events from an agent for delivery to a user, including events from sessions without bindings. | Notify the operator when the infrastructure agent needs attention.       |
+
+An event records something that happened. The gateway decides whether to
+notify someone. A **pending request** represents a decision or input the
+agent still needs. Users can find outstanding requests even if they missed
+the original notification. Once a request is resolved, other channels should
+reflect the outcome and reject stale responses.
+
+### Human-initiated interaction
+
+1. A user selects an agent in Telegram and opens an existing session or creates one.
+2. The gateway checks access and binds the session to a Telegram topic.
+3. The user sends a message. The gateway routes it to the agent using the binding.
+4. The agent reports progress and the final reply. Each bound channel renders the updates it supports.
+
+### Agent-initiated interaction
+
+1. An infrastructure agent detects a problem, creates a session, and posts an alert to the gateway for publication to JetStream.
+2. The gateway consumes the alert, indexes the session, and matches the event against subscriptions.
+3. The gateway requests a destination in the authorized chat. Telegram creates a topic and returns its reference. The gateway saves the binding and queues the alert for that destination.
+4. The user replies in that topic. Subsequent messages follow the same route as in a human-initiated session.
+
+### Recovery
+
+When the gateway is unreachable, the agent keeps working and retains
+unconfirmed events locally. It reopens its tunnel using saved credentials
+and retries event submission independently. AHP replays actions or
+supplies snapshots to restore the current view of each session.
+
+The gateway resumes its durable JetStream consumer independently. It can
+route alerts already stored in JetStream before the tunnel returns. It
+checks current AHP state before offering buttons for a pending decision.
+
+The recovery check is to disconnect the gateway during the developer's
+turn and let the infrastructure agent raise a request. After reconnecting,
+the operator sees the ongoing work in the developer topic and the pending
+request in the infrastructure topic. Neither task restarts.
+
+## Scope
+
+The current scope is human interaction with agents. Agent-to-agent communication,
+task orchestration, scheduling, cluster provisioning, and runtime configuration
+remain outside the gateway.

@@ -1,0 +1,214 @@
+# Agent protocol
+
+[Architecture overview](../architecture.md) · [Components](components.md) · [Routing](routing.md) · [Channels](channels.md)
+
+## Protocol choice
+
+Every agent initiates an outbound WSS tunnel to the gateway. The transport
+and application roles are independent. The gateway accepts the WebSocket
+and acts as the [Agent Host Protocol (AHP)](https://microsoft.github.io/agent-host-protocol/specification/overview.html)
+client inside it. The agent opens the socket and serves AHP. The relay
+carries an [ordered bidirectional stream](https://microsoft.github.io/agent-host-protocol/specification/transport.html)
+of standard JSON-RPC 2.0 messages. Session discovery, live attachment,
+turn progress, human input, and state recovery use unmodified AHP. A host
+can use [Agent Client Protocol (ACP)](https://agentclientprotocol.com/protocol/v1/overview)
+to drive a runtime locally.
+
+AHP [root notifications](https://microsoft.github.io/agent-host-protocol/specification/root-channel.html)
+are ephemeral, and replay can fall back to current snapshots. An alert
+raised and cleared during a disconnect could disappear from that view.
+The agent therefore posts significant events to the gateway over HTTPS.
+Registration and event submission are separate from AHP. Agent Hosts and
+native agents use the same three endpoints on the enrolled gateway origin.
+
+| Endpoint                   | Initiator | Purpose                                                                       |
+| -------------------------- | --------- | ----------------------------------------------------------------------------- |
+| `POST /api/agent/register` | Agent     | Exchange the one-time token and a certificate signing request for an identity |
+| `GET /api/agent/tunnel`    | Agent     | Upgrade to WSS and serve AHP on the established tunnel                        |
+| `POST /api/agent/events`   | Agent     | Submit one event and wait for confirmation of storage in JetStream            |
+
+## Registration
+
+1. The agent reads the [one-time link](components.md#gateway-registry),
+   verifies the gateway's TLS certificate, and generates a local key pair.
+   It sends the token in the HTTPS request body with a certificate signing
+   request. The private key stays on the agent.
+2. The gateway checks the token's expiry and proof of key possession.
+   It atomically consumes the token and registers a new stable agent ID
+   bound to the public key. An expired or reused token cannot register
+   an agent. The response includes the assigned ID and client certificate.
+3. The host persists its credentials. For each tunnel upgrade and event
+   POST it proves possession of the registered key using
+   [HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421.html).
+   The signature's key ID selects the registered certificate. The gateway
+   checks that the registration and certificate are valid, verifies the
+   signed method, public authority, and path, and enforces a short validity
+   window and single-use nonce. For event POSTs it also verifies the signed
+   content digest against the request body. Retries use fresh signatures.
+   The agent ID comes from the verified registration.
+
+This proof works through a TLS-terminating proxy. The proxy must preserve
+the signed request components. [Optional access headers](components.md#optional-http-headers)
+are independent of the agent's identity and also apply to registration.
+
+## Establishing a connection
+
+1. The agent opens `wss://gateway.example.com/api/agent/tunnel`. After
+   authenticating the upgrade, the gateway associates the live tunnel with
+   the registered agent ID. A new authenticated tunnel supersedes the
+   previous connection for that identity.
+2. On the first connection, the gateway sends AHP `initialize`
+   with supported versions, a client ID, and an initial subscription to
+   `ahp-root://`. It checks the negotiated version and capabilities.
+3. The gateway calls `listSessions`, follows root catalogue notifications,
+   and subscribes to sessions that need observation or report pending
+   input. It uses the session's `defaultChat` URI to follow the conversation.
+
+If the tunnel closes, the host keeps the runtime alive and reconnects
+with backoff and its saved identity. The gateway then
+[resynchronizes AHP state](routing.md#recovering-the-incident). Event
+submission and the gateway's [JetStream consumer](components.md#nats-jetstream)
+operate independently of the tunnel. Only the gateway routes agent events
+to the [channel delivery queue](channels.md#channel-delivery).
+
+## Operations
+
+AHP channels are resources identified by URI. The gateway translates its
+own API calls into AHP requests and actions. It checks user access and
+runtime support before exposing an operation.
+
+| Intent                       | AHP operation or state                                                                               |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Discover agents and sessions | Root state, `listSessions`, `root/sessionAdded`, `root/sessionSummaryChanged`, `root/sessionRemoved` |
+| Start a conversation         | `createSession`, then follow the session until it is ready                                           |
+| Observe work or read history | `subscribe` to the session and chat, `fetchTurns` for older turns, `unsubscribe` to detach           |
+| Send input or cancel work    | Dispatch `chat/turnStarted` or `chat/turnCancelled`                                                  |
+| Find pending decisions       | Read `SessionState.inputNeeded`                                                                      |
+| Answer a request             | Dispatch `chat/toolCallConfirmed` or `chat/inputCompleted` to the originating chat                   |
+| Recover current state        | `reconnect` with the last seen server sequence and subscriptions, or initialize afresh               |
+
+Reading a transcript, continuing a saved conversation, and observing
+an active turn are distinct capabilities. Subscribing to an active chat
+must never start a second execution. Detaching leaves the runtime running.
+
+## A user sends a message
+
+The [Telegram binding](channels.md#opening-a-session) selects the developer
+session `tests-42`. The gateway subscribes to its default chat and submits
+the operator's message as a [chat action](https://microsoft.github.io/agent-host-protocol/reference/chat.html).
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "dispatchAction",
+  "params": {
+    "channel": "ahp-chat:/tests-chat",
+    "clientSeq": 17,
+    "action": {
+      "type": "chat/turnStarted",
+      "turnId": "turn-8",
+      "startedAt": "2026-12-27T10:00:00Z",
+      "message": {
+        "text": "Why is the authentication test failing?",
+        "origin": { "kind": "user" }
+      }
+    }
+  }
+}
+```
+
+`dispatchAction` is a notification. The gateway matches the server's
+[action echo](https://microsoft.github.io/agent-host-protocol/specification/subscriptions.html)
+by `origin.clientId` and `origin.clientSeq`. An echo with `rejectionReason`
+rejects the submission. An accepted echo confirms that the turn started.
+
+During `turn-8`, the host reports tool activity, creates a response part
+with `chat/responsePart`, and appends text with `chat/delta`. The gateway
+can render “The fixture” while the agent works. The terminal action is
+`chat/turnComplete`, `chat/error`, or `chat/turnCancelled`. The host
+posts the final reply to the gateway with its chat, turn, and response
+part identifiers so the adapter can finish the same message after a disconnect.
+
+## Event ingress
+
+Each `POST /api/agent/events` carries a JSON payload with a schema version,
+an event ID unique within the agent, an event type, and the AHP session URI.
+Chat, turn, response part, and tool call identifiers refer to AHP resources.
+The gateway validates the event and derives `agents.<agentId>.events` from
+the authenticated registration. The caller cannot select a subject or
+override the source identity.
+
+The gateway publishes to JetStream and returns a successful receipt with
+the matching `eventId` only after `PubAck`. The receipt confirms broker
+storage. Routing and channel delivery have [separate acknowledgements](routing.md#publication-and-acknowledgement).
+
+Submit session creation, turn boundaries, final replies, alerts, and
+request changes. Partial text and transient tool progress stay on AHP.
+Send events in order and preserve the original event ID on retry.
+
+## An agent contacts a person
+
+The infrastructure agent creates session `incident-7` before the operator
+has opened it. Its host submits the following two event bodies in separate
+HTTPS requests. The gateway publishes both on `agents.infrastructure.events`.
+The first is a standalone alert.
+
+```json
+{
+  "version": 1,
+  "eventId": "evt-101",
+  "type": "attention.requested",
+  "session": "ahp-session:/incident-7",
+  "title": "Payment service memory usage",
+  "message": "Memory usage grew from 400 MB to 1.8 GB in two hours."
+}
+```
+
+The second points to the AHP tool call that needs a decision.
+
+```json
+{
+  "version": 1,
+  "eventId": "evt-102",
+  "type": "permission.requested",
+  "session": "ahp-session:/incident-7",
+  "chat": "ahp-chat:/incident-chat",
+  "turnId": "turn-3",
+  "toolCallId": "tc-5",
+  "message": "Collect a diagnostic snapshot of the payment service?"
+}
+```
+
+The gateway consumer [records the routing work](routing.md#routing-an-incident)
+before acknowledging each agent event to JetStream. The adapter receives
+a separate job for each authorized destination. The gateway exposes the request
+as `req-5` and checks the matching confirmation in
+[`SessionState.inputNeeded`](https://microsoft.github.io/agent-host-protocol/specification/session-channel.html#aggregated-input-requests)
+before showing buttons. Acknowledging the event leaves the decision pending.
+
+When the authorized operator chooses **Allow**, the gateway
+dispatches the standard AHP action to the owning chat.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "dispatchAction",
+  "params": {
+    "channel": "ahp-chat:/incident-chat",
+    "clientSeq": 18,
+    "action": {
+      "type": "chat/toolCallConfirmed",
+      "turnId": "turn-3",
+      "toolCallId": "tc-5",
+      "approved": true,
+      "confirmed": "user-action"
+    }
+  }
+}
+```
+
+The [host rejects stale confirmations](https://microsoft.github.io/agent-host-protocol/specification/chat-channel.html).
+Once the request resolves, the host removes it from `inputNeeded` and
+posts `permission.resolved` to the gateway with the outcome and the same
+chat, turn, and tool call identifiers. The gateway queues an update for every
+destination showing `req-5`.
