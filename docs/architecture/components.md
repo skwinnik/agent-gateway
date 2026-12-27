@@ -16,12 +16,13 @@ integrations are added. It does not require creating every package up front.
 ```text
 apps/
   gateway/             Register agents, accept tunnels and events, route deliveries, and serve the API
+  gateway-admin/       Manage gateway configuration for all agents and channels in a web UI
   telegram/            Run the bot, handle topics and callbacks, and render deliveries
   agent-host/          Run a driver, serve AHP over an outbound tunnel, and post events
 
 packages/
-  gateway-core/        Authorization, session index, bindings, and routing
-  gateway-client/      Interface used by channels to call the Gateway API
+  gateway-core/        Registrations, session index, bindings, and routing
+  gateway-client/      Gateway API client for channels and the admin UI
   channel-protocol/    Shared delivery job, destination, and result types
   agent-connection/    Enrollment, credentials, outbound WSS, and authenticated HTTPS requests
   agent-events/        Shared event payloads and publication receipts
@@ -35,7 +36,7 @@ packages/
 
 The gateway core should have no dependency on a bot library or a particular
 runtime SDK. A driver translates runtime-specific behavior into the
-[agent contract](agent-protocol.md). A channel adapter translates user
+[agent contract](agent-protocol.md). A channel adapter translates the owner's
 actions into the [Gateway API](channels.md). Adding a driver should leave
 Telegram unchanged. Adding a channel should leave existing agents unchanged.
 
@@ -49,14 +50,41 @@ The gateway publishes channel jobs without importing an adapter.
 SDK, bot token, and a separate SQLite database on persistent storage.
 The gateway and the adapter can deploy independently.
 
+## Administration
+
+`apps/gateway-admin` is the web interface for all settings the gateway owns.
+It uses `gateway-client` to call [administrative operations](channels.md#administrative-access)
+over HTTPS. It has no direct access to SQLite, JetStream, agent tunnels,
+or provider APIs. The gateway remains the source of truth.
+
+| Area             | What the owner can do                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| Agents           | Inspect connection status, issue or revoke enrollment links, and disable or re-enable any registered agent. |
+| Channels         | Register, enable, or disable channels, assign adapter identities, and configure destinations.               |
+| Routing          | Create, inspect, and remove session bindings. Edit subscriptions by agent, event type, and destination.     |
+| Gateway defaults | Set gateway-wide policies such as the lifetime of new enrollment links.                                     |
+
+For example, to receive infrastructure alerts, select `infrastructure`,
+the Telegram destination, and the event types. The gateway validates and
+saves the [subscription](#gateway-routing-policy) even if the agent is
+offline. The next matching event can open a topic without a prior binding.
+
+Disabling an agent closes its tunnel and blocks new connections and event
+submissions. It leaves local execution and saved routes intact. Disabling
+a channel stops new commands and deliveries through that channel. Neither
+operation redirects messages to another destination.
+
 ## Configuration boundaries
 
 The YAML examples separate the agent environment, the gateway's registry,
-shared JetStream resources, and the operator's routing policy.
+shared JetStream resources, and the owner's routing policy.
+The registry and routing examples describe gateway state managed through
+the admin UI. Runtime settings, local keys, proxy headers, provider tokens,
+and broker provisioning stay with their respective deployments.
 
 ### Agent environment
 
-An operator deploying the infrastructure agent chooses its driver and
+The owner deploying the infrastructure agent chooses its driver and
 workspace. The gateway assigns its identity during registration. The
 driver maintains the runtime connection independently of the gateway
 connection.
@@ -77,10 +105,10 @@ runtime.
 
 ### Gateway registry
 
-An authorized operator generates a short-lived, single-use enrollment link
-in the gateway. The same setup works for a laptop and a cluster deployment.
-For a gateway without an access proxy, this link is the only connection
-setting the operator supplies.
+The owner generates a short-lived, single-use enrollment link
+in the admin UI. The same setup works for a laptop and a cluster deployment.
+If the agent endpoints have no access proxy, the link is the only
+connection setting the owner supplies.
 
 ```text
 $ agent-host connect
@@ -183,31 +211,27 @@ is restricted to the same channel.
 
 ### Gateway routing policy
 
-The gateway associates a user with a channel account and an authorized
-destination. A subscription selects which events should reach that
-destination even when a session has no binding yet.
+The owner configures a destination on each channel. A subscription selects
+which events should reach a destination even when a session has no binding.
 
 ```yaml
-users:
-  - id: operator
-    accounts:
-      - channel: telegram
-        account: tg-operator
-        destination: tg-personal
+channels:
+  - id: telegram
+    enabled: true
+    destinations: [tg-personal]
 subscriptions:
-  - user: operator
-    agent: infrastructure
+  - agent: infrastructure
     events:
       - attention.requested
       - permission.requested
+    channel: telegram
     destination: tg-personal
 ```
 
-Here `tg-operator` identifies the linked sender and `tg-personal` identifies
-the destination. The Telegram adapter resolves these references to provider
-identifiers. The event names filter the events the gateway receives from
-JetStream. The notification subscription grants no access by itself.
-The gateway checks the user's rights and the destination before forwarding content.
+The [Telegram adapter](channels.md#telegram-deployment) resolves
+`tg-personal` to the owner's private chat. Only the adapter stores Telegram
+identifiers. The gateway checks that the channel is enabled and that the
+destination belongs to it before forwarding content.
 
 ## Configuration versus live state
 

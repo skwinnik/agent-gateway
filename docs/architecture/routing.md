@@ -12,10 +12,11 @@ inside a conversation.
 | ------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
 | Agent or Agent Host | Local agent key, sessions, history, active turns, outstanding requests, outcomes, unconfirmed events   | Refresh current state through AHP                 |
 | NATS JetStream      | Agent events and channel jobs awaiting acknowledgement, durable consumer state                         | Resume each consumer independently                |
-| Gateway             | Agent registrations, users, linked accounts, access rules, bindings, subscriptions, delivery progress  | Restore from the gateway's own durable storage    |
+| Gateway             | Defaults, agent and channel registrations, destinations, bindings, subscriptions, delivery progress    | Restore from the gateway's own durable storage    |
 | Channel adapter     | Provider account, topic, message and callback mappings, polling offset, processed updates, job results | Restore from the adapter's own persistent storage |
 
-The gateway stores routing state, processed event IDs, outgoing jobs,
+The gateway stores [configuration](components.md#administration),
+routing state, processed event IDs, outgoing jobs,
 and delivery progress in its own SQLite database. The Telegram application
 has a separate SQLite database and exclusive access to its provider
 mappings. They exchange opaque identifiers through the
@@ -34,12 +35,10 @@ Agent ---- Session ---- Default chat ---- Turn
               |                            +---- Messages and tool activity
               +---- Pending requests
               |
-           Binding ---- Destination
+           Binding ---- Destination ---- Channel
                             |
-User ---- Channel account   |
-  |                         |
-  +---- Subscription -------+
-             |
+           Subscription ----+
+                |
           Agent and event filter
 ```
 
@@ -55,8 +54,8 @@ that mapping from the saved delivery record after a restart.
 
 A **binding** connects a session to a destination. A **subscription** selects
 events by agent and event type, including those from unbound sessions.
-The [configuration example](components.md#gateway-routing-policy) subscribes
-`operator` to attention and permission events from `infrastructure`.
+The [configuration example](components.md#gateway-routing-policy) routes
+attention and permission events from `infrastructure` to `tg-personal`.
 A binding can exist without a subscription, and vice versa. AHP channel
 subscriptions control which state the gateway observes. They confer no
 delivery rights and do not limit which events JetStream receives.
@@ -67,23 +66,23 @@ The [incident example](agent-protocol.md#an-agent-contacts-a-person) starts
 with no Telegram topic for `(infrastructure, incident-7)`.
 
 1. The gateway records the new session. Session discovery alone need not send a notification.
-2. The attention event `evt-101` matches the operator's subscription. The gateway checks access and queues a destination request for `tg-personal` with ID `delivery-101`.
+2. The attention event `evt-101` matches the subscription for `tg-personal`. The gateway checks the channel and destination and queues a destination request for `tg-personal` with ID `delivery-101`.
 3. The adapter creates or reuses the topic and [reports its reference](channels.md#channel-delivery), `tg-incident-7`. The gateway commits the binding and the outgoing alert job together. The adapter sends the alert and reports the result.
-4. The permission event `evt-102` can arrive while topic creation is pending. Reuse the pending destination request or the resulting binding for this session and account. Merge the subscription and binding routes into one delivery per destination. Check the current AHP request before showing buttons.
-5. The operator responds to `req-5`. The gateway checks the sender's current rights and forwards the decision. Once the agent resolves it, the gateway queues an update for each destination showing the request.
+4. The permission event `evt-102` can arrive while topic creation is pending. Reuse the pending destination request or the resulting binding for this session and parent destination. Merge the subscription and binding routes into one delivery per destination. Check the current AHP request before showing buttons.
+5. The owner responds to `req-5`. The gateway checks the channel and binding and forwards the decision. Once the agent resolves it, the gateway queues an update for each destination showing the request.
 
 The resulting bindings could look like this. The first row comes from the
 [user-initiated flow](channels.md#opening-a-session).
 
-| Agent            | Session      | Destination     | Created by                                |
-| ---------------- | ------------ | --------------- | ----------------------------------------- |
-| `developer`      | `tests-42`   | `tg-tests-42`   | The operator selected an existing session |
-| `infrastructure` | `incident-7` | `tg-incident-7` | The adapter opened a topic for an alert   |
+| Agent            | Session      | Destination     | Created by                              |
+| ---------------- | ------------ | --------------- | --------------------------------------- |
+| `developer`      | `tests-42`   | `tg-tests-42`   | The owner selected an existing session  |
+| `infrastructure` | `incident-7` | `tg-incident-7` | The adapter opened a topic for an alert |
 
 If no route is authorized, the gateway must not send the event to an
-arbitrary default chat. An outstanding request remains discoverable to an
-authorized user through the Gateway API. Removing a binding does not
-unsubscribe the operator from future alerts.
+arbitrary default chat. An outstanding request remains discoverable to the
+owner through the Gateway API. Removing a binding does not
+remove the subscription for future alerts.
 
 ## Disconnections and retries
 
@@ -119,7 +118,7 @@ happening **now** and what someone still needs to **receive**.
    to the channel's delivery queue using its stable `deliveryId` as
    `Nats-Msg-Id`. Retry publication until `PubAck`. The job stays pending
    in the gateway until it receives the adapter's result. The gateway
-   rechecks access, binding, and request state when serving a job.
+   rechecks the channel, destination, binding, and request state when serving a job.
 4. **Adapter to provider.** The adapter [fetches the job](channels.md#channel-delivery)
    and performs the provider operation. It saves the outcome by delivery ID,
    reports it to the gateway, and acknowledges the job after the gateway
@@ -140,7 +139,7 @@ alert 101 and request 102. Another client resolves the request in event 103.
 
 1. The host retries unconfirmed events as soon as gateway ingress returns.
    The gateway resumes its JetStream consumer independently of AHP. It
-   routes alert 101 after checking access and saves request 102 without
+   routes alert 101 after checking the route and saves request 102 without
    offering actions until its current state is known.
 2. Once the host reopens its tunnel, the gateway can [reconnect through AHP](https://microsoft.github.io/agent-host-protocol/specification/lifecycle.html)
    using `lastSeenServerSeq` and subscriptions if the gateway still

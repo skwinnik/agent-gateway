@@ -74,7 +74,7 @@ to the [channel delivery queue](channels.md#channel-delivery).
 ## Operations
 
 AHP channels are resources identified by URI. The gateway translates its
-own API calls into AHP requests and actions. It checks user access and
+own API calls into AHP requests and actions. It checks the channel and
 runtime support before exposing an operation.
 
 | Intent                       | AHP operation or state                                                                               |
@@ -95,7 +95,7 @@ must never start a second execution. Detaching leaves the runtime running.
 
 The [Telegram binding](channels.md#opening-a-session) selects the developer
 session `tests-42`. The gateway subscribes to its default chat and submits
-the operator's message as a [chat action](https://microsoft.github.io/agent-host-protocol/reference/chat.html).
+the owner's message as a [chat action](https://microsoft.github.io/agent-host-protocol/reference/chat.html).
 
 ```json
 {
@@ -148,7 +148,7 @@ Send events in order and preserve the original event ID on retry.
 
 ## An agent contacts a person
 
-The infrastructure agent creates session `incident-7` before the operator
+The infrastructure agent creates session `incident-7` before the owner
 has opened it. Its host submits the following two event bodies in separate
 HTTPS requests. The gateway publishes both on `agents.infrastructure.events`.
 The first is a standalone alert.
@@ -186,7 +186,7 @@ as `req-5` and checks the matching confirmation in
 [`SessionState.inputNeeded`](https://microsoft.github.io/agent-host-protocol/specification/session-channel.html#aggregated-input-requests)
 before showing buttons. Acknowledging the event leaves the decision pending.
 
-When the authorized operator chooses **Allow**, the gateway
+When the owner chooses **Allow**, the gateway
 dispatches the standard AHP action to the owning chat.
 
 ```json
