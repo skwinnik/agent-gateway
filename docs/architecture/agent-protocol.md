@@ -25,7 +25,7 @@ native agents use the same three endpoints on the enrolled gateway origin.
 | -------------------------- | --------- | ----------------------------------------------------------------------------- |
 | `POST /api/agent/register` | Agent     | Exchange the one-time token and a certificate signing request for an identity |
 | `GET /api/agent/tunnel`    | Agent     | Upgrade to WSS and serve AHP on the established tunnel                        |
-| `POST /api/agent/events`   | Agent     | Submit one event and wait for confirmation of storage in JetStream            |
+| `POST /api/agent/events`   | Agent     | Submit one event and wait for a durable gateway receipt                       |
 
 ## Registration
 
@@ -62,14 +62,15 @@ are independent of the agent's identity and also apply to registration.
    `ahp-root://`. It checks the negotiated version and capabilities.
 3. The gateway calls `listSessions`, follows root catalogue notifications,
    and subscribes to sessions that need observation or report pending
-   input. It uses the session's `defaultChat` URI to follow the conversation.
+   input. It offers the current `defaultChat` URI for new interactive
+   bindings and follows the [pinned chat](routing.md#identity-and-relationships)
+   for each existing binding.
 
 If the tunnel closes, the host keeps the runtime alive and reconnects
 with backoff and its saved identity. The gateway then
 [resynchronizes AHP state](routing.md#recovering-the-incident). Event
-submission and the gateway's [JetStream consumer](components.md#nats-jetstream)
-operate independently of the tunnel. Only the gateway routes agent events
-to the [channel delivery queue](channels.md#channel-delivery).
+submission and [delivery jobs](channels.md#channel-delivery) continue
+independently of the tunnel. Only the gateway selects destinations.
 
 ## Operations
 
@@ -91,11 +92,31 @@ Reading a transcript, continuing a saved conversation, and observing
 an active turn are distinct capabilities. Subscribing to an active chat
 must never start a second execution. Detaching leaves the runtime running.
 
+### Tool approvals
+
+AHP allows a running tool to [request confirmation again](https://microsoft.github.io/agent-host-protocol/reference/chat.html#chat-toolcallready).
+The standard answer identifies the call but carries no confirmation
+sequence number. The gateway therefore supports only one immutable
+pre-execution decision per `(agent, session, chat, turnId, toolCallId)`.
+
+- Agent Hosts and native agents must enforce this limit across clients,
+  reconnects, and restarts. Never reuse that identity for a new decision
+  or change the action, arguments, or choices behind an existing prompt.
+- The host must atomically check that the exact call is awaiting that
+  decision and record the winning choice before allowing execution.
+  Reject stale or competing answers. If the outcome cannot be recovered,
+  keep the call blocked.
+- A driver that needs another approval must issue a distinct tool call
+  with a fresh ID or stop and require local review. Never reopen the old
+  call for approval. Drivers unable to enforce this rule must disable
+  remote approval. Result confirmations also require local review.
+
 ## A user sends a message
 
 The [Telegram binding](channels.md#opening-a-session) selects the developer
-session `tests-42`. The gateway subscribes to its default chat and submits
-the owner's message as a [chat action](https://microsoft.github.io/agent-host-protocol/reference/chat.html).
+session `tests-42` and chat `ahp-chat:/tests-chat`. The gateway subscribes
+to that chat, [persists the command and turn ID](routing.md#command-recovery),
+and submits the owner's message as a [chat action](https://microsoft.github.io/agent-host-protocol/reference/chat.html).
 
 ```json
 {
@@ -121,6 +142,8 @@ the owner's message as a [chat action](https://microsoft.github.io/agent-host-pr
 [action echo](https://microsoft.github.io/agent-host-protocol/specification/subscriptions.html)
 by `origin.clientId` and `origin.clientSeq`. An echo with `rejectionReason`
 rejects the submission. An accepted echo confirms that the turn started.
+If the echo is lost, the gateway reconciles the recorded turn without
+automatically dispatching it again.
 
 During `turn-8`, the host reports tool activity, creates a response part
 with `chat/responsePart`, and appends text with `chat/delta`. The gateway
@@ -133,25 +156,49 @@ part identifiers so the adapter can finish the same message after a disconnect.
 
 Each `POST /api/agent/events` carries a JSON payload with a schema version,
 an event ID unique within the agent, an event type, and the AHP session URI.
+Events that open interactive bindings must include the target `chat` URI.
 Chat, turn, response part, and tool call identifiers refer to AHP resources.
-The gateway validates the event and derives `agents.<agentId>.events` from
-the authenticated registration. The caller cannot select a subject or
-override the source identity.
+The gateway validates the payload and derives the agent ID from the
+authenticated registration.
+Reject attempts to override that identity or supply a delivery destination.
 
-The gateway publishes to JetStream and returns a successful receipt with
-the matching `eventId` only after `PubAck`. The receipt confirms broker
-storage. Routing and channel delivery have [separate acknowledgements](routing.md#publication-and-acknowledgement).
+Save session creation, turn boundaries, final replies, alerts, and request
+changes in the agent's persistent outbox. Partial text and transient tool
+progress stay on AHP. Submit events in order per agent. Retries reuse
+the exact body and event ID with a fresh signature. An AHP reconnect
+never clears the outbox.
 
-Submit session creation, turn boundaries, final replies, alerts, and
-request changes. Partial text and transient tool progress stay on AHP.
-Send events in order and preserve the original event ID on retry.
+For the first accepted event below, the gateway returns this HTTPS response
+body only after [committing the event](routing.md#delivery-guarantees).
+
+```json
+{
+  "agentId": "infrastructure",
+  "eventId": "evt-101",
+  "status": "stored"
+}
+```
+
+| Outcome                                                            | Agent behavior                                                                                   |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| Success with matching agent, event, and `stored` status            | Remove only this outbox entry. The gateway now owns routing and delivery.                        |
+| Timeout, lost or invalid receipt, rate limit, or temporary failure | Retain the entry and retry with capped exponential backoff and jitter, respecting `Retry-After`. |
+| Invalid payload or conflicting event ID                            | Isolate the rejected entry durably, alert the operator, and continue with later events.          |
+| Rejected credentials or disabled registration                      | Pause submissions and retain the outbox until access is restored.                                |
+
+The gateway enforces uniqueness on `(agentId, eventId)`. An identical retry
+returns the original receipt even after routing completes. A different
+body under the same key returns a conflict and leaves the saved event intact.
+If the gateway cannot commit, including at its [storage limit](components.md#capacity-and-backpressure),
+return a retryable failure without a receipt. The host can resume sending
+from its outbox after a restart without waiting for AHP.
 
 ## An agent contacts a person
 
 The infrastructure agent creates session `incident-7` before the owner
 has opened it. Its host submits the following two event bodies in separate
-HTTPS requests. The gateway publishes both on `agents.infrastructure.events`.
-The first is a standalone alert.
+HTTPS requests under the same registered identity. The first is a
+standalone alert.
 
 ```json
 {
@@ -159,6 +206,7 @@ The first is a standalone alert.
   "eventId": "evt-101",
   "type": "attention.requested",
   "session": "ahp-session:/incident-7",
+  "chat": "ahp-chat:/incident-chat",
   "title": "Payment service memory usage",
   "message": "Memory usage grew from 400 MB to 1.8 GB in two hours."
 }
@@ -179,12 +227,12 @@ The second points to the AHP tool call that needs a decision.
 }
 ```
 
-The gateway consumer [records the routing work](routing.md#routing-an-incident)
-before acknowledging each agent event to JetStream. The adapter receives
-a separate job for each authorized destination. The gateway exposes the request
-as `req-5` and checks the matching confirmation in
+The gateway [routes the saved events](routing.md#routing-an-incident)
+and the adapter claims a job for each authorized destination. The gateway
+exposes the request as `req-5` and checks the matching confirmation in
 [`SessionState.inputNeeded`](https://microsoft.github.io/agent-host-protocol/specification/session-channel.html#aggregated-input-requests)
-before showing buttons. Acknowledging the event leaves the decision pending.
+before showing buttons. Render the action and available choices from
+the current AHP confirmation. An event alone cannot authorize a decision.
 
 When the owner chooses **Allow**, the gateway
 dispatches the standard AHP action to the owning chat.
@@ -207,7 +255,8 @@ dispatches the standard AHP action to the owning chat.
 }
 ```
 
-The [host rejects stale confirmations](https://microsoft.github.io/agent-host-protocol/specification/chat-channel.html).
+The host applies the [single approval rule](#tool-approvals) in addition
+to [AHP action validation](https://microsoft.github.io/agent-host-protocol/specification/chat-channel.html).
 Once the request resolves, the host removes it from `inputNeeded` and
 posts `permission.resolved` to the gateway with the outcome and the same
 chat, turn, and tool call identifiers. The gateway queues an update for every

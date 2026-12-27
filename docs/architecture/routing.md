@@ -8,57 +8,65 @@ inside a conversation.
 
 ## State ownership
 
-| Owner               | Authoritative data                                                                                     | What the gateway can recover                      |
-| ------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
-| Agent or Agent Host | Local agent key, sessions, history, active turns, outstanding requests, outcomes, unconfirmed events   | Refresh current state through AHP                 |
-| NATS JetStream      | Agent events and channel jobs awaiting acknowledgement, durable consumer state                         | Resume each consumer independently                |
-| Gateway             | Defaults, agent and channel registrations, destinations, bindings, subscriptions, delivery progress    | Restore from the gateway's own durable storage    |
-| Channel adapter     | Provider account, topic, message and callback mappings, polling offset, processed updates, job results | Restore from the adapter's own persistent storage |
+| Owner               | Authoritative data                                                                                     | Recovery after restart                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| Agent or Agent Host | Key, sessions, history, active turns, requests, outcomes, event outbox                                 | Restore local state and retry unconfirmed events               |
+| Gateway             | Registry, routes, commands, accepted events, jobs, leases, results                                     | Resume pending routing and make expired leases available again |
+| Channel adapter     | Provider account, topic, message and callback mappings, polling offset, processed updates, job results | Resume recorded work and report saved results                  |
 
-The gateway stores [configuration](components.md#administration),
-routing state, processed event IDs, outgoing jobs,
-and delivery progress in its own SQLite database. The Telegram application
-has a separate SQLite database and exclusive access to its provider
-mappings. They exchange opaque identifiers through the
-[channel contract](channels.md#channel-delivery).
-
-The gateway stores registrations independently of active tunnels. The host
-keeps its key and outgoing events on persistent storage. When gateway ingress
-is offline, new events wait on the host. JetStream retains accepted events
-while routing is offline and delivery jobs while the adapter is offline.
+Each component uses [its own persistent storage](components.md#storage-durability).
+The gateway and adapter communicate through the [channel API](channels.md#channel-delivery).
+A disconnect removes the live tunnel while the registration and saved
+work survive. No component needs another component to restart first.
 
 ## Identity and relationships
 
 ```text
-Agent ---- Session ---- Default chat ---- Turn
-              |                            |
-              |                            +---- Messages and tool activity
-              +---- Pending requests
-              |
-           Binding ---- Destination ---- Channel
-                            |
-           Subscription ----+
-                |
-          Agent and event filter
+Agent ---- Session ---- Chat ---- Turn ---- Messages and tool activity
+                         |
+                         +---- Pending requests
+                         |
+                      Binding ---- Destination ---- Channel
+                                       |
+                      Subscription ----+
+                           |
+                     Agent and event filter
 ```
 
 The gateway scopes AHP session URIs to registered agents. The examples
 abbreviate `ahp-session:/tests-42` to `tests-42` in the Gateway API.
 Thus `(developer, tests-42)` and `(infrastructure, tests-42)` identify
-different conversations. A session binding follows its default chat.
+different conversations.
+
+A **binding** has a gateway-issued `bindingId` that permanently identifies
+one channel, destination, agent, session, and chat URI. An interactive
+destination has at most one active binding. Removing or replacing it
+retires its ID permanently, even if the same route is later recreated.
+For owner-initiated bindings, verify the selected chat against the
+session's current default. For alerts, pin the chat named in the event.
+An alert without a chat can only produce a notification.
+
+Before dispatch, verify the original binding is active, the channel and
+agent are enabled, and current AHP state confirms that chat belongs to
+the session. Reject a missing or changed default for an owner-selected
+default chat. If verification is unavailable, block dispatch. Never
+substitute the destination's latest binding or another chat.
 
 The pair `(agentId, eventId)` identifies an event across retries. A Gateway API
-request ID identifies a decision within a session. The gateway maps
-`req-5` to the originating AHP chat, turn, and tool call. It can recover
-that mapping from the saved delivery record after a restart.
+request ID identifies one decision across all bindings. The gateway
+persists the mapping from `req-5` to its agent, session, chat, turn, and
+tool call, including the action, arguments, and choices shown to the owner.
+Save this record before exposing the request. Reuse this ID on redelivery and never
+assign it to another decision. The [host's approval rule](agent-protocol.md#tool-approvals)
+ensures the same tool call cannot prompt twice.
 
-A **binding** connects a session to a destination. A **subscription** selects
-events by agent and event type, including those from unbound sessions.
+A **subscription** selects events by agent and event type, including
+those from unbound sessions.
 The [configuration example](components.md#gateway-routing-policy) routes
 attention and permission events from `infrastructure` to `tg-personal`.
 A binding can exist without a subscription, and vice versa. AHP channel
 subscriptions control which state the gateway observes. They confer no
-delivery rights and do not limit which events JetStream receives.
+delivery rights and do not limit which events an agent submits over HTTPS.
 
 ## Routing an incident
 
@@ -67,17 +75,17 @@ with no Telegram topic for `(infrastructure, incident-7)`.
 
 1. The gateway records the new session. Session discovery alone need not send a notification.
 2. The attention event `evt-101` matches the subscription for `tg-personal`. The gateway checks the channel and destination and queues a destination request for `tg-personal` with ID `delivery-101`.
-3. The adapter creates or reuses the topic and [reports its reference](channels.md#channel-delivery), `tg-incident-7`. The gateway commits the binding and the outgoing alert job together. The adapter sends the alert and reports the result.
-4. The permission event `evt-102` can arrive while topic creation is pending. Reuse the pending destination request or the resulting binding for this session and parent destination. Merge the subscription and binding routes into one delivery per destination. Check the current AHP request before showing buttons.
+3. The adapter claims the job, creates or reuses the topic, and [reports its reference](channels.md#channel-delivery), `tg-incident-7`. The gateway commits binding `binding-7` and the outgoing alert job together. The adapter claims the alert job separately, sends it, and reports the result.
+4. The permission event `evt-102` can arrive while topic creation is pending. Reuse the pending destination request or binding only for the same agent, session, chat, and parent destination. Merge matching routes into one delivery per destination. Check the current AHP request before showing buttons.
 5. The owner responds to `req-5`. The gateway checks the channel and binding and forwards the decision. Once the agent resolves it, the gateway queues an update for each destination showing the request.
 
 The resulting bindings could look like this. The first row comes from the
 [user-initiated flow](channels.md#opening-a-session).
 
-| Agent            | Session      | Destination     | Created by                              |
-| ---------------- | ------------ | --------------- | --------------------------------------- |
-| `developer`      | `tests-42`   | `tg-tests-42`   | The owner selected an existing session  |
-| `infrastructure` | `incident-7` | `tg-incident-7` | The adapter opened a topic for an alert |
+| Binding      | Agent            | Session      | Chat                      | Destination     |
+| ------------ | ---------------- | ------------ | ------------------------- | --------------- |
+| `binding-42` | `developer`      | `tests-42`   | `ahp-chat:/tests-chat`    | `tg-tests-42`   |
+| `binding-7`  | `infrastructure` | `incident-7` | `ahp-chat:/incident-chat` | `tg-incident-7` |
 
 If no route is authorized, the gateway must not send the event to an
 arbitrary default chat. An outstanding request remains discoverable to the
@@ -86,51 +94,90 @@ remove the subscription for future alerts.
 
 ## Disconnections and retries
 
-Recovery has two independent parts. The gateway needs to know what is
-happening **now** and what someone still needs to **receive**.
+The gateway recovers live state, command outcomes, and pending deliveries
+independently.
 
 | Information                                         | Recovery behavior                                                               |
 | --------------------------------------------------- | ------------------------------------------------------------------------------- |
 | Current sessions, active turns, pending requests    | Refresh from authoritative state, including work started by another client      |
-| Significant events such as alerts and final replies | Resume the durable JetStream consumer                                           |
+| Interrupted commands                                | Reconcile saved command records with agent state without repeating actions      |
+| Significant events such as alerts and final replies | Retry outbox entries and resume pending events in gateway SQLite                |
 | Partial text, progress indicators                   | Rebuild from current state or replace with the complete result                  |
 | Deliveries to individual destinations               | Retry unfinished deliveries without resending to destinations already confirmed |
 
-### Publication and acknowledgement
+### Command recovery
 
-1. **Agent to gateway.** The host saves its state change and outgoing
-   event in the same transaction using a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
-   It posts the event to [gateway ingress](agent-protocol.md#event-ingress).
-   Ingress selects the subject from the authenticated agent ID, sets
-   `Nats-Msg-Id` to `<agentId>:<eventId>`, and waits for a JetStream
-   [publish acknowledgement](https://docs.nats.io/learn/jetstream/publishing)
-   (`PubAck`) before returning the receipt. The host removes the local
-   entry only after a matching receipt. On timeout, lost response, or
-   transient failure, it retries with the same event ID.
-2. **JetStream to gateway consumer.** The gateway pulls from its [durable consumer](components.md#nats-jetstream).
-   It records the event identity and all pending delivery work, including
-   content and routing data for retries, in [one SQLite transaction](https://www.sqlite.org/transactional.html).
-   Only then does it [acknowledge the message](https://docs.nats.io/learn/jetstream/delivery-and-acknowledgment).
-   On redelivery, it acknowledges an already committed event without
-   scheduling the same work again. This also covers duplicate publications
-   outside JetStream's deduplication window.
-3. **Gateway to adapter.** The gateway publishes each saved job reference
-   to the channel's delivery queue using its stable `deliveryId` as
-   `Nats-Msg-Id`. Retry publication until `PubAck`. The job stays pending
-   in the gateway until it receives the adapter's result. The gateway
-   rechecks the channel, destination, binding, and request state when serving a job.
-4. **Adapter to provider.** The adapter [fetches the job](channels.md#channel-delivery)
-   and performs the provider operation. It saves the outcome by delivery ID,
-   reports it to the gateway, and acknowledges the job after the gateway
-   confirms the report. On redelivery it reuses a saved result. Transient
-   errors leave the job available for retry. A permanent failure is reported
-   and acknowledged once recorded.
+The gateway keeps a SQLite command record keyed by authenticated channel
+and `commandId`. A retry with the same payload returns the recorded status
+and any authorized result. Reject reuse with different content. Keep the
+record across restarts and binding changes.
 
-AHP and SSE drive live displays. For a final reply, the gateway assigns
-the same opaque message reference to live progress and the delivery job.
-The adapter uses its saved provider mapping to finish the partial message.
-A provider operation can still be duplicated if it succeeds before the
-adapter can persist its result.
+1. **Before sending**, validate the target and atomically insert a unique
+   `dispatching` record with the payload, agent, binding and pinned chat
+   where applicable, and operation-specific identifiers. Allocate the
+   unique `turnId` for a new turn now. For a decision, save the original request
+   and choice. Only the worker that created the record may send the
+   command, once, after commit. Serialize validation and handoff with
+   binding changes.
+2. **On response**, persist `accepted` or `rejected` before reporting it.
+   Acceptance of a turn only confirms its start. For gateway-local changes
+   such as `binding.create`, commit the change and its result together.
+3. **On timeout or restart**, treat an interrupted dispatch as `unknown`,
+   even if the crash might have preceded the send. Reconcile against
+   authoritative state using the saved target and turn or request ID.
+   A matching turn proves acceptance. A decision by another client closes
+   the request without proving this command succeeded.
+4. **If evidence is incomplete**, keep `unknown` visible to the owner.
+   Neither the gateway nor the adapter may automatically resubmit the
+   action with a new ID. Only an explicit new owner action after reviewing
+   the uncertain outcome can initiate new work.
+
+### Delivery guarantees
+
+**At-least-once delivery** covers valid events from the agent outbox to
+the gateway and authorized jobs from the gateway to the adapter. Retry
+transient failures until acknowledgement. Progress requires available
+storage and eventual recovery of the participants. Stable identities
+prevent repeated attempts from creating new logical work.
+[Commands](#command-recovery) follow separate rules.
+
+1. **Capture.** The host commits its local state change and immutable event
+   together in a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+   For an external runtime, the guarantee starts when the host records the
+   event. A driver with replayable history should reconcile gaps after a
+   crash using stable runtime item IDs.
+2. **Accept.** In one SQLite transaction the gateway stores the authenticated
+   agent ID, event ID, payload, digest, acceptance order, and `pending`
+   routing state. Only after commit may it return a [receipt](agent-protocol.md#event-ingress).
+   The host keeps its copy until it receives that receipt. If it is lost,
+   the gateway recognizes the retry without resetting routing state.
+3. **Route.** A gateway worker scans pending events in acceptance order
+   per agent, including on startup. In one transaction it checks authorized
+   routes, saves all resulting work, and marks the event routed. A crash
+   rolls back the entire transaction or leaves all work recoverable.
+   Record an explicit no-route outcome if nothing matches. Never wait for
+   AHP, a provider, or a topic to become available inside this transaction.
+4. **Deliver.** The adapter [claims a job](channels.md#channel-delivery) over
+   HTTPS, saves the provider outcome locally, and reports it. The gateway
+   commits the terminal result and any dependent work before confirming.
+   The adapter keeps unconfirmed results across restarts. A lost response
+   can be retried without repeating the provider operation.
+
+Use one stable `deliveryId` per logical job. Enforce uniqueness for content
+jobs by agent, event ID, channel, logical destination, and operation.
+Merge overlapping routes. Keep only one open destination request for a
+given channel, parent, agent, session, and chat.
+If a topic is missing, persist each waiting delivery against the shared
+destination request. When that request succeeds, commit its result, the
+binding, and the newly eligible jobs together. A permanent failure must
+also resolve dependent work visibly. Other destinations progress independently.
+
+For a final reply, AHP and SSE progress share an opaque message reference
+with the delivery job. Use the saved provider mapping to finish the partial
+message. A provider operation can still happen twice if it succeeds but
+the adapter crashes before saving the result. Use provider idempotency
+keys where available. A receipt proves event storage, and a completed job
+records provider success. Neither proves the owner read the message.
 
 ### Recovering the incident
 
@@ -138,7 +185,7 @@ For example, the gateway disconnects after event 100. The agent emits
 alert 101 and request 102. Another client resolves the request in event 103.
 
 1. The host retries unconfirmed events as soon as gateway ingress returns.
-   The gateway resumes its JetStream consumer independently of AHP. It
+   The gateway resumes pending events from SQLite independently of AHP. It
    routes alert 101 after checking the route and saves request 102 without
    offering actions until its current state is known.
 2. Once the host reopens its tunnel, the gateway can [reconnect through AHP](https://microsoft.github.io/agent-host-protocol/specification/lifecycle.html)
@@ -152,8 +199,22 @@ alert 101 and request 102. Another client resolves the request in event 103.
    without buttons. Match the agent, session, chat, turn, and tool call
    so a late copy of 102 cannot reopen the decision.
 
-The gateway tracks completion per event and destination. JetStream
-acknowledgements for agent events and for delivery jobs are independent
-of AHP sequence numbers and of one another.
-If a dispatched action's echo was lost, check the recovered chat for its
-turn or request outcome before submitting work again.
+The gateway tracks completion per event and destination. AHP sequence
+numbers, event receipts, and job results advance independently.
+
+### Failure checks
+
+| Interruption                                                                            | Expected result                                                                                                   |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Resolve `req-5` elsewhere, then press its old button while another approval is pending. | The host accepts no second decision for `tc-5`. The new request stays pending.                                    |
+| Queue a message, then replace its binding or change the selected default chat.          | The gateway rejects the stale message. Neither chat receives it.                                                  |
+| Raise and clear an alert while gateway storage is unavailable. Restart the host.        | The outbox retains both events. The alert can reach the owner before AHP reconnects.                              |
+| Cut power after the gateway commits `evt-101` but before the host receives the receipt. | Retrying the same payload returns the original receipt. Changing its content produces a conflict.                 |
+| Restart after the host drops `evt-101` or during routing.                               | The gateway resumes pending work or finds committed jobs, with one alert per matching destination.                |
+| Stop the adapter after it claims a job.                                                 | The same job becomes available after lease expiry. A stale lease cannot overwrite a newer claim.                  |
+| Restart the adapter after it saves provider success but before reporting it.            | The adapter reports the saved outcome without sending the message again.                                          |
+| Remove a binding before its job is claimed.                                             | The job becomes obsolete. No content is sent to a replacement binding.                                            |
+| Lose the response to a successful topic report.                                         | Retrying returns the same binding and creates no second alert job.                                                |
+| Disconnect one of two destinations after the other succeeds.                            | Only unfinished work retries. The successful destination receives no new job.                                     |
+| Exhaust the gateway queue budget.                                                       | New submissions stay in the host outbox. Accepted work remains intact and can drain.                              |
+| Restart after dispatching `turn-8` but before recording the echo. Retry `command-17`.   | The gateway finds the original turn or reports `unknown` if history is incomplete. It never starts a second turn. |

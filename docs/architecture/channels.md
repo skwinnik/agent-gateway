@@ -5,7 +5,7 @@
 A channel adapter presents conversations to the owner. The gateway owns access
 checks and routing. It accepts agent tunnels, acts as the AHP client,
 and receives agent events over HTTPS. The Telegram application receives
-authorized work through the Gateway API and its own JetStream consumer.
+authorized work by long polling the Gateway API over HTTPS.
 
 ## Gateway API responsibilities
 
@@ -28,6 +28,14 @@ user ID. Delivery operations use the same channel identity and the assigned job.
 | Send or redirect work       | `message.send`, `turn.steer`, `turn.cancel` | Resolve the binding and check the channel and agent capabilities |
 | Follow progress             | `events.subscribe`                          | Stream authorized updates for display                            |
 | Review pending actions      | `request.list`, `request.respond`           | Return outstanding requests and forward a decision to its source |
+| Check a previous command    | `command.get`                               | Read the saved status by command ID within this channel          |
+
+Commands on an existing binding carry its original `bindingId` and
+`destination`. The gateway checks both against the authenticated channel
+and [pinned target](routing.md#identity-and-relationships). This applies
+to messages, steering, cancellation, decisions, and binding removal.
+Steering and cancellation must also identify the intended turn.
+Reject stale targets and ask the owner to reopen the session.
 
 Clients open `GET /events` as an authenticated
 [SSE stream](https://html.spec.whatwg.org/multipage/server-sent-events.html).
@@ -82,63 +90,125 @@ The adapter uses outbound [long polling](https://core.telegram.org/bots/api#getu
 without a public webhook. It records each update and the work to perform
 before advancing the polling offset. It deduplicates incoming updates by
 bot and `update_id`. Telegram retains [incoming updates](https://core.telegram.org/bots/api#getting-updates)
-for at most 24 hours. When forwarding an update, the adapter reuses a
-stable command ID across retries. The gateway deduplicates commands by
-adapter and command ID before dispatching to an agent.
+for at most 24 hours. The saved work includes the original command ID,
+payload, and binding ID for each bound update. Never
+look up a replacement binding on retry. If the topic has no verified
+mapping, ask the owner to reopen the session. Use a fresh topic when
+replacing a binding so delayed Telegram updates cannot cross routes.
+
+After a lost HTTP response the adapter can retry the identical command
+or query `command.get`. Follow [command recovery](routing.md#command-recovery).
+Show an `unknown` outcome as “This action may have run. Check the session
+before trying again.” Never turn a timeout into a new command.
 
 ## Channel delivery
 
-The gateway publishes an opaque job reference to
-`channels.telegram.deliveries` on the [delivery stream](components.md#nats-jetstream).
+The adapter uses authenticated HTTPS POSTs for delivery. It long polls
+`delivery.claim` independently of Telegram's incoming update poll and
+the SSE connection. The gateway derives the channel from the service
+token. The adapter has no access to the gateway database or raw agent events.
+
+| Operation           | Responsibility                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `delivery.claim`    | Lease one eligible job for this channel and return its task, or return an empty response when the wait expires. |
+| `delivery.complete` | Record a successful provider operation and any destination reference.                                           |
+| `delivery.fail`     | Release a transient failure for delayed retry or record a permanent failure and its reason.                     |
+
+### Claiming work
 
 ```json
 {
-  "version": 1,
-  "deliveryId": "delivery-101"
+  "type": "delivery.claim",
+  "waitSeconds": 20
 }
 ```
 
-The following operations belong to the authenticated Gateway API. Their
-names illustrate the shared contract in `packages/channel-protocol`.
+Wait outside the database transaction. When work is available, select a
+due job and reserve it atomically in SQLite. Check channel status,
+destination ownership, the original binding or subscription, and any
+pending decision before returning content. Hold work while required
+state is unavailable. Mark obsolete work explicitly and never redirect
+it. A disabled channel receives no new leases.
 
-| Operation           | Responsibility                                                                                               |
-| ------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `delivery.get`      | Verify job ownership and current access. Return the authorized task or indicate that it is no longer needed. |
-| `delivery.complete` | Record the destination reference or successful send for this job. Repeated reports return the saved result.  |
-| `delivery.fail`     | Report a broken destination or other permanent failure so the gateway can stop retries and update the route. |
+Only one lease may be current per job. Commit a fresh opaque `leaseId`
+and a gateway-controlled expiry before replying. A lost claim response
+or a crashed adapter leaves the job eligible after expiry, even across a
+gateway restart. Reclaim it with the same `deliveryId` and a new lease.
+Start a provider call only if the remaining lease covers its timeout.
+If the lease is too short, let it expire and reclaim the job.
 
-A task can request a destination or ask the adapter to send or update
-content. For the [infrastructure alert](routing.md#routing-an-incident),
-the gateway first requests a destination under `tg-personal`. The adapter
-fetches `delivery-101` and receives the following task.
+For the [infrastructure alert](routing.md#routing-an-incident), the first
+claim returns a request to create a destination under `tg-personal`.
 
 ```json
 {
   "type": "destination.ensure",
   "deliveryId": "delivery-101",
+  "leaseId": "lease-1",
+  "expiresAt": "2026-12-27T10:01:00Z",
   "parent": "tg-personal",
   "agentId": "infrastructure",
   "sessionId": "incident-7",
+  "chat": "ahp-chat:/incident-chat",
   "title": "Payment service memory usage"
 }
 ```
 
-The adapter creates or reuses the topic for that parent and session,
-then reports its opaque reference over HTTPS.
+### Reporting outcomes
+
+Serialize attempts for each `deliveryId` locally. Before contacting the
+provider, check the adapter's SQLite database for a saved terminal
+outcome. For this destination request, create or reuse the topic for the
+parent, agent, session, and chat. Save the outcome and opaque destination
+reference before reporting them under the current lease.
 
 ```json
 {
   "type": "delivery.complete",
   "deliveryId": "delivery-101",
+  "leaseId": "lease-1",
   "destination": "tg-incident-7"
 }
 ```
 
-The gateway saves the binding before queuing the alert as a separate job.
-The adapter records each provider result locally before reporting it.
-It acknowledges the JetStream job once the gateway confirms the result
-or says the job is obsolete. [Retries](routing.md#publication-and-acknowledgement)
-reuse the same delivery ID.
+The gateway checks the authenticated channel, delivery ID, and lease in
+the same transaction that applies the outcome. Recheck route authority
+before creating a binding or releasing dependent work. A withdrawn route
+cannot be restored by a late report. For this job, commit the result,
+`binding-7`, and the alert job together. Return the binding ID only after
+commit. The adapter saves the mapping before accepting replies.
+
+- Retry an unconfirmed report after a timeout or restart. For an already
+  committed report, return its saved result to the authorized caller
+  even if the lease has since expired. Reject conflicting reports.
+- Reject a new report under an expired or superseded lease. On reclaim,
+  report a saved terminal outcome under the new lease without repeating
+  the provider action. Discard pending reports only after confirmation
+  or explicit notice that the job is obsolete.
+- For a transient error, `delivery.fail` with `retryable: true` records the
+  failed attempt, releases the lease, and schedules a delayed retry with
+  capped exponential backoff and jitter. Deduplicate this report by
+  `(deliveryId, leaseId)`. It does not complete the job.
+- For permanent failure, persist and report the reason with
+  `retryable: false`. Commit a terminal failure, flag a broken destination
+  when applicable, and expose the failure to the owner. Never retry
+  completed, permanently failed, or obsolete jobs.
+
+For example, the topic exists but Telegram temporarily rejects the
+subsequent alert. The adapter reports the failure for the alert job.
+
+```json
+{
+  "type": "delivery.fail",
+  "deliveryId": "delivery-102",
+  "leaseId": "lease-2",
+  "retryable": true,
+  "reason": "rate_limited"
+}
+```
+
+See [delivery guarantees](routing.md#delivery-guarantees) for the limits
+of deduplication at the provider boundary.
 
 ## Proposed Telegram experience
 
@@ -183,58 +253,60 @@ reuses a topic, represented here as `tg-tests-42`, and requests a binding.
   "commandId": "command-16",
   "destination": "tg-tests-42",
   "agentId": "developer",
-  "sessionId": "tests-42"
+  "sessionId": "tests-42",
+  "chat": "ahp-chat:/tests-chat"
 }
 ```
 
-The owner can now send a message without repeating the agent or session ID.
-The adapter verifies the sender and chat on every update. The gateway
-resolves the topic through the binding for the authenticated channel.
+The gateway checks the selected default chat and returns `binding-42`
+as the binding ID. The adapter stores it with the topic and verifies the
+sender and chat on every update. The owner can now send a message.
 
 ```json
 {
   "type": "message.send",
   "commandId": "command-17",
+  "bindingId": "binding-42",
   "destination": "tg-tests-42",
   "text": "Why is the authentication test failing?"
 }
 ```
 
-The gateway resolves the binding to `(developer, tests-42)` and dispatches
+The gateway validates `binding-42`, records `command-17` with `turn-8`, and dispatches
 [`chat/turnStarted`](agent-protocol.md#a-user-sends-a-message) to the
-session's default AHP chat. The host sees the chat URI and user message.
+pinned chat `ahp-chat:/tests-chat`. The host sees the chat URI and user message.
 Telegram destination identifiers stay in the adapter.
 
 ```text
-Owner          apps/telegram          Gateway              Developer       JetStream
-   | send text        |                  |                      |              |
-   |----------------->| message.send     |                      |              |
-   |                  |----------------->| resolve binding      |              |
-   |                  |                  |--- dispatchAction -->|              |
-   |                  |                  |<--- accepted echo ---|              |
-   |                  |<-- SSE progress -|<----- tool events ---|              |
-   |<--- edit reply --|<-- SSE text -----|<---- chat/delta -----|              |
-   |                  |                  |<- chat/turnComplete -|              |
-   |                  |                  |<- POST agent event --|              |
-   |                  |                  |----------- publish ---------------->|
-   |                  |                  |<----------- PubAck -----------------|
-   |                  |                  |--- event receipt --->|              |
-   |                  |                  |<--------- final reply event --------|
-   |                  |                  |--------- queue delivery ----------->|
-   |                  |<----------------- delivery ID -------------------------|
-   |                  |-- delivery.get ->|                      |              |
-   |                  |<-- final text ---|                      |              |
-   |<--- final reply -|                  |                      |              |
-   |                  |- report result ->|                      |              |
-   |                  |<-- confirmed ----|                      |              |
-   |                  |---------------------- ACK job ------------------------>|
+Owner          apps/telegram          Gateway              Developer
+   | send text        |                  |                      |
+   |----------------->| message.send     |                      |
+   |                  |----------------->| check binding        |
+   |                  |                  | commit command       |
+   |                  |                  |--- dispatchAction -->|
+   |                  |                  |<--- accepted echo ---|
+   |                  |<-- SSE progress -|<----- tool events ---|
+   |<--- edit reply --|<-- SSE text -----|<---- chat/delta -----|
+   |                  |                  |<- chat/turnComplete -|
+   |                  |                  |                      | save outbox entry
+   |                  |                  |<- POST agent event --|
+   |                  |                  | commit pending event |
+   |                  |                  |--- stored receipt -->| remove entry
+   |                  |                  | commit delivery job  |
+   |                  |- delivery.claim >|                      |
+   |                  |                  | commit lease         |
+   |                  |<-- leased job ---|                      |
+   |<--- final reply -|                  |                      |
+   |                  | save result      |                      |
+   |                  |delivery.complete>|                      |
+   |                  |                  | commit result        |
+   |                  |<-- confirmed ----|                      |
 ```
 
 The diagram starts after the developer host has opened its reverse tunnel.
 It shows one possible arrival order. The host submits the final reply via
 [`POST /api/agent/events`](agent-protocol.md#event-ingress). The gateway
-publishes the event and its consumer matches the reply to the live turn
-and response part. The adapter can combine
+matches the saved reply to the live turn and response part. The adapter can combine
 multiple deltas into one edit and replace the partial response with the
 final text. Late deltas cannot overwrite that reply. If the agent cannot
 stream, show the completed response when it arrives. Binding a saved
@@ -245,27 +317,31 @@ unavailable, the UI should clearly identify the view as saved history.
 
 In the [incident flow](routing.md#routing-an-incident), an alert creates
 a route before the owner sends a message. The adapter renders the choices
-for `req-5` as buttons and maps each callback to the original destination
-and request. It verifies the sender and private chat before forwarding
-the selected choice.
+for `req-5` as buttons and stores the original destination, binding ID,
+request ID, and choice for each callback. It verifies the sender, private
+chat, topic, and message before forwarding the stored choice.
 
 ```json
 {
   "type": "request.respond",
   "commandId": "command-18",
+  "bindingId": "binding-7",
   "destination": "tg-incident-7",
   "requestId": "req-5",
   "decision": "allow"
 }
 ```
 
-The gateway verifies the channel and checks that the request is
-still pending in the bound session and the choice is valid. It maps
+The gateway verifies that the original binding is active and that the
+exact request is still pending in its pinned chat with the same action,
+arguments, and choices shown to the owner.
+It rejects a stale or unsupported decision. For a valid choice it maps
 `req-5` to the [AHP tool confirmation](agent-protocol.md#an-agent-contacts-a-person)
 and dispatches `chat/toolCallConfirmed` to the originating chat. The host
 rejects a second decision. Once the request resolves, the gateway queues
 an update and the adapter replaces the buttons with the outcome. A stale
-callback should show the current outcome without repeating the action.
+callback should show the outcome only if still authorized. Otherwise,
+indicate that the button expired. Neither case repeats the action.
 
 If a topic disappears, the adapter reports the broken destination. The
 owner can bind the existing session again. Channel failures must not
