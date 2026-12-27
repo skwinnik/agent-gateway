@@ -4,24 +4,23 @@ skillsScope: project
 context: |
   Write all OpenSpec artifacts in English, regardless of the conversation language.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+  Categorize each spec by the first segment of its capability path under specs/:
+  - business/<capability> describes business scenarios, actors, goals, rules,
+    and observable outcomes. For example, an operator receives an alert once.
+  - technical/<capability> describes required implementation behavior, such as
+    component responsibilities, protocols, persistence, and failure handling.
+    For example, the gateway deduplicates retried events by event ID.
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+  A change may affect business specs, technical specs, or both. Include only
+  categories whose requirements change. Keep the full path in both delta and
+  main specs, for example specs/technical/event-delivery/spec.md.
+
+rules:
+  proposal:
+    - List each affected capability with its category prefix under New or Modified Capabilities.
+  specs:
+    - Write business scenarios in domain language without implementation details.
+    - Express technical requirements as testable constraints on the implementation, even when user-visible behavior stays the same.
+    - When both categories change, write separate specs and reference related capability paths instead of duplicating requirements.
+  design:
+    - Explain the rationale for implementation choices and reference the technical specs for lasting constraints.
