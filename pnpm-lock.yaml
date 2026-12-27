@@ -201,7 +201,27 @@ importers:
         specifier: 'catalog:'
         version: 1.12.0(@vitest/ui@5.1.2)(yaml@2.9.1)
 
-  apps/gateway: {}
+  apps/agent-host:
+    devDependencies:
+      '@agent-gateway/gateway-probes':
+        specifier: workspace:*
+        version: link:../../packages/gateway-probes
+
+  apps/gateway:
+    devDependencies:
+      '@agent-gateway/gateway-probes':
+        specifier: workspace:*
+        version: link:../../packages/gateway-probes
+
+  apps/gateway-admin: {}
+
+  apps/telegram:
+    devDependencies:
+      '@agent-gateway/gateway-probes':
+        specifier: workspace:*
+        version: link:../../packages/gateway-probes
+
+  packages/gateway-probes: {}
 
 packages:
 

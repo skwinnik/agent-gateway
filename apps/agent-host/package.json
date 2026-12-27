@@ -1,0 +1,16 @@
+{
+  "name": "@agent-gateway/agent-host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp pack",
+    "start": "node dist/index.mjs"
+  },
+  "devDependencies": {
+    "@agent-gateway/gateway-probes": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  }
+}

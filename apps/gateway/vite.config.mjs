@@ -8,6 +8,7 @@ export default defineConfig({
   pack: {
     entry: ["src/index.mjs"],
     platform: "node",
+    deps: { alwaysBundle: ["@agent-gateway/gateway-probes"] },
     target: "node24",
     format: "esm",
     sourcemap: false,

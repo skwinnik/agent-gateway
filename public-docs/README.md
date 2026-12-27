@@ -8,3 +8,4 @@ experience. Commands may change before release.
 - [Guides](guides.md) — Resume a conversation or review a pending request.
 - [Access and privacy](access.md) — Who can see your conversations and approve actions?
 - [Reference](reference.md) — Look up a Telegram command.
+- [Local development](local-development.md) — Build and run the available applications.

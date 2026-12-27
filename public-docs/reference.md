@@ -27,3 +27,19 @@ server-side immutable tags are not required. Success requires anonymous manifest
 readback of both the full-SHA tag and digest reference. Participating publishers
 serialize across commits, but external writers can still race; immutable tags
 are optional additional protection.
+
+## Local application commands
+
+See [local development](local-development.md) for verified build, start and probe
+commands. The local gateway currently provides only `GET /healthz` and
+`GET /revision` on port 8080.
+
+Agent Host and Telegram provide offline usage with no arguments or `--help`.
+Their explicit `check --gateway <origin>` command validates both gateway probes
+within one five-second check deadline, with a 1 KiB limit per body. See the
+[diagnostic commands](local-development.md#agent-host-and-telegram-diagnostics)
+for origin syntax, examples and failure behavior.
+
+Gateway Admin uses loopback port 5173 for development and 4173 for preview.
+See the [standalone admin entry](local-development.md#standalone-admin-entry)
+for commands and scaffold limitations.

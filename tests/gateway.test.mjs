@@ -1,84 +1,59 @@
 import { test, expect } from "vite-plus/test";
-import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
-import { once } from "node:events";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
+import { fixture, launch, ready, stop } from "./source-fixture.mjs";
 
-const source = new URL("../apps/gateway/src/index.mjs", import.meta.url);
 const revision = "a".repeat(40);
-function start(value, override = "b".repeat(40)) {
-  const dir = mkdtempSync(join(tmpdir(), "gateway-test-"));
-  const path = `${dir}/server.mjs`;
-  writeFileSync(
-    path,
-    readFileSync(source, "utf8").replaceAll("__GATEWAY_REVISION__", JSON.stringify(value)),
-  );
-  const child = spawn(process.execPath, [path], {
-    env: { PATH: "/usr/bin:/bin", GATEWAY_REVISION: override, PORT: "9090" },
-    stdio: "pipe",
-  });
-  return { child, dir };
-}
-test("real process has fixed probes, ignores overrides, rejects other requests and terminates cleanly", async () => {
-  const { child, dir } = start(revision);
-  const exited = once(child, "exit");
+test.each(["SIGTERM", "SIGINT"])("gateway exact contract and clean %s", async (signal) => {
+  const { dir, entry } = fixture("gateway", revision);
+  const process = launch(entry, [], { PORT: "9090", GATEWAY_REVISION: "b".repeat(40) });
   try {
-    let ready = false;
-    for (let attempt = 0; attempt < 100; attempt++) {
-      try {
-        if ((await fetch("http://127.0.0.1:8080/healthz")).status === 200) {
-          ready = true;
-          break;
-        }
-      } catch {}
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    await ready(process);
+    for (const [path, body] of [
+      ["/healthz", "ok"],
+      ["/revision", revision],
+    ]) {
+      const response = await fetch(`http://127.0.0.1:8080${path}`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(body);
     }
-    expect(ready).toBe(true);
-    expect(await (await fetch("http://127.0.0.1:8080/healthz")).text()).toBe("ok");
-    expect(await (await fetch("http://127.0.0.1:8080/revision")).text()).toBe(revision);
     for (const [path, method] of [
       ["/missing", "GET"],
+      ["/", "GET"],
+      ["/healthz/", "GET"],
       ["/healthz?x=1", "GET"],
+      ["/revision?", "GET"],
+      ["/HEALTHZ", "GET"],
       ["/healthz", "POST"],
+      ["/revision", "HEAD"],
+      ["/healthz", "OPTIONS"],
     ]) {
       expect((await fetch(`http://127.0.0.1:8080${path}`, { method })).status).toBe(404);
     }
-    child.kill("SIGTERM");
-    expect((await exited)[0]).toBe(0);
+    process.child.kill(signal);
+    expect(await process.done).toMatchObject({ code: 0, signal: null });
   } finally {
-    child.kill("SIGKILL");
+    await stop(process);
     rmSync(dir, { recursive: true, force: true });
   }
 });
-test.each(["", "abc", "A".repeat(40), "a".repeat(39), null])(
-  "invalid baked revision fails before listening: %s",
-  async (value) => {
-    const { child, dir } = start(value);
-    try {
-      expect((await once(child, "exit"))[0]).not.toBe(0);
-    } finally {
-      child.kill("SIGKILL");
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
-
-test("interrupt terminates cleanly", async () => {
-  const { child, dir } = start(revision);
-  const exited = once(child, "exit");
+test.each([
+  "",
+  "abc",
+  "A".repeat(40),
+  "a".repeat(39),
+  "a".repeat(41),
+  "a".repeat(40) + "\n",
+  null,
+  1,
+])("invalid baked revision fails before listening: %j", async (revision) => {
+  const { dir, entry } = fixture("gateway", revision);
+  const process = launch(entry);
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      try {
-        await fetch("http://127.0.0.1:8080/healthz");
-        break;
-      } catch {}
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    child.kill("SIGINT");
-    expect((await exited)[0]).toBe(0);
+    const result = await process.done;
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("Invalid baked revision");
   } finally {
-    child.kill("SIGKILL");
+    await stop(process);
     rmSync(dir, { recursive: true, force: true });
   }
 });

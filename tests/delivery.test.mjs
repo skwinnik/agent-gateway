@@ -447,12 +447,29 @@ test("publication serializes across commits without cancelling active publicatio
   expect(concurrency).toContain("cancel-in-progress: false");
   expect(concurrency).not.toContain("queue:");
 });
-test.each(["valid", "extra", "metadata", "duplicate", "link", "optimized extra"])(
-  "packed package: %s",
-  (scenario) => {
+const packageCases = [
+  "valid",
+  "extra",
+  "metadata",
+  "duplicate",
+  "link",
+  "missing manifest",
+  "missing bundle",
+  "missing dependency",
+  "wrong dependency",
+  "unknown dependency",
+  "unknown field",
+  "unrewritten",
+  "duplicate json",
+  "numeric boolean",
+];
+test.each(packageCases.flatMap((scenario) => [0, 1].map((optimized) => ({ scenario, optimized }))))(
+  "packed package: $scenario (optimization $optimized)",
+  ({ scenario, optimized }) => {
     const root = scratch();
     const archive = join(root, "gateway.tgz");
     const manifest = readFileSync("apps/gateway/package.json", "utf8");
+    const shared = JSON.parse(readFileSync("packages/gateway-probes/package.json", "utf8"));
     const fixture = spawnSync(
       "python3",
       [
@@ -460,22 +477,34 @@ test.each(["valid", "extra", "metadata", "duplicate", "link", "optimized extra"]
         `
 import io, json, sys, tarfile
 manifest = json.loads(sys.argv[2])
-if sys.argv[3] == 'metadata': manifest['version'] = '9.9.9'
-entries = [('package/package.json', json.dumps(manifest)), ('package/dist/index.mjs', 'export {};')]
-if sys.argv[3] in ('extra', 'optimized extra'): entries.append(('package/extra.txt', 'extra'))
-if sys.argv[3] == 'duplicate': entries.append(entries[0])
+scenario = sys.argv[3]
+if scenario != 'unrewritten': manifest['devDependencies']['@agent-gateway/gateway-probes'] = sys.argv[4]
+if scenario == 'metadata': manifest['version'] = '9.9.9'
+if scenario == 'missing dependency': del manifest['devDependencies']
+if scenario == 'wrong dependency': manifest['devDependencies']['@agent-gateway/gateway-probes'] = '9.9.9'
+if scenario == 'unknown dependency': manifest['devDependencies']['@agent-gateway/unknown'] = '0.0.0'
+if scenario == 'unknown field': manifest['unexpected'] = True
+if scenario == 'numeric boolean': manifest['private'] = 1
+text = json.dumps(manifest)
+if scenario == 'duplicate json': text = '{"private":false,' + text[1:]
+entries = [('package/package.json', text), ('package/dist/index.mjs', 'export {};')]
+if scenario == 'extra': entries.append(('package/extra.txt', 'extra'))
+if scenario == 'duplicate': entries.append(entries[0])
+if scenario == 'missing manifest': entries = entries[1:]
+if scenario == 'missing bundle': entries = entries[:1]
 with tarfile.open(sys.argv[1], 'w:gz') as archive:
  for name, value in entries:
   member = tarfile.TarInfo(name); data = value.encode(); member.size = len(data)
-  if sys.argv[3] == 'link' and name.endswith('index.mjs'):
+  if scenario == 'link' and name.endswith('index.mjs'):
    member.type = tarfile.SYMTYPE; member.linkname = 'other'; member.size = 0
   archive.addfile(member, io.BytesIO(data))
 `,
         archive,
         manifest,
         scenario,
+        shared.version,
       ],
-      { encoding: "utf8" },
+      { encoding: "utf8", timeout: 5000 },
     );
     expect(fixture.status).toBe(0);
     const script = readFileSync("scripts/package.sh", "utf8")
@@ -495,10 +524,11 @@ with tarfile.open(sys.argv[1], 'w:gz') as archive:
       ],
       {
         encoding: "utf8",
-        env: { PATH: "/usr/bin:/bin", PYTHONOPTIMIZE: scenario === "optimized extra" ? "1" : "0" },
+        timeout: 5000,
+        env: { PATH: "/usr/bin:/bin", PYTHONOPTIMIZE: String(optimized) },
       },
     );
-    expect(result.status === 0).toBe(scenario === "valid");
+    expect(result.status === 0, result.stderr).toBe(scenario === "valid");
     if (scenario === "valid") {
       expect(readdirSync(context).sort()).toEqual(["Dockerfile", "index.mjs"]);
       expect(readFileSync(join(context, "Dockerfile"), "utf8")).toContain(sha);

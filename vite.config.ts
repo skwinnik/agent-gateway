@@ -6,9 +6,35 @@ export default defineConfig({
   },
   lint: {
     rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@agent-gateway/gateway",
+                "@agent-gateway/gateway/*",
+                "@agent-gateway/agent-host",
+                "@agent-gateway/agent-host/*",
+                "@agent-gateway/telegram",
+                "@agent-gateway/telegram/*",
+                "@agent-gateway/gateway-admin",
+                "@agent-gateway/gateway-admin/*",
+                "**/apps/**",
+                "**/gateway/**",
+                "**/agent-host/**",
+                "**/telegram/**",
+                "**/gateway-admin/**",
+              ],
+              message: "Share contracts through packages; applications cannot import applications.",
+            },
+          ],
+        },
+      ],
       "vite-plus/prefer-vite-plus-imports": "error",
       "vite-plus/vitest-matcher-types": "error",
     },
+    overrides: [{ files: ["tests/**"], rules: { "no-restricted-imports": "off" } }],
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     options: { typeAware: true, typeCheck: true },
   },

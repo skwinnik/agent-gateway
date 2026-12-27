@@ -1,0 +1,81 @@
+# technical/application-boundaries Specification
+
+## Purpose
+
+Define independently buildable and runnable gateway, Agent Host, Telegram and admin applications with shared probe contracts and isolated dependencies.
+
+## Requirements
+
+### Requirement: Independent application commands
+
+The workspace SHALL provide gateway, agent-host, telegram and gateway-admin applications under `apps/*`. Each SHALL have documented root-invoked build and run commands that include needed shared dependencies but neither build nor start sibling applications. Root build SHALL respect dependency order.
+
+#### Scenario: Build and run one application
+
+- **WHEN** each application's documented commands run with generated output initially absent and sibling processes stopped
+- **THEN** its required shared packages build first, it runs successfully, and sibling application output and processes remain absent
+
+### Requirement: Shared contract and dependency direction
+
+A small package under `packages/*` SHALL supply probe paths, exact health content and revision validation used by the gateway and both diagnostic clients. Applications SHALL NOT import or depend on sibling applications directly or through shared code. The gateway's direct and transitive dependencies SHALL exclude provider, bot and agent runtime SDKs.
+
+#### Scenario: Inspect consumers and dependency closure
+
+- **WHEN** source imports, manifests, the lockfile and resolved dependency trees are inspected
+- **THEN** all three consumers use the real probe contract, shared packages have no application dependencies, and the gateway's complete dependency closure contains no provider, bot or agent runtime SDK
+
+### Requirement: Gateway compatibility
+
+The application split SHALL preserve all requirements of `technical/gateway-image-delivery`, including the existing minimal gateway contract and actual package validation.
+
+#### Scenario: Standalone gateway regression
+
+- **WHEN** the isolated built gateway runs under Node 24
+- **THEN** port 8080 serves exactly `ok` for `GET /healthz` and the baked lowercase full 40-character SHA for `GET /revision`, both with status 200; runtime overrides do not change either setting, other requests return 404, invalid baked revisions reject startup, and SIGINT and SIGTERM exit cleanly
+
+### Requirement: Offline diagnostic entry points
+
+Agent Host and Telegram SHALL each provide a distinct one-shot command. No arguments SHALL print application identity and usage; `--help` SHALL print usage. Both SHALL exit zero without network access or requiring configuration, storage or credentials. Unknown commands or malformed arguments SHALL exit nonzero before network access.
+
+#### Scenario: Run without integrations
+
+- **WHEN** either built command runs with no arguments or `--help` in an isolated environment with no gateway
+- **THEN** it identifies its own application, explains the explicit gateway check and exits zero without starting a service or contacting a provider
+
+### Requirement: Bounded explicit gateway check
+
+Each diagnostic SHALL accept `check --gateway <origin>` and issue only read-only GET requests to `/healthz` and `/revision`. Only HTTP(S) origins without credentials, non-root paths, queries or fragments SHALL be accepted. Success SHALL require both status-200 responses, body exactly `ok` and a lowercase 40-character hexadecimal revision. Redirects SHALL be rejected. Total execution including body reads SHALL be bounded to five seconds, with a 1 KiB limit per response body and no retries.
+
+#### Scenario: Both exact probes succeed
+
+- **WHEN** either diagnostic checks a local synthetic server returning both valid probes
+- **THEN** it exits zero, identifies the checked revision, and the server observes only the two exact GET probes
+
+#### Scenario: Input or response is invalid
+
+- **WHEN** arguments are missing, duplicated or unknown, the origin is invalid, or either response redirects, has non-200 status, malformed content, extra whitespace or an oversized body
+- **THEN** the diagnostic exits nonzero with a useful error, sends no request for invalid input, and never follows a redirect
+
+#### Scenario: Transport or body stalls
+
+- **WHEN** connection establishment fails, a response disconnects, headers stall or a body stalls after headers
+- **THEN** the diagnostic exits nonzero within the deadline, cancels outstanding reads and leaves no running process
+
+### Requirement: Standalone nonprivileged admin entry page
+
+Gateway-admin SHALL build and serve a local entry page independently of the gateway. Development and preview servers SHALL bind to loopback. The page SHALL explain its scaffold status, require no credentials and expose no administrative operations or gateway/provider requests. It SHALL remain usable on desktop and mobile viewports.
+
+#### Scenario: Open with all other applications stopped
+
+- **WHEN** the page is opened at desktop and mobile widths with other applications stopped
+- **THEN** its title and explanatory content render without horizontal overflow or console errors, keyboard navigation works for any controls, and network activity is limited to its local assets and development tooling
+
+### Requirement: Self-contained packaged gateway
+
+The actual gateway tarball SHALL retain exactly two regular members: `package/package.json` and `package/dist/index.mjs`. Packed metadata SHALL match an explicitly derived expected manifest, including pnpm's workspace dependency rewriting. The accepted bundle SHALL run without workspace files or installed packages. Scratch context SHALL contain only that bundle and the revision-stamped Dockerfile.
+
+#### Scenario: Real package and negative fixtures
+
+- **WHEN** the real package is validated and its accepted bundle runs in isolation
+- **THEN** exact metadata and member checks pass and probes work without dependency resolution from the checkout
+- **AND** extra, missing, duplicate or linked members and unexpected metadata fail validation, including with Python optimization enabled

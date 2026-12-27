@@ -1,0 +1,13 @@
+{
+  "name": "@agent-gateway/gateway-probes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./check": "./src/check.mjs"
+  },
+  "scripts": {
+    "build": "vp pack"
+  }
+}

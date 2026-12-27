@@ -1,0 +1,11 @@
+{
+  "name": "@agent-gateway/gateway-admin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp build",
+    "dev": "vp dev --host 127.0.0.1",
+    "start": "vp preview --host 127.0.0.1"
+  }
+}
