@@ -1,0 +1,25 @@
+# Workspace
+
+## Language
+
+Use English for all repository content and commit messages, regardless of
+the conversation language. This includes documentation, OpenSpec artifacts,
+file names, identifiers, comments, test descriptions, and user-facing text.
+
+## Tooling
+
+Use pnpm from the repository root. Put applications in `apps/*` and shared
+packages in `packages/*`. Keep the 24-hour minimum release age in effect.
+
+Use the local Vite+ CLI via `pnpm exec vp`. Run `pnpm check` for formatting,
+linting and type checks, and `pnpm test` for tests. Import test APIs from
+`vite-plus/test`. Define package-level `build` scripts with `vp build` for
+Vite apps or `vp pack` for libraries. Run `pnpm build` from the root to
+build in dependency order.
+
+After `vp migrate`, check for automatic `minimumReleaseAgeExclude` entries
+and remove them before verifying the lockfile.
+
+OpenSpec is a local dev dependency. Run `pnpm install --frozen-lockfile` on
+a fresh checkout. For each `openspec` command in the skills, use
+`pnpm exec openspec` with the same arguments.

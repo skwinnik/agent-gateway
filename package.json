@@ -1,0 +1,18 @@
+{
+  "name": "agent-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp run -r --parallel --if-present dev",
+    "build": "vp run -r --if-present build",
+    "check": "vp check",
+    "fmt": "vp fmt",
+    "lint": "vp lint",
+    "test": "vp test"
+  },
+  "devDependencies": {
+    "@fission-ai/openspec": "2.4.2",
+    "vite-plus": "catalog:"
+  },
+  "packageManager": "pnpm@12.23.0"
+}
