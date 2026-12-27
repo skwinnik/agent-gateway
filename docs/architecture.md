@@ -4,6 +4,21 @@ One administrator manages the gateway. A single Telegram bot can serve
 several private chats and groups. Each chat has its own list of allowed
 agents. Agents run in isolated environments on local computers or in a cluster.
 
+## Public repository and releases
+
+Agent Gateway is a public open-source project. Keep personal data, secrets,
+and private deployment details out of the repository and its history.
+Use fictional identities, synthetic data, and placeholders in documentation,
+configuration examples, and test fixtures. Supply deployment settings and
+credentials at runtime. Keep local paths, real chat IDs, session transcripts,
+logs, and databases out of commits and release artifacts.
+
+Each component intended for public distribution can ship as a versioned
+package on the public npm registry, a versioned container image on Docker Hub,
+or both. Publish only explicitly selected components. Before publishing,
+inspect the package tarballs and image layers, including their metadata,
+for private information.
+
 ## Access model
 
 A **channel** is an integration such as a Telegram bot. A **destination**
