@@ -444,3 +444,55 @@ footer {
     font-size: 14px;
   }
 }
+
+.channels {
+  min-width: 0;
+}
+.channel-form {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin: 20px 0;
+  min-width: 0;
+}
+.channel-form input,
+.channel-form textarea {
+  width: min(100%, 560px);
+  max-width: 100%;
+}
+.channel-form textarea {
+  font-family: "Courier New", monospace;
+  overflow-wrap: anywhere;
+}
+.channel-form p {
+  margin: 0;
+  line-height: 1.5;
+  color: #555b53;
+}
+.registry .channel-chat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  min-width: 0;
+}
+.channel-chat > *,
+.channels label,
+.channels h3,
+.channels .registry-group,
+.channels li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.channels .issued-link {
+  min-width: 0;
+}
+.channels .issued-link textarea {
+  width: 100%;
+}
+@media (max-width: 640px) {
+  .channels button {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+}

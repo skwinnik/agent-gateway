@@ -20,7 +20,7 @@
 
 ## 4. Protected registry experience
 
-- [ ] 4.1 Add a minimal channel/chat panel to the existing protected `packages/admin-ui` React entry and typed same-origin client/lifecycle; verify adjacent TSX tests for create, state toggle, rotation, paging, allowlist replacement, exact response validation and one-time secret clearing.
+- [x] 4.1 Add a minimal channel/chat panel to the existing protected `packages/admin-ui` React entry and typed same-origin client/lifecycle; verify adjacent TSX tests for create, state toggle, rotation, paging, allowlist replacement, exact response validation and one-time secret clearing.
 - [ ] 4.2 Exercise the real protected page with synthetic browser and keyboard fixtures for focus, responsive layout, hide/pagehide/pageshow/history return, superseded or delayed responses, denial and unmount cleanup; verify standalone gateway-admin still makes no privileged API requests.
 - [ ] 4.3 Use the `write-public-docs` skill to update affected `public-docs/` administrator and integration guidance with synthetic identifiers and clear planned-versus-available language; verify the documented local steps and boundaries against the implementation and tests before merge.
 
