@@ -1,0 +1,9 @@
+name: Publish verified gateway image
+description: Publish only the previously verified OCI identity
+runs:
+  using: composite
+  steps:
+    - name: Publish and verify anonymous identity
+      shell: bash
+      working-directory: /
+      run: /usr/bin/python3 -I "$GITHUB_ACTION_PATH/registry.py"

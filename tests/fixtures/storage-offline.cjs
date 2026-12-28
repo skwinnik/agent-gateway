@@ -14,9 +14,9 @@ if (process.env.FORBID_SQLITE) {
       return next(specifier, context);
     },
   });
-  const original = process.getBuiltinModule;
+  const original = Reflect.get(process, "getBuiltinModule");
   process.getBuiltinModule = function (name) {
     if (name === "node:sqlite" || name === "sqlite") throw new Error("SQLITE_FORBIDDEN");
-    return original(name);
+    return original.call(this, name);
   };
 }

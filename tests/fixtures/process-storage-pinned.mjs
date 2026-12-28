@@ -1,5 +1,5 @@
 import { readSync, writeSync } from "node:fs";
-import { openStore } from "../../packages/process-storage/src/index.mjs";
+import { openStore } from "../../packages/process-storage/src/index.ts";
 const store = openStore({ role: "gateway", stateDir: process.argv[2], create: true });
 writeSync(1, "READY\n");
 const gate = Buffer.alloc(1);

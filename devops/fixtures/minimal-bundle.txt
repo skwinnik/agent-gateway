@@ -1,0 +1,1 @@
+Synthetic accepted bundle bytes, treated only as data.

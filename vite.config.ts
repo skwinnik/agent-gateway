@@ -3,8 +3,22 @@ import { defineConfig } from "vite-plus";
 export default defineConfig(({ mode }) => ({
   test: {
     include:
-      mode === "storage-bundles" ? ["tests/storage-bundles.test.mjs"] : ["tests/**/*.test.mjs"],
-    exclude: mode === "storage-bundles" ? [] : ["tests/storage-bundles.test.mjs"],
+      mode === "storage-bundles"
+        ? ["tests/storage-bundles.test.mjs", "packages/**/*.bundle.test.ts"]
+        : [
+            "tests/**/*.test.mjs",
+            "tests/**/*.test.ts",
+            "apps/**/*.test.ts",
+            "apps/**/*.test.tsx",
+            "packages/**/*.test.ts",
+            "packages/**/*.test.tsx",
+            "devops/**/*.test.ts",
+            "devops/**/*.test.tsx",
+          ],
+    exclude:
+      mode === "storage-bundles"
+        ? ["**/node_modules/**"]
+        : ["**/node_modules/**", "tests/storage-bundles.test.mjs", "packages/**/*.bundle.test.ts"],
     fileParallelism: false,
   },
   fmt: {

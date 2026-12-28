@@ -2,6 +2,34 @@
 
 [Architecture overview](../architecture.md) · [Agent protocol](agent-protocol.md) · [Routing](routing.md) · [Channels](channels.md)
 
+## Current scaffold
+
+The present gateway serves exact health and revision probes. Agent Host and
+Telegram provide diagnostic checks against those probes. Each Node application
+also exposes offline storage commands. `packages/gateway-probes` owns probe
+validation, while `packages/process-storage` owns the role-bound SQLite
+metadata store and its inspection rules. These entries run directly as Node 24
+TypeScript ESM from `src/`; each application also packs a single ESM file with
+Vite+.
+
+The gateway's administrative entry binds protected resources from
+`packages/admin-ui` at pack time. Source process tests prepare the same built
+resource map once before launching child processes. Node code consumes the
+build module's typed resource contract; browser components remain in the UI
+package's TSX graph. The gateway's configuration, serving, assertion
+verification, key transport and request coordinator have separate typed
+modules. Status reflects the actual diskless or configured storage mode and
+does not mutate storage.
+
+Keep application imports directed toward shared packages. Use strict Node and
+browser TypeScript projects, Vite+ package builds, adjacent `vite-plus/test`
+behavior tests, and real process fixtures for access and storage boundaries.
+Delivery workflow logic is organized under `devops/` during this refactor;
+package acceptance still runs against the actual single-file gateway output.
+
+The layout below describes planned agent and channel integrations beyond this
+scaffold.
+
 Agents connect to one gateway from local computers or a cluster. Each owns
 its runtime, tools, credentials, and session storage. An agent's role does
 not determine which driver it uses. Two installations of Pi can represent

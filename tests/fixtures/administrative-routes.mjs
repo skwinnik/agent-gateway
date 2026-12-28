@@ -1,6 +1,6 @@
 import { test, expect } from "vite-plus/test";
 import { join } from "node:path";
-import { openStore } from "../../packages/process-storage/src/index.mjs";
+import { openStore } from "../../packages/process-storage/src/index.ts";
 import {
   successfulResource,
   withAdministration as runAdministration,

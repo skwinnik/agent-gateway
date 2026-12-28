@@ -1,0 +1,27 @@
+name: Prepare verified gateway image
+description: Validate producer binding and import the checked OCI archive as data
+inputs:
+  artifact-id:
+    description: Current producer artifact ID
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Validate producer binding
+      shell: bash
+      working-directory: /
+      run: /usr/bin/bash "$GITHUB_ACTION_PATH/binding.sh"
+    - name: Bootstrap verified regctl
+      shell: bash
+      working-directory: /
+      run: /usr/bin/bash "$GITHUB_ACTION_PATH/bootstrap-regctl.sh" "$RUNNER_TEMP/regctl"
+    - name: Download exact artifact
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ runner.temp }}/incoming
+        merge-multiple: true
+    - name: Verify original archive
+      shell: bash
+      working-directory: /
+      run: /usr/bin/bash "$GITHUB_ACTION_PATH/archive.sh"

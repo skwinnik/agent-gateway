@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 
-const source = new URL("../packages/process-storage/src/index.mjs", import.meta.url).href;
+const source = new URL("../packages/process-storage/src/index.ts", import.meta.url).href;
 async function fixture(fn) {
   const root = mkdtempSync(join(tmpdir(), "process-storage-"));
   const stateDir = join(root, "state");
@@ -113,35 +113,8 @@ test("oversized sparse main database is rejected before inspection copying or mu
     const child = spawnSync(
       process.execPath,
       [
-        "--input-type=module",
-        "-e",
-        `import assert from "node:assert/strict";
-        import fs from "node:fs";
-        import { syncBuiltinESMExports } from "node:module";
-        const [source, stateDir, file] = process.argv.slice(1);
-        const api = await import(source);
-        fs.writeFileSync(file, "synthetic foreign database", { mode: 0o600 });
-        const original = fs.mkdtempSync;
-        let copies = 0;
-        fs.mkdtempSync = () => { copies++; throw new Error("inspection copy attempted"); };
-        syncBuiltinESMExports();
-        try {
-          for (const size of [8 * 1024 * 1024 + 1, 2 ** 40]) {
-            fs.truncateSync(file, size);
-            const before = fs.lstatSync(file, { bigint: true });
-            const directory = fs.lstatSync(stateDir, { bigint: true });
-            assert.throws(() => api.inspectStore({ role: "gateway", stateDir }), /size limit/);
-            assert.throws(() => api.openStore({ role: "gateway", stateDir, create: true }), /size limit/);
-            assert.equal(copies, 0);
-            assert.deepEqual(fs.lstatSync(file, { bigint: true }), before);
-            assert.deepEqual(fs.lstatSync(stateDir, { bigint: true }), directory);
-            assert.deepEqual(fs.readdirSync(stateDir), ["state.sqlite"]);
-          }
-        } finally {
-          fs.mkdtempSync = original;
-          syncBuiltinESMExports();
-        }`,
-        source,
+        new URL("./fixtures/process-storage-child.ts", import.meta.url).pathname,
+        "oversized-sparse",
         stateDir,
         file,
       ],
@@ -157,15 +130,8 @@ test("oversized logical database committed only in WAL is rejected unchanged", a
     const child = spawnSync(
       process.execPath,
       [
-        "--input-type=module",
-        "-e",
-        `import { DatabaseSync } from "node:sqlite";
-        import { writeSync } from "node:fs";
-        const db = new DatabaseSync(process.argv[1]);
-        db.exec("PRAGMA wal_autocheckpoint=0; BEGIN; CREATE TABLE padding(value BLOB); INSERT INTO padding VALUES(zeroblob(8388608)); DROP TABLE padding; COMMIT");
-        const bytes = db.prepare("PRAGMA page_count").get().page_count * db.prepare("PRAGMA page_size").get().page_size;
-        writeSync(1, String(bytes));
-        process.kill(process.pid, "SIGKILL");`,
+        new URL("./fixtures/process-storage-child.ts", import.meta.url).pathname,
+        "oversized-wal",
         file,
       ],
       { env: {}, encoding: "utf8" },
@@ -182,7 +148,7 @@ test("oversized logical database committed only in WAL is rejected unchanged", a
   });
 });
 test("logical size validation precedes all row materialization and permits the exact cap", async () => {
-  const { validate } = await import("../packages/process-storage/src/schema.mjs");
+  const { validate } = await import("../packages/process-storage/src/schema.ts");
   for (const pages of [2048, 2049]) {
     let rows = 0;
     const values = {
@@ -212,11 +178,15 @@ test("logical size validation precedes all row materialization and permits the e
 test("foreign rollback and incompatible crash WAL are rejected without original mutations", async () => {
   await fixture(({ api, stateDir, file }) => {
     for (const wal of [false, true]) {
-      const code = `import{DatabaseSync}from'node:sqlite';const d=new DatabaseSync(process.argv[1]);d.exec("${wal ? "PRAGMA journal_mode=WAL;" : ""}CREATE TABLE foreign_table(x);INSERT INTO foreign_table VALUES(9)");console.log(d.prepare('PRAGMA journal_mode').get().journal_mode);${wal ? "process.kill(process.pid,'SIGKILL')" : "d.close()"}`;
-      const p = spawnSync(process.execPath, ["--input-type=module", "-e", code, file], {
-        env: {},
-        encoding: "utf8",
-      });
+      const p = spawnSync(
+        process.execPath,
+        [
+          new URL("./fixtures/process-storage-child.ts", import.meta.url).pathname,
+          wal ? "foreign-wal" : "foreign-rollback",
+          file,
+        ],
+        { env: {}, encoding: "utf8" },
+      );
       expect(wal ? p.signal : p.status).toBe(wal ? "SIGKILL" : 0);
       expect(p.stdout.trim()).toBe(wal ? "wal" : "delete");
       for (const name of readdirSync(stateDir)) chmodSync(join(stateDir, name), 0o600);
@@ -229,16 +199,15 @@ test("incompatible schema committed only in WAL atop a valid closed store is rej
   await fixture(({ api, stateDir, file }) => {
     api.openStore({ role: "gateway", stateDir, create: true }).close();
     const database = readFileSync(file);
-    const code = `import { DatabaseSync } from "node:sqlite";
-      import { writeSync } from "node:fs";
-      const db = new DatabaseSync(process.argv[1]);
-      db.exec("PRAGMA wal_autocheckpoint=0; CREATE TABLE incompatible(value TEXT) STRICT");
-      writeSync(1, db.prepare("PRAGMA journal_mode").get().journal_mode);
-      process.kill(process.pid, "SIGKILL");`;
-    const child = spawnSync(process.execPath, ["--input-type=module", "-e", code, file], {
-      env: {},
-      encoding: "utf8",
-    });
+    const child = spawnSync(
+      process.execPath,
+      [
+        new URL("./fixtures/process-storage-child.ts", import.meta.url).pathname,
+        "incompatible-wal",
+        file,
+      ],
+      { env: {}, encoding: "utf8" },
+    );
     expect(child.signal, child.stderr).toBe("SIGKILL");
     expect(child.stdout).toBe("wal");
     expect(readFileSync(file)).toEqual(database);
@@ -345,9 +314,8 @@ test("original writer locks fail closed without releasing same-process locks", a
       const p = spawnSync(
         process.execPath,
         [
-          "--input-type=module",
-          "-e",
-          "import{DatabaseSync}from'node:sqlite';try{new DatabaseSync(process.argv[1]).exec('BEGIN IMMEDIATE');process.exit(2)}catch{process.exit(0)}",
+          new URL("./fixtures/process-storage-child.ts", import.meta.url).pathname,
+          "lock-contender",
           file,
         ],
         { env: {} },
@@ -361,14 +329,20 @@ test("original writer locks fail closed without releasing same-process locks", a
 });
 test("simultaneous initializers exclusively create one identity", async () => {
   await fixture(async ({ stateDir, api }) => {
-    const code =
-      "const m=await import(process.argv[1]);try{const s=m.openStore({role:'gateway',stateDir:process.argv[2],create:true});console.log(JSON.stringify(s.metadata));s.close()}catch{process.exitCode=1}";
     const run = () =>
       new Promise((resolve) => {
-        const p = spawn(process.execPath, ["--input-type=module", "-e", code, source, stateDir], {
-          env: {},
-          stdio: ["ignore", "pipe", "ignore"],
-        });
+        const p = spawn(
+          process.execPath,
+          [
+            new URL("./fixtures/process-storage-child.ts", import.meta.url).pathname,
+            "simultaneous-init",
+            stateDir,
+          ],
+          {
+            env: {},
+            stdio: ["ignore", "pipe", "ignore"],
+          },
+        );
         let out = "";
         p.stdout.on("data", (b) => (out += b));
         p.on("exit", (status) => resolve({ status, out }));
@@ -417,7 +391,7 @@ test("production transactions expose bounded metadata operations, no SQL or data
 });
 test("shared private transaction primitive commits related rows and rolls back callback/COMMIT failures", async () => {
   await fixture(async ({ file }) => {
-    const { createTransactions } = await import("../packages/process-storage/src/transaction.mjs");
+    const { createTransactions } = await import("../packages/process-storage/src/transaction.ts");
     const db = new DatabaseSync(file);
     db.exec(
       "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)",
@@ -464,7 +438,7 @@ test("shared private transaction primitive commits related rows and rolls back c
 });
 test("caught statement failures cannot turn a failed transaction into success", async () => {
   await fixture(async ({ file }) => {
-    const { createTransactions } = await import("../packages/process-storage/src/transaction.mjs");
+    const { createTransactions } = await import("../packages/process-storage/src/transaction.ts");
     const db = new DatabaseSync(file);
     db.exec("CREATE TABLE sample(id INTEGER PRIMARY KEY)");
     const engine = createTransactions(db, {
@@ -507,7 +481,7 @@ test("real file replacement after preflight and after original write lock is rej
 test("private protection validators reject synthetic expected owners on real disposable state", async () => {
   await fixture(async ({ api, stateDir, file }) => {
     const { protectDirectory, protectFile } =
-      await import("../packages/process-storage/src/location.mjs");
+      await import("../packages/process-storage/src/location.ts");
     const store = api.openStore({ role: "gateway", stateDir, create: true });
     try {
       writeFileSync(file + "-journal", "synthetic sidecar", { mode: 0o600 });
@@ -550,10 +524,8 @@ test("valid crash WAL inspection preserves originals and reopen advances durable
     const p = spawnSync(
       process.execPath,
       [
-        "--input-type=module",
-        "-e",
-        "const{openStore}=await import(process.argv[1]);const s=openStore({role:'gateway',stateDir:process.argv[2],create:true});s.transaction(tx=>tx.advanceGeneration());process.kill(process.pid,'SIGKILL')",
-        source,
+        new URL("./fixtures/process-storage-child.ts", import.meta.url).pathname,
+        "valid-crash-wal",
         stateDir,
       ],
       { env: {}, encoding: "utf8" },
@@ -604,7 +576,7 @@ test("unsafe ancestors, FIFO databases, hardlinked sidecars and orphan sidecars 
 });
 test("failed rollback retires the shared primitive", async () => {
   await fixture(async ({ file }) => {
-    const { createTransactions } = await import("../packages/process-storage/src/transaction.mjs");
+    const { createTransactions } = await import("../packages/process-storage/src/transaction.ts");
     const db = new DatabaseSync(file);
     const engine = createTransactions(db, {});
     expect(() =>

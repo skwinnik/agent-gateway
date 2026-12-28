@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, lstatSync } from "node:fs";
 import sqlite from "node:sqlite";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { openStore } from "../../packages/process-storage/src/index.mjs";
+import { openStore } from "../../packages/process-storage/src/index.ts";
 
 const [root, mode] = process.argv.slice(2);
 const stateDir = join(root, "verified");
@@ -22,9 +22,9 @@ const replacement = "11111111-1111-4111-8111-111111111111";
 
 // Instrument only this disposable child and original writer. All SQL, locks,
 // storage changes and successful readbacks still use the native SQLite engine.
-const execute = NativeDatabase.prototype.exec;
-const prepare = NativeDatabase.prototype.prepare;
-const close = NativeDatabase.prototype.close;
+const execute = Reflect.get(NativeDatabase.prototype, "exec");
+const prepare = Reflect.get(NativeDatabase.prototype, "prepare");
+const close = Reflect.get(NativeDatabase.prototype, "close");
 const writers = new WeakSet();
 const instrument = {
   exec(sql) {
@@ -54,13 +54,8 @@ const instrument = {
       const contender = spawnSync(
         process.execPath,
         [
-          "--input-type=module",
-          "-e",
-          `import { DatabaseSync } from 'node:sqlite';
-         const db = new DatabaseSync(process.argv[1], { timeout: 0 });
-         try { db.exec('BEGIN IMMEDIATE'); process.exitCode = 2; }
-         catch (error) { if ((error.errcode & 255) !== 5) throw error; }
-         finally { db.close(); }`,
+          new URL("./process-storage-child.ts", import.meta.url).pathname,
+          "sqlite-busy-contender",
           file,
         ],
         { env: {}, encoding: "utf8" },

@@ -1,5 +1,5 @@
 import { createHook } from "node:async_hooks";
-import { verifyAdministrativeAssertion } from "../../apps/gateway/src/administrative-verifier.mjs";
+import { verifyAdministrativeAssertion } from "../../apps/gateway/src/administrative-verifier.ts";
 import { settings, signer } from "./administrative-http.mjs";
 
 // Reuse the acknowledged, test-only preload clock; no production clock injection.

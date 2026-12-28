@@ -4,7 +4,7 @@ import cp from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { openStore, inspectStore } from "../../packages/process-storage/src/index.mjs";
+import { openStore, inspectStore } from "../../packages/process-storage/src/index.ts";
 
 const [root, mode] = process.argv.slice(2);
 const stateDir = join(root, "bounded-state");
@@ -34,8 +34,8 @@ if (mode.startsWith("capacity-")) {
       : mode === "capacity-sufficient"
         ? 256n * 1024n * 1024n
         : required();
-  const exec = DatabaseSync.prototype.exec;
-  const close = DatabaseSync.prototype.close;
+  const exec = Reflect.get(DatabaseSync.prototype, "exec");
+  const close = Reflect.get(DatabaseSync.prototype, "close");
   let committed;
   let writer;
   let closes = 0;
@@ -194,7 +194,7 @@ if (mode.startsWith("capacity-")) {
       assert.equal(path, stateDir);
       assert.equal(opts.bigint, true);
       capacities++;
-      return { ...original.statfsSync(path, opts), bavail: 1n, bfree: 2n ** 60n };
+      return Object.assign(original.statfsSync(path, opts), { bavail: 1n, bfree: 2n ** 60n });
     };
   cp.spawnSync = (command, args, opts) => {
     copies++;
@@ -202,17 +202,19 @@ if (mode.startsWith("capacity-")) {
     options = opts;
     // Real stuck child, with an independent fallback so RED cannot hang.
     // It ignores SIGTERM; only SIGKILL meets the inspection deadline.
-    const code = `import fs from 'node:fs';
-      process.on('SIGTERM', () => {});
-      fs.writeFileSync(process.argv[2] + '/partial-copy', 'synthetic partial copy', { mode: 0o600 });
-      fs.writeFileSync(process.argv[1], String(process.pid));
-      setTimeout(() => process.exit(90), 10000);
-      setInterval(() => {}, 100);`;
-    result = spawn(command, ["--input-type=module", "-e", code, join(root, "copy-pid"), args[4]], {
-      ...opts,
-      timeout: opts.timeout || 8000,
-      killSignal: opts.killSignal || "SIGKILL",
-    });
+    result = spawn(
+      command,
+      [
+        new URL("./process-storage-stalled-copy.ts", import.meta.url).pathname,
+        join(root, "copy-pid"),
+        JSON.parse(opts.input).scratch,
+      ],
+      {
+        ...opts,
+        timeout: opts.timeout || 8000,
+        killSignal: opts.killSignal || "SIGKILL",
+      },
+    );
     return result;
   };
   syncBuiltinESMExports();

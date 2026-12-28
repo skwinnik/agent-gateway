@@ -68,7 +68,7 @@ for (const gate of ["before-commit", "after-commit", "after-ack"]) {
 test("pinned standard reader WAL survives real writer crash and quiescent reopen", async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const { lstatSync, readFileSync } = await import("node:fs");
-  const { openStore, inspectStore } = await import("../packages/process-storage/src/index.mjs");
+  const { openStore, inspectStore } = await import("../packages/process-storage/src/index.ts");
   const root = mkdtempSync(join(tmpdir(), "storage-pinned-"));
   const stateDir = join(root, "state");
   const file = join(stateDir, "state.sqlite");

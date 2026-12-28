@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 
 const [root, phase] = process.argv.slice(2);
-const source = new URL("../../packages/process-storage/src/index.mjs", import.meta.url);
+const source = new URL("../../packages/process-storage/src/index.ts", import.meta.url);
 const { openStore } = await import(source);
 const target = join(root, "target");
 const other = join(root, "other");
@@ -23,7 +23,7 @@ function swap() {
 }
 const remove = fs.rmSync;
 const NativeDatabase = sqlite.DatabaseSync;
-const execute = NativeDatabase.prototype.exec;
+const execute = Reflect.get(NativeDatabase.prototype, "exec");
 if (phase === "preflight") {
   fs.rmSync = function (path, options) {
     const result = remove(path, options);

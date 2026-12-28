@@ -1,18 +1,38 @@
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync,
-  rmSync,
-  realpathSync,
-} from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 
 let acceptedEntry;
+const revisions = new Map();
+const diagnosticEntries = new Set();
+let resourcesFile;
+let resourcesDir;
+function prepareResources() {
+  if (resourcesFile) return resourcesFile;
+  resourcesDir = mkdtempSync(join(tmpdir(), "gateway-resources-"));
+  const file = join(resourcesDir, "resources.json");
+  const child = spawnSync(
+    process.execPath,
+    [resolve("tests/fixtures/prepare-gateway-resources.ts"), file],
+    {
+      env: {},
+      encoding: "utf8",
+      timeout: 30000,
+      maxBuffer: 4096,
+    },
+  );
+  if (child.status !== 0) throw new Error("Gateway resource preparation failed");
+  resourcesFile = file;
+  return file;
+}
+export function gatewayResourceFixture() {
+  return JSON.parse(readFileSync(prepareResources(), "utf8"));
+}
+process.on("exit", () => {
+  if (resourcesDir) rmSync(resourcesDir, { recursive: true, force: true });
+});
 export function requireAcceptedEntry(entry) {
   assert.ok(typeof entry === "string" && isAbsolute(entry), "Accepted entry is required");
   assert.ok(realpathSync(entry) === entry, "Accepted entry must be the actual file");
@@ -27,38 +47,26 @@ export function gatewayFixture(entry, revision) {
 
 export function fixture(app, revision = "a".repeat(40)) {
   assert.ok(!acceptedEntry, "Source fixtures are forbidden during package acceptance");
+  assert.ok(["gateway", "agent-host", "telegram"].includes(app), "Unknown application");
   const dir = mkdtempSync(join(tmpdir(), "app-test-"));
   try {
     const bundled = process.env.STORAGE_BUNDLES === "1";
-
-    if (!bundled) {
-      for (const name of [
-        "gateway-probes",
-        "process-storage",
-        ...(app === "gateway" ? ["admin-ui"] : []),
-      ]) {
-        const shared = join(dir, "node_modules/@agent-gateway", name);
-        mkdirSync(shared, { recursive: true });
-        cpSync(`packages/${name}/src`, join(shared, "src"), { recursive: true });
-        cpSync(`packages/${name}/package.json`, join(shared, "package.json"));
-      }
-    }
-    if (!bundled && app === "gateway") {
-      cpSync(realpathSync("apps/gateway/node_modules/jose"), join(dir, "node_modules/jose"), {
-        recursive: true,
-        dereference: true,
-      });
-    }
-    if (!bundled) cpSync(`apps/${app}/src`, dir, { recursive: true });
-    const entry = join(dir, "index.mjs");
-    writeFileSync(
-      entry,
-      "process.send?.({ ready: true });\n" +
-        readFileSync(`apps/${app}/${bundled ? "dist" : "src"}/index.mjs`, "utf8").replaceAll(
-          "__GATEWAY_REVISION__",
-          JSON.stringify(revision),
+    const entry = join(dir, bundled ? "index.mjs" : "index.ts");
+    if (bundled) cpSync(resolve(`apps/${app}/dist/index.mjs`), entry);
+    else
+      symlinkSync(
+        resolve(
+          app === "gateway"
+            ? "tests/fixtures/gateway-source-launcher.ts"
+            : `apps/${app}/src/index.ts`,
         ),
-    );
+        entry,
+      );
+    if (app === "gateway" && !bundled) {
+      prepareResources();
+      revisions.set(entry, revision);
+    }
+    if (app !== "gateway") diagnosticEntries.add(entry);
     return { dir, entry };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
@@ -69,18 +77,34 @@ export function fixture(app, revision = "a".repeat(40)) {
 export function launch(entry, args = [], overrides = {}) {
   if (acceptedEntry) assert.ok(entry === acceptedEntry, "Launch must use the accepted entry");
   const started = performance.now();
+  const sourceRevision = revisions.get(entry);
   const child = spawn(process.execPath, [entry, ...args], {
     cwd: tmpdir(),
-    env: { PATH: "/usr/bin:/bin", ...overrides },
+    env: {
+      PATH: "/usr/bin:/bin",
+      ...(sourceRevision === undefined
+        ? {}
+        : {
+            SOURCE_FIXTURE_REVISION: String(sourceRevision),
+            SOURCE_RESOURCES_FILE: resourcesFile,
+          }),
+      ...overrides,
+      ...(diagnosticEntries.has(entry)
+        ? {
+            NODE_OPTIONS: `--require=${JSON.stringify(resolve("tests/fixtures/diagnostic-ready.cjs"))} ${typeof overrides.NODE_OPTIONS === "string" ? overrides.NODE_OPTIONS : ""}`,
+          }
+        : {}),
+    },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
   if (acceptedEntry && child.spawnargs[1] !== acceptedEntry) {
     child.kill("SIGKILL");
     throw new Error("Launch did not use the accepted entry");
   }
-  let readyAt;
+  let readyAt = started;
   child.on("message", (message) => {
-    if (message.ready === true) readyAt = performance.now();
+    if (message && typeof message === "object" && message.ready === true)
+      readyAt = performance.now();
   });
   let stdout = "",
     stderr = "";
