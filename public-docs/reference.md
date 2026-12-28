@@ -159,6 +159,96 @@ revoked link returns `409`; capacity or storage failure may return `409` or
 `503`. A lost `201` may still mean enrollment committed. Use
 [safe recovery](guides.md#enroll-an-agent-host) rather than replaying the link.
 
+## Agent Host proxy header configuration
+
+If your Agent Host must pass an access proxy, set `AGENT_HOST_CONFIG_FILE` to a
+local regular file before `connect`. The optional file is UTF-8 JSON with exactly
+one top-level `gateway` object containing exactly `origin` and `httpHeaders`:
+
+```json
+{
+  "gateway": {
+    "origin": "https://agent.example.test",
+    "httpHeaders": {
+      "CF-Access-Client-Id": "${PROXY_CLIENT_ID}",
+      "CF-Access-Client-Secret": "${PROXY_CLIENT_SECRET}"
+    }
+  }
+}
+```
+
+Replace the fictional origin with your configured agent origin and supply both
+environment variables to the Agent Host process. Values in `httpHeaders` must
+be exact `${NAME}` environment references, never literal credentials. An empty
+map is valid; omitting `AGENT_HOST_CONFIG_FILE` sends no extra headers. The file
+is limited to 8 KiB and 16 distinct header names of at most 128 characters each.
+Each resolved value must be
+nonempty printable ASCII, at most 1,024 characters. Duplicate keys, missing
+environment values, invalid names and protocol-controlled names are rejected
+before registration. Protected names include `Host`, `Signature`,
+`Signature-Input`, `Content-Digest`, `Content-Length`, `Content-Type`,
+`Transfer-Encoding`, `Connection`, `Upgrade`, `Authorization`, `Forwarded`,
+`Origin`, `Digest`, `TE`, `Trailer`, `Expect`, `Keep-Alive`, `Sec-WebSocket-*`
+and `X-Forwarded-*` (case-insensitive). For signed attempts, proxy headers and
+protocol headers must fit together within 8 KiB.
+
+The origin must be a canonical HTTPS DNS origin without a port, path or trailing
+slash. The Host applies headers to registration. Its signed-request preparation
+API can apply the same configuration to later attempts when the caller supplies
+it. Each request must use the same scheme, hostname and effective port 443;
+later attempts must also match the saved enrollment origin. Requests use the
+public origin as `Host` and TLS server name; a proxy must preserve that raw
+authority and the request body. The Host does not follow redirects, so proxy
+credentials are not sent to another origin. These headers permit proxy transit;
+they do not authenticate the agent to the gateway. Keep the file and resolved
+environment values private.
+
+## Signed agent request contract
+
+This wire contract is for developers of native clients using an enrolled P-256
+key and its registered leaf certificate. The Agent Host code can prepare these
+requests, but its `start` command only checks identity offline; it does not send
+them. Signing a request does not establish a tunnel or deliver an event.
+
+The two exact request attempts are a WebSocket upgrade `GET /api/agent/tunnel`
+and `POST /api/agent/events`, both at the configured agent HTTPS origin. Use one
+raw `Host` equal to the lowercase public DNS authority without a port. A TLS
+terminating proxy must preserve this Host, the raw target and event body; an
+internal proxy address or `X-Forwarded-*` header cannot replace signed authority.
+No query, trailing slash or alternate method is part of this profile. Do not
+follow redirects.
+
+Each request carries exactly one RFC 9421 `Signature-Input` and `Signature`
+with label `agent`, algorithm `ecdsa-p256-sha256`, and `keyid` equal to the
+lowercase SHA-256 hex fingerprint of the registered leaf certificate DER. Sign
+`@method`, `@authority`, `@path` in that order. For an event, also sign
+`content-digest` after those three components. Use integer Unix-second
+`created` and `expires` parameters and a fresh 32-byte random nonce encoded as
+43-character unpadded base64url. The proof must be no more than five minutes
+old, no more than 30 seconds in the future, unexpired, and valid for at most
+five minutes from creation. An event must have exactly one RFC 9530
+`Content-Digest` in the form `sha-256=:<base64 SHA-256 of exact body bytes>:`.
+The event body limit is 64 KiB; the request header limit is 8 KiB.
+
+The gateway verification code checks the certificate fingerprint, registered
+issuer, client purpose, validity, agent ID and public-key binding. A disabled
+registry identity cannot authenticate; re-enabling the same valid identity
+restores eligibility. The gateway's replay store admits a nonce once per
+certificate and retains it across restarts through its validity window. For
+every retry or reconnect, create a fresh nonce and signature. For an event
+retry, keep the same event bytes and calculate the digest over those bytes
+again. Never reuse a previous proof, even if its response was lost.
+
+For requests that reach the configured agent handler:
+
+- `501 Not Implemented` means the gateway authenticated the attempt and recorded
+  its nonce. It did not open a WebSocket (`101`) or accept or acknowledge an event.
+- `403 Forbidden` means the gateway denied the attempt. This includes invalid
+  signatures, replayed proofs and disabled registrations.
+
+A wrong authority or target grants no agent access. A connection can close
+without a response on timeout; never infer delivery from a missing response.
+
 ## Check a local denial without credentials
 
 As the local administrator, use an isolated development machine with no external
@@ -230,9 +320,9 @@ pnpm --filter '@agent-gateway/telegram' run start storage status --state-dir "$s
 it validates writable use and commits a metadata update without resetting identity
 or schema. `status` never creates missing state and leaves original database and
 sidecar files unchanged. Both commands are offline and require no credentials.
-Gateway v2 storage contains the registry and issuer; Agent Host v2 contains a
-private identity. Telegram remains v1. There are no conversation records,
-generic SQL/KV commands or browser database access.
+Gateway v3 storage contains the registry, issuer and bounded agent nonce replay
+state; Agent Host v2 contains a private identity. Telegram remains v1. There
+are no conversation records, generic SQL/KV commands or browser database access.
 
 The gateway uses storage only when explicitly configured after initialization:
 
@@ -269,8 +359,11 @@ a newline:
 {"role":"gateway","schemaVersion":1,"journalMode":"wal","validation":"valid"}
 ```
 
-Once the gateway registry or Agent Host identity is initialized, that role
-reports `schemaVersion:2`; Telegram continues to report `schemaVersion:1`.
+Once the gateway registry is initialized, gateway reports `schemaVersion:3`;
+Agent Host identity initialization reports `schemaVersion:2`. An existing
+gateway v2 registry store remains v2 under `storage status` until its first
+configured writable open migrates it atomically to v3. Telegram continues to
+report `schemaVersion:1`.
 Identity and generation are not exposed. Status does not prove successful writes,
 future writable durability or absence of conflicting locks on the original.
 It needs a writable state directory and free scratch space to inspect a private

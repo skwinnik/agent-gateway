@@ -15,22 +15,27 @@ channel; anyone holding it can enroll once before it expires.
 
 Before enabling enrollment on an existing store, stop its users and preserve a
 coherent private backup of the whole directory, including SQLite sidecars.
-First registry startup migrates gateway v1 to v2; first host `connect` migrates
+First registry startup migrates gateway v1 through v2 to v3; an existing gateway
+registry v2 store migrates to v3 on writable open. First host `connect` migrates
 Agent Host v1 to v2. These migrations commit atomically. If startup or
-connection is interrupted, inspect the stopped store with `storage status`
-before retrying; it may already be v2. Do not edit the schema or discard the
-private identity. An older build that only accepts v1 cannot open a v2 store.
-To roll back to that build, stop all users and restore the matching pre-migration
-backup as a whole; any enrollment recorded after that backup is lost and needs
-a fresh invitation when you return to the newer build. Removing
-`GATEWAY_AGENT_ORIGIN` stops registry routes on the current build but does not
-erase v2 records or convert the store back to v1.
+connection is interrupted, stop all store users and inspect with `storage status`
+before retrying; a gateway store may still use its previous schema or already
+be at v3. Do not edit the schema or
+discard the private identity. An older build cannot open a newer schema it does
+not support. To roll back, stop all users and restore the matching pre-migration
+backup as a whole; changes recorded after that backup are lost. There is no
+schema downgrade. Removing `GATEWAY_AGENT_ORIGIN` stops registry routes on the
+current build but does not erase registry records or convert the store.
 
 1. In the protected Gateway Admin page, select **Issue link** under **Agent
    registry**. Copy the full `https://agent.example.test/connect#…` link when
    it appears. The `agent.example.test` name is fictional; use your configured
    agent origin. The page shows the link only once.
-2. On the Agent Host, set `host_state_dir` to its initialized, protected state
+2. If registration passes through an access proxy, configure the optional
+   [Agent Host proxy headers](reference.md#agent-host-proxy-header-configuration)
+   on the Host before `connect`. The configured origin must match the link's
+   origin exactly. Keep the referenced environment values private.
+3. On the Agent Host, set `host_state_dir` to its initialized, protected state
    directory and run the command below. At **Enrollment link:**, paste
    the full link and press Enter. Input is hidden; keep the link out of command
    arguments, shell history, logs and shared screens.
@@ -39,7 +44,7 @@ erase v2 records or convert the store back to v1.
    pnpm --filter '@agent-gateway/agent-host' run start connect --state-dir "$host_state_dir"
    ```
 
-3. Expect `Agent enrollment complete.` and exit `0`. Then run:
+4. Expect `Agent enrollment complete.` and exit `0`. Then run:
 
    ```sh
    pnpm --filter '@agent-gateway/agent-host' run start start --state-dir "$host_state_dir"
@@ -50,7 +55,9 @@ erase v2 records or convert the store back to v1.
    **Refresh registry** to see that ID listed as **Offline**.
 
 Tunnel connection, event delivery and online presence are unavailable in this
-version; enrollment does not start them.
+version; enrollment does not start them. See the
+[signed request contract](reference.md#signed-agent-request-contract) if you
+build a native integration.
 
 If `connect` prints `Enrollment unavailable. No registration was sent.`, fix
 the input, store or connection and retry with a valid link. If it prints

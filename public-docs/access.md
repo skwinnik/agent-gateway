@@ -45,13 +45,17 @@ administrative headers or retrieving signing keys.
 | `GET /healthz`                                                                                            | Public `200`, body exactly `ok`.                                           |
 | `GET /revision`                                                                                           | Public `200`, body is the baked lowercase 40-character revision.           |
 | `GET /`, `GET /assets/admin.css`, `GET /assets/admin.js`, `GET /assets/gate.svg`, `GET /api/admin/status` | Enter the administrative boundary when enabled; empty `404` when disabled. |
+| Registry and agent requests                                                                               | Use the separate rules below when configured.                              |
 | Any other method or raw target                                                                            | Empty `404`, without authorization or key retrieval.                       |
 
 When registry storage and the agent origin are configured, five exact
 [registry admin routes](reference.md#registry-administration-api) enter the
 same human assertion boundary. Exact `POST /api/agent/register` is available
 under the configured agent Host with a one-use token and no human assertion.
-Without registry configuration, these routes return empty `404` responses.
+The `GET /api/agent/tunnel` upgrade and `POST /api/agent/events` require an
+[enrolled agent's signature](reference.md#signed-agent-request-contract), not
+an administrator's assertion. Without registry configuration, none of these
+registry or agent routes grant access.
 
 There is no implicit `HEAD`, `OPTIONS` preflight, redirect, path normalization or
 fallback. Queries (even a bare `?`), trailing slashes, case changes, encoded paths,
@@ -165,6 +169,19 @@ identity. Keep both stores and coherent backups private; access to either can
 expose enrollment authority or an agent identity. The URL fragment holds the
 invitation token for transfer to the native host; the browser is not the
 enrollment client.
+
+### Agent request authority
+
+An enrolled agent's signed request uses its own certificate and private key,
+separate from the administrator's human assertion and the one-use enrollment
+link. An access proxy may require additional
+[origin-bound proxy headers](reference.md#agent-host-proxy-header-configuration),
+but those headers alone do not grant agent access. The gateway verification
+code derives the agent ID from the registered certificate, checks the current
+disabled flag and rejects repeated nonces. The
+[signed request contract](reference.md#signed-agent-request-contract) describes
+the exact proof and explains why authentication does not start a tunnel or
+confirm delivery.
 
 ## Who can see my conversations?
 

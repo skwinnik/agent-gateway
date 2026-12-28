@@ -371,9 +371,10 @@ Successful status exits `0` and prints one JSON line, for example:
 {"role":"gateway","schemaVersion":1,"journalMode":"wal","validation":"valid"}
 ```
 
-The other stores report their own role. Gateway enrollment and Agent Host
-connection each migrate their own v1 store to v2 when first initialized; the
-status command itself never migrates. Telegram stays v1. The `wal` journal mode uses a write-ahead
+The other stores report their own role. Gateway enrollment migrates v1 through
+v2 to v3; an existing gateway registry v2 store migrates to v3 on writable
+open. Agent Host connection migrates its v1 store to v2. The status command
+itself never migrates. Telegram stays v1. The `wal` journal mode uses a write-ahead
 log (WAL). Status validates metadata without changing the original database or
 sidecars, but uses temporary private inspection space inside the state directory.
 It does not prove that writes will succeed or that the original is free of
