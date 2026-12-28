@@ -61,7 +61,7 @@ test("real signed WSS has one handshake owner, exact authority and fresh scoped 
           { tcpPort: peer.port, ca: peer.ca, lookup: loopback },
         ),
       ).toEqual({ retry: false, reason: "superseded" });
-      expect(phases).toEqual(["initializing", "ready"]);
+      expect(phases).toEqual(["initializing", "ready", "closing"]);
     }
     for (const fields of headers) {
       const names = fields

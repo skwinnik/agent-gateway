@@ -138,16 +138,27 @@ export async function runTunnelConnection(
     resolverAbort.abort();
     settle();
   };
+  const leaveReady = (): void => {
+    if (!ready || ending || closed) return;
+    ready = false;
+    clearTimeout(heartbeatTimer);
+    if (!signal.aborted) events.phase("closing");
+  };
+  // ws replies to a peer Close via close(), but emits "close" only after
+  // transport cleanup. The grace period is not stable ready time.
+  class HostSocket extends WebSocket {
+    override close(code?: number, data?: string | Buffer): void {
+      super.close(code, data);
+      if (this.readyState === WebSocket.CLOSING) leaveReady();
+    }
+  }
   const end = (failure: TunnelFailure, code = 1000): void => {
     if (ending || closed) return;
     // A received Close already has ws's bounded grace period. Let its close
     // event classify the peer's code instead of racing it with a watchdog.
     // Local frame errors also put ws in CLOSING and must remain terminal.
     if (opened && socket?.readyState === WebSocket.CLOSING && failure.retry) {
-      if (ready) {
-        ready = false;
-        if (!signal.aborted) events.phase("closing");
-      }
+      leaveReady();
       clearTimeout(initTimer);
       clearTimeout(heartbeatTimer);
       resolverAbort.abort();
@@ -252,7 +263,7 @@ export async function runTunnelConnection(
         },
       };
       const port = dial.tcpPort === undefined ? "" : `:${dial.tcpPort}`;
-      socket = new WebSocket(`wss://${prepared.hostname}${port}${prepared.target}`, socketOptions);
+      socket = new HostSocket(`wss://${prepared.hostname}${port}${prepared.target}`, socketOptions);
       socket.on("error", (error: unknown) => end(classifyError(error)));
       socket.on("unexpected-response", (req, response) => {
         end(classifyUpgrade(response.statusCode ?? 0));

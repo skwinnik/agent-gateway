@@ -161,14 +161,14 @@ test.each([4001, 4003])(
     const fixture = await peer();
     const observed = observeTransport();
     const abort = new AbortController();
-    let ready = false;
+    const phases: string[] = [];
     const failures: unknown[] = [];
     const run = runTunnelConnection(
       { stateDir: "/unused", origin: "https://enroll.example" },
       abort.signal,
       {
         phase(phase) {
-          ready ||= phase === "ready";
+          phases.push(phase);
         },
         failed(failure) {
           failures.push(failure);
@@ -180,11 +180,13 @@ test.each([4001, 4003])(
       return result;
     });
     try {
-      await waitFor(() => ready);
+      await waitFor(() => phases.at(-1) === "ready");
       const payload = Buffer.alloc(2);
       payload.writeUInt16BE(code);
       const started = performance.now();
       fixture.socket().write(frame(8, payload));
+      await waitFor(() => phases.at(-1) === "closing", 500);
+      expect(failures).toEqual([]);
       await waitFor(() => observed.order.includes("attempt-complete"), 2400);
       expect(performance.now() - started).toBeLessThan(2400);
       expect(await run).toEqual({
