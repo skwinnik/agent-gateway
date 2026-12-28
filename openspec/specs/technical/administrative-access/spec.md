@@ -32,12 +32,12 @@ Gateway help, malformed argument handling and storage commands SHALL dispatch in
 
 ### Requirement: Finite exact route surface
 
-Only the exact administrative GET targets and configured registry routes SHALL enter administrative authorization. The two exact probes SHALL stay public. Other raw targets or methods reaching the administrative handler SHALL return empty 404 before key retrieval, without normalization, fallback or redirect. Separately configured exact registration and signed-agent routes SHALL follow their agent contracts without administrative authorization.
+Only the exact administrative GET targets and configured registry and channel management routes SHALL enter administrative authorization. The two exact probes SHALL stay public. Other raw targets or methods reaching the administrative handler SHALL return empty 404 before key retrieval, without normalization, fallback or redirect. Configured exact registration, signed-agent and adapter routes SHALL use their own authentication, not administrative Access.
 
 #### Scenario: Exact administrative and public targets
 
-- **WHEN** a request targets `/`, `/assets/admin.css`, `/assets/admin.js`, `/assets/gate.svg`, `/api/admin/status`, `/healthz` or `/revision` with GET, or an exact configured registry route
-- **THEN** only the administrative and registry targets enter human authorization; the two probes remain public
+- **WHEN** a request targets `/`, `/assets/admin.css`, `/assets/admin.js`, `/assets/gate.svg`, `/api/admin/status`, `/healthz` or `/revision` with GET, or an exact configured registry or channel-management route
+- **THEN** only the administrative, registry and channel-management targets enter human authorization; the two probes remain public
 
 #### Scenario: Parser rejects malformed HTTP
 
@@ -51,7 +51,7 @@ Only the exact administrative GET targets and configured registry routes SHALL e
 
 #### Scenario: Every protected resource requires verification
 
-- **WHEN** each exact protected GET route and registry mutation is requested with administration enabled
+- **WHEN** each exact protected GET route and registry or channel-management mutation is requested with administration enabled
 - **THEN** no HTML, CSS, script, SVG or status data is sent until that request independently passes verification
 - **AND** successful authorized HTML, CSS, JavaScript and SVG requests return 200 with Cache-Control: no-store and Content-Type media types text/html, text/css, text/javascript and image/svg+xml respectively
 
@@ -64,6 +64,11 @@ Only the exact administrative GET targets and configured registry routes SHALL e
 
 - **WHEN** an exact configured signed agent route receives an agent proof without a human Access assertion
 - **THEN** it enters agent authentication without fetching administrative keys or exposing an administrative resource
+
+#### Scenario: Channel management and adapter separation
+
+- **WHEN** an exact channel-management route is configured with writable gateway storage, or the separately configured channel access route receives an adapter bearer
+- **THEN** channel management requires current human Access verification and same-origin mutation checks; adapter access does not fetch administrative keys or expose administrative data
 
 ### Requirement: Raw header identity and neutral denials
 
@@ -266,7 +271,7 @@ Colocated TS(X) tests SHALL exercise both entries and their modules via `vite-pl
 
 ### Requirement: Protected registry client and CSRF boundary
 
-The protected React entry SHALL render the registry only when the exact bounded registry response succeeds. Registry reads and mutations SHALL be same-origin, no-store, redirect-rejecting and deadline-bound. Every mutation SHALL send a browser-derived exact Origin and require the gateway to compare it with the configured administrative origin after current Access verification; no browser-stored token SHALL substitute for Access.
+The protected React entry SHALL render registry and channel controls only when their respective exact bounded responses succeed. Registry and channel reads and mutations SHALL be same-origin, no-store, redirect-rejecting and deadline-bound. Every mutation SHALL send a browser-derived exact Origin and require the gateway to compare it with the configured administrative origin after current Access verification; no browser-stored token SHALL substitute for Access.
 
 #### Scenario: Registry interaction and stale response
 
@@ -277,3 +282,8 @@ The protected React entry SHALL render the registry only when the exact bounded 
 
 - **WHEN** a registry request fails, redirects, exceeds limits, loses Access or finishes after a newer view request
 - **THEN** old registry values and any issued link clear, no stale result reappears, and the view shows neutral unavailability
+
+#### Scenario: Channel view lifecycle
+
+- **WHEN** a channel view is hidden, restored, navigated away from, denied Access or superseded by a newer request
+- **THEN** previous channel values and any newly issued bearer clear, obsolete responses cannot restore them, and a visible return fetches current state

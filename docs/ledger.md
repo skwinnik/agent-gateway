@@ -6,7 +6,7 @@
 - [x] Protect the [admin UI and API](architecture/channels.md#administrative-access) with Cloudflare Access for one administrator and validate every administrative request.
 - [x] Implement the [gateway registry](architecture/components.md#gateway-registry), enrollment defaults, single-use links, and persistent identities for Agent Hosts and native agents.
 - [x] Authenticate [tunnel upgrades and event submissions](architecture/agent-protocol.md#registration) with HTTP Message Signatures and support [origin-scoped proxy headers](architecture/components.md#optional-http-headers).
-- [ ] Register channels, adapter credentials, and destinations. Enforce [per-chat agent access](architecture/routing.md#destination-access), inherited topic permissions, and immediate revocation.
+- [x] Register channels, adapter credentials, and destinations. Enforce [per-chat agent access](architecture/routing.md#destination-access), inherited topic permissions, and immediate revocation.
 - [ ] Establish [outbound WSS tunnels](architecture/agent-protocol.md#establishing-a-connection) with the gateway as AHP client and the agent as server. Reconnect without interrupting execution.
 - [ ] Build the [session index](architecture/agent-protocol.md#operations), negotiate capabilities, and recover active turns and pending input through AHP replay, snapshots, or fresh discovery.
 - [ ] Persist significant events in the agent outbox and implement [ordered HTTPS submission](architecture/agent-protocol.md#event-ingress), retries, deduplication, and durable receipts independently of AHP.
