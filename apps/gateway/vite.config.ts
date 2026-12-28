@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { defineConfig } from "vite-plus";
 import { buildGatewayResources } from "@agent-gateway/admin-ui/build";
 
@@ -7,6 +8,16 @@ const joseLicense = readFileSync(
   new URL("./node_modules/jose/LICENSE.md", import.meta.url),
   "utf8",
 );
+const pkijsModules = dirname(realpathSync(new URL("./node_modules/pkijs", import.meta.url)));
+const asn1jsModules = dirname(realpathSync(new URL("./node_modules/asn1js", import.meta.url)));
+const notices = [
+  ["jose", joseLicense],
+  ["pkijs", readFileSync(join(pkijsModules, "pkijs", "LICENSE"), "utf8")],
+  ["asn1js", readFileSync(join(asn1jsModules, "asn1js", "LICENSE"), "utf8")],
+  ["@noble/hashes", readFileSync(join(pkijsModules, "@noble", "hashes", "LICENSE"), "utf8")],
+  ["@peculiar/utils", readFileSync(join(pkijsModules, "@peculiar", "utils", "LICENSE"), "utf8")],
+  ["bytestreamjs", readFileSync(join(pkijsModules, "bytestreamjs", "LICENSE"), "utf8")],
+];
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Invalid source revision");
 
@@ -17,7 +28,7 @@ export default defineConfig(async () => ({
     outputOptions: {
       codeSplitting: false,
       entryFileNames: "index.mjs",
-      banner: `/*!\n${joseLicense}*/`,
+      banner: notices.map(([name, license]) => `/*! ${name} LICENSE\n${license}\n*/`).join("\n"),
     },
     deps: {
       alwaysBundle: [
@@ -25,6 +36,8 @@ export default defineConfig(async () => ({
         "@agent-gateway/process-storage",
         "@agent-gateway/admin-ui",
         "jose",
+        "pkijs",
+        "asn1js",
       ],
     },
     target: "node24",

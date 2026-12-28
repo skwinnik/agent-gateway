@@ -7,6 +7,31 @@ export type AdministrativeConfig = {
   audience: string;
   email: string;
 };
+export function agentOriginConfiguration(
+  admin: AdministrativeConfig | null,
+): string | null | false {
+  const value = process.env.GATEWAY_AGENT_ORIGIN;
+  if (value === undefined) return null;
+  if (!admin || !value.startsWith("https://")) return false;
+  const host = value.slice("https://".length);
+  let canonical: URL;
+  try {
+    canonical = new URL(value);
+  } catch {
+    return false;
+  }
+  if (
+    !host ||
+    host !== host.toLowerCase() ||
+    host === admin.host ||
+    !dnsName(host) ||
+    canonical.origin !== value ||
+    canonical.hostname !== host ||
+    isIP(canonical.hostname) !== 0
+  )
+    return false;
+  return value;
+}
 function dnsName(value: string): boolean {
   return (
     value.length <= 253 &&

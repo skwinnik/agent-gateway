@@ -46,13 +46,15 @@ export function Refresh({ status }: { readonly status: StatusView }): ReactNode 
 export function GatewayPage({
   icon,
   status,
+  registry = null,
 }: {
   readonly icon: string;
   readonly status: StatusView;
+  readonly registry?: ReactNode;
 }): ReactNode {
   return (
-    <Frame gateway icon={icon}>
-      <Intro gateway>
+    <Frame gateway managed={registry !== null} icon={icon}>
+      <Intro gateway managed={registry !== null}>
         <p className="lead">Your gateway, at a glance.</p>
         <p className="description">Inspect the running revision and storage mode.</p>
         <StatusPanel status={status} />
@@ -61,13 +63,16 @@ export function GatewayPage({
       <section className="scope" aria-labelledby="scope-title">
         <p className="eyebrow">01 / About this view</p>
         <div>
-          <h2 id="scope-title">A clear view. Read-only.</h2>
+          <h2 id="scope-title">
+            {registry === null ? "A clear view. Read-only." : "Status and enrollment."}
+          </h2>
           <p>
             Revision identifies the running build. Storage mode shows whether the gateway started
             with a configured store or runs diskless. It does not indicate storage health.
           </p>
         </div>
       </section>
+      {registry}
     </Frame>
   );
 }

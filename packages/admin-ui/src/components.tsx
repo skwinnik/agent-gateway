@@ -13,10 +13,12 @@ function Art({ gateway }: { readonly gateway: boolean }): ReactNode {
 
 export function Frame({
   gateway,
+  managed = false,
   icon,
   children,
 }: {
   readonly gateway: boolean;
+  readonly managed?: boolean;
   readonly icon: string;
   readonly children: ReactNode;
 }): ReactNode {
@@ -39,7 +41,11 @@ export function Frame({
         <footer>
           <span>Agent Gateway</span>
           <span>
-            {gateway ? "Live status / Read-only" : "Local scaffold / No connected services"}
+            {gateway
+              ? managed
+                ? "Live status / Registry"
+                : "Live status / Read-only"
+              : "Local scaffold / No connected services"}
           </span>
         </footer>
       </div>
@@ -49,15 +55,23 @@ export function Frame({
 
 export function Intro({
   gateway,
+  managed = false,
   children,
 }: {
   readonly gateway: boolean;
+  readonly managed?: boolean;
   readonly children: ReactNode;
 }): ReactNode {
   return (
     <section className="intro" aria-labelledby="title">
       <div className="copy">
-        <p className="eyebrow">{gateway ? "Read-only / Live status" : "Local scaffold"}</p>
+        <p className="eyebrow">
+          {gateway
+            ? managed
+              ? "Registry / Live status"
+              : "Read-only / Live status"
+            : "Local scaffold"}
+        </p>
         <h1 id="title">Gateway Admin</h1>
         {children}
       </div>

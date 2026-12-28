@@ -88,6 +88,7 @@ for (const app of apps) {
         requiredShared[app].map((name) => [`@agent-gateway/${name}`, "workspace:*"]),
       ),
       ...(app === "gateway" ? { jose: "6.3.1" } : {}),
+      ...(["gateway", "agent-host"].includes(app) ? { asn1js: "4.1.0", pkijs: "4.0.1" } : {}),
       ...(app === "gateway-admin" ? { react: "19.3.1", "react-dom": "19.3.1" } : {}),
     });
     for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])

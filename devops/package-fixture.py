@@ -1,4 +1,7 @@
 import copy, io, json, pathlib, sys, tarfile
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from package_notices import required_notices
 source = json.loads(sys.argv[2])
 scenario = sys.argv[3]
 root = pathlib.Path(sys.argv[1]).parent
@@ -12,6 +15,10 @@ if scenario.startswith('source '):
  if source_case == 'missing jose': del source['devDependencies']['jose']
  if source_case == 'wrong jose': source['devDependencies']['jose'] = '6.3.0'
  if source_case == 'range jose': source['devDependencies']['jose'] = '^6.3.1'
+ if source_case == 'missing pkijs': del source['devDependencies']['pkijs']
+ if source_case == 'wrong pkijs': source['devDependencies']['pkijs'] = '4.0.0'
+ if source_case == 'missing asn1js': del source['devDependencies']['asn1js']
+ if source_case == 'wrong asn1js': source['devDependencies']['asn1js'] = '4.0.0'
  if source_case == 'unknown dependency': source['devDependencies']['@agent-gateway/unknown'] = '0.0.0'
  if source_case in fields: source[source_case] = {}
  (root / 'source.json').write_text(json.dumps(source))
@@ -29,6 +36,10 @@ if scenario == 'wrong admin-ui': manifest['devDependencies']['@agent-gateway/adm
 if scenario == 'missing jose': del manifest['devDependencies']['jose']
 if scenario == 'wrong jose': manifest['devDependencies']['jose'] = '6.3.0'
 if scenario == 'range jose': manifest['devDependencies']['jose'] = '^6.3.1'
+if scenario == 'missing pkijs': del manifest['devDependencies']['pkijs']
+if scenario == 'wrong pkijs': manifest['devDependencies']['pkijs'] = '4.0.0'
+if scenario == 'missing asn1js': del manifest['devDependencies']['asn1js']
+if scenario == 'wrong asn1js': manifest['devDependencies']['asn1js'] = '4.0.0'
 if scenario == 'metadata': manifest['version'] = '9.9.9'
 if scenario == 'missing dependency': del manifest['devDependencies']['@agent-gateway/gateway-probes']
 if scenario == 'wrong dependency': manifest['devDependencies']['@agent-gateway/gateway-probes'] = '9.9.9'
@@ -43,8 +54,11 @@ if scenario in fields: manifest[scenario] = {}
 text = json.dumps(manifest)
 if scenario == 'duplicate json': text = '{"private":false,' + text[1:]
 if scenario == 'nested duplicate json': text = text.replace('"jose": "6.3.1"', '"jose": "6.3.1", "jose": "6.3.1"')
-bundle = pathlib.Path(__file__).parent / 'fixtures' / 'minimal-bundle.txt'
-entries = [('package/package.json', text), ('package/dist/index.mjs', bundle.read_text())]
+bundle = (pathlib.Path(__file__).parent / 'fixtures' / 'minimal-bundle.txt').read_text()
+for name, license_bytes in required_notices():
+ bundle += '/*! ' + name + ' LICENSE\n' + license_bytes.decode().replace('\n  ', '\n') + '\n*/\n'
+if scenario == 'missing notices': bundle = bundle.replace('/*! pkijs LICENSE\n', '/*! omitted LICENSE\n')
+entries = [('package/package.json', text), ('package/dist/index.mjs', bundle)]
 if scenario == 'extra': entries.append(('package/extra.txt', 'extra'))
 if scenario == 'duplicate': entries.append(entries[0])
 if scenario == 'duplicate bundle': entries.append(entries[1])

@@ -3,10 +3,11 @@ import { runDnsChild } from "@agent-gateway/gateway-probes/dns-child";
 import { runCopyChild } from "@agent-gateway/process-storage/copy-child";
 import type { GatewayResources } from "@agent-gateway/admin-ui/build";
 import { createAdministrativeCoordinator } from "./administrative-coordinator.ts";
-import { administrativeConfiguration } from "./configuration.ts";
+import { administrativeConfiguration, agentOriginConfiguration } from "./configuration.ts";
 import { dispatchGateway } from "./command.ts";
 import { createGatewayLifecycle } from "./lifecycle.ts";
 import { createGatewayServer } from "./serving.ts";
+import { createIssuer, validateIssuer } from "./enrollment-crypto.ts";
 
 export async function runGateway(revision: string, resources: GatewayResources): Promise<void> {
   if (process.env.AGENT_GATEWAY_COPY_CHILD === "1") {
@@ -30,18 +31,41 @@ export async function runGateway(revision: string, resources: GatewayResources):
     process.exitCode = 1;
     return;
   }
+  const agentOrigin = agentOriginConfiguration(admin);
+  if (agentOrigin === false || (agentOrigin && !dispatch.stateDir)) {
+    console.error("gateway: agent origin configuration invalid");
+    process.exitCode = 1;
+    return;
+  }
 
   const lifecycle = createGatewayLifecycle();
   try {
     const coordinator = admin ? createAdministrativeCoordinator(admin) : null;
     lifecycle.setCoordinator(coordinator);
     let configured = false;
+    let registration;
     if (dispatch.stateDir) {
       try {
         const { openStore } = await import("@agent-gateway/process-storage");
         if (!lifecycle.stopping) {
-          lifecycle.setStore(openStore({ role: "gateway", stateDir: dispatch.stateDir }));
+          const store = openStore({ role: "gateway", stateDir: dispatch.stateDir });
+          lifecycle.setStore(store);
           configured = true;
+          if (agentOrigin) {
+            let issuer = store.transaction((tx) => tx.readIssuer());
+            if (issuer === null) {
+              const generated = await createIssuer();
+              if (lifecycle.stopping) {
+                lifecycle.finish();
+                return;
+              }
+              store.transaction((tx) => tx.initializeRegistry(generated));
+              issuer = store.transaction((tx) => tx.readIssuer());
+            }
+            if (issuer === null) throw new Error("Issuer unavailable");
+            await validateIssuer(issuer);
+            registration = { origin: agentOrigin, store, issuer };
+          }
         }
       } catch {
         console.error("gateway: storage unavailable");
@@ -59,6 +83,7 @@ export async function runGateway(revision: string, resources: GatewayResources):
       coordinator,
       storageMode: configured ? "configured" : "diskless",
       isStopping: () => lifecycle.stopping,
+      registration,
     });
     lifecycle.setServer(server);
     server.listen(8080, "0.0.0.0");

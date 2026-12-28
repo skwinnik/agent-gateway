@@ -8,7 +8,7 @@ administrative access. The gateway checks permission separately for each
 administrative request. This page explains those checks and the responses you
 receive when access is denied.
 
-For the enabled read-only page, follow the
+For the protected page, follow the
 [protected gateway status walkthrough](local-development.md#protected-gateway-status)
 to compare the revision and storage mode and retry a failed status refresh.
 
@@ -47,6 +47,12 @@ administrative headers or retrieving signing keys.
 | `GET /`, `GET /assets/admin.css`, `GET /assets/admin.js`, `GET /assets/gate.svg`, `GET /api/admin/status` | Enter the administrative boundary when enabled; empty `404` when disabled. |
 | Any other method or raw target                                                                            | Empty `404`, without authorization or key retrieval.                       |
 
+When registry storage and the agent origin are configured, five exact
+[registry admin routes](reference.md#registry-administration-api) enter the
+same human assertion boundary. Exact `POST /api/agent/register` is available
+under the configured agent Host with a one-use token and no human assertion.
+Without registry configuration, these routes return empty `404` responses.
+
 There is no implicit `HEAD`, `OPTIONS` preflight, redirect, path normalization or
 fallback. Queries (even a bare `?`), trailing slashes, case changes, encoded paths,
 traversal, absolute-form targets, unknown assets and unknown API paths do not
@@ -70,7 +76,7 @@ Cookies, forwarded headers, separate email headers, and service, agent or channe
 credentials cannot substitute for the signed human assertion.
 
 The handler sets `Cache-Control: no-store` on the five exact GET administrative
-routes, including disabled-route and wrong-Host `404` responses and assertion
+routes and enabled registry routes, including wrong-Host `404` and assertion
 `403` responses. It does not add that header to probes or unknown methods/targets.
 Node can reject malformed HTTP before the handler, including missing Host or
 oversized headers. Such parser failures disclose no administrative data, but
@@ -139,6 +145,26 @@ Total verification has a four-second deadline, including shared-fetch waits and
 key/signature work. At most 64 verifications can be active; excess requests are
 denied without fetching. Disconnecting cancels that request's wait; shutdown
 cancels shared retrieval and all waiters.
+
+### Registry and private state
+
+The agent origin is separate from the admin Host. Protect the admin hostname
+with the human Access policy; the native registration endpoint uses a one-use
+invitation instead. A correct `Host` is required on both surfaces. Registry
+mutations also require exactly one `Origin` equal to the admin HTTPS origin and
+JSON content; browser cookies or forwarded identity do not replace the human
+assertion. Never put an invitation token in an admin request, a log, or a
+browser storage area.
+
+The protected admin page displays an issued invitation once and clears it on
+refresh, navigation, hiding or failure. Registry reads return link IDs and
+expiry times, never tokens or token digests. The gateway store contains the
+enrollment issuer private key, invitation verifiers and agent certificate
+records. The Agent Host store contains its private key and pending or enrolled
+identity. Keep both stores and coherent backups private; access to either can
+expose enrollment authority or an agent identity. The URL fragment holds the
+invitation token for transfer to the native host; the browser is not the
+enrollment client.
 
 ## Who can see my conversations?
 

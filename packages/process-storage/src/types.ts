@@ -2,7 +2,7 @@ export type StorageRole = "gateway" | "agent-host" | "telegram";
 
 export type StorageMetadata = Readonly<{
   role: StorageRole;
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   identity: string;
   generation: number;
   journalMode: "wal";
