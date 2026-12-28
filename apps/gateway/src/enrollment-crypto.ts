@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, X509Certificate } from "node:crypto";
+import type { KeyObject } from "node:crypto";
 import * as asn1js from "asn1js";
 import {
   AltName,
@@ -305,4 +306,84 @@ export async function prepareEnrollment(input: {
     issuerCertificatePem: input.issuer.issuerCertificatePem,
     expiresAt: output.notAfter.value.getTime(),
   };
+}
+
+/** Validate a stored ledger 05 identity without loading the issuer private key. */
+export async function validateAgentCredential(input: {
+  certificatePem: string;
+  issuerCertificatePem: string;
+  agentId: string;
+  spkiSha256: string;
+  fingerprint: string;
+  now: number;
+}): Promise<KeyObject> {
+  const { certificatePem, issuerCertificatePem, agentId, spkiSha256, fingerprint, now } = input;
+  if (
+    certificatePem.length > 8192 ||
+    issuerCertificatePem.length > 8192 ||
+    !uuid.test(agentId) ||
+    !/^[a-f0-9]{64}$/.test(spkiSha256) ||
+    !/^[a-f0-9]{64}$/.test(fingerprint) ||
+    !Number.isSafeInteger(now)
+  )
+    throw new Error("Invalid agent credential");
+  const issuer = certificate(issuerCertificatePem);
+  const leaf = certificate(certificatePem);
+  const issuerBc = find(issuer, "2.5.29.19");
+  const issuerKu = find(issuer, "2.5.29.15");
+  const issuerUsage = issuerKu ? extensionSchema(issuerKu) : null;
+  const bc = find(leaf, "2.5.29.19");
+  const ku = find(leaf, "2.5.29.15");
+  const eku = find(leaf, "2.5.29.37");
+  const san = find(leaf, "2.5.29.17");
+  const usage = ku ? extensionSchema(ku) : null;
+  const names = san ? new AltName({ schema: extensionSchema(san) }).altNames : [];
+  if (
+    issuer.version !== 2 ||
+    !signedWithP256Sha256(issuer) ||
+    !hasEcP256(issuer.subjectPublicKeyInfo) ||
+    !commonNameIs(issuer, "Agent Gateway Enrollment CA") ||
+    !Buffer.from(issuer.issuer.toSchema().toBER()).equals(
+      Buffer.from(issuer.subject.toSchema().toBER()),
+    ) ||
+    issuer.extensions?.length !== 2 ||
+    !issuerBc?.critical ||
+    !issuerKu?.critical ||
+    !new BasicConstraints({ schema: extensionSchema(issuerBc) }).cA ||
+    new BasicConstraints({ schema: extensionSchema(issuerBc) }).pathLenConstraint !== 0 ||
+    !(issuerUsage instanceof asn1js.BitString) ||
+    issuerUsage.valueBlock.unusedBits !== 2 ||
+    !Buffer.from(issuerUsage.valueBlock.valueHexView).equals(Buffer.from([0x04])) ||
+    issuer.notBefore.value.getTime() > now ||
+    issuer.notAfter.value.getTime() <= now ||
+    !(await issuer.verify()) ||
+    leaf.version !== 2 ||
+    !signedWithP256Sha256(leaf) ||
+    !hasEcP256(leaf.subjectPublicKeyInfo) ||
+    leaf.extensions?.length !== 4 ||
+    !bc?.critical ||
+    !ku?.critical ||
+    !eku ||
+    !san ||
+    new BasicConstraints({ schema: extensionSchema(bc) }).cA ||
+    !(usage instanceof asn1js.BitString) ||
+    usage.valueBlock.unusedBits !== 7 ||
+    !Buffer.from(usage.valueBlock.valueHexView).equals(Buffer.from([0x80])) ||
+    new ExtKeyUsage({ schema: extensionSchema(eku) }).keyPurposes.join() !== "1.3.6.1.5.5.7.3.2" ||
+    names.length !== 1 ||
+    names[0]?.type !== 6 ||
+    names[0]?.value !== `urn:agent-gateway:agent:${agentId}` ||
+    !commonNameIs(leaf, agentId) ||
+    !Buffer.from(leaf.issuer.toSchema().toBER()).equals(
+      Buffer.from(issuer.subject.toSchema().toBER()),
+    ) ||
+    leaf.notBefore.value.getTime() > now ||
+    leaf.notAfter.value.getTime() <= now ||
+    leaf.notAfter.value.getTime() > issuer.notAfter.value.getTime() ||
+    digest(decodePem("CERTIFICATE", certificatePem)) !== fingerprint ||
+    digest(leaf.subjectPublicKeyInfo.toSchema().toBER()) !== spkiSha256 ||
+    !(await leaf.verify(issuer))
+  )
+    throw new Error("Invalid agent credential");
+  return new X509Certificate(certificatePem).publicKey;
 }

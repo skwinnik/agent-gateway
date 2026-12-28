@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { Server } from "node:http";
-import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { performance } from "node:perf_hooks";
 import { HEALTH_PATH, HEALTH_BODY, REVISION_PATH } from "@agent-gateway/gateway-probes";
 import type { GatewayResources } from "@agent-gateway/admin-ui/build";
@@ -14,6 +14,7 @@ import {
 } from "./registry-http.ts";
 import type { RegistryStore } from "./registry-store.ts";
 import type { IssuerState } from "./enrollment-crypto.ts";
+import { createAgentIngress } from "./agent-ingress.ts";
 
 export function createGatewayServer(options: {
   revision: string;
@@ -28,7 +29,16 @@ export function createGatewayServer(options: {
     options;
   const adminPaths = new Set([...Object.keys(resources), "/api/admin/status"]);
   const register = registration ? createRegistrationHandler(registration) : null;
-  const connections = new WeakMap<Socket, AbortController>();
+  const agentIngress = registration
+    ? createAgentIngress({
+        authority: registration.origin.slice("https://".length),
+        issuerCertificatePem: registration.issuer.issuerCertificatePem,
+        store: registration.store,
+        stopping: isStopping,
+      })
+    : null;
+  const connections = new WeakMap<Duplex, AbortController>();
+  const agentSockets = new Set<Duplex>();
   const statusResource = Object.freeze({
     contentType: "application/json; charset=utf-8",
     body: JSON.stringify({ revision, storageMode }),
@@ -42,6 +52,14 @@ export function createGatewayServer(options: {
     if (request.method === "GET" && request.url === HEALTH_PATH) response.end(HEALTH_BODY);
     else if (request.method === "GET" && request.url === REVISION_PATH) response.end(revision);
     else {
+      if (request.method === "POST" && request.url === "/api/agent/events" && agentIngress) {
+        await agentIngress.post(
+          request,
+          response,
+          connections.get(request.socket)?.signal ?? AbortSignal.abort(),
+        );
+        return;
+      }
       const registry = !!registration && registryRoutes.has(`${request.method} ${request.url}`);
       const agent =
         !!registration && request.method === "POST" && request.url === "/api/agent/register";
@@ -173,6 +191,28 @@ export function createGatewayServer(options: {
     const controller = new AbortController();
     connections.set(socket, controller);
     socket.once("close", () => controller.abort());
+  });
+  server.on("upgrade", (request, socket, head) => {
+    if (isStopping()) {
+      socket.destroy();
+      return;
+    }
+    agentSockets.add(socket);
+    socket.once("close", () => agentSockets.delete(socket));
+    if (agentIngress)
+      agentIngress.upgrade(
+        request,
+        socket,
+        head,
+        connections.get(socket)?.signal ?? AbortSignal.abort(),
+      );
+    else
+      socket.end(
+        "HTTP/1.1 404 Not Found\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+      );
+  });
+  server.on("agent-shutdown", () => {
+    for (const socket of agentSockets) socket.destroy();
   });
   // Preserve the parser byte cap while retaining every raw header field.
   server.maxHeadersCount = 0;

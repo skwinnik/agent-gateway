@@ -34,6 +34,7 @@ export function createGatewayLifecycle() {
       finish();
       return;
     }
+    server.emit("agent-shutdown");
     server.close(finish);
     coordinator?.shutdown();
     server.closeAllConnections();
