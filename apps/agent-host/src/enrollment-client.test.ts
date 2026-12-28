@@ -13,6 +13,7 @@ import type { LookupFunction } from "node:net";
 import { certificateFixture } from "./synthetic-certificate.test-fixture.ts";
 import * as asn1js from "asn1js";
 import { CertificationRequest } from "pkijs";
+import { parseProxyHeaderConfig } from "./proxy-headers.ts";
 
 test("enrollment links require one canonical HTTPS DNS origin and one fragment token", () => {
   const token = "A".repeat(43);
@@ -173,6 +174,73 @@ const loopbackLookup: LookupFunction = (_hostname, options, callback) => {
   if (options.all) callback(null, [{ address: "127.0.0.1", family: 4 }]);
   else callback(null, "127.0.0.1", 4);
 };
+
+test("proxy headers reach each TLS registration attempt without entering the payload or redirects", async () => {
+  const fixture = await certificateFixture();
+  const hostKey = await createHostKeyAndCsr();
+  const link = parseEnrollmentLink(
+    `https://enroll.example/connect#${Buffer.alloc(32, 9).toString("base64url")}`,
+  );
+  const secret = "synthetic-private-proxy-value";
+  const proxy = parseProxyHeaderConfig(
+    JSON.stringify({
+      gateway: {
+        origin: link.origin,
+        httpHeaders: { "CF-Access-Client-Secret": "${PROXY_SECRET}" },
+      },
+    }),
+    { PROXY_SECRET: secret },
+  );
+  const seen: Array<{ host: string | undefined; header: string | undefined; body: string }> = [];
+  let redirect = false;
+  await withTlsFixture(
+    "enroll.example",
+    (request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        const header = request.headers["cf-access-client-secret"];
+        seen.push({
+          host: request.headers.host,
+          header: typeof header === "string" ? header : undefined,
+          body: Buffer.concat(chunks).toString("utf8"),
+        });
+        if (redirect)
+          response
+            .writeHead(302, { location: "https://elsewhere.example/api/agent/register" })
+            .end();
+        else
+          response
+            .writeHead(201, { "content-type": "application/json" })
+            .end(JSON.stringify(fixture.response));
+      });
+    },
+    async (port, ca) => {
+      const dial = () => registrationRequest(link, hostKey.csrPem, port, loopbackLookup, ca, proxy);
+      expect((await dial()).agentId).toBe(fixture.response.agentId);
+      expect((await dial()).agentId).toBe(fixture.response.agentId);
+      redirect = true;
+      await expect(dial()).rejects.toThrowError("Enrollment unavailable");
+      await expect(
+        registrationRequest(
+          { ...link, origin: "https://elsewhere.example" },
+          hostKey.csrPem,
+          port,
+          loopbackLookup,
+          ca,
+          proxy,
+        ),
+      ).rejects.toThrowError("Invalid Agent Host header configuration");
+    },
+  );
+  expect(seen).toHaveLength(3);
+  for (const attempt of seen) {
+    expect(attempt.host).toBe("enroll.example");
+    expect(attempt.header).toBe(secret);
+    expect(attempt.body).not.toContain(secret);
+    expect(JSON.parse(attempt.body)).toEqual({ token: link.token, csrPem: hostKey.csrPem });
+  }
+});
 
 test("registration uses native TLS and rejects redirect, malformed reply and wrong server identity", async () => {
   const fixture = await certificateFixture();

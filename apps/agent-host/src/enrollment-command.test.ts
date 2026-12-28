@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:https";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
@@ -111,6 +111,77 @@ test(
       server.closeAllConnections();
       if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
       rmSync(tlsFiles.dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "connect loads proxy secrets before creating identity and keeps failures neutral",
+  { timeout: 15_000 },
+  async () => {
+    const tlsFiles = syntheticTlsFiles();
+    const stateDir = mkdtempSync(join(tmpdir(), "host-proxy-state-"));
+    const configFile = join(stateDir, "proxy.json");
+    const secret = "synthetic-private-proxy-value";
+    let requests = 0;
+    const server = createServer(
+      { key: readFileSync(tlsFiles.key), cert: readFileSync(tlsFiles.cert) },
+      (_request, response) => {
+        requests++;
+        response.destroy();
+      },
+    );
+    try {
+      const initialized = spawn(
+        process.execPath,
+        [sourceEntry, "storage", "init", "--state-dir", stateDir],
+        { cwd: root, stdio: "ignore", env: { PATH: "/usr/bin:/bin" } },
+      );
+      expect((await once(initialized, "close"))[0]).toBe(0);
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string")
+        throw new Error("Synthetic TLS fixture unavailable");
+      writeFileSync(
+        configFile,
+        JSON.stringify({
+          gateway: {
+            origin: "https://enroll.example",
+            httpHeaders: { "CF-Access-Client-Secret": "${PROXY_SECRET}" },
+          },
+        }),
+      );
+      const run = (origin: string, value?: string) =>
+        ptyConnect(
+          sourceEntry,
+          stateDir,
+          `${origin}/connect#${randomBytes(32).toString("base64url")}`,
+          address.port,
+          tlsFiles.cert,
+          {
+            AGENT_HOST_CONFIG_FILE: configFile,
+            ...(value === undefined ? {} : { PROXY_SECRET: value }),
+          },
+        );
+      for (const result of [
+        await run("https://enroll.example"),
+        await run("https://other.example", secret),
+      ]) {
+        expect(result.code).toBe(1);
+        expect(result.output).not.toContain(secret);
+        expect(result.argv.join(" ")).not.toContain(secret);
+      }
+      expect(requests).toBe(0);
+      const sent = await run("https://enroll.example", secret);
+      expect(sent.code).toBe(1);
+      expect(sent.output).not.toContain(secret);
+      expect(requests).toBe(1);
+    } finally {
+      server.closeAllConnections();
+      if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(tlsFiles.dir, { recursive: true, force: true });
+      rmSync(stateDir, { recursive: true, force: true });
     }
   },
 );

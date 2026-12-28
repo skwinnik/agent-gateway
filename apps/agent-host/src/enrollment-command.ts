@@ -8,6 +8,7 @@ import {
 } from "./enrollment-client.ts";
 import { readHiddenLink } from "./enrollment-input.ts";
 import { createHostKeyAndCsr, csrFromPrivateKey } from "./host-identity.ts";
+import { loadProxyHeaderConfig } from "./proxy-headers.ts";
 
 function stateDirectory(args: string[]): string {
   if (args.length !== 3 || args[1] !== "--state-dir" || !validStateDir(args[2]))
@@ -20,6 +21,10 @@ export async function connectCommand(args: string[]): Promise<number> {
   try {
     const stateDir = stateDirectory(args);
     const link = parseEnrollmentLink(await readHiddenLink());
+    const proxyConfig = loadProxyHeaderConfig();
+    // Check the link before creating durable identity or sending registration.
+    if (proxyConfig && proxyConfig.origin !== link.origin)
+      throw new Error("Enrollment origin unavailable");
     const store = openStore({ role: "agent-host", stateDir });
     try {
       const identity = store.transaction((tx) => tx.readHostIdentity());
@@ -39,7 +44,7 @@ export async function connectCommand(args: string[]): Promise<number> {
         store.transaction((tx) => tx.beginHostIdentity({ origin: link.origin, privateKeyPem }));
         durable = true;
       }
-      const response = await register(link, csrPem);
+      const response = await register(link, csrPem, proxyConfig);
       const verified = await verifyEnrollment(response, privateKeyPem);
       store.transaction((tx) =>
         tx.completeHostIdentity({

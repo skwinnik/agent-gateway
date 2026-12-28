@@ -5,6 +5,8 @@ import { createPrivateKey, createPublicKey, X509Certificate } from "node:crypto"
 import * as asn1js from "asn1js";
 import { BasicConstraints, ExtKeyUsage, GeneralNames } from "pkijs";
 import { parseCertificate, pemDecode, sha256Hex } from "./host-identity.ts";
+import { proxyHeadersForRequest } from "./proxy-headers.ts";
+import type { ProxyHeaderConfig } from "./proxy-headers.ts";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -97,8 +99,12 @@ function parseRegistrationResponse(bytes: Buffer): EnrollmentResponse {
   };
 }
 
-export async function register(link: EnrollmentLink, csrPem: string): Promise<EnrollmentResponse> {
-  return registrationRequest(link, csrPem, 443);
+export async function register(
+  link: EnrollmentLink,
+  csrPem: string,
+  proxyConfig?: ProxyHeaderConfig,
+): Promise<EnrollmentResponse> {
+  return registrationRequest(link, csrPem, 443, undefined, undefined, proxyConfig);
 }
 
 // The CLI always uses port 443 and native DNS. Tests redirect only the TCP dial
@@ -109,7 +115,9 @@ export async function registrationRequest(
   tcpPort: number,
   lookup?: LookupFunction,
   ca?: string,
+  proxyConfig?: ProxyHeaderConfig,
 ): Promise<EnrollmentResponse> {
+  const proxyHeaders = proxyHeadersForRequest(proxyConfig, `${link.origin}/api/agent/register`);
   const body = JSON.stringify({ token: link.token, csrPem });
   if (Buffer.byteLength(body) > 8192) throw new Error("Enrollment unavailable");
   const origin = new URL(link.origin);
@@ -142,9 +150,11 @@ export async function registrationRequest(
         path: "/api/agent/register",
         method: "POST",
         headers: {
+          host: origin.host,
           "content-type": "application/json",
           "content-length": Buffer.byteLength(body),
           accept: "application/json",
+          ...proxyHeaders,
         },
         maxHeaderSize: 4096,
       },

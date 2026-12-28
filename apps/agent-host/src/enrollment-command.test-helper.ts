@@ -58,6 +58,7 @@ export async function ptyConnect(
   link: string,
   port: number,
   caFile: string,
+  extraEnvironment: Readonly<Record<string, string>> = {},
 ): Promise<{ code: number; output: string; argv: string[] }> {
   const child = spawn("python3", [ptyHelper, process.execPath, entry, stateDir], {
     cwd: entry === sourceEntry ? root : dirname(entry),
@@ -68,6 +69,7 @@ export async function ptyConnect(
       NODE_OPTIONS: `--import=${preload}`,
       NODE_EXTRA_CA_CERTS: caFile,
       HOST_TEST_PORT: String(port),
+      ...extraEnvironment,
     },
   });
   let output = "";
