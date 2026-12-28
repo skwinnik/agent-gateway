@@ -298,16 +298,45 @@ export function agentRequestAcceptance(options = {}) {
           });
           expect(headerRejection.status >= 400 && headerRejection.status < 500).toBe(true);
           noOperation(await send(excessiveHeaders));
-          const excessiveBody = await native("event", { body: eventBytes });
-          const bodyRejection = await send({
-            ...excessiveBody,
-            headers: excessiveBody.headers.map(([name, value]) =>
-              name === "content-length" ? [name, "65537"] : [name, value],
-            ),
-            body: Buffer.alloc(65_537),
-          });
-          expect(bodyRejection.status >= 400 && bodyRejection.status < 500).toBe(true);
-          noOperation(await send(excessiveBody));
+          phase = "declared event length";
+          const excessiveLength = await native("event", { body: eventBytes });
+          // Reject the declaration before sending a body. Uploading after an early
+          // close races the TLS relay's response with the upstream TCP reset.
+          denied(
+            await send({
+              ...excessiveLength,
+              headers: excessiveLength.headers.map(([name, value]) =>
+                name === "content-length" ? [name, "65537"] : [name, value],
+              ),
+              body: undefined,
+            }),
+          );
+          noOperation(await send(excessiveLength));
+
+          phase = "event body boundary";
+          const boundaryBytes = Buffer.alloc(65_536, 0xa5);
+          noOperation(await send(await native("event", { body: boundaryBytes })));
+          const streamed = (request) => {
+            const split = request.body.length - 1;
+            return {
+              ...request,
+              headers: [
+                ...request.headers.filter(([name]) => name !== "content-length"),
+                ["Transfer-Encoding", "chunked"],
+              ],
+              body: undefined,
+              // Separate HTTP chunks exercise the accumulated byte limit, including
+              // the final byte, without a Content-Length shortcut or digest mismatch.
+              bodyChunks: [request.body.subarray(0, split), request.body.subarray(split)],
+            };
+          };
+          noOperation(await send(streamed(await native("event", { body: boundaryBytes }))));
+          const excessiveBody = await native("event", { body: Buffer.alloc(65_537, 0xa5) });
+          denied(await send(streamed(excessiveBody)));
+          const unspentNonce = proofNonce(
+            excessiveBody.headers.find(([name]) => name === "signature-input")[1],
+          );
+          noOperation(await send(await native("event", { body: eventBytes, nonce: unspentNonce })));
           phase = "upgrades";
           const hostUpgrade = hostRequest(await prepare("upgrade"));
           phase = "host upgrade valid";

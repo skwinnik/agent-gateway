@@ -4,8 +4,12 @@ import { performance } from "node:perf_hooks";
 
 const limit = 16 * 1024;
 
-export function edgeRequest({ port, ca, method, target, headers, body }) {
+export function edgeRequest({ port, ca, method, target, headers, body, bodyChunks }) {
   return new Promise((resolveRequest, reject) => {
+    if (body !== undefined && bodyChunks !== undefined) {
+      reject(new Error("Conflicting local request bodies"));
+      return;
+    }
     const outgoing = httpsRequest({
       host: "127.0.0.1",
       servername: "agent.example.test",
@@ -15,27 +19,36 @@ export function edgeRequest({ port, ca, method, target, headers, body }) {
       path: target,
       headers,
       agent: false,
-      timeout: 5000,
     });
+    const timer = setTimeout(() => fail("Local edge deadline"), 5000);
+    const fail = (message) => {
+      clearTimeout(timer);
+      outgoing.destroy();
+      reject(new Error(message));
+    };
     const finish = (response, upgraded = false) => {
       const chunks = [];
       let bytes = 0;
       response.on("data", (part) => {
         bytes += part.length;
-        if (bytes > limit) outgoing.destroy(new Error("Oversized local response"));
+        if (bytes > limit) fail("Oversized local response");
         else chunks.push(part);
       });
-      response.on("end", () =>
+      response.on("error", () => fail("Local edge response failed"));
+      response.on("end", () => {
+        clearTimeout(timer);
+        outgoing.destroy();
         resolveRequest({
           status: response.statusCode,
           headers: response.headers,
           body: Buffer.concat(chunks).toString("utf8"),
           upgraded,
-        }),
-      );
+        });
+      });
     };
     outgoing.on("response", finish);
     outgoing.on("upgrade", (response, socket) => {
+      clearTimeout(timer);
       socket.destroy();
       resolveRequest({
         status: response.statusCode,
@@ -44,10 +57,8 @@ export function edgeRequest({ port, ca, method, target, headers, body }) {
         upgraded: true,
       });
     });
-    outgoing.on("timeout", () => outgoing.destroy(new Error("Local edge deadline")));
-    outgoing.on("error", (error) =>
-      reject(new Error(`Local edge request failed (${error.code ?? error.name})`)),
-    );
+    outgoing.on("error", () => fail("Local edge request failed"));
+    if (bodyChunks !== undefined) for (const chunk of bodyChunks) outgoing.write(chunk);
     outgoing.end(body);
   });
 }
