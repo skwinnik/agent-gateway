@@ -4,13 +4,6 @@ import { connect } from "node:net";
 import { execFile } from "node:child_process";
 
 const fixed = "https://fictional-team.cloudflareaccess.com/cdn-cgi/access/certs";
-const lookupScript = `
-const { lookup } = require("node:dns");
-lookup(process.argv[1], JSON.parse(process.argv[2]), (error, address, family) => {
-  if (error) process.exitCode = 1;
-  else process.stdout.write(JSON.stringify([address, family]));
-});
-`;
 async function run() {
   let denied = 0;
   for (const action of [
@@ -19,7 +12,7 @@ async function run() {
     () => request("https://other.example.test/cdn-cgi/access/certs"),
     () => request(fixed, { method: "POST" }),
     () => request(fixed, { rejectUnauthorized: false }),
-    () => execFile(process.execPath, ["-e", "process.exit(0)"], { env: {} }, () => {}),
+    () => execFile(process.execPath, ["--version"], { env: {} }, () => {}),
     () => request(fixed, { lookup() {} }),
     () => request(fixed, { hostname: "other.example.test" }),
     () => execFile("fictional-program", [], { env: {} }, () => {}),
@@ -27,10 +20,7 @@ async function run() {
       execFile(
         process.execPath,
         [
-          "--input-type=commonjs",
-          "-e",
-          lookupScript,
-          "--",
+          process.argv[1],
           "fictional-team.cloudflareaccess.com",
           JSON.stringify({ family: 4, hints: 0, all: true }),
         ],

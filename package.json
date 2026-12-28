@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vp run -r --parallel --if-present dev",
     "build": "vp run -r --if-present build",
-    "check": "vp check",
+    "check": "status=0; vp check || status=1; tsc -p tsconfig.node.json || status=1; tsc -p tsconfig.browser.json || status=1; exit \"$status\"",
     "fmt": "vp fmt",
     "lint": "vp lint",
     "test": "vp test",
@@ -13,7 +13,18 @@
   },
   "devDependencies": {
     "@fission-ai/openspec": "2.4.2",
-    "vite-plus": "catalog:"
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "31.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.1.2",
+    "vite-plus": "catalog:",
+    "yaml": "2.9.1"
   },
   "packageManager": "pnpm@12.23.0"
 }

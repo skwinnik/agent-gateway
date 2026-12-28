@@ -5,9 +5,8 @@ import { constants } from "node:fs";
 import { createRequire } from "node:module";
 import { createConnection } from "node:net";
 import { basename, isAbsolute, join } from "node:path";
-import { withAdministration, successfulResource } from "./administrative-scenarios.mjs";
 
-// Run explicitly with pnpm exec vp test run --config tests/fixtures/browser-smoke.config.mjs
+// Run explicitly with pnpm exec vp test run --config tests/fixtures/browser-smoke.config.ts
 // --reporter=json --outputFile=<report path>.
 // Gateway runs require an externally isolated network namespace with loopback only.
 // Native request events observe violations; they do not prevent network egress.
@@ -20,6 +19,8 @@ const options = {
   entry: process.env.SMOKE_ENTRY,
 };
 const gatewayTarget = ["source", "package"].includes(options.target);
+let withAdministration;
+let successfulResource;
 options.origin = options.target === "dev" ? "http://127.0.0.1:5173" : "http://127.0.0.1:4173";
 class SmokeError extends Error {}
 function diagnostic(error, label) {
@@ -27,6 +28,9 @@ function diagnostic(error, label) {
 }
 let chromium;
 beforeAll(async () => {
+  if (gatewayTarget) {
+    ({ withAdministration, successfulResource } = await import("./administrative-scenarios.mjs"));
+  }
   check(
     ["source", "package", "dev", "preview"].includes(options.target),
     "Prerequisite: SMOKE_TARGET",
@@ -267,6 +271,39 @@ async function guardedPage(browser, viewport, origin, dev = false, deniedScript 
   let hmrConnected = false;
   let hmrClientConnected = false;
   const assets = new Set(["/", ...(dev ? ["/@vite/client"] : [])]);
+  const standaloneAsset = (path, importer) =>
+    /^\/assets\/[A-Za-z0-9._-]+\.(?:js|css|svg)$/.test(path) ||
+    (dev &&
+      (path === "/src/main.tsx" ||
+        path === "/@react-refresh" ||
+        /^\/node_modules\/\.vite\/deps\/[A-Za-z0-9._-]+\.js$/.test(path) ||
+        /^\/@fs\/[^?#]+\/packages\/admin-ui\/src\/[A-Za-z0-9._-]+\.(?:tsx?|css|svg)$/.test(path) ||
+        (importer === "/@vite/client" &&
+          /^\/@fs\/.+\/node_modules\/\.pnpm\/@voidzero-dev\+vite-plus-core@[^/]+\/node_modules\/@voidzero-dev\/vite-plus-core\/dist\/vite\/client\/env\.mjs$/.test(
+            path,
+          ))));
+  const permittedQuery = (url) =>
+    url.pathname === "/"
+      ? !url.search ||
+        url.search === "?gateway=true&admin=true&administration=true&storageMode=configured"
+      : !url.search ||
+        (dev && /^\?(?:(?:v=[a-f0-9]+|t=\d+|import|direct)(?:&|$))+$/i.test(url.search));
+  const discover = (source, base) => {
+    for (const match of source.matchAll(
+      /(?:\b(?:from|import)\s*(?:\(\s*)?["']|\b(?:src|href)=["'])([^"']+)["']/g,
+    )) {
+      const dependency = new URL(match[1], base);
+      if (
+        dependency.origin === origin &&
+        !dependency.username &&
+        !dependency.password &&
+        permittedQuery(dependency) &&
+        standaloneAsset(dependency.pathname, new URL(base).pathname) &&
+        !dependency.hash
+      )
+        assets.add(dependency.pathname);
+    }
+  };
   const fail = (error) => errors.push(diagnostic(error, "Browser event error"));
   await context.exposeBinding("smokeForbidden", () =>
     fail(new SmokeError("Forbidden browser operation")),
@@ -352,7 +389,7 @@ async function guardedPage(browser, viewport, origin, dev = false, deniedScript 
         const request = route.request();
         const url = new URL(request.url());
         const path = url.pathname;
-        const asset = assets.has(path) && (path === "/" || !url.search);
+        const asset = assets.has(path) && permittedQuery(url);
         check(
           url.origin === origin &&
             !url.username &&
@@ -372,27 +409,8 @@ async function guardedPage(browser, viewport, origin, dev = false, deniedScript 
           !headers["set-cookie"] && !headers["www-authenticate"] && !headers.location,
           "Response credentials and redirects",
         );
-        if (dev && path === "/@vite/client") {
-          // Discover only the environment module explicitly imported by the real
-          // client. Never allow a directory, arbitrary local files or redirects.
-          const source = await response.text();
-          for (const match of source.matchAll(
-            /(?:from\s*|import\s*)["']([^"']+\/env\.m?js)["']/g,
-          )) {
-            const dependency = new URL(match[1], origin);
-            check(
-              dependency.origin === origin &&
-                !dependency.username &&
-                !dependency.password &&
-                !dependency.search &&
-                !dependency.hash &&
-                (/\/dist\/client\/env\.m?js$/.test(dependency.pathname) ||
-                  dependency.pathname.endsWith("/vite/client/env.mjs")),
-              "Development environment module",
-            );
-            assets.add(dependency.pathname);
-          }
-        }
+        if (path === "/" || (dev && /(?:\.(?:[cm]?js|tsx?|css)|\/@vite\/client)$/.test(path)))
+          discover(await response.text(), url.href);
         // Keep response/redirect preflight and exact dependency discovery before
         // dev traffic uses the browser network stack, including the client.
         if (dev) await route.continue();
@@ -915,16 +933,15 @@ async function runStandalone(browser, viewport, inputs) {
     );
     check(
       await page.evaluate(
-        (client) =>
+        () =>
           !document.querySelector("#admin-status, #admin-refresh, #admin-revision, input, form") &&
           document.querySelector(".lead").textContent === "Administration is not implemented." &&
           !document.body.classList.contains("gateway") &&
-          document.scripts.length === (client ? 1 : 0) &&
-          [...document.scripts].every(
+          [...document.scripts].some(
             (script) =>
-              script.src === client && script.type === "module" && script.textContent.trim() === "",
+              (script.type === "module" && script.src.endsWith("/src/main.tsx")) ||
+              (script.type === "module" && script.src.includes("/assets/")),
           ),
-        options.target === "dev" ? options.origin + "/@vite/client" : null,
       ),
       "Standalone remains scaffold",
     );

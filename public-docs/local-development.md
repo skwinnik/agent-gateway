@@ -21,8 +21,14 @@ has no process storage dependency.
 
 ## Verify sources, independent builds and packages
 
-Use an installed checkout, Node 24, pnpm 12.23.0, Bash, Python 3, Git with a valid
-`HEAD`, and Linux with readable `/proc/locks`. The main checks also require `cc`
+Use an installed checkout, Node 24, pnpm 12.23.0, Bash, Python 3.11+, Git with a valid
+`HEAD`, and Linux x64 with readable `/proc/locks`. Delivery helpers require Bash,
+Python 3.11+, curl, tar and GNU coreutils at their standard `/usr/bin` paths,
+including `realpath`, `sha256sum`, `stat`, `date`, `mkdir`, `rm` and `chmod`.
+To bootstrap pnpm, run `bash devops/bootstrap-pnpm.sh <absolute-directory>`
+with a new, absent directory at a canonical absolute path whose parent exists,
+then add its `bin` directory to your shell's PATH.
+The main checks also require `cc`
 with support for `-shared -fPIC`, Linux development headers and libdl (`-ldl`)
 to compile the test interposers. Stop local servers; free ports 8080,
 5173 and 4173. Use an isolated disposable environment without administrative settings
@@ -41,7 +47,7 @@ pnpm test
 node tests/fixtures/verify-storage-builds.mjs
 pnpm build
 pnpm test:storage-bundles
-node tests/fixtures/verify-storage-package.mjs
+node tests/fixtures/verify-storage-package.mjs --keep-context
 ```
 
 `pnpm check` checks formatting, lint and types; `pnpm test` tests sources without
@@ -52,14 +58,22 @@ HTML is checked over HTTP, without a browser. Root build then builds dependencie
 in order; the bundle suite requires the three Node bundles and tests copied
 bundles outside the checkout, including storage, probes and protected resources.
 
-The package helper instead invokes `scripts/package.sh` and runs the actual
-accepted tarball entry outside the checkout without installed runtime packages.
+The package helper instead invokes `devops/package.sh <new-context>`
+and runs the actual accepted tarball entry outside the checkout without
+installed runtime packages.
 It checks accepted bytes against the build, served revision against `HEAD`, offline
 commands, storage reopen/shutdown, probes, and synthetic administrative routes,
 claims, rotation, failures, lifecycle, assets and both status modes. Success exits
 zero with `Actual pack accepted`: all cases pass, none pending or errored. It removes
-disposable context/state and retains a report. The runner uses checkout dependencies;
+disposable state and retains a report. The runner uses checkout dependencies;
 key retrieval uses test-only loopback.
+
+The `--keep-context` invocation above prints the absolute accepted context path
+on success. Set `package_context` to that printed path and reuse it for both
+browser checks and the image build described in [publication](../docs/publication.md),
+without repeating package acceptance. Without this option,
+or if verification fails, it removes its temporary context. The acceptance runner
+uses `tests/fixtures/package-acceptance.config.ts`.
 
 ## Run the accepted gateway package locally
 
@@ -76,7 +90,7 @@ from the accepted context in the same shell; stop if any command fails:
 ```sh
 package_parent=$(mktemp -d) &&
   package_context="$package_parent/context" &&
-  bash scripts/package.sh "$package_context" &&
+  bash devops/package.sh "$package_context" &&
   (cd "$package_context" && node index.mjs --help && node index.mjs)
 ```
 
@@ -119,7 +133,7 @@ browser_smoke() (
   shift
   printf 'Browser report: %s/verification.json\n' "$d"
   env "$@" pnpm exec vp test run \
-    --config tests/fixtures/browser-smoke.config.mjs \
+    --config tests/fixtures/browser-smoke.config.ts \
     --reporter=json --outputFile="$d/verification.json"
 )
 ```
@@ -161,8 +175,8 @@ access, no overflow, only local assets/tooling, no credentials or status script/
 calls, and no query or runtime enablement of administration. Stop preview afterward.
 Require successful exits and no failed or skipped cases in every JSON report.
 
-Reuse the actual preserved `context/index.mjs` from
-[Run the accepted gateway package locally](#run-the-accepted-gateway-package-locally).
+Reuse the actual preserved `context/index.mjs` from the `--keep-context` run in
+[package acceptance](#verify-sources-independent-builds-and-packages).
 Keep `package_context` set to that context's canonical absolute path, with a
 readable `index.mjs` and no `node_modules` in the context or any ancestor. In
 another runner shell, set `package_context` to that same real path and define
@@ -515,5 +529,5 @@ Open `http://127.0.0.1:4173`. Both servers bind to loopback and fail if their po
 is occupied. Stop preview with Ctrl+C. The page shows its scaffold status and
 an expandable explanation of the available functionality; it has no dashboard
 or configuration forms.
-It loads no live status script and makes no `/api/admin/status` requests.
+It may load local JavaScript assets, but makes no `/api/admin/status` requests.
 Query parameters or runtime settings cannot enable administration in this entry.

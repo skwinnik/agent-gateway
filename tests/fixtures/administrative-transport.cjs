@@ -5,13 +5,13 @@ const net = require("node:net");
 const tls = require("node:tls");
 const dns = require("node:dns");
 const childProcess = require("node:child_process");
-const originalExecFile = childProcess.execFile;
+const originalSpawn = childProcess.spawn;
 const { performance } = require("node:perf_hooks");
 const fixed = "https://fictional-team.cloudflareaccess.com/cdn-cgi/access/certs";
 const port = Number(process.env.ADMIN_TEST_PORT);
 const originalRequest = http.request;
-const serverEmit = http.Server.prototype.emit;
-const originalConnect = net.Socket.prototype.connect;
+const serverEmit = Reflect.get(http.Server.prototype, "emit");
+const originalConnect = Reflect.get(net.Socket.prototype, "connect");
 const originalLookup = dns.lookup;
 const realDate = Date;
 const realNow = performance.now.bind(performance);
@@ -45,82 +45,62 @@ function controlledLookup(_hostname, options, callback) {
     );
 }
 const permittedLookups = new WeakSet([controlledLookup]);
-// Only the production helper's exact program and fixed target may spawn a
-// child. Its empty production environment is replaced solely by test isolation.
-const lookupScript = `
-const { lookup } = require("node:dns");
-lookup(process.argv[1], JSON.parse(process.argv[2]), (error, address, family) => {
-  if (error) process.exitCode = 1;
-  else process.stdout.write(JSON.stringify([address, family]));
-});
-`;
-childProcess.execFile = function (file, args, options, callback) {
+// Only the typed child entry and fixed target may spawn. The test preload
+// supplies local DNS isolation to that child.
+childProcess.execFile = deny;
+childProcess.spawn = function (file, args, options) {
   if (
     file !== process.execPath ||
     !Array.isArray(args) ||
-    args.length !== 6 ||
-    args[0] !== "--input-type=commonjs" ||
-    args[1] !== "-e" ||
-    args[2] !== lookupScript ||
-    args[3] !== "--" ||
-    args[4] !== "fictional-team.cloudflareaccess.com" ||
+    args.length !== 1 ||
+    ![
+      process.argv[1],
+      require("node:path").resolve(__dirname, "../../packages/gateway-probes/src/dns-entry.ts"),
+    ].includes(args[0]) ||
     !options ||
-    Object.keys(options).some(
-      (key) => !["env", "signal", "killSignal", "maxBuffer"].includes(key),
-    ) ||
-    !(options.signal instanceof AbortSignal) ||
-    options.killSignal !== "SIGKILL" ||
-    options.maxBuffer !== 4096 ||
-    !options.env ||
-    Object.keys(options.env).length !== 0
+    Object.keys(options).some((key) => !["env", "stdio"].includes(key)) ||
+    options.env?.AGENT_GATEWAY_LOOKUP_CHILD !== "1" ||
+    Object.keys(options.env).length !== 1 ||
+    JSON.stringify(options.stdio) !== JSON.stringify(["ignore", "ignore", "ignore", "ipc"])
   )
     return deny();
-  let lookupOptions;
-  try {
-    lookupOptions = JSON.parse(args[5]);
-  } catch {
-    return deny();
-  }
-  if (
-    !lookupOptions ||
-    typeof lookupOptions !== "object" ||
-    Array.isArray(lookupOptions) ||
-    Object.keys(lookupOptions).some((key) => !["family", "hints", "all"].includes(key)) ||
-    ![0, 4].includes(lookupOptions.family) ||
-    lookupOptions.hints !== 0 ||
-    (lookupOptions.all !== undefined && typeof lookupOptions.all !== "boolean")
-  )
-    return deny();
-  report("helper");
-  return originalExecFile(
-    process.execPath,
-    [
-      "--input-type=commonjs",
-      "-e",
-      lookupScript,
-      "--",
-      "fictional-team.cloudflareaccess.com",
-      JSON.stringify(lookupOptions),
-    ],
-    {
-      signal: options.signal,
-      killSignal: "SIGKILL",
-      maxBuffer: 4096,
-      env: {
-        NODE_OPTIONS: `--require=${require("node:path").join(__dirname, "administrative-dns.cjs")}`,
-        ADMIN_TEST_STALL_DNS: stallDns ? "1" : "0",
-        ...(process.env.ADMIN_TEST_NATIVE_DNS
-          ? {
-              ADMIN_TEST_NATIVE_DNS: "1",
-              LD_PRELOAD: process.env.ADMIN_TEST_INTERPOSER,
-              ADMIN_TEST_RELEASE: process.env.ADMIN_TEST_RELEASE,
-              ADMIN_TEST_RECORDS: process.env.ADMIN_TEST_RECORDS,
-            }
-          : {}),
-      },
+  const child = originalSpawn(file, args, {
+    ...options,
+    env: {
+      AGENT_GATEWAY_LOOKUP_CHILD: "1",
+      NODE_OPTIONS: `--require=${require("node:path").join(__dirname, "administrative-dns.cjs")}`,
+      ADMIN_TEST_STALL_DNS: stallDns ? "1" : "0",
+      ...(process.env.ADMIN_TEST_NATIVE_DNS
+        ? {
+            ADMIN_TEST_NATIVE_DNS: "1",
+            LD_PRELOAD: process.env.ADMIN_TEST_INTERPOSER,
+            ADMIN_TEST_RELEASE: process.env.ADMIN_TEST_RELEASE,
+            ADMIN_TEST_RECORDS: process.env.ADMIN_TEST_RECORDS,
+          }
+        : {}),
     },
-    callback,
-  );
+  });
+  const send = child.send.bind(child);
+  child.send = function (message, ...rest) {
+    const options = message?.options;
+    if (
+      message?.hostname !== "fictional-team.cloudflareaccess.com" ||
+      !options ||
+      typeof options !== "object" ||
+      Array.isArray(options) ||
+      Object.keys(options).some((key) => !["family", "hints", "all", "verbatim"].includes(key)) ||
+      ![0, 4].includes(options.family) ||
+      options.hints !== 0 ||
+      (options.all !== undefined && typeof options.all !== "boolean") ||
+      (options.verbatim !== undefined && typeof options.verbatim !== "boolean")
+    ) {
+      child.kill("SIGKILL");
+      return deny();
+    }
+    report("helper");
+    return send(message, ...rest);
+  };
+  return child;
 };
 net.Socket.prototype.connect = function (...args) {
   const normalized = Array.isArray(args[0]) ? args[0] : args;

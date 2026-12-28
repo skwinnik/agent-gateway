@@ -2,7 +2,7 @@ import { test, expect, vi } from "vite-plus/test";
 import { rmSync, readFileSync, writeFileSync, readdirSync, lstatSync, chmodSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
-import { openStore, inspectStore } from "../../packages/process-storage/src/index.mjs";
+import { openStore, inspectStore } from "../../packages/process-storage/src/index.ts";
 const observer = resolve("tests/fixtures/storage-lifecycle.cjs");
 import { gatewayFixture, launch as launchSource, ready, stop } from "../source-fixture.mjs";
 

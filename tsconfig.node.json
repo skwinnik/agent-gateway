@@ -1,0 +1,23 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2024", "DOM"],
+    "types": ["node"],
+    "erasableSyntaxOnly": true
+  },
+  "include": [
+    "vite.config.ts",
+    "apps/agent-host/**/*.ts",
+    "apps/gateway/**/*.ts",
+    "apps/telegram/**/*.ts",
+    "apps/gateway-admin/vite.config.ts",
+    "packages/gateway-probes/**/*.ts",
+    "packages/process-storage/**/*.ts",
+    "packages/admin-ui/vite.config.ts",
+    "tests/**/*.ts",
+    "devops/**/*.ts"
+  ],
+  "exclude": ["**/node_modules/**"]
+}

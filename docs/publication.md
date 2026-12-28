@@ -1,18 +1,31 @@
 # Publish the gateway
 
-Contributors need Linux x64, Node 24, Bash, curl, tar, Python 3 and Git.
-Bootstrap the verified pnpm 12.23.0 executable into an empty temporary directory
-with `bash scripts/bootstrap.sh <directory>` and add its `bin` directory to your
+Contributors need Linux x64, Node 24, Bash, curl, tar, Python 3.11+ and Git.
+Delivery helpers require Bash, Python 3.11+, curl, tar and the GNU coreutils
+tools at their standard `/usr/bin` paths, including `realpath`, `sha256sum`,
+`stat`, `date`, `mkdir`, `rm` and `chmod`.
+Bootstrap the verified pnpm 12.23.0 executable into a new, absent directory
+with `bash devops/bootstrap-pnpm.sh <absolute-directory>` and add its `bin` directory to your
 shell's PATH. The bootstrap does not require pnpm or Corepack.
+The destination must be a canonical absolute path with an existing parent.
 
 From the repository root, run `pnpm install --frozen-lockfile`, `pnpm check`,
 `pnpm test`, then `pnpm build`. Installation enforces a strict 1440-minute
 minimum release age without exclusions. Tests run before build output exists.
 The gateway package builds with local `vp pack`.
 
-Run `bash scripts/package.sh <new-context-directory>` after the build. It packs
-the actual gateway package, checks the exact two regular-file members and packed
-manifest even when Python optimization is enabled, then copies only `index.mjs` and the Dockerfile into a new context.
+Run `bash devops/package.sh <new-context-directory>` after the
+build. It packs the actual gateway package, checks the exact two regular-file
+members and packed manifest even when Python optimization is enabled, then
+copies only `index.mjs` and the Dockerfile into a new context. The command
+leaves both files after success and rejects existing or linked destinations.
+For full package acceptance, run
+`node tests/fixtures/verify-storage-package.mjs --keep-context`. That helper
+prints the absolute accepted context path only after successful verification,
+cleans state, and retains the two files for both browser checks and the image
+build. Reuse that printed context for both; do not repeat package acceptance.
+Without the option,
+or on failure, it removes its own temporary context.
 The Dockerfile contains the full source revision and uses a pinned Node 24 base
 with its matching runtime libraries in a scratch final image.
 
@@ -21,8 +34,8 @@ with its matching runtime libraries in a scratch final image.
 Review immutable action, executable, builder and base-image pins and their
 release dates at least 24 hours before activation. Preserve lockfile integrity
 and frozen installation. Unknown release dates block activation. The current
-reviewed inputs are recorded below; exact pins live in the workflow, bootstrap
-scripts and Dockerfile.
+reviewed inputs are recorded below; exact pins live in the workflow, `devops/`
+modules and Dockerfile.
 
 | Input                    | Release date | Release source                                                                                           |
 | ------------------------ | ------------ | -------------------------------------------------------------------------------------------------------- |
@@ -77,6 +90,16 @@ rechecked before smoke and at handoff. The fresh main-push publisher
 has no checkout and downloads the exact artifact ID. It verifies the current
 run and attempt, source SHA, archive SHA-256 and imported manifest digest before
 the publish step receives environment values.
+
+The workflow invokes checked `devops/` modules as one-line commands. The fresh
+publisher resolves only `$/devops/prepare` and `$/devops/publish` from the exact
+workflow commit using GitHub.com self-repository actions on a hosted runner
+supporting version 2.336.0 or later. Each composite action names its regular
+helper files explicitly under its quoted `GITHUB_ACTION_PATH`. The publisher
+does not check out the repository or take executable code from the producer
+artifact. It imports the archive only as data into a separate temporary layout.
+If self-repository action resolution is unavailable, the job stops without a
+fallback. Only the final publish action receives environment credentials.
 
 Publication targets `DOCKERHUB_USERNAME/agent-gateway:sha-<full-source-sha>`.
 One stable concurrency group serializes participating publishers across commits

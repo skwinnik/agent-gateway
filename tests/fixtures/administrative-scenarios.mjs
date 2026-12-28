@@ -2,12 +2,12 @@ import { test, expect } from "vite-plus/test";
 import { rmSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
-import { gatewayResources } from "../../packages/admin-ui/src/index.mjs";
 import { databaseObserver } from "./administrative-ui-database.mjs";
-import { openStore } from "../../packages/process-storage/src/index.mjs";
-import { gatewayFixture, launch, ready, stop } from "../source-fixture.mjs";
+import { openStore } from "../../packages/process-storage/src/index.ts";
+import { gatewayFixture, gatewayResourceFixture, launch, ready, stop } from "../source-fixture.mjs";
 import { rawRequest, settings, signer, exclusivePort } from "./administrative-http.mjs";
 import { keyService, controller, transportEnvironment } from "./administrative-jwks.mjs";
+const gatewayResources = gatewayResourceFixture();
 
 // A supplied accepted bundle entry is launched in place and never copied or rewritten.
 // Pass its actual baked revision alongside entry; source fixtures bake the supplied revision.

@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.mjs",
-    "./command": "./src/command.mjs"
+    ".": "./src/index.ts",
+    "./command": "./src/command.ts",
+    "./copy-child": "./src/copy-child.ts"
   },
   "scripts": {
     "build": "vp pack"

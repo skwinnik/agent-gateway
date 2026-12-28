@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { openStore, inspectStore } from "../../packages/process-storage/src/index.mjs";
+import { openStore, inspectStore } from "../../packages/process-storage/src/index.ts";
 
 const [root, scenario] = process.argv.slice(2);
 const mode = scenario.replace("interrupted-", "");
@@ -17,21 +17,8 @@ if (scenario.startsWith("interrupted-")) {
   const child = spawnSync(
     process.execPath,
     [
-      "--input-type=module",
-      "-e",
-      `
-    import fs from 'node:fs';
-    import { syncBuiltinESMExports } from 'node:module';
-    const [source, stateDir, target] = process.argv.slice(1);
-    const open = fs.openSync, sync = fs.fsyncSync;
-    const paths = new Map();
-    fs.openSync = (path, ...args) => { const fd = open(path, ...args); paths.set(fd, path); return fd; };
-    fs.fsyncSync = (fd) => { if (paths.get(fd) === target) process.kill(process.pid, 'SIGKILL'); return sync(fd); };
-    syncBuiltinESMExports();
-    const { openStore } = await import(source);
-    openStore({role:'gateway',stateDir,create:true});
-  `,
-      new URL("../../packages/process-storage/src/index.mjs", import.meta.url).href,
+      new URL("./process-storage-child.ts", import.meta.url).pathname,
+      "interrupted-sync",
       stateDir,
       mode === "state" ? stateDir : root,
     ],
@@ -76,23 +63,8 @@ if (mode === "concurrent")
     const contender = spawnSync(
       process.execPath,
       [
-        "--input-type=module",
-        "-e",
-        `
-      import assert from 'node:assert/strict';
-      import fs from 'node:fs';
-      import { syncBuiltinESMExports } from 'node:module';
-      const [source, stateDir, parent] = process.argv.slice(1);
-      const open = fs.openSync, sync = fs.fsyncSync;
-      const paths = new Map();
-      fs.openSync = (path, ...args) => { const fd = open(path, ...args); paths.set(fd, path); return fd; };
-      fs.fsyncSync = (fd) => { if (paths.get(fd) === parent) throw new Error('contender parent sync'); return sync(fd); };
-      syncBuiltinESMExports();
-      const { openStore } = await import(source);
-      assert.throws(() => openStore({role:'gateway',stateDir,create:true}), /contender parent sync/);
-      assert.equal(fs.existsSync(stateDir + '/state.sqlite'), false);
-    `,
-        new URL("../../packages/process-storage/src/index.mjs", import.meta.url).href,
+        new URL("./process-storage-child.ts", import.meta.url).pathname,
+        "concurrent-contender",
         stateDir,
         root,
       ],

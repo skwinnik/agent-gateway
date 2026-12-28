@@ -4,7 +4,7 @@ const { syncBuiltinESMExports } = require("node:module");
 const http = require("node:http");
 const record = (event) => fs.appendFileSync(process.env.STORAGE_EVENTS, event + "\n");
 if (process.env.STOP_DURING_IMPORT) {
-  const on = process.on;
+  const on = Reflect.get(process, "on");
   process.on = function (event, listener) {
     const result = on.call(this, event, listener);
     if (event === "SIGINT") {
@@ -22,7 +22,7 @@ if (process.env.STOP_DURING_IMPORT) {
   };
 }
 const writers = new WeakSet();
-const close = DatabaseSync.prototype.close;
+const close = Reflect.get(DatabaseSync.prototype, "close");
 DatabaseSync.prototype.close = function () {
   const kind = writers.has(this) ? "writer" : "reader";
   record(`${kind}-close-attempt`);
@@ -31,7 +31,7 @@ DatabaseSync.prototype.close = function () {
   if (process.env.FAIL_CLOSE && writers.has(this))
     throw new Error("Synthetic private close failure");
 };
-const exec = DatabaseSync.prototype.exec;
+const exec = Reflect.get(DatabaseSync.prototype, "exec");
 DatabaseSync.prototype.exec = function (sql) {
   const result = exec.call(this, sql);
   if (sql === "COMMIT") {
@@ -49,7 +49,7 @@ if (process.env.STARTUP_SIGNAL) {
     return server;
   };
 }
-const listen = http.Server.prototype.listen;
+const listen = Reflect.get(http.Server.prototype, "listen");
 http.Server.prototype.listen = function (...args) {
   this.once("listening", () => {
     record("ready");

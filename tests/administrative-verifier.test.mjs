@@ -1,5 +1,5 @@
 import { test, expect } from "vite-plus/test";
-import { verifyAdministrativeAssertion } from "../apps/gateway/src/administrative-verifier.mjs";
+import { verifyAdministrativeAssertion } from "../apps/gateway/src/administrative-verifier.ts";
 import { settings, signer } from "./fixtures/administrative-http.mjs";
 import { generateKeyPairSync, sign, webcrypto } from "node:crypto";
 import { resolve } from "node:path";
@@ -252,7 +252,7 @@ for (const [kind, bytes] of [
   ],
 ])
   syntaxCases.push({
-    name: `header ${kind}`,
+    name: `header ${String(kind)}`,
     token: () => `${bytes.toString("base64url")}.e30.e30`,
   });
 test.each(syntaxCases)("rejects before key lookup: $name", async ({ token }) => {

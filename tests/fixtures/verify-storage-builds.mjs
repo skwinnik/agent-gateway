@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 
 const apps = ["gateway", "agent-host", "telegram", "gateway-admin"];
 const sharedPackages = ["gateway-probes", "process-storage", "admin-ui"];
@@ -69,7 +70,7 @@ async function serve(app, action, port, verify) {
     signalGroup(child, "SIGTERM");
     const timer = setTimeout(() => {
       try {
-        process.kill(-child.pid, "SIGKILL");
+        signalGroup(child, "SIGKILL");
       } catch {}
     }, 3000);
     await done;
@@ -87,6 +88,7 @@ for (const app of apps) {
         requiredShared[app].map((name) => [`@agent-gateway/${name}`, "workspace:*"]),
       ),
       ...(app === "gateway" ? { jose: "6.3.1" } : {}),
+      ...(app === "gateway-admin" ? { react: "19.3.1", "react-dom": "19.3.1" } : {}),
     });
     for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])
       assert.equal(manifest[field], undefined);
@@ -110,9 +112,17 @@ for (const app of apps) {
     } else if (app === "gateway-admin") {
       const builtHtml = "apps/gateway-admin/dist/index.html";
       assert.ok(existsSync(builtHtml), "Standalone build emits its static entry");
-      assert.doesNotMatch(readFileSync(builtHtml, "utf8"), /<script\b|api\/admin|admin\.js/i);
-      for (const file of readdirSync("apps/gateway-admin/dist", { recursive: true }))
-        assert.doesNotMatch(file, /\.m?js$/i, "Standalone build must not emit browser JavaScript");
+      const builtDocument = new JSDOM(readFileSync(builtHtml, "utf8")).window.document;
+      assert.equal(builtDocument.querySelectorAll("script").length, 1);
+      assert.equal(builtDocument.scripts[0].type, "module");
+      assert.match(builtDocument.scripts[0].getAttribute("src"), /^\/assets\/[^/]+\.js$/);
+      assert.equal(builtDocument.scripts[0].textContent, "");
+      assert.ok(
+        readdirSync("apps/gateway-admin/dist", { recursive: true }).some((file) =>
+          /\.js$/i.test(file),
+        ),
+        "Standalone build emits a React entry",
+      );
       for (const [action, port] of [
         ["start", 4173],
         ["dev", 5173],
@@ -120,18 +130,19 @@ for (const app of apps) {
         await serve(app, action, port, async (response) => {
           assert.equal(response.status, 200);
           const html = await response.text();
-          assert.match(html, /Administration is not implemented/);
-          assert.doesNotMatch(
-            html,
-            /api\/admin|admin\.js|fetch\s*\(|indexedDB|localStorage|sessionStorage|document\.cookie/i,
+          const document = new JSDOM(html).window.document;
+          assert.equal(document.querySelectorAll("#root").length, 1);
+          const scripts = [...document.scripts];
+          assert.deepEqual(
+            scripts.map((script) => script.getAttribute("src")),
+            action === "dev"
+              ? ["/@vite/client", "/src/main.tsx"]
+              : [builtDocument.scripts[0].getAttribute("src")],
           );
-          const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
-          if (action === "dev") {
-            for (const [, attributes, body] of scripts) {
-              assert.match(attributes, /\bsrc=["']\/@vite\/client["']/);
-              assert.equal(body.trim(), "");
-            }
-          } else assert.equal(scripts.length, 0, "Standalone preview sends no script");
+          for (const script of scripts) {
+            assert.equal(script.type, "module");
+            assert.equal(script.textContent, "");
+          }
         });
       }
     } else {

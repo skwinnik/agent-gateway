@@ -62,7 +62,7 @@ process.on("message", async (message) => {
       ];
       for (const attempt of attempts) {
         try {
-          await attempt();
+          await Promise.resolve().then(attempt);
         } catch {
           denied++;
         }

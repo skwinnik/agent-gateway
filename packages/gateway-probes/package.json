@@ -4,8 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.mjs",
-    "./check": "./src/check.mjs"
+    ".": "./src/index.ts",
+    "./check": "./src/check.ts",
+    "./dns-child": "./src/dns-child.ts",
+    "./isolated-lookup": "./src/isolated-lookup.ts"
   },
   "scripts": {
     "build": "vp pack"

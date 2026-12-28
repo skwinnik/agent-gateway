@@ -27,62 +27,25 @@ jobs:
           node-version: 24.21.0
           package-manager-cache: false
       - name: Bootstrap pnpm
-        run: |
-          bash scripts/bootstrap.sh "$RUNNER_TEMP/pnpm"
-          echo "$RUNNER_TEMP/pnpm/bin" >> "$GITHUB_PATH"
+        run: bash devops/bootstrap-pnpm.sh "$RUNNER_TEMP/pnpm"
       - name: Validate and build
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm check
-          pnpm test
-          pnpm build
-      - name: Package and build one image
-        run: |
-          bash scripts/package.sh "$RUNNER_TEMP/context"
-          # BEGIN BUILDX
-          buildx="$RUNNER_TEMP/buildx-v0.33.0"
-          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
-            https://github.com/docker/buildx/releases/download/v0.33.0/buildx-v0.33.0.linux-amd64 -o "$buildx"
-          printf '%s  %s\n' 9426a15411f35f635afef3f5d3bae53155c3e30d26dee430cc968e13d34be49f "$buildx" | sha256sum --check --status
-          chmod +x "$buildx"
-          "$buildx" create --name delivery --driver docker-container \
-            --driver-opt image=moby/buildkit@sha256:60bfb07e39a6e524e78e6c4723114902c6b61ee36714493e357e39861bea753b --use
-          epoch=$(git show -s --format=%ct HEAD)
-          [[ $epoch =~ ^[0-9]+$ ]]
-          "$buildx" build --platform linux/amd64 --provenance=false --sbom=false \
-            --build-arg SOURCE_DATE_EPOCH="$epoch" \
-            --output type=oci,dest=image.tar,rewrite-timestamp=true "$RUNNER_TEMP/context"
-          # END BUILDX
+        run: bash devops/check.sh
+      - name: Package accepted context
+        run: bash devops/package.sh "$RUNNER_TEMP/context"
+      - name: Build one image
+        run: bash devops/build-image.sh "$RUNNER_TEMP/context" "$RUNNER_TEMP/image.tar" "$RUNNER_TEMP/buildx-v0.33.0"
+      - name: Bootstrap verified regctl
+        run: bash devops/prepare/bootstrap-regctl.sh "$RUNNER_TEMP/regctl"
       - name: Smoke original image
         id: image
         env:
           SOURCE: ${{ github.sha }}
-        run: |
-          # BEGIN SMOKE
-          checksum=$(sha256sum image.tar | cut -d ' ' -f 1)
-          bash scripts/bootstrap-regctl.sh "$RUNNER_TEMP/regctl"
-          export PATH="$RUNNER_TEMP/regctl:$PATH"
-          layout="ocidir://$RUNNER_TEMP/layout:checked"
-          regctl image import "$layout" image.tar
-          manifest=$(regctl manifest head "$layout")
-          config=$(regctl manifest get "$layout" --format raw-body | python3 -c '
-          import json, sys
-          manifest = json.load(sys.stdin)
-          if manifest.get("mediaType") != "application/vnd.oci.image.manifest.v1+json" or "manifests" in manifest:
-              sys.exit("Expected a single OCI image manifest")
-          print(manifest["config"]["digest"])')
-          [[ $manifest =~ ^sha256:[a-f0-9]{64}$ && $config =~ ^sha256:[a-f0-9]{64}$ ]]
-          printf '%s  image.tar\n' "$checksum" | sha256sum --check --status
-          bash scripts/smoke.sh "ocidir://$RUNNER_TEMP/layout@$manifest" "$manifest" "$SOURCE" "$config"
-          printf '%s  image.tar\n' "$checksum" | sha256sum --check --status
-          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
-          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
-          # END SMOKE
+        run: bash devops/inspect-image.sh "$RUNNER_TEMP/image.tar" "$RUNNER_TEMP/layout" "$SOURCE" "$RUNNER_TEMP/regctl/regctl"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
           name: image-${{ github.run_id }}-${{ github.run_attempt }}
-          path: image.tar
+          path: ${{ runner.temp }}/image.tar
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -98,7 +61,10 @@ jobs:
       group: publication-dockerhub-agent-gateway
       cancel-in-progress: false
     steps:
-      - name: Require current successful producer
+      - name: Prepare trusted publisher and checked artifact
+        uses: $/devops/prepare
+        with:
+          artifact-id: ${{ needs.check.outputs.artifact_id }}
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
@@ -112,202 +78,10 @@ jobs:
           ARTIFACT: ${{ needs.check.outputs.artifact_id }}
           CHECKSUM: ${{ needs.check.outputs.checksum }}
           MANIFEST: ${{ needs.check.outputs.manifest }}
-        run: |
-          # BEGIN BINDING
-          set -euo pipefail
-          [[ $EVENT == push && $REF == refs/heads/main && $RESULT == success ]]
-          [[ $SOURCE =~ ^[a-f0-9]{40}$ && $SOURCE == "$EXPECTED_SOURCE" ]]
-          [[ $RUN =~ ^[1-9][0-9]*$ && $RUN == "$EXPECTED_RUN" ]]
-          [[ $ATTEMPT =~ ^[1-9][0-9]*$ && $ATTEMPT == "$EXPECTED_ATTEMPT" ]]
-          [[ $ARTIFACT =~ ^[1-9][0-9]*$ && $CHECKSUM =~ ^[a-f0-9]{64}$ ]]
-          [[ $MANIFEST =~ ^sha256:[a-f0-9]{64}$ ]]
-          # END BINDING
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.check.outputs.artifact_id }}
-          path: incoming
-          merge-multiple: true
-      - name: Bootstrap regctl
-        run: |
-          mkdir "$RUNNER_TEMP/regctl"
-          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
-            https://github.com/regclient/regclient/releases/download/v0.10.0/regctl-linux-amd64 -o "$RUNNER_TEMP/regctl/regctl"
-          printf '%s  %s\n' b2450ad4ed69ed668ffc168d1b9e0b1371ac038e3d645eed3858791bf828909c "$RUNNER_TEMP/regctl/regctl" | sha256sum --check --status
-          chmod +x "$RUNNER_TEMP/regctl/regctl"
-          echo "$RUNNER_TEMP/regctl" >> "$GITHUB_PATH"
-      - name: Verify original archive
-        working-directory: incoming
-        env:
-          CHECKSUM: ${{ needs.check.outputs.checksum }}
-          MANIFEST: ${{ needs.check.outputs.manifest }}
-        run: |
-          # BEGIN ARCHIVE
-          set -euo pipefail
-          printf '%s  image.tar\n' "$CHECKSUM" | sha256sum --check --status
-          regctl image import "ocidir://$RUNNER_TEMP/layout:checked" image.tar
-          [[ $(regctl manifest head "ocidir://$RUNNER_TEMP/layout:checked") == "$MANIFEST" ]]
-          # END ARCHIVE
       - name: Publish verified identity
+        uses: $/devops/publish
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          MANIFEST: ${{ needs.check.outputs.manifest }}
           SOURCE: ${{ github.sha }}
-        run: |
-          # BEGIN PUBLISH
-          set -euo pipefail
-          exec >/dev/null 2>&1
-          python3 -I - <<'PY'
-          import base64, hashlib, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
-          import urllib.error, urllib.parse, urllib.request
-
-
-          def require(condition):
-              if not condition:
-                  raise ValueError("Publication verification failed")
-
-
-          def unique_object(pairs):
-              result = {}
-              for key, value in pairs:
-                  require(key not in result)
-                  result[key] = value
-              return result
-
-
-          def parse(data):
-              return json.loads(data, object_pairs_hook=unique_object,
-                                parse_constant=lambda value: require(False))
-
-
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  raise ValueError("Redirect refused")
-
-
-          # Only these two fixed HTTPS endpoints receive authentication. No proxies or redirects.
-          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-
-
-          def request(url, authorization):
-              req = urllib.request.Request(url, headers={"Authorization": authorization,
-                                                        "Accept": "application/json"})
-              try:
-                  response = opener.open(req, timeout=30)
-              except urllib.error.HTTPError as error:
-                  response = error
-              with response:
-                  require(response.headers.get_all("Link") is None)
-                  require(len(response.headers.get_all("Content-Type", [])) == 1)
-                  require(response.headers.get_content_type() == "application/json")
-                  data = response.read(4 * 1024 * 1024 + 1)
-                  require(len(data) <= 4 * 1024 * 1024)
-                  return response.status, parse(data)
-
-
-          def publish():
-              username = os.environ.pop("DOCKERHUB_USERNAME")
-              password = os.environ.pop("DOCKERHUB_TOKEN")
-              source, expected = os.environ["SOURCE"], os.environ["MANIFEST"]
-              require(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", username) and password)
-              require(re.fullmatch(r"[a-f0-9]{40}", source))
-              require(re.fullmatch(r"sha256:[a-f0-9]{64}", expected))
-              repository = username + "/agent-gateway"
-              target = "docker.io/" + repository + ":sha-" + source
-              regctl = shutil.which("regctl")
-              require(regctl is not None)
-              basic = base64.b64encode((username + ":" + password).encode()).decode()
-              query = urllib.parse.urlencode({"service": "registry.docker.io",
-                                             "scope": "repository:" + repository + ":pull,push"})
-              status, tokens = request("https://auth.docker.io/token?" + query, "Basic " + basic)
-              require(status == 200 and isinstance(tokens, dict) and "errors" not in tokens)
-              token = tokens.get("token", tokens.get("access_token"))
-              require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token))
-              require(tokens.get("token", token) == tokens.get("access_token", token))
-              # The token comes directly from Docker's HTTPS token endpoint. Inspect effective
-              # grants, not requested scope: HTTP 200 can still grant only a subset.
-              payload = token.split(".")[1]
-              claims = parse(base64.b64decode(payload + "=" * (-len(payload) % 4), altchars=b"-_", validate=True))
-              require(isinstance(claims, dict) and isinstance(claims.get("access"), list))
-              grants = claims["access"]
-              require(len(grants) == 1 and isinstance(grants[0], dict))
-              grant = grants[0]
-              require(grant.get("type") == "repository" and grant.get("name") == repository)
-              actions = grant.get("actions")
-              require(isinstance(actions, list) and all(isinstance(action, str) for action in actions))
-              require(len(actions) == len(set(actions)) and {"pull", "push"}.issubset(actions))
-              status, listing = request("https://registry-1.docker.io/v2/" + repository + "/tags/list", "Bearer " + token)
-              require(isinstance(listing, dict))
-              if status == 404:
-                  require(set(listing) == {"errors"} and isinstance(listing["errors"], list) and len(listing["errors"]) == 1)
-                  error = listing["errors"][0]
-                  require(isinstance(error, dict) and error.get("code") == "NAME_UNKNOWN")
-                  # The fixed request path and verified grants establish identity.
-                  # Error detail is optional arbitrary JSON; reject explicit contradictions.
-                  pending = [error]
-                  while pending:
-                      value = pending.pop()
-                      if isinstance(value, dict):
-                          require(all(value[key] == repository for key in ("name", "Name") if key in value))
-                          pending.extend(value.values())
-                      elif isinstance(value, list):
-                          pending.extend(value)
-                  state, tags = "uncreated", []
-              else:
-                  require(status == 200 and set(listing) == {"name", "tags"} and listing["name"] == repository)
-                  # Registry v2 represents an existing repository with no tags as null or [].
-                  tags = [] if listing["tags"] is None else listing["tags"]
-                  require(isinstance(tags, list))
-                  require(all(isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", tag) for tag in tags))
-                  require(len(tags) == len(set(tags)))
-                  state = "existing-empty" if not tags else "existing-nonempty"
-              with tempfile.TemporaryDirectory(prefix="publication-", dir=os.environ["RUNNER_TEMP"]) as temporary:
-                  def environment(name, auths):
-                      home = pathlib.Path(temporary) / name
-                      docker = home / "docker"
-                      docker.mkdir(parents=True, mode=0o700)
-                      (docker / "config.json").write_text(json.dumps({"auths": auths}))
-                      config = home / "regctl.json"
-                      config.write_text("{}")
-                      return {"PATH": "/usr/bin:/bin", "HOME": str(home),
-                              "DOCKER_CONFIG": str(docker), "REGCTL_CONFIG": str(config)}
-
-                  authenticated = environment("authenticated", {"https://index.docker.io/v1/": {"auth": basic}})
-                  anonymous = environment("anonymous", {})
-
-                  def run(arguments, env):
-                      return subprocess.run([regctl, *arguments], env=env, check=True,
-                                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300).stdout
-
-                  def verify_head():
-                      value = run(["manifest", "head", target], authenticated).decode().removesuffix("\n")
-                      require(re.fullmatch(r"sha256:[a-f0-9]{64}", value) and value == expected)
-
-                  run(["config", "set", "--docker-cred=false", "--docker-cert=false",
-                       "--default-cred-helper="], anonymous)
-                  if state == "existing-nonempty" and "sha-" + source in tags:
-                      verify_head()
-                  else:
-                      run(["image", "copy", "ocidir://" + os.environ["RUNNER_TEMP"] + "/layout@" + expected, target], authenticated)
-                  verify_head()
-                  for reference in (target, "docker.io/" + repository + "@" + expected):
-                      raw = run(["manifest", "get", reference, "--format", "raw-body"], anonymous)
-                      require("sha256:" + hashlib.sha256(raw).hexdigest() == expected)
-                      manifest = parse(raw)
-                      require(isinstance(manifest, dict) and manifest.get("schemaVersion") == 2)
-                      require(manifest.get("mediaType") == "application/vnd.oci.image.manifest.v1+json")
-                      require(isinstance(manifest.get("config"), dict) and isinstance(manifest.get("layers"), list))
-
-
-          def terminate(signum, frame):
-              raise SystemExit(1)
-
-
-          signal.signal(signal.SIGTERM, terminate)
-          signal.signal(signal.SIGINT, terminate)
-          try:
-              publish()
-          except Exception:
-              sys.exit(1)
-          PY
-          # END PUBLISH
+          MANIFEST: ${{ needs.check.outputs.manifest }}

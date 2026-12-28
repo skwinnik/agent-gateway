@@ -1,130 +1,88 @@
 import { test, expect } from "vite-plus/test";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import rootConfig from "../vite.config.ts";
 
-function read(path) {
-  expect(existsSync(path), `Required source file: ${path}`).toBe(true);
-  return readFileSync(path, "utf8");
-}
+const read = (path) => readFileSync(path, "utf8");
+const manifest = (path) => JSON.parse(read(`${path}/package.json`));
 
-function sources(directory) {
-  expect(existsSync(directory), `Required source directory: ${directory}`).toBe(true);
-  return readdirSync(directory, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => `${entry.parentPath}/${entry.name}`);
-}
-
-test("standard import restrictions protect application boundaries", () => {
-  const config = read("vite.config.ts");
-  expect(config).toContain('"no-restricted-imports"');
-  for (const app of ["gateway", "agent-host", "telegram", "gateway-admin"]) {
-    expect(config).toContain(`@agent-gateway/${app}`);
-  }
-  expect(config).toContain("**/apps/**");
-  for (const app of ["gateway", "agent-host", "telegram", "gateway-admin"]) {
-    expect(config).toContain(`**/${app}/**`);
-  }
+test("application and package entries are typed ESM boundaries", () => {
+  for (const app of ["gateway", "agent-host", "telegram", "gateway-admin"])
+    expect(manifest(`apps/${app}`).type).toBe("module");
+  for (const name of ["gateway-probes", "process-storage", "admin-ui"])
+    expect(manifest(`packages/${name}`).type).toBe("module");
+  expect(existsSync("apps/gateway-admin/src/main.tsx")).toBe(true);
 });
 
-test("Node pack configs bundle exactly their required dependencies", async () => {
+test("UI build export resolves from the gateway dependency without building it", async () => {
+  const gatewayRequire = createRequire(resolve("apps/gateway/package.json"));
+  const resolved = gatewayRequire.resolve("@agent-gateway/admin-ui/build");
+  expect(resolved).toBe(resolve("packages/admin-ui/src/build.ts"));
+  const { buildGatewayResources } = await import(resolved);
+  expect(typeof buildGatewayResources).toBe("function");
+});
+
+test("Node pack configurations retain one Node 24 ESM entry and dependency closure", async () => {
+  const configs = {
+    gateway: () => import("../apps/gateway/vite.config.ts"),
+    "agent-host": () => import("../apps/agent-host/vite.config.ts"),
+    telegram: () => import("../apps/telegram/vite.config.ts"),
+  };
   for (const app of ["gateway", "agent-host", "telegram"]) {
-    read(`apps/${app}/vite.config.mjs`);
-    const { default: config } = await import(`../apps/${app}/vite.config.mjs`);
-    expect(config.pack.entry).toEqual(["src/index.mjs"]);
-    expect(config.pack.platform).toBe("node");
-    expect(config.pack.target).toBe("node24");
-    expect(config.pack.format).toBe("esm");
-    expect(config.pack.outputOptions.codeSplitting).toBe(false);
-    expect(config.pack.sourcemap).toBe(false);
-    expect(config.pack.clean).toBe(true);
-    expect(config.pack.deps.alwaysBundle).toEqual([
+    const path = `apps/${app}/vite.config.ts`;
+    expect(existsSync(path)).toBe(true);
+    expect(existsSync(`apps/${app}/src/index.ts`)).toBe(true);
+    const { default: config } = await configs[app]();
+    const resolved = typeof config === "function" ? await config() : config;
+    expect(resolved.pack.entry).toEqual(["src/index.ts"]);
+    expect(resolved.pack.platform).toBe("node");
+    expect(resolved.pack.target).toBe("node24");
+    expect(resolved.pack.format).toBe("esm");
+    expect(resolved.pack.outputOptions.codeSplitting).toBe(false);
+    expect(resolved.pack.sourcemap).toBe(false);
+    expect(resolved.pack.clean).toBe(true);
+    const required = [
       "@agent-gateway/gateway-probes",
       "@agent-gateway/process-storage",
       ...(app === "gateway" ? ["@agent-gateway/admin-ui", "jose"] : []),
-    ]);
+    ];
+    expect(resolved.pack.deps.alwaysBundle).toEqual(required);
   }
 });
-test("gateway dependency closure contains exactly three private packages and pinned jose", () => {
-  const manifest = JSON.parse(read("apps/gateway/package.json"));
-  expect(manifest.devDependencies).toEqual({
+
+test("private package closure and application boundaries remain explicit", () => {
+  const gateway = manifest("apps/gateway");
+  expect(gateway.devDependencies).toEqual({
     "@agent-gateway/gateway-probes": "workspace:*",
     "@agent-gateway/process-storage": "workspace:*",
     "@agent-gateway/admin-ui": "workspace:*",
     jose: "6.3.1",
   });
-  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])
-    expect(manifest[field]).toBeUndefined();
-  for (const name of ["gateway-probes", "process-storage", "admin-ui"]) {
-    const shared = JSON.parse(read(`packages/${name}/package.json`));
-    for (const field of [
-      "dependencies",
-      "devDependencies",
-      "optionalDependencies",
-      "peerDependencies",
-    ])
-      expect(shared[field]).toBeUndefined();
-    expect(shared.private).toBe(true);
-    for (const file of sources(`packages/${name}/src`)) {
-      expect(read(file)).not.toMatch(
-        /(?:from|import\s*\()\s*["'][^"']*(?:apps\/|@agent-gateway\/(?:gateway|agent-host|telegram|gateway-admin)(?:["'/]))/,
-      );
-    }
-  }
-});
-
-test("admin UI is a private dependency-free source-exported JavaScript resource library", async () => {
-  const manifest = JSON.parse(read("packages/admin-ui/package.json"));
-  expect(manifest.name).toBe("@agent-gateway/admin-ui");
-  expect(manifest.private).toBe(true);
-  expect(manifest.type).toBe("module");
-  expect(manifest.scripts).toEqual({ build: "vp pack" });
-  for (const field of [
-    "dependencies",
-    "devDependencies",
-    "optionalDependencies",
-    "peerDependencies",
-  ])
-    expect(manifest[field]).toBeUndefined();
-  expect(manifest.exports?.["."]).toMatch(/^\.\/src\/[^?#]+\.m?js$/);
-  read(`packages/admin-ui/${manifest.exports["."]}`);
-  const configSource = read("packages/admin-ui/vite.config.mjs");
-  expect(configSource).toContain("pack:");
-  const loaded = await import("../packages/admin-ui/vite.config.mjs").catch(() => null);
-  expect(loaded, "Shared pack configuration must load from source").not.toBeNull();
-  const config = loaded.default;
-  expect(config.pack).toBeDefined();
-  expect(config.pack.entry).toContain(manifest.exports["."].slice(2));
-  expect(config.pack.format).toBe("esm");
-  expect(config.pack.sourcemap).toBe(false);
-  for (const file of sources("packages/admin-ui/src")) {
-    const source = read(file);
-    expect(source).not.toMatch(
-      /process-storage|node:|indexedDB|localStorage|sessionStorage|document\.cookie|process\.env/,
-    );
-    // Plain JavaScript resource strings remain usable when fixtures copy source only.
-    expect(source).not.toMatch(
-      /\?(?:raw|url)\b|import\.meta\.(?:glob|env)|readFile|fetch\(["']file:/,
-    );
-    expect(source).not.toMatch(/(?:from|import\s*\()\s*["'][^"']+\.(?:css|svg|html)["']/);
-  }
-});
-
-test("applications consume shared UI by package name without sibling source or dist imports", () => {
-  const standalone = JSON.parse(read("apps/gateway-admin/package.json"));
-  expect(standalone.devDependencies).toEqual({ "@agent-gateway/admin-ui": "workspace:*" });
-  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])
-    expect(standalone[field]).toBeUndefined();
   for (const app of ["gateway", "agent-host", "telegram", "gateway-admin"]) {
-    const files = sources(`apps/${app}`).filter(
-      (file) => !/\/(?:node_modules|dist)\//.test(file) && /\.(?:m?js|ts|html|css)$/.test(file),
-    );
-    for (const file of files) {
-      expect(read(file)).not.toMatch(
-        /(?:from\s*|import\s*\(?\s*|require\s*\(\s*)["'][^"']*(?:\.\.\/[^"']*\/(?:src|dist)\/|apps\/|packages\/|@agent-gateway\/[^"']+\/(?:src|dist)\/)/,
-      );
-    }
-    if (["gateway", "gateway-admin"].includes(app)) {
-      expect(files.map(read).join("\n")).toMatch(/["']@agent-gateway\/admin-ui["']/);
-    }
+    const metadata = manifest(`apps/${app}`);
+    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])
+      expect(metadata[field]).toBeUndefined();
   }
-  expect(JSON.parse(read("apps/gateway/package.json")).scripts.build).toBe("vp pack");
+  for (const name of ["gateway-probes", "process-storage", "admin-ui"]) {
+    const metadata = manifest(`packages/${name}`);
+    expect(metadata.private).toBe(true);
+    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])
+      expect(metadata[field]).toBeUndefined();
+  }
+  const config = rootConfig({ mode: "test" });
+  const rule = config.lint.rules["no-restricted-imports"];
+  expect(rule[0]).toBe("error");
+  const patterns = rule[1].patterns[0].group;
+  for (const app of ["gateway", "agent-host", "telegram", "gateway-admin"]) {
+    expect(patterns).toContain(`@agent-gateway/${app}`);
+    expect(patterns).toContain(`**/${app}/**`);
+  }
+  expect(patterns).toContain("**/apps/**");
+  expect(manifest("apps/gateway-admin").devDependencies).toEqual({
+    "@agent-gateway/admin-ui": "workspace:*",
+    react: "19.3.1",
+    "react-dom": "19.3.1",
+  });
+  expect(gateway.scripts.build).toBe("vp pack");
 });

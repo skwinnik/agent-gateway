@@ -4,9 +4,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.mjs"
+    ".": "./src/components.tsx",
+    "./build": "./src/build.ts",
+    "./gate.svg": "./src/gate.svg",
+    "./style.css": "./src/style.css"
   },
   "scripts": {
     "build": "vp pack"
+  },
+  "devDependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

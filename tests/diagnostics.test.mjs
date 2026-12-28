@@ -73,7 +73,7 @@ for (const app of ["agent-host", "telegram"]) {
   test(`${app} blocked native lookup obeys exit deadline`, async () => {
     const { dir, entry } = fixture(app);
     const fifo = join(dir, "lookup.fifo");
-    const preload = join(dir, "lookup.cjs");
+    const preload = resolve("tests/fixtures/diagnostic-dns.cjs");
     const records = join(dir, "lookups.jsonl");
     let child;
     let releaseTimer;
@@ -83,25 +83,9 @@ for (const app of ["agent-host", "telegram"]) {
       // No compiler, real DNS, network access, or child-side timer is involved.
       execFileSync("mkfifo", [fifo], { timeout: 1000 });
       writeFileSync(records, "");
-      writeFileSync(
-        preload,
-        `const dns = require("node:dns");
-const fs = require("node:fs");
-const path = require("node:path");
-const { syncBuiltinESMExports } = require("node:module");
-dns.lookup = (hostname, options, callback) => {
-  if (typeof options === "function") callback = options;
-  fs.appendFileSync(path.join(__dirname, "lookups.jsonl"), JSON.stringify({ pid: process.pid, hostname }) + "\\n");
-  fs.open(path.join(__dirname, "lookup.fifo"), "r", (error, fd) => {
-    if (fd !== undefined) fs.closeSync(fd);
-    callback(error || Object.assign(new Error("Synthetic lookup failure"), { code: "ENOTFOUND" }));
-  });
-};
-syncBuiltinESMExports();
-`,
-      );
       child = launch(entry, ["check", "--gateway", "http://blocked.invalid"], {
-        NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
+        NODE_OPTIONS: `--require=${preload}`,
+        TEST_DNS_DIR: dir,
       });
       // Release from the parent, even if the child is stuck in native shutdown.
       // O_RDWR | O_NONBLOCK also returns safely if a fixed checker already exited.
@@ -398,12 +382,10 @@ test("rejects success when the monotonic deadline passes before the timer runs",
   const local = await server((req, res) => res.end(req.url === "/healthz" ? "ok" : revision));
   const { dir, entry } = fixture("agent-host");
   // Advance only the checker clock; real subprocess and harness timers remain unchanged.
-  writeFileSync(
-    entry,
-    "let ticks = 0; performance.now = () => ++ticks === 1 ? 0 : 5001;\n" +
-      readFileSync(entry, "utf8"),
-  );
-  const child = launch(entry, ["check", "--gateway", local.origin]);
+  const child = launch(entry, ["check", "--gateway", local.origin], {
+    DIAGNOSTIC_TEST_ADVANCE_CLOCK: "1",
+    NODE_OPTIONS: `--require=${resolve("tests/fixtures/diagnostic-clock.cjs")}`,
+  });
   try {
     const result = await child.done;
     expect(result.code).toBe(1);

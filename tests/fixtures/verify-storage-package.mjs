@@ -1,22 +1,23 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, existsSync, chmodSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { launch, ready, stop, requireAcceptedEntry } from "../source-fixture.mjs";
+import { packageWorkspace } from "../../devops/package-context.ts";
 
-const root = mkdtempSync(join(tmpdir(), "accepted-storage-package-"));
-const context = join(root, "context");
-const stateDir = join(root, "state");
-const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+const workspace = packageWorkspace(process.argv.slice(2));
+const { context, stateDir } = workspace;
+let verified = false;
 let child;
 const reportDir = mkdtempSync(join(tmpdir(), "package-verification-"));
 chmodSync(reportDir, 0o700);
 const reportFile = join(reportDir, "verification.json");
 try {
+  const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   assert.ok(/^[a-f0-9]{40}$/.test(revision), "Independent HEAD must be a full SHA");
   assert.ok(process.env.STORAGE_BUNDLES !== "1", "Package acceptance requires explicit entries");
-  const packed = spawnSync("bash", ["scripts/package.sh", context], {
+  const packed = spawnSync("bash", ["devops/package.sh", context], {
     encoding: "utf8",
     timeout: 30000,
   });
@@ -74,7 +75,7 @@ try {
       "test",
       "run",
       "--config",
-      "tests/fixtures/package-acceptance.config.mjs",
+      "tests/fixtures/package-acceptance.config.ts",
       "--reporter=json",
       `--outputFile=${reportFile}`,
     ],
@@ -129,12 +130,20 @@ try {
   console.log(
     "Actual pack accepted: exactly two context files, stamped revision, exact probes, isolated init/status, configured reopen and administrative acceptance",
   );
+  verified = true;
 } catch {
   console.error(
     "Actual package acceptance failed; private verification report retained when produced",
   );
   process.exitCode = 1;
 } finally {
-  if (child) await stop(child);
-  rmSync(root, { recursive: true, force: true });
+  try {
+    if (child) await stop(child);
+  } catch {
+    verified = false;
+    process.exitCode = 1;
+  } finally {
+    const retained = workspace.finish(verified);
+    if (retained) console.log(retained);
+  }
 }

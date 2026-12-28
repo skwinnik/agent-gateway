@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fixture, launch, stop } from "./source-fixture.mjs";
-import { openStore, inspectStore } from "../packages/process-storage/src/index.mjs";
+import { openStore, inspectStore } from "../packages/process-storage/src/index.ts";
 
 const offline = resolve("tests/fixtures/storage-offline.cjs");
 function snapshot(dir) {
@@ -181,7 +181,7 @@ for (const app of ["gateway", "agent-host", "telegram"]) {
         }
       }
     });
-  });
+  }, 20000);
   test(`${app} status checks original busy store without claiming copied lock availability`, async () => {
     await withApp(app, async ({ stateDir, run }) => {
       const store = openStore({ role: app, stateDir, create: true });

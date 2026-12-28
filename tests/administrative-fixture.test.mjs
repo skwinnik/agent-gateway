@@ -23,45 +23,23 @@ async function selfcheck(child, action) {
   child.child.send({ administrative: "selfcheck", action });
   return response;
 }
-test("source fixture copies modules and jose without workspace generated output", async () => {
+test("source fixture launches workspace TypeScript without copied packages or output", async () => {
   await exclusivePort();
   const source = fixture("gateway");
   const service = await keyService([]);
   const child = launch(source.entry, [], transportEnvironment(service));
   try {
-    expect(readdirSync(join(source.dir, "node_modules/@agent-gateway")).sort()).toEqual([
-      "admin-ui",
-      "gateway-probes",
-      "process-storage",
-    ]);
+    expect(readdirSync(source.dir)).toEqual(["index.ts"]);
+    expect(lstatSync(source.entry).isSymbolicLink()).toBe(true);
+    expect(realpathSync(source.entry)).toBe(resolve("tests/fixtures/gateway-source-launcher.ts"));
+    expect(existsSync(join(source.dir, "node_modules"))).toBe(false);
     expect(existsSync(join(source.dir, "dist"))).toBe(false);
-    for (const name of ["admin-ui", "gateway-probes", "process-storage"])
-      expect(existsSync(join(source.dir, "node_modules/@agent-gateway", name, "dist"))).toBe(false);
-    function compareAdminUi(directory = "") {
-      const original = join("packages/admin-ui/src", directory);
-      const copied = join(source.dir, "node_modules/@agent-gateway/admin-ui/src", directory);
-      expect(lstatSync(copied).isDirectory()).toBe(true);
-      expect(readdirSync(copied).sort()).toEqual(readdirSync(original).sort());
-      for (const name of readdirSync(original)) {
-        if (lstatSync(join(original, name)).isDirectory()) compareAdminUi(join(directory, name));
-        else {
-          expect(lstatSync(join(copied, name)).isFile()).toBe(true);
-          expect(readFileSync(join(copied, name)).equals(readFileSync(join(original, name)))).toBe(
-            true,
-          );
-        }
-      }
-    }
-    compareAdminUi();
-    expect(existsSync(join(source.dir, "node_modules/jose"))).toBe(true);
-    for (const name of readdirSync("apps/gateway/src"))
-      expect(existsSync(join(source.dir, name))).toBe(true);
     await ready(child);
     child.child.kill("SIGTERM");
     const result = await child.done;
     expect(result.code).toBe(0);
-    expect(result.signal === null).toBe(true);
-    expect(result.stderr.length).toBe(0);
+    expect(result.signal).toBe(null);
+    expect(result.stderr).toBe("");
     expect(service.calls()).toBe(0);
   } finally {
     await stop(child);
@@ -70,63 +48,29 @@ test("source fixture copies modules and jose without workspace generated output"
   }
 });
 
-test("isolated fixture imports the exact installed jose and verifies real signatures", async () => {
-  const source = fixture("gateway");
-  try {
-    const copied = join(source.dir, "node_modules/jose");
-    expect(existsSync(copied)).toBe(true);
-    const installed = realpathSync("apps/gateway/node_modules/jose");
-    function compare(directory = "") {
-      expect(readdirSync(join(copied, directory)).sort()).toEqual(
-        readdirSync(join(installed, directory)).sort(),
-      );
-      for (const name of readdirSync(join(installed, directory))) {
-        const relative = join(directory, name);
-        const info = lstatSync(join(copied, relative));
-        expect(info.isSymbolicLink()).toBe(false);
-        if (info.isDirectory()) compare(relative);
-        else
-          expect(
-            readFileSync(join(copied, relative)).equals(readFileSync(join(installed, relative))),
-          ).toBe(true);
-      }
-    }
-    compare();
-    const manifest = JSON.parse(readFileSync(join(copied, "package.json"), "utf8"));
-    expect(manifest.version).toBe("6.3.1");
-    expect(manifest.type).toBe("module");
-    expect(manifest.license).toBe("MIT");
-    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])
-      expect(manifest[field]).toBeUndefined();
-    const entry = createRequire(source.entry).resolve("jose");
-    expect(entry.startsWith(copied + "/")).toBe(true);
-    const { importJWK, jwtVerify } = await import(pathToFileURL(entry).href);
-    const config = settings();
-    const key = signer(config);
-    let valid = false;
-    let rejected = false;
-    try {
-      const publicKey = await importJWK(key.jwk, "RS256");
-      const result = await jwtVerify(key.assertion(), publicKey, {
-        algorithms: ["RS256"],
-        issuer: config.GATEWAY_ACCESS_ISSUER,
-        audience: config.GATEWAY_ACCESS_AUD,
-      });
-      valid = result.payload.email === config.GATEWAY_ADMIN_EMAIL;
-      const other = signer(config);
-      try {
-        await jwtVerify(other.assertion(), publicKey, { algorithms: ["RS256"] });
-      } catch {
-        rejected = true;
-      }
-    } catch {
-      // Keep assertions and key material out of test diagnostics.
-    }
-    expect(valid).toBe(true);
-    expect(rejected).toBe(true);
-  } finally {
-    rmSync(source.dir, { recursive: true, force: true });
-  }
+test("workspace jose resolves exactly and verifies real signatures", async () => {
+  const installed = realpathSync("apps/gateway/node_modules/jose");
+  const entry = createRequire(resolve("apps/gateway/src/index.ts")).resolve("jose");
+  expect(realpathSync(entry).startsWith(installed + "/")).toBe(true);
+  const manifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
+  expect(manifest.version).toBe("6.3.1");
+  expect(manifest.type).toBe("module");
+  expect(manifest.license).toBe("MIT");
+  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])
+    expect(manifest[field]).toBeUndefined();
+  const { importJWK, jwtVerify } = await import(pathToFileURL(entry).href);
+  const config = settings();
+  const key = signer(config);
+  const publicKey = await importJWK(key.jwk, "RS256");
+  const result = await jwtVerify(key.assertion(), publicKey, {
+    algorithms: ["RS256"],
+    issuer: config.GATEWAY_ACCESS_ISSUER,
+    audience: config.GATEWAY_ACCESS_AUD,
+  });
+  expect(result.payload.email).toBe(config.GATEWAY_ADMIN_EMAIL);
+  await expect(
+    jwtVerify(signer(config).assertion(), publicKey, { algorithms: ["RS256"] }),
+  ).rejects.toThrow();
 });
 
 test("ephemeral assertions have real valid signatures and altered signatures fail", () => {

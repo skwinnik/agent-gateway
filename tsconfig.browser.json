@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite-plus/client"]
+  },
+  "include": [
+    "apps/gateway-admin/src/**/*.ts",
+    "apps/gateway-admin/src/**/*.tsx",
+    "packages/admin-ui/src/**/*.ts",
+    "packages/admin-ui/src/**/*.tsx"
+  ],
+  "exclude": ["**/node_modules/**"]
+}

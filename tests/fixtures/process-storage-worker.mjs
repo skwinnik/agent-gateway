@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { readSync, writeSync, writeFileSync, statSync } from "node:fs";
-import { createTransactions } from "../../packages/process-storage/src/transaction.mjs";
+import { createTransactions } from "../../packages/process-storage/src/transaction.ts";
 
 const [file, mode, payloadMode] = process.argv.slice(2);
 const payload = (id, size) =>
@@ -21,7 +21,7 @@ if (mode === "read") {
       .prepare("SELECT sql FROM sqlite_schema WHERE type='table' ORDER BY name")
       .all()
       .map((r) => r.sql)
-      .sort();
+      .sort((left, right) => left.localeCompare(right));
     if (JSON.stringify(actual) !== JSON.stringify(schema.toSorted()))
       throw new Error("Fixture schema mismatch");
     if (db.prepare("PRAGMA foreign_key_check").all().length)
