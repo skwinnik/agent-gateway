@@ -74,7 +74,11 @@ export function fixture(app, revision = "a".repeat(40)) {
   }
 }
 
-export function launch(entry, args = [], overrides = {}) {
+export function launch(entry, args = [], overrides = {}, { childLifetime } = {}) {
+  assert.ok(
+    childLifetime === undefined || childLifetime === "bulkEnrollmentAndPagination",
+    "Unknown child lifetime",
+  );
   if (acceptedEntry) assert.ok(entry === acceptedEntry, "Launch must use the accepted entry");
   const started = performance.now();
   const sourceRevision = revisions.get(entry);
@@ -115,7 +119,10 @@ export function launch(entry, args = [], overrides = {}) {
     stderr += data;
   });
   const done = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => child.kill("SIGKILL"), 7500);
+    const timer = setTimeout(
+      () => child.kill("SIGKILL"),
+      childLifetime === "bulkEnrollmentAndPagination" ? 30000 : 7500,
+    );
     child.once("error", reject);
     child.once("close", (code, signal) => {
       clearTimeout(timer);

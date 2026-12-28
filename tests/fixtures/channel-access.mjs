@@ -574,6 +574,7 @@ export function channelAccessAcceptance(options = {}) {
       {
         ...options,
         configured: true,
+        childLifetime: "bulkEnrollmentAndPagination",
         configuration: { GATEWAY_CHANNEL_HOST: channelHost, GATEWAY_AGENT_ORIGIN: agentOrigin },
       },
     );

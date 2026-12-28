@@ -20,6 +20,7 @@ export async function withAdministration(
     response,
     configuration,
     inspectDatabase = false,
+    childLifetime,
   } = {},
 ) {
   await exclusivePort();
@@ -45,7 +46,9 @@ export async function withAdministration(
     environment.NODE_OPTIONS += ` --require=${resolve("tests/fixtures/storage-lifecycle.cjs")}`;
     environment.STORAGE_EVENTS = storageEvents;
   }
-  const child = launch(source.entry, configured ? ["--state-dir", stateDir] : [], environment);
+  const child = launch(source.entry, configured ? ["--state-dir", stateDir] : [], environment, {
+    childLifetime,
+  });
   const control = controller(child);
   const database = inspectDatabase ? databaseObserver(child) : undefined;
   const requests = new Set();

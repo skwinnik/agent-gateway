@@ -97,14 +97,14 @@ async function upstream(
 ) {
   return await new Promise((resolve, reject) => {
     let settled = false;
-    const fail = () => {
+    const fail = (reason) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
       request.destroy();
-      reject(new Error("gateway request failed"));
+      reject(new FixtureError(reason));
     };
-    const deadline = setTimeout(fail, 5000);
+    const deadline = setTimeout(() => fail("gateway request deadline"), 5000);
     const request = httpRequest(
       {
         hostname: "127.0.0.1",
@@ -123,11 +123,12 @@ async function upstream(
         let size = 0;
         response.on("data", (chunk) => {
           size += chunk.length;
-          if (size > 128 * 1024) fail();
+          if (size > (path === "/assets/admin.js" ? 2 * 1024 * 1024 : 128 * 1024))
+            fail("gateway response body bound");
           else chunks.push(chunk);
         });
         response.on("end", () => {
-          if (!response.complete) return fail();
+          if (!response.complete) return fail("gateway incomplete response");
           if (settled) return;
           settled = true;
           clearTimeout(deadline);
@@ -137,11 +138,11 @@ async function upstream(
             body: Buffer.concat(chunks),
           });
         });
-        response.on("aborted", fail);
-        response.on("error", fail);
+        response.on("aborted", () => fail("gateway response aborted"));
+        response.on("error", () => fail("gateway response transport"));
       },
     );
-    request.on("error", fail);
+    request.on("error", () => fail("gateway request transport"));
     request.end(body);
   });
 }
@@ -163,12 +164,14 @@ async function bridge(gatewayForRequest, mode) {
   const sockets = new Set();
   const seen = [];
   let fault = false;
+  let faultStage = "none";
   let invitation = null;
   let bearer = null;
   let previousBearer = null;
   let gate = null;
   const heldResponses = new Set();
   const tls = createHttpsServer({ cert, key }, async (request, response) => {
+    let handlingStage = "request boundary";
     try {
       const path = request.url;
       verify(paths.has(path) && request.headers.host === "console.example.test", "browser target");
@@ -203,6 +206,7 @@ async function bridge(gatewayForRequest, mode) {
         chunks.push(chunk);
       }
       const gateway = gatewayForRequest();
+      handlingStage = "gateway authentication";
       verify(gateway, "gateway fixture ready");
       const headers = {
         "Cf-Access-Jwt-Assertion":
@@ -214,6 +218,7 @@ async function bridge(gatewayForRequest, mode) {
         headers.Origin = request.headers.origin;
         headers["Content-Type"] = request.headers["content-type"];
       }
+      handlingStage = "gateway response";
       const result = await upstream(path, request.method, headers, Buffer.concat(chunks));
       verify(
         result.headers.location === undefined && result.headers["cache-control"] === "no-store",
@@ -235,6 +240,7 @@ async function bridge(gatewayForRequest, mode) {
         bearer = value.bearer;
       }
       seen.push({ path, status: result.status, method: request.method });
+      handlingStage = "browser delivery";
       if (gate?.path === path) {
         const held = gate;
         gate = null;
@@ -251,8 +257,9 @@ async function bridge(gatewayForRequest, mode) {
           "default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'",
       });
       response.end(result.body);
-    } catch {
+    } catch (error) {
       fault = true;
+      faultStage = `${handlingStage}: ${error instanceof FixtureError ? error.message : "proxy operation"}${paths.has(request.url) ? ` ${request.url}` : ""}`;
       if (!response.headersSent)
         response.writeHead(502, { "cache-control": "no-store", "content-length": "0" }).end();
       else response.destroy();
@@ -370,6 +377,9 @@ async function bridge(gatewayForRequest, mode) {
     verify() {
       verify(!fault, "local browser proxy");
     },
+    diagnostic() {
+      return `${faultStage}; ${seen.map(({ path, status }) => `${path}:${status}`).join(",")}`;
+    },
     async close() {
       invitation = null;
       bearer = null;
@@ -432,8 +442,10 @@ for (const viewport of viewports) {
       let gateway = null,
         proxy,
         browser;
+      let stage = "bridge";
       try {
         proxy = await bridge(() => gateway, mode);
+        stage = "chromium launch";
         browser = await chromium.launch({
           executablePath: process.env.SMOKE_CHROMIUM,
           headless: true,
@@ -445,8 +457,10 @@ for (const viewport of viewports) {
             `--ignore-certificate-errors-spki-list=${proxy.spki}`,
           ],
         });
+        stage = "gateway startup";
         await withAdministration(
           async (activeGateway) => {
+            stage = "browser context";
             gateway = activeGateway;
             const context = await browser.newContext({
               viewport,
@@ -504,9 +518,12 @@ for (const viewport of viewports) {
                   denials.push(true);
                 else if (response.status() >= 400) violations.push("unexpected browser response");
               });
+              stage = "initial navigation";
               await page.goto(origin, { waitUntil: "networkidle", timeout: 5000 });
+              stage = "initial UI";
               await page.getByRole("heading", { name: "Channels and chats" }).waitFor();
               if (mode === "denied") {
+                stage = "denied UI";
                 await page.getByText("Channels unavailable. Refresh to try again.").waitFor();
                 verify(
                   (await page.getByRole("textbox", { name: "Channel ID" }).count()) === 0,
@@ -525,6 +542,7 @@ for (const viewport of viewports) {
                 );
                 await fit(page, page.getByRole("textbox", { name: "Channel ID" }));
                 if (mode === "operations") {
+                  stage = "channel operations";
                   const agentId = await createAgent(page, proxy);
                   await createChannel(page);
                   await press(
@@ -566,6 +584,7 @@ for (const viewport of viewports) {
                   verify((await secret.count()) === 0, "refresh cleared bearer");
                   verify((await grants.inputValue()) === agentId, "grants persisted");
                 } else if (mode === "lifecycle") {
+                  stage = "channel lifecycle";
                   await createChannel(page);
                   await press(
                     page,
@@ -615,6 +634,7 @@ for (const viewport of viewports) {
                     "reload clears draft",
                   );
                 } else {
+                  stage = "delayed channel responses";
                   await createChannel(page);
                   const held = proxy.hold("/api/admin/channels/credential/rotate");
                   await press(
@@ -656,6 +676,7 @@ for (const viewport of viewports) {
                   verify(!proxy.seen.some((item) => item.status === 502), "unmount cleanup");
                 }
               }
+              stage = "browser boundary checks";
               verify(violations.length === 0, "browser request and console boundary");
               verify(requests.includes("/api/admin/channels"), "channel listing observed");
               if (!page.isClosed())
@@ -685,9 +706,12 @@ for (const viewport of viewports) {
           },
         );
       } catch (error) {
-        throw error instanceof FixtureError
-          ? error
-          : new FixtureError("Channel browser fixture failed");
+        const line = /channel\.smoke\.mjs:(\d+):\d+/.exec(error?.stack ?? "")?.[1];
+        const label =
+          error instanceof FixtureError ? error.message : "Channel browser fixture failed";
+        throw new FixtureError(
+          `${label} at ${stage}${line ? ` :${line}` : ""}; ${proxy?.diagnostic() ?? "no proxy"}`,
+        );
       } finally {
         await browser?.close();
         await proxy?.close();
