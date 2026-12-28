@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { performance } from "node:perf_hooks";
 import { prepareEnrollment } from "./enrollment-crypto.ts";
 import type { IssuerState } from "./enrollment-crypto.ts";
 import type { RegistryStore } from "./registry-store.ts";
@@ -198,7 +199,7 @@ function available(
   return (
     !signal.aborted &&
     !stopping() &&
-    Date.now() < deadline &&
+    performance.now() < deadline &&
     !response.destroyed &&
     !response.writableEnded &&
     (current === undefined || current.isCurrent())
@@ -214,7 +215,7 @@ function unavailable(
 ): boolean {
   if (available(signal, response, deadline, stopping, current)) return false;
   if (response.destroyed || response.writableEnded) return true;
-  if (signal.aborted || stopping() || Date.now() >= deadline) response.destroy();
+  if (signal.aborted || stopping() || performance.now() >= deadline) response.destroy();
   else if (closeOnDenial) rejectAndClose(closeOnDenial, response, 403);
   else reply(response, 403);
   return true;

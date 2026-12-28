@@ -364,7 +364,25 @@ test("production transactions expose bounded metadata operations, no SQL or data
       expect(
         s.transaction((tx) => {
           escaped = tx;
-          expect(Object.keys(tx).sort()).toEqual(["advanceGeneration", "metadata"]);
+          expect(Object.keys(tx).sort()).toEqual([
+            "advanceGeneration",
+            "beginHostIdentity",
+            "canEnroll",
+            "completeHostIdentity",
+            "consumeLink",
+            "initializeRegistry",
+            "issueLink",
+            "metadata",
+            "readHostIdentity",
+            "readIssuer",
+            "registrySnapshot",
+            "revokeLink",
+            "setAgentDisabled",
+            "setDefaultTtl",
+          ]);
+          expect(tx.db).toBeUndefined();
+          expect(tx.exec).toBeUndefined();
+          expect(tx.prepare).toBeUndefined();
           return tx.advanceGeneration().generation;
         }),
       ).toBe(2);

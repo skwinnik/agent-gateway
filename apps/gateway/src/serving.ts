@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import type { Socket } from "node:net";
+import { performance } from "node:perf_hooks";
 import { HEALTH_PATH, HEALTH_BODY, REVISION_PATH } from "@agent-gateway/gateway-probes";
 import type { GatewayResources } from "@agent-gateway/admin-ui/build";
 import type { AdministrativeConfig } from "./configuration.ts";
@@ -61,7 +62,7 @@ export function createGatewayServer(options: {
           return;
         }
         const controller = new AbortController();
-        const deadline = Date.now() + 5000;
+        const deadline = performance.now() + 5000;
         const disconnect = () => controller.abort();
         response.once("close", disconnect);
         const timer = setTimeout(() => {
@@ -87,7 +88,7 @@ export function createGatewayServer(options: {
       }
       const token = rawField(request, "cf-access-jwt-assertion");
       const controller = new AbortController();
-      const deadline = Date.now() + 5000;
+      const deadline = performance.now() + 5000;
       const disconnect = () => controller.abort();
       response.once("close", disconnect);
       const timer = registry
@@ -113,7 +114,7 @@ export function createGatewayServer(options: {
       if (
         isStopping() ||
         signal.aborted ||
-        Date.now() >= deadline ||
+        performance.now() >= deadline ||
         response.destroyed ||
         response.writableEnded
       ) {

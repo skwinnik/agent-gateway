@@ -1,5 +1,7 @@
 const fs = require("node:fs");
-const { DatabaseSync } = require("node:sqlite");
+const path = require("node:path");
+const sqlite = require("node:sqlite");
+const { DatabaseSync } = sqlite;
 const { syncBuiltinESMExports } = require("node:module");
 const http = require("node:http");
 const record = (event) => fs.appendFileSync(process.env.STORAGE_EVENTS, event + "\n");
@@ -21,23 +23,43 @@ if (process.env.STOP_DURING_IMPORT) {
     return result;
   };
 }
-const writers = new WeakSet();
+const connections = new WeakMap();
+const stateDir = path.join(path.dirname(process.env.STORAGE_EVENTS), "state");
+const database = path.join(stateDir, "state.sqlite");
+sqlite.DatabaseSync = new Proxy(DatabaseSync, {
+  construct(target, args, newTarget) {
+    const connection = Reflect.construct(target, args, newTarget);
+    const [file, options] = args;
+    if (file === database && options?.readOnly !== true) {
+      connections.set(connection, "writer");
+    } else if (
+      typeof file === "string" &&
+      path.dirname(path.dirname(file)) === stateDir &&
+      path.basename(path.dirname(file)).startsWith(".storage-inspect-") &&
+      path.basename(file) === "state.sqlite" &&
+      options?.readOnly === true
+    ) {
+      connections.set(connection, "reader");
+    } else if (file !== ":memory:") {
+      record("unexpected-database-open");
+    }
+    return connection;
+  },
+});
 const close = Reflect.get(DatabaseSync.prototype, "close");
 DatabaseSync.prototype.close = function () {
-  const kind = writers.has(this) ? "writer" : "reader";
+  const kind = connections.get(this);
+  if (!kind) return close.call(this);
   record(`${kind}-close-attempt`);
   close.call(this);
   record(`${kind}-closed`);
-  if (process.env.FAIL_CLOSE && writers.has(this))
+  if (process.env.FAIL_CLOSE && kind === "writer")
     throw new Error("Synthetic private close failure");
 };
 const exec = Reflect.get(DatabaseSync.prototype, "exec");
 DatabaseSync.prototype.exec = function (sql) {
   const result = exec.call(this, sql);
-  if (sql === "COMMIT") {
-    writers.add(this);
-    record("committed");
-  }
+  if (sql === "COMMIT" && connections.get(this) === "writer") record("committed");
   return result;
 };
 if (process.env.STARTUP_SIGNAL) {
