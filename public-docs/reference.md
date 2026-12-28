@@ -355,8 +355,10 @@ milestones.
 ### Tunnel failures and limits
 
 Host status appears locally on stderr: `connecting`, `initializing`,
-`ready`, `retrying`, `paused`, `stopping` and `stopped`. `ready` follows successful
-initialization. Retry status includes a delay and neutral reason; pause status
+`ready`, `closing`, `retrying`, `paused`, `stopping` and `stopped`. `ready` follows
+successful initialization. `closing` means the Host is no longer ready and is
+waiting for the peer's close outcome before deciding whether to retry or pause.
+Retry status includes a delay and neutral reason; pause status
 includes a reason and explicit restart guidance. These names do not specify
 exact output lines. Status omits credentials, headers, IDs and peer payloads;
 it does not add a remote status API or an online indicator in the admin page.

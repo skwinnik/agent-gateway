@@ -144,6 +144,10 @@ export async function runTunnelConnection(
     // event classify the peer's code instead of racing it with a watchdog.
     // Local frame errors also put ws in CLOSING and must remain terminal.
     if (opened && socket?.readyState === WebSocket.CLOSING && failure.retry) {
+      if (ready) {
+        ready = false;
+        if (!signal.aborted) events.phase("closing");
+      }
       clearTimeout(initTimer);
       clearTimeout(heartbeatTimer);
       resolverAbort.abort();

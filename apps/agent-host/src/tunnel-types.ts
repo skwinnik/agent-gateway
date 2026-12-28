@@ -11,7 +11,7 @@ export type TunnelFailure = Readonly<
   { retry: true; reason: RetryReason } | { retry: false; reason: PauseReason }
 >;
 export type AttemptEvents = Readonly<{
-  phase(phase: "initializing" | "ready"): void;
+  phase(phase: "initializing" | "ready" | "closing"): void;
   failed(failure: TunnelFailure): void;
 }>;
 export type TunnelAttempt = (signal: AbortSignal, events: AttemptEvents) => Promise<TunnelFailure>;

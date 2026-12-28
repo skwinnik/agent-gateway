@@ -54,6 +54,23 @@ test("one attempt, jittered exponential cap, owned execution survives retries an
   expect(vi.getTimerCount()).toBe(0);
 });
 
+test("the close handshake does not count towards the stable ready interval", async () => {
+  const f = fixture(1);
+  f.pending[0].finish({ retry: true, reason: "network" });
+  await vi.advanceTimersByTimeAsync(1000);
+  f.pending[1].events.phase("ready");
+  await vi.advanceTimersByTimeAsync(59_000);
+  f.pending[1].events.phase("closing");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(f.records.at(-1)).toBe("tunnel closing");
+  expect(f.pending).toHaveLength(2);
+  f.pending[1].finish({ retry: true, reason: "network" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.records.at(-1)).toContain("delay-ms=2000");
+  await f.host.stop();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test("60 seconds ready resets retry, stale phase callbacks cannot revive a stopped lifecycle", async () => {
   const f = fixture(1);
   f.pending[0].finish({ retry: true, reason: "network" });

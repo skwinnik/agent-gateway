@@ -206,14 +206,14 @@ test.each([4001, 4003])(
 test("Host peer Close 4001 just before heartbeat expiry preserves terminal classification", async () => {
   const fixture = await peer();
   const abort = new AbortController();
-  let ready = false;
+  const phases: string[] = [];
   const failures: unknown[] = [];
   const run = runTunnelConnection(
     { stateDir: "/unused", origin: "https://enroll.example" },
     abort.signal,
     {
       phase(phase) {
-        ready ||= phase === "ready";
+        phases.push(phase);
       },
       failed(failure) {
         failures.push(failure);
@@ -222,11 +222,14 @@ test("Host peer Close 4001 just before heartbeat expiry preserves terminal class
     { tcpPort: fixture.port, ca: fixture.ca, lookup: loopback, prepare: async () => prepared() },
   );
   try {
-    await waitFor(() => ready);
+    await waitFor(() => phases.at(-1) === "ready");
     await delay(29000);
     const payload = Buffer.alloc(2);
     payload.writeUInt16BE(4001);
     fixture.socket().write(frame(8, payload));
+    await delay(1300);
+    expect(phases.at(-1)).toBe("closing");
+    expect(failures).toEqual([]);
     const result = await run;
     expect(result).toEqual({ retry: false, reason: "superseded" });
     expect(failures).toEqual([result]);

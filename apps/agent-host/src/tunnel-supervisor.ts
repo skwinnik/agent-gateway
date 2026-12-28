@@ -57,6 +57,10 @@ export function createHostLifecycle(options: HostLifecycleOptions): HostLifecycl
           phase(phase) {
             if (!active() || ended) return;
             if (phase === "ready") readySince = Date.now();
+            if (phase === "closing" && readySince !== undefined) {
+              if (Date.now() - readySince >= 60_000) failures = 0;
+              readySince = undefined;
+            }
             report(`tunnel ${phase}`);
           },
           failed,
