@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -35,6 +36,22 @@ const scratch = () => {
 };
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
 const sha = "a".repeat(40);
+function expectedBundle(): Buffer {
+  const gateway = resolve("apps/gateway/node_modules");
+  const pkijs = dirname(realpathSync(join(gateway, "pkijs")));
+  const asn1js = dirname(realpathSync(join(gateway, "asn1js")));
+  let bundle = readFileSync("devops/fixtures/minimal-bundle.txt", "utf8");
+  for (const [name, path] of [
+    ["jose", join(gateway, "jose/LICENSE.md")],
+    ["pkijs", join(pkijs, "pkijs/LICENSE")],
+    ["asn1js", join(asn1js, "asn1js/LICENSE")],
+    ["@noble/hashes", join(pkijs, "@noble/hashes/LICENSE")],
+    ["@peculiar/utils", join(pkijs, "@peculiar/utils/LICENSE")],
+    ["bytestreamjs", join(pkijs, "bytestreamjs/LICENSE")],
+  ])
+    bundle += `/*! ${name} LICENSE\n${readFileSync(path, "utf8").replaceAll("\n  ", "\n")}\n*/\n`;
+  return Buffer.from(bundle);
+}
 const cases = [
   "valid",
   "extra",
@@ -60,6 +77,11 @@ const cases = [
   "missing jose",
   "wrong jose",
   "range jose",
+  "missing pkijs",
+  "wrong pkijs",
+  "missing asn1js",
+  "wrong asn1js",
+  "missing notices",
   "dependencies",
   "optionalDependencies",
   "peerDependencies",
@@ -80,6 +102,10 @@ const cases = [
   "source missing jose",
   "source wrong jose",
   "source range jose",
+  "source missing pkijs",
+  "source wrong pkijs",
+  "source missing asn1js",
+  "source wrong asn1js",
   "source unknown dependency",
   "source dependencies",
   "source optionalDependencies",
@@ -127,9 +153,7 @@ test.each(cases.flatMap((scenario) => ["0", "1"].map((optimized) => ({ scenario,
     expect(result.status === 0, result.stderr).toBe(scenario === "valid");
     if (scenario === "valid") {
       expect(readdirSync(context).sort()).toEqual(["Dockerfile", "index.mjs"]);
-      expect(readFileSync(join(context, "index.mjs"))).toEqual(
-        readFileSync("devops/fixtures/minimal-bundle.txt"),
-      );
+      expect(readFileSync(join(context, "index.mjs"))).toEqual(expectedBundle());
       expect(readFileSync(join(context, "Dockerfile"), "utf8")).toBe(
         readFileSync("apps/gateway/Dockerfile", "utf8").replaceAll("__REVISION__", sha),
       );
@@ -206,9 +230,7 @@ test("accepted package bytes are copied without transformation", () => {
     createHash("sha256")
       .update(readFileSync(join(context, "index.mjs")))
       .digest("hex"),
-  ).toBe(
-    createHash("sha256").update(readFileSync("devops/fixtures/minimal-bundle.txt")).digest("hex"),
-  );
+  ).toBe(createHash("sha256").update(expectedBundle()).digest("hex"));
 });
 
 test.each([false, true])("acceptance helper owns context lifetime, keep=%s", (keep) => {

@@ -98,6 +98,7 @@ try {
     ["accepted routes", 146],
     ["accepted serving disabled", 24],
     ["accepted serving enabled", 24],
+    ["accepted registry", 1],
   ];
   const expectedCount = expectedGroups.reduce((total, [, count]) => total + count, 0);
   assert.equal(report.success, true);

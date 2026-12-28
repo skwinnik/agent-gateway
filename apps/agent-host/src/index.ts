@@ -13,8 +13,14 @@ if (process.env.AGENT_GATEWAY_COPY_CHILD === "1") {
   process.exitCode =
     args[0] === "storage"
       ? await storageCommand("agent-host", args)
-      : await diagnostic("agent-host", args);
+      : args[0] === "connect"
+        ? await (await import("./enrollment-command.ts")).connectCommand(args)
+        : args[0] === "start"
+          ? await (await import("./enrollment-command.ts")).startCommand(args)
+          : await diagnostic("agent-host", args);
   if (!args.length || (args.length === 1 && args[0] === "--help")) {
     console.log("Storage: storage <init|status> --state-dir <absolute-directory>");
+    console.log("Enrollment: connect --state-dir <absolute-directory>");
+    console.log("Offline identity: start --state-dir <absolute-directory>");
   }
 }

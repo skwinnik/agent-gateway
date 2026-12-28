@@ -4,7 +4,7 @@
 - [x] Set up the [gateway, Agent Host, Telegram adapter, and admin UI](architecture/components.md#proposed-workspace-layout) as independent applications with shared contracts and no provider or runtime SDKs in the gateway.
 - [x] Give each process [its own durable storage](architecture/components.md#storage-durability) with atomic writes, restart recovery, and acknowledgements only after commit.
 - [x] Protect the [admin UI and API](architecture/channels.md#administrative-access) with Cloudflare Access for one administrator and validate every administrative request.
-- [ ] Implement the [gateway registry](architecture/components.md#gateway-registry), enrollment defaults, single-use links, and persistent identities for Agent Hosts and native agents.
+- [x] Implement the [gateway registry](architecture/components.md#gateway-registry), enrollment defaults, single-use links, and persistent identities for Agent Hosts and native agents.
 - [ ] Authenticate [tunnel upgrades and event submissions](architecture/agent-protocol.md#registration) with HTTP Message Signatures and support [origin-scoped proxy headers](architecture/components.md#optional-http-headers).
 - [ ] Register channels, adapter credentials, and destinations. Enforce [per-chat agent access](architecture/routing.md#destination-access), inherited topic permissions, and immediate revocation.
 - [ ] Establish [outbound WSS tunnels](architecture/agent-protocol.md#establishing-a-connection) with the gateway as AHP client and the agent as server. Reconnect without interrupting execution.

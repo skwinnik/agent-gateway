@@ -328,6 +328,99 @@ footer {
 #admin-refresh:hover {
   background: #1d2e9c;
 }
+.registry {
+  border-top: 1px solid var(--rule);
+  padding: 38px 0 52px;
+}
+.registry > h2 {
+  font-size: clamp(32px, 4vw, 48px);
+}
+.registry-message {
+  min-height: 1.5em;
+  color: #51594d;
+}
+.registry button {
+  font: inherit;
+  min-height: 44px;
+  padding: 9px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: var(--accent);
+  background: transparent;
+  cursor: pointer;
+}
+.registry button:hover:not(:disabled) {
+  color: var(--paper);
+  background: var(--accent);
+}
+.registry button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.registry-group {
+  border-top: 1px solid var(--rule);
+  margin-top: 28px;
+  padding-top: 24px;
+}
+.registry-group h3 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 24px;
+  font-weight: 400;
+  margin: 0 0 12px;
+}
+.registry-form,
+.issued-link {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin: 20px 0;
+}
+.registry input,
+.registry textarea {
+  width: min(100%, 560px);
+  padding: 10px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--ink);
+  background: #fffdf8;
+  font: inherit;
+}
+.registry input[type="number"] {
+  width: 110px;
+}
+.issued-link {
+  padding: 18px;
+  background: #e8e5da;
+}
+.issued-link textarea {
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+.registry ul {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+}
+.registry li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  border-top: 1px solid var(--rule);
+  padding: 16px 0;
+}
+.registry-id {
+  font-family: "Courier New", monospace;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .registry li > * {
+    flex-basis: 100%;
+  }
+  .registry li button {
+    flex-basis: auto;
+  }
+}
 @media (max-width: 640px) {
   .gateway .intro {
     grid-template-columns: minmax(0, 1fr);

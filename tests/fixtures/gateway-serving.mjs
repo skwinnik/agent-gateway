@@ -104,7 +104,9 @@ export function gatewayServingTests(revision, administrative = {}, options = {})
           );
         const recorded = readFileSync(events, "utf8").trim().split("\n");
         expect(recorded.filter((event) => event === "committed")).toHaveLength(1);
-        expect(recorded.filter((event) => event === "reader-closed")).toHaveLength(1);
+        for (const event of ["reader-close-attempt", "reader-closed"])
+          expect(recorded.filter((value) => value === event)).toHaveLength(1);
+        expect(recorded).not.toContain("unexpected-database-open");
         if (phase === "startup") {
           expect(recorded).toContain(`startup-signal:${signal}`);
           expect(recorded.indexOf("committed")).toBeLessThan(
@@ -232,7 +234,13 @@ export function gatewayServingTests(revision, administrative = {}, options = {})
         expect(result.stderr).not.toMatch(/Synthetic private|Error:|at /);
         const recorded = readFileSync(events, "utf8").trim().split("\n");
         expect(recorded).toContain("committed");
-        for (const event of ["reader-closed", "writer-close-attempt", "writer-closed"])
+        expect(recorded).not.toContain("unexpected-database-open");
+        for (const event of [
+          "reader-close-attempt",
+          "reader-closed",
+          "writer-close-attempt",
+          "writer-closed",
+        ])
           expect(recorded.filter((value) => value === event)).toHaveLength(1);
         const reopened = openStore({ role: "gateway", stateDir });
         reopened.close();

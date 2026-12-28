@@ -36,7 +36,8 @@ commands. With all administrative settings absent, the gateway serves only
 request handler return `404`. Node's HTTP parser can reject malformed requests
 before they reach the handler, with different status codes or headers.
 The opt-in [administrative boundary](access.md#exact-routes-and-denials) adds
-per-request authorization checks for five exact GET routes.
+per-request authorization checks for five exact GET routes and, with registry
+storage enabled, five registry routes.
 The [protected status walkthrough](local-development.md#protected-gateway-status)
 covers the page, its three assets, the same-origin API, both read-only status
 fields and Refresh failure recovery.
@@ -91,7 +92,74 @@ See [required human claims](access.md#required-human-assertion),
 [external prerequisites](access.md#external-prerequisites) before configuring
 administrative access.
 
-### Check a local denial without credentials
+### Agent enrollment origin
+
+`GATEWAY_AGENT_ORIGIN` enables the registry only when the four administrative
+settings above are valid and the gateway starts with an existing gateway store
+via `--state-dir`. It must be an exact HTTPS origin with a lowercase DNS name,
+no port, path, query, fragment, credentials or trailing slash, and a different
+host from `GATEWAY_ADMIN_HOST`; for example, `https://agent.example.test`.
+If absent, registry routes are unavailable and the existing diskless or
+configured gateway behavior remains. An invalid combination exits
+`1` with `gateway: agent origin configuration invalid` before listening.
+Offline gateway help and storage commands do not read this setting. TLS must
+validate for native hosts. The setting does not disable TLS checks. See
+[enrollment](guides.md#enroll-an-agent-host).
+
+## Registry administration API
+
+These exact routes exist only when enrollment is configured. Each requires
+the designated human `Cf-Access-Jwt-Assertion`, the exact admin `Host`, and
+returns `Cache-Control: no-store`. Mutations additionally require exactly one
+`Origin: https://<admin-host>` and `Content-Type: application/json`. Use the
+protected page for routine work; API clients must supply their own valid human
+assertion. There is no redirect, preflight or query variant.
+
+| Request                                   | JSON request                          | Success                                              | Other outcome                                        |
+| ----------------------------------------- | ------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------- |
+| `GET /api/admin/registry`                 | No body                               | `200` with `defaultTtlMinutes`, `links` and `agents` | Denied or unavailable; no secret values returned.    |
+| `PUT /api/admin/registry/defaults`        | `{"ttlMinutes":15}`                   | `200` with `{"defaultTtlMinutes":15}`                | `400` outside integer range 1–60.                    |
+| `POST /api/admin/registry/links`          | `{}`                                  | `200` with `id`, `expiresAt`, `url`                  | `409` if capacity is reached.                        |
+| `POST /api/admin/registry/links/revoke`   | `{"id":"<link-id>"}`                  | `200` with `{"revoked":true}`                        | `404` if no active link matches.                     |
+| `POST /api/admin/registry/agents/disable` | `{"id":"<agent-id>","disabled":true}` | `200` with `id` and `disabled`                       | `404` if no agent matches. Use `false` to re-enable. |
+
+IDs are UUIDs; times are Unix milliseconds. A registry snapshot lists only
+active, unexpired links as `{id, createdAt, expiresAt}` and agents as
+`{id, createdAt, disabled, online}`. `online` is currently always `false`.
+The link URL is returned once and never appears in later reads. The initial
+link lifetime is 15 minutes; updates affect later links. Limits are 100 active
+links and 1,000 enrolled agents. Invalid bodies return `400`; missing or wrong
+mutation Origin returns `403`; unavailable storage returns `503`. A commit can
+succeed before a response is lost, so read the registry before retrying. If an
+issued URL was lost, it cannot be recovered; revoke its listed ID if present,
+then issue a new link.
+
+## Native enrollment wire contract
+
+An independent native client sends exactly `POST /api/agent/register` to the
+configured agent HTTPS origin, with its exact `Host`,
+`Content-Type: application/json`, and JSON
+`{"token":"<token>","csrPem":"<PEM CSR>"}`. The
+token is the 32-byte canonical base64url fragment of the one-use
+`https://agent.example.test/connect#<token>` invitation; the fragment is never
+sent in the HTTP target. The client must validate the server TLS certificate
+and follow no redirects. A single five-second deadline and an 8 KiB request
+body limit apply; at most eight registrations can be active.
+
+The CSR is canonical PEM `CERTIFICATE REQUEST` containing a P-256 EC public key,
+an ECDSA with SHA-256 proof of possession, no subject fields, attributes or
+requested extensions. The private key remains on the host. A successful `201`
+JSON response contains exactly `agentId`, `certificatePem` and
+`issuerCertificatePem`. The leaf certificate identifies the UUID agent ID in
+its CN and `URI:urn:agent-gateway:agent:<agent-id>` SAN, with client-auth EKU.
+Validate the issuer chain, certificate constraints, ID, validity and leaf public
+key against the CSR before storing the result; pin the issuer fingerprint with
+the host identity. An invalid request or CSR returns `400`; a spent, expired or
+revoked link returns `409`; capacity or storage failure may return `409` or
+`503`. A lost `201` may still mean enrollment committed. Use
+[safe recovery](guides.md#enroll-an-agent-host) rather than replaying the link.
+
+## Check a local denial without credentials
 
 As the local administrator, use an isolated development machine with no external
 inbound access: the gateway binds to `0.0.0.0:8080`. You need Node 24, an already
@@ -123,7 +191,7 @@ so this check needs no external service. The numeric loopback URL avoids DNS;
 `-q` ignores curl configuration and `--noproxy '*'` bypasses proxies. Stop the
 gateway with Ctrl+C. This checks only a local denial, not external Access policy.
 
-### Offline gateway commands
+## Offline gateway commands
 
 Gateway `--help`, malformed argument handling and `storage init/status` dispatch
 before administrative configuration is read. They do not listen or retrieve
@@ -162,8 +230,9 @@ pnpm --filter '@agent-gateway/telegram' run start storage status --state-dir "$s
 it validates writable use and commits a metadata update without resetting identity
 or schema. `status` never creates missing state and leaves original database and
 sidecar files unchanged. Both commands are offline and require no credentials.
-Storage currently contains metadata only; there are no business records, generic
-SQL/KV commands or browser database access.
+Gateway v2 storage contains the registry and issuer; Agent Host v2 contains a
+private identity. Telegram remains v1. There are no conversation records,
+generic SQL/KV commands or browser database access.
 
 The gateway uses storage only when explicitly configured after initialization:
 
@@ -193,13 +262,15 @@ SQLite experimental warning. `<role>` is `gateway`, `agent-host` or `telegram`.
 | Unsafe, busy, incompatible, corrupt or otherwise inaccessible storage; write, flush or close failure | `<role>: storage unavailable` on stderr                                                       | `1`  |
 | Invalid storage arguments                                                                            | `Invalid arguments. Usage: storage <init\|status> --state-dir <absolute-directory>` on stderr | `1`  |
 
-Successful gateway status prints exactly this JSON line followed by a newline:
+Before enrollment, successful gateway status prints this JSON line followed by
+a newline:
 
 ```text
 {"role":"gateway","schemaVersion":1,"journalMode":"wal","validation":"valid"}
 ```
 
-Agent Host and Telegram replace only the role with `agent-host` and `telegram`.
+Once the gateway registry or Agent Host identity is initialized, that role
+reports `schemaVersion:2`; Telegram continues to report `schemaVersion:1`.
 Identity and generation are not exposed. Status does not prove successful writes,
 future writable durability or absence of conflicting locks on the original.
 It needs a writable state directory and free scratch space to inspect a private

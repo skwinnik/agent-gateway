@@ -1,14 +1,37 @@
 import { defineConfig } from "vite-plus";
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
+
+const pkijsPath = realpathSync(new URL("./node_modules/pkijs/package.json", import.meta.url));
+const asn1jsPath = realpathSync(new URL("./node_modules/asn1js/package.json", import.meta.url));
+const fromPkijs = createRequire(pkijsPath);
+const notices = [
+  ["pkijs", dirname(pkijsPath)],
+  ["asn1js", dirname(asn1jsPath)],
+  ["@noble/hashes", dirname(fromPkijs.resolve("@noble/hashes/sha2.js"))],
+  ["@peculiar/utils", dirname(fromPkijs.resolve("@peculiar/utils/package.json"))],
+  ["bytestreamjs", dirname(fromPkijs.resolve("bytestreamjs/package.json"))],
+]
+  .map(([name, path]) => `${name}\n${readFileSync(join(path, "LICENSE"), "utf8")}`)
+  .join("\n");
 
 export default defineConfig({
   pack: {
     entry: ["src/index.ts"],
     platform: "node",
-    outputOptions: { codeSplitting: false },
+    outputOptions: { codeSplitting: false, banner: `/*!\n${notices}\n*/` },
     target: "node24",
     format: "esm",
     clean: true,
     sourcemap: false,
-    deps: { alwaysBundle: ["@agent-gateway/gateway-probes", "@agent-gateway/process-storage"] },
+    deps: {
+      alwaysBundle: [
+        "@agent-gateway/gateway-probes",
+        "@agent-gateway/process-storage",
+        "pkijs",
+        "asn1js",
+      ],
+    },
   },
 });

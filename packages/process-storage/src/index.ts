@@ -17,6 +17,8 @@ import {
 } from "./location.ts";
 
 import { createTransactions } from "./transaction.ts";
+import { registryOperations } from "./registry.ts";
+import { hostOperations } from "./host-identity.ts";
 import type { StorageRole, StorageMetadata } from "./types.ts";
 
 function checkRole(role: unknown): asserts role is StorageRole {
@@ -101,6 +103,8 @@ export function openStore({
     flush(stateDir);
     checkCapacity(stateDir, inventory(file));
     const engine = createTransactions(openedDb, {
+      ...registryOperations(openedDb),
+      ...hostOperations(openedDb),
       metadata: () => validate(openedDb, role),
       advanceGeneration: () => {
         openedDb

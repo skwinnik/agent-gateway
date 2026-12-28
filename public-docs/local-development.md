@@ -145,7 +145,7 @@ own source gateway and test-only loopback proxy without a built gateway:
 browser_smoke source SMOKE_REVISION="$(git rev-parse HEAD)"
 ```
 
-Expect 10 passing cases at 1440×900 and 390×844: diskless/configured storage,
+Expect 10 passing status cases at 1440×900 and 390×844: diskless/configured storage,
 status requests and rendered values, Refresh, denial/expiry clearing,
 reload guidance after script denial, keyboard access, no overflow and no unexpected
 console/network errors. The proxy injects synthetic assertions upstream, hidden
@@ -200,6 +200,23 @@ script denial, keyboard access, no overflow and no unexpected console/network er
 Require a successful exit with no failed or skipped cases in the JSON report.
 External access prerequisites remain unverified.
 
+The registry browser fixture is separate. Run it in the same isolated browser
+environment with synthetic Access assertions and a TLS proxy,
+using `tests/fixtures/registry-smoke.config.ts`. Set `SMOKE_TARGET` to `source`
+or `package`, provide a private `SMOKE_PRIVATE_DIR`, `SMOKE_REVISION`,
+`SMOKE_PLAYWRIGHT` and `SMOKE_CHROMIUM`; package mode also needs `SMOKE_ENTRY`
+for the accepted gateway entry. Run from the repository root:
+
+```sh
+pnpm exec vp test run --config tests/fixtures/registry-smoke.config.ts
+```
+
+Expect 10 registry cases across desktop and mobile viewports: valid operations,
+missing or wrong Origin, and wrong or expired Access assertions. The proxy
+injects assertions upstream; the browser receives no invitation token in
+storage and makes no cross-origin registration request. The standalone dev and
+preview checks above remain separate.
+
 ## Gateway probes
 
 Build and start the gateway:
@@ -242,7 +259,8 @@ these real external conditions have not been verified here.
 1. Open your browser's Network panel, then navigate to `/` on your established
    administrative HTTPS hostname through Access using the designated
    administrator account. The page has the heading
-   **Gateway Admin** and identifies itself as **Read-only / Live status**.
+   **Gateway Admin**. When enrollment is configured, it also shows
+   **Agent registry** controls.
    This is served by the gateway; no standalone Gateway Admin server is needed.
 2. In your browser's Network panel, confirm successful `200` responses for the
    exact GET requests below, all on the same origin. Each response has
@@ -252,7 +270,7 @@ these real external conditions have not been verified here.
    | ----------------------- | --------------------------------------------------------------------------- |
    | `GET /`                 | HTML status page (`text/html`).                                             |
    | `GET /assets/admin.css` | Styles (`text/css`).                                                        |
-   | `GET /assets/admin.js`  | Status script (`text/javascript`).                                          |
+   | `GET /assets/admin.js`  | Admin script (`text/javascript`).                                           |
    | `GET /assets/gate.svg`  | Icon (`image/svg+xml`).                                                     |
    | `GET /api/admin/status` | Exactly `revision` and `storageMode` in a JSON object (`application/json`). |
 
@@ -287,9 +305,11 @@ restored. See [route and denial behavior](access.md#exact-routes-and-denials).
 
 ## Initialize separate local stores
 
-The gateway, Agent Host and Telegram each have their own store. These stores
-currently contain storage metadata only, not conversations, agent sessions or
-Telegram messages. Storage commands need no credentials or network access.
+The gateway, Agent Host and Telegram each have their own store. Configured
+gateway enrollment adds registry records and a private issuer key; Agent Host
+enrollment adds a private host key and identity. Telegram remains metadata only.
+No store contains conversations, agent sessions or Telegram messages. Storage
+commands need no credentials or network access.
 Build the three applications using the build commands on this page first.
 
 Use Linux with readable `/proc/locks` and the same host and lock visibility as
@@ -351,7 +371,9 @@ Successful status exits `0` and prints one JSON line, for example:
 {"role":"gateway","schemaVersion":1,"journalMode":"wal","validation":"valid"}
 ```
 
-The other stores report their own role. The `wal` journal mode uses a write-ahead
+The other stores report their own role. Gateway enrollment and Agent Host
+connection each migrate their own v1 store to v2 when first initialized; the
+status command itself never migrates. Telegram stays v1. The `wal` journal mode uses a write-ahead
 log (WAL). Status validates metadata without changing the original database or
 sidecars, but uses temporary private inspection space inside the state directory.
 It does not prove that writes will succeed or that the original is free of
@@ -419,7 +441,8 @@ or sync failure retires the affected handle. Follow these steps before retrying:
    pnpm --filter '@agent-gateway/gateway' run start storage status --state-dir "$state_parent/gateway"
    ```
 
-   Require exit `0`, then compare the reported role, schema version `1`, journal
+   Require exit `0`, then compare the reported role, schema version (`1` before
+   registry initialization or `2` afterward), journal
    mode `wal` and validation `valid` with the store's known state. If status
    reports missing or unavailable, stop instead of initializing. The CLI exposes
    neither identity nor generation, so valid status does not prove a particular

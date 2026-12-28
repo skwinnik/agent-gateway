@@ -6,6 +6,7 @@ import { administrativeScenarios } from "./administrative-scenarios.mjs";
 import { administrativeRoutes } from "./administrative-routes.mjs";
 import { gatewayServingTests } from "./gateway-serving.mjs";
 import { settings } from "./administrative-http.mjs";
+import { registryAcceptance } from "./registry-acceptance.mjs";
 
 const entry = process.env.ACCEPTED_GATEWAY_ENTRY;
 const revision = process.env.ACCEPTED_GATEWAY_REVISION;
@@ -24,3 +25,4 @@ describe("accepted administration", () => administrativeScenarios({ entry, revis
 describe("accepted routes", () => administrativeRoutes({ entry, revision }));
 describe("accepted serving disabled", () => gatewayServingTests(revision, {}, { entry }));
 describe("accepted serving enabled", () => gatewayServingTests(revision, settings(), { entry }));
+describe("accepted registry", () => registryAcceptance({ entry, revision }));

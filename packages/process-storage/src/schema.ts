@@ -1,9 +1,40 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { StorageRole, StorageMetadata } from "./types.ts";
+import { validateProductRows } from "./validate-rows.ts";
+
 export const applicationId = 0x41475053;
 // Bound the metadata database, including pages committed only in WAL.
 // WAL history itself may be much larger while a reader pins old frames.
 export const maxDatabaseBytes = 8 * 1024 * 1024;
 export const schema =
   "CREATE TABLE storage_metadata (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), application TEXT NOT NULL, schema_version INTEGER NOT NULL, role TEXT NOT NULL, identity TEXT NOT NULL, generation INTEGER NOT NULL) STRICT";
+
+export const gatewaySchema = [
+  "CREATE TABLE registry_defaults (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), ttl_minutes INTEGER NOT NULL CHECK (ttl_minutes BETWEEN 1 AND 60)) STRICT",
+  "CREATE TABLE enrollment_links (id TEXT PRIMARY KEY, token_digest TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1))) STRICT",
+  "CREATE TABLE agents (id TEXT PRIMARY KEY, spki_sha256 TEXT NOT NULL, certificate_pem TEXT NOT NULL, created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1))) STRICT",
+  "CREATE TABLE issuer (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), private_key_pem TEXT NOT NULL, certificate_pem TEXT NOT NULL) STRICT",
+];
+export const hostSchema = [
+  "CREATE TABLE host_identity (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), state TEXT NOT NULL CHECK (state IN ('pending', 'enrolled')), origin TEXT NOT NULL, private_key_pem TEXT NOT NULL, agent_id TEXT, certificate_pem TEXT, issuer_certificate_pem TEXT, issuer_fingerprint TEXT, CHECK ((state = 'pending' AND agent_id IS NULL AND certificate_pem IS NULL AND issuer_certificate_pem IS NULL AND issuer_fingerprint IS NULL) OR (state = 'enrolled' AND agent_id IS NOT NULL AND certificate_pem IS NOT NULL AND issuer_certificate_pem IS NOT NULL AND issuer_fingerprint IS NOT NULL))) STRICT",
+];
+
+function expectedObjects(version: number, role: StorageRole): unknown[] {
+  const sqlite = process.getBuiltinModule("node:sqlite");
+  const expected = new sqlite.DatabaseSync(":memory:");
+  try {
+    expected.exec(
+      [schema, ...(version === 2 ? (role === "gateway" ? gatewaySchema : hostSchema) : [])].join(
+        ";",
+      ),
+    );
+    return expected
+      .prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY name")
+      .all();
+  } finally {
+    expected.close();
+  }
+}
 
 export function validate(db: DatabaseSync, role: StorageRole): StorageMetadata {
   const scalar = (sql: string): unknown => {
@@ -17,20 +48,17 @@ export function validate(db: DatabaseSync, role: StorageRole): StorageMetadata {
   if (pages * pageSize > maxDatabaseBytes) throw new Error("Storage database size limit");
   if (
     scalar("PRAGMA application_id") !== applicationId ||
-    scalar("PRAGMA user_version") !== 1 ||
+    ![1, 2].includes(Number(scalar("PRAGMA user_version"))) ||
     scalar("PRAGMA journal_mode") !== "wal"
   )
     throw new Error("Unsupported storage headers");
+  const version = scalar("PRAGMA user_version");
+  if ((version !== 1 && version !== 2) || (version === 2 && role === "telegram"))
+    throw new Error("Unsupported storage version");
   const objects = db
     .prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY name")
     .all();
-  if (
-    objects.length !== 1 ||
-    objects[0].type !== "table" ||
-    objects[0].name !== "storage_metadata" ||
-    objects[0].tbl_name !== "storage_metadata" ||
-    objects[0].sql !== schema
-  )
+  if (JSON.stringify(objects) !== JSON.stringify(expectedObjects(version, role)))
     throw new Error("Unsupported storage schema");
   const checks = db.prepare("PRAGMA integrity_check").all();
   if (checks.length !== 1 || checks[0].integrity_check !== "ok")
@@ -42,7 +70,7 @@ export function validate(db: DatabaseSync, role: StorageRole): StorageMetadata {
     !r ||
     r.singleton !== 1 ||
     r.application !== "agent-gateway-process-storage" ||
-    r.schema_version !== 1 ||
+    r.schema_version !== version ||
     r.role !== role ||
     typeof r.identity !== "string" ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(r.identity) ||
@@ -52,13 +80,12 @@ export function validate(db: DatabaseSync, role: StorageRole): StorageMetadata {
     r.generation >= Number.MAX_SAFE_INTEGER
   )
     throw new Error("Invalid storage metadata");
+  validateProductRows(db, role, version);
   return Object.freeze({
     role,
-    schemaVersion: 1,
+    schemaVersion: version,
     identity: r.identity,
     generation: r.generation,
     journalMode: "wal",
   });
 }
-import type { DatabaseSync } from "node:sqlite";
-import type { StorageRole, StorageMetadata } from "./types.ts";

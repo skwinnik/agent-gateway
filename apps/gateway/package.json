@@ -14,7 +14,9 @@
     "@agent-gateway/admin-ui": "workspace:*",
     "@agent-gateway/gateway-probes": "workspace:*",
     "@agent-gateway/process-storage": "workspace:*",
-    "jose": "6.3.1"
+    "asn1js": "4.1.0",
+    "jose": "6.3.1",
+    "pkijs": "4.0.1"
   },
   "engines": {
     "node": ">=24 <25"
