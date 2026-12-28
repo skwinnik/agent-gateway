@@ -47,8 +47,19 @@ test("Node pack configurations retain one Node 24 ESM entry and dependency closu
     const required = [
       "@agent-gateway/gateway-probes",
       "@agent-gateway/process-storage",
-      ...(app === "gateway" ? ["@agent-gateway/admin-ui", "jose", "pkijs", "asn1js"] : []),
-      ...(app === "agent-host" ? ["pkijs", "asn1js"] : []),
+      ...(app === "gateway"
+        ? [
+            "@agent-gateway/admin-ui",
+            "jose",
+            "pkijs",
+            "asn1js",
+            "http-message-sig",
+            "structured-headers",
+          ]
+        : []),
+      ...(app === "agent-host"
+        ? ["pkijs", "asn1js", "http-message-sig", "structured-headers"]
+        : []),
     ];
     expect([...resolved.pack.deps.alwaysBundle].sort((a, b) => a.localeCompare(b))).toEqual(
       required.sort((a, b) => a.localeCompare(b)),
@@ -63,6 +74,8 @@ test("private package closure and application boundaries remain explicit", () =>
     "@agent-gateway/process-storage": "workspace:*",
     "@agent-gateway/admin-ui": "workspace:*",
     jose: "6.3.1",
+    "http-message-sig": "0.4.0",
+    "structured-headers": "2.1.1",
     pkijs: "4.0.1",
     asn1js: "4.1.0",
   });
@@ -71,7 +84,9 @@ test("private package closure and application boundaries remain explicit", () =>
     "@agent-gateway/process-storage": "workspace:*",
     pkijs: "4.0.1",
     asn1js: "4.1.0",
+    "http-message-sig": "0.4.0",
   });
+  expect(manifest("apps/agent-host").files).toEqual(["dist"]);
   for (const app of ["gateway", "agent-host", "telegram", "gateway-admin"]) {
     const metadata = manifest(`apps/${app}`);
     for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])

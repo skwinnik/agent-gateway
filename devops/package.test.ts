@@ -43,13 +43,15 @@ function expectedBundle(): Buffer {
   let bundle = readFileSync("devops/fixtures/minimal-bundle.txt", "utf8");
   for (const [name, path] of [
     ["jose", join(gateway, "jose/LICENSE.md")],
+    ["http-message-sig", join(gateway, "http-message-sig/LICENSE")],
+    ["structured-headers", join(gateway, "structured-headers/LICENSE")],
     ["pkijs", join(pkijs, "pkijs/LICENSE")],
     ["asn1js", join(asn1js, "asn1js/LICENSE")],
     ["@noble/hashes", join(pkijs, "@noble/hashes/LICENSE")],
     ["@peculiar/utils", join(pkijs, "@peculiar/utils/LICENSE")],
     ["bytestreamjs", join(pkijs, "bytestreamjs/LICENSE")],
   ])
-    bundle += `/*! ${name} LICENSE\n${readFileSync(path, "utf8").replaceAll("\n  ", "\n")}\n*/\n`;
+    bundle += `/*! ${name} LICENSE\n${readFileSync(path, "utf8").replaceAll("\r\n", "\n").replaceAll("\n    ", "\n").replaceAll("\n  ", "\n")}\n*/\n`;
   return Buffer.from(bundle);
 }
 const cases = [
@@ -77,6 +79,12 @@ const cases = [
   "missing jose",
   "wrong jose",
   "range jose",
+  "missing http-message-sig",
+  "wrong http-message-sig",
+  "range http-message-sig",
+  "missing structured-headers",
+  "wrong structured-headers",
+  "range structured-headers",
   "missing pkijs",
   "wrong pkijs",
   "missing asn1js",
@@ -102,6 +110,12 @@ const cases = [
   "source missing jose",
   "source wrong jose",
   "source range jose",
+  "source missing http-message-sig",
+  "source wrong http-message-sig",
+  "source range http-message-sig",
+  "source missing structured-headers",
+  "source wrong structured-headers",
+  "source range structured-headers",
   "source missing pkijs",
   "source wrong pkijs",
   "source missing asn1js",

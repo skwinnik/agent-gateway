@@ -39,7 +39,7 @@ for name in ('gateway-probes', 'process-storage', 'admin-ui'):
             re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', shared['version']),
             'Invalid shared version')
     shared_versions[shared['name']] = shared['version']
-require(equal(expected.get('devDependencies'), {**{name: 'workspace:*' for name in shared_versions}, 'jose': '6.3.1', 'pkijs': '4.0.1', 'asn1js': '4.1.0'}),
+require(equal(expected.get('devDependencies'), {**{name: 'workspace:*' for name in shared_versions}, 'jose': '6.3.1', 'pkijs': '4.0.1', 'asn1js': '4.1.0', 'http-message-sig': '0.4.0', 'structured-headers': '2.1.1'}),
         'Unexpected gateway dependencies')
 for field in ('dependencies', 'optionalDependencies', 'peerDependencies'):
     require(field not in expected, 'Unexpected dependency field')
@@ -52,7 +52,7 @@ with tarfile.open(archive, 'r:gz') as package:
     require(equal(read_json(package.extractfile('package/package.json').read().decode('utf-8')), expected), 'Packed metadata mismatch')
     bundle = package.extractfile('package/dist/index.mjs').read()
     for name, license_bytes in required_notices():
-        require(b'/*! ' + name.encode() + b' LICENSE\n' + license_bytes.replace(b'\n  ', b'\n') in bundle,
+        require(b'/*! ' + name.encode() + b' LICENSE\n' + license_bytes.replace(b'\r\n', b'\n').replace(b'\n    ', b'\n').replace(b'\n  ', b'\n') in bundle,
                 'Missing bundled notice')
 context = pathlib.Path(destination)
 require(not any(parent.is_symlink() for parent in (context, *context.parents)), 'Linked context path')

@@ -245,6 +245,9 @@ importers:
       asn1js:
         specifier: 4.1.0
         version: 4.1.0
+      http-message-sig:
+        specifier: 0.4.0
+        version: 0.4.0
       pkijs:
         specifier: 4.0.1
         version: 4.0.1(asn1js@4.1.0)
@@ -263,12 +266,18 @@ importers:
       asn1js:
         specifier: 4.1.0
         version: 4.1.0
+      http-message-sig:
+        specifier: 0.4.0
+        version: 0.4.0
       jose:
         specifier: 6.3.1
         version: 6.3.1
       pkijs:
         specifier: 4.0.1
         version: 4.0.1(asn1js@4.1.0)
+      structured-headers:
+        specifier: 2.1.1
+        version: 2.1.1
 
   apps/gateway-admin:
     devDependencies:
@@ -1323,6 +1332,9 @@ packages:
     resolution: {integrity: sha512-UikN5yr7xsCDAq87Or5or0PAlD3HJJOKVzM05az588WnpDJ4Ux7a2A53Qi6gofGg2/EtvF/H4hCi/TXfCW4Y6w==}
     engines: {node: ^22.13.0 || >=24.0.0}
 
+  http-message-sig@0.4.0:
+    resolution: {integrity: sha512-CdhCl1YuGrimqAfhNUJsLhO/F0SOru70JOwITAk0PM5WEvuVOuLL61OC1WypMpZIyylNsP7vEJDKbmXeG/i/dQ==}
+
   iconv-lite@0.7.3:
     resolution: {integrity: sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==}
     engines: {node: '>=0.10.0'}
@@ -1636,6 +1648,10 @@ packages:
   strip-ansi@7.2.0:
     resolution: {integrity: sha512-yDPMNjp4WyfYBkHnjIRLfca1i6KMyGCtsVgoKe/z1+6vukgaENdgGBZt+ZmKPc4gavvEZ5OgHfHdrazhgNyG7w==}
     engines: {node: '>=12'}
+
+  structured-headers@2.1.1:
+    resolution: {integrity: sha512-Ub9mpW7mtzUC7yM7Vrl+CwvHvXa4WhKWROUM9YKmkOsI55dMSg2rhiA7Q5vwRixQk1ndQ2m8YiM6YhO+GJn9LQ==}
+    engines: {node: '>=18', npm: '>=6'}
 
   tar@7.5.24:
     resolution: {integrity: sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==}
@@ -2508,6 +2524,10 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
+  http-message-sig@0.4.0:
+    dependencies:
+      structured-headers: 2.1.1
+
   iconv-lite@0.7.3:
     dependencies:
       safer-buffer: 2.1.2
@@ -2798,6 +2818,8 @@ snapshots:
   strip-ansi@7.2.0:
     dependencies:
       ansi-regex: 6.6.0
+
+  structured-headers@2.1.1: {}
 
   tar@7.5.24:
     dependencies:

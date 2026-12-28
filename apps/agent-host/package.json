@@ -2,6 +2,9 @@
   "name": "@agent-gateway/agent-host",
   "version": "0.0.0",
   "private": true,
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "scripts": {
     "build": "vp pack",
@@ -11,6 +14,7 @@
     "@agent-gateway/gateway-probes": "workspace:*",
     "@agent-gateway/process-storage": "workspace:*",
     "asn1js": "4.1.0",
+    "http-message-sig": "0.4.0",
     "pkijs": "4.0.1"
   },
   "engines": {

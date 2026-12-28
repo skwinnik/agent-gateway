@@ -36,7 +36,7 @@ The gateway SHALL derive agent ID only from the registered leaf certificate sele
 #### Scenario: Existing registry certificate fields
 
 - **WHEN** the verifier reads a ledger 05 agent row containing `certificate_pem`, `spki_sha256`, `id` and `disabled`
-- **THEN** it derives the leaf fingerprint from certificate DER, checks the singleton issuer certificate and binds the leaf key and SAN ID to that row without requiring a stored fingerprint column
+- **THEN** migration derives the indexed fingerprint from certificate DER without requiring a fingerprint column in v2, and verification checks the selected DER fingerprint, singleton issuer certificate, leaf key and SAN ID against the registry row
 
 #### Scenario: Disabled or mismatched credential
 

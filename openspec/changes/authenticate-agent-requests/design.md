@@ -39,7 +39,7 @@ Load the optional header map before enrollment and bind it to the ledger 05 cano
 - [Library does not support this exact Node/RFC profile] → Require signed local fixtures and package review before adopting it; revise the choice, not the cryptographic protocol.
 - [Replay table fills under valid traffic] → Bound capacity, prune only safely expired rows and fail closed at capacity.
 - [Proxy rewrites signed authority or body] → Document preservation requirements and test a local TLS-terminating fixture with altered-host/body negatives.
-- [Registry v2 stores no leaf fingerprint index] → Derive and verify the leaf DER fingerprint from bounded stored certificates before selecting a candidate; keep row and issuer validation within the established registry boundary.
+- [Registry v2 stores no leaf fingerprint index] → Derive the unique v3 index from stored certificate DER during migration and enrollment. Verify it on reopen and check the selected leaf again for each request so lookup does not scan every certificate or replace issuer validation.
 - [A schema upgrade or uncertain write fails] → Preserve v2 and v3 preflight, retire failed connections and require validated reopen before further nonce admission.
 
 ## Migration Plan

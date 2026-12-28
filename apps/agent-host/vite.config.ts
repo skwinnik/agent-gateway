@@ -5,8 +5,13 @@ import { createRequire } from "node:module";
 
 const pkijsPath = realpathSync(new URL("./node_modules/pkijs/package.json", import.meta.url));
 const asn1jsPath = realpathSync(new URL("./node_modules/asn1js/package.json", import.meta.url));
+const signatureModules = dirname(
+  realpathSync(new URL("./node_modules/http-message-sig", import.meta.url)),
+);
 const fromPkijs = createRequire(pkijsPath);
 const notices = [
+  ["http-message-sig", join(signatureModules, "http-message-sig")],
+  ["structured-headers", join(signatureModules, "structured-headers")],
   ["pkijs", dirname(pkijsPath)],
   ["asn1js", dirname(asn1jsPath)],
   ["@noble/hashes", dirname(fromPkijs.resolve("@noble/hashes/sha2.js"))],
@@ -31,6 +36,8 @@ export default defineConfig({
         "@agent-gateway/process-storage",
         "pkijs",
         "asn1js",
+        "http-message-sig",
+        "structured-headers",
       ],
     },
   },

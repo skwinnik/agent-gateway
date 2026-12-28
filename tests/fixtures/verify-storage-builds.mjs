@@ -87,7 +87,8 @@ for (const app of apps) {
       ...Object.fromEntries(
         requiredShared[app].map((name) => [`@agent-gateway/${name}`, "workspace:*"]),
       ),
-      ...(app === "gateway" ? { jose: "6.3.1" } : {}),
+      ...(app === "gateway" ? { jose: "6.3.1", "structured-headers": "2.1.1" } : {}),
+      ...(["gateway", "agent-host"].includes(app) ? { "http-message-sig": "0.4.0" } : {}),
       ...(["gateway", "agent-host"].includes(app) ? { asn1js: "4.1.0", pkijs: "4.0.1" } : {}),
       ...(app === "gateway-admin" ? { react: "19.3.1", "react-dom": "19.3.1" } : {}),
     });

@@ -12,6 +12,14 @@ const pkijsModules = dirname(realpathSync(new URL("./node_modules/pkijs", import
 const asn1jsModules = dirname(realpathSync(new URL("./node_modules/asn1js", import.meta.url)));
 const notices = [
   ["jose", joseLicense],
+  [
+    "http-message-sig",
+    readFileSync(new URL("./node_modules/http-message-sig/LICENSE", import.meta.url), "utf8"),
+  ],
+  [
+    "structured-headers",
+    readFileSync(new URL("./node_modules/structured-headers/LICENSE", import.meta.url), "utf8"),
+  ],
   ["pkijs", readFileSync(join(pkijsModules, "pkijs", "LICENSE"), "utf8")],
   ["asn1js", readFileSync(join(asn1jsModules, "asn1js", "LICENSE"), "utf8")],
   ["@noble/hashes", readFileSync(join(pkijsModules, "@noble", "hashes", "LICENSE"), "utf8")],
@@ -36,6 +44,8 @@ export default defineConfig(async () => ({
         "@agent-gateway/process-storage",
         "@agent-gateway/admin-ui",
         "jose",
+        "http-message-sig",
+        "structured-headers",
         "pkijs",
         "asn1js",
       ],

@@ -44,7 +44,7 @@ Only explicit initialization SHALL create a missing store through exclusive crea
 #### Scenario: Existing gateway or Agent Host v1 store
 
 - **WHEN** a valid gateway or Agent Host v1 metadata-only store is inspected or opened for the new capability
-- **THEN** status inspects it without mutation, and the role's new operation upgrades it atomically to its v2 schema without losing its storage identity; interrupted upgrades recover to complete v1 or v2 state
+- **THEN** status inspects it without mutation, and the role's new operation preserves its storage identity while upgrading Agent Host to v2 or initializing the gateway registry through v2 to v3 in one transaction; interruption leaves either v1 or the complete target schema
 
 #### Scenario: Existing gateway registry v2 store
 

@@ -3,7 +3,7 @@
 ## 1. Dependency and signature profile
 
 - [x] 1.1 Check the implemented ledger 05 registry API, issuer and leaf certificate binding, Host identity, canonical origin and gateway/Host schemas against this change; carry full parent requirements and scenarios into corresponding MODIFIED deltas for route, package, credential and storage exceptions, reconcile proposal/design, run strict validation, and verify with focused adjacent synthetic enrollment, certificate and registry/reopen tests before writing the authenticator.
-- [ ] 1.2 Evaluate a maintained RFC 9421 library with local Node 24 signed-request fixtures for both upgrade and event profiles, including proxy-preserved authority and negative canonicalization cases; pin it only after compatibility, license, integrity and 24-hour release-age review, then verify frozen installation and notices. Do not implement signature-base or ECDSA code.
+- [x] 1.2 Evaluate a maintained RFC 9421 library with local Node 24 signed-request fixtures for both upgrade and event profiles, including proxy-preserved authority and negative canonicalization cases; pin it only after compatibility, license, integrity and 24-hour release-age review, then verify frozen installation and notices. Do not implement signature-base or ECDSA code.
 
 ## 2. Durable replay and registry authority
 
@@ -18,7 +18,7 @@
 
 ## 4. Agent Host and reader contract
 
-- [ ] 4.1 Add optional exact-origin header configuration to Agent Host registration and later signed request construction; verify fixture tests for enrollment, matching origin and port, mismatched link or saved origin, redirects, absent secrets, reserved names, reconnect attempts and no header values in logs or payloads.
+- [x] 4.1 Add optional exact-origin header configuration to Agent Host registration and later signed request construction; verify fixture tests for enrollment, matching origin and port, mismatched link or saved origin, redirects, absent secrets, reserved names, reconnect attempts and no header values in logs or payloads.
 - [ ] 4.2 Add host signing and a separate native-client fixture using its own registered P-256 key; verify interoperable real HTTP signatures, fresh-nonce retries with unchanged event bytes and no reuse of prior proof.
 - [ ] 4.3 Use the `write-public-docs` skill to update relevant `public-docs/` pages for the signature profile, proxy-origin configuration, registration headers, replay/retry behavior and unsupported tunnel/event responses; verify examples against the local fixture and implementation.
 
