@@ -24,5 +24,5 @@
 
 ## 5. Pre-merge integration
 
-- [ ] 5.1 Run source and actual accepted packed-gateway fixtures with synthetic credentials across valid, disabled, replayed, concurrent and restarted requests; verify bounded responses, no unsupported-operation acknowledgement, exact package members, metadata and notices.
-- [ ] 5.2 Run `pnpm check`, `pnpm test`, `pnpm build` and `pnpm exec openspec validate authenticate-agent-requests --strict --no-interactive` in local or pre-merge CI; verify all pass with the minimum release age and no new exclusion.
+- [x] 5.1 Run source and actual accepted packed-gateway fixtures with synthetic credentials across valid, disabled, replayed, concurrent and restarted requests; verify bounded responses, no unsupported-operation acknowledgement, exact package members, metadata and notices.
+- [x] 5.2 Run `pnpm check`, `pnpm test`, `pnpm build` and `pnpm exec openspec validate authenticate-agent-requests --strict --no-interactive` in local or pre-merge CI; verify all pass with the minimum release age and no new exclusion.
