@@ -41,7 +41,7 @@ storage enabled, five registry routes.
 The [protected status walkthrough](local-development.md#protected-gateway-status)
 covers the page, its three assets, the same-origin API, both read-only status
 fields and Refresh failure recovery.
-See [channels and chat access](channel-access.md) for the staged channel setting,
+See [channels and chat access](channel-access.md) for the channel setting,
 management routes and adapter check contract.
 
 Agent Host and Telegram provide offline usage with no arguments or `--help`.
@@ -94,7 +94,7 @@ See [required human claims](access.md#required-human-assertion),
 [external prerequisites](access.md#external-prerequisites) before configuring
 administrative access.
 
-`GATEWAY_CHANNEL_HOST` is a separate, optional lowercase DNS Host for staged
+`GATEWAY_CHANNEL_HOST` is a separate, optional lowercase DNS Host for
 channel access. It requires these four settings and writable gateway storage.
 Its complete validation and role separation are in
 [channels and chat access](channel-access.md#configure-separate-roles).
@@ -371,7 +371,7 @@ Agent Host identity initialization reports `schemaVersion:2`. An existing
 gateway v2 registry store remains v2 under `storage status` until its first
 configured writable open migrates it atomically to v3. Telegram continues to
 report `schemaVersion:1`.
-The staged channel configuration adds gateway v4 on a configured writable open;
+The channel configuration adds gateway v4 on a configured writable open;
 offline status remains read-only. See [migration and recovery](channel-access.md#configure-separate-roles).
 Identity and generation are not exposed. Status does not prove successful writes,
 future writable durability or absence of conflicting locks on the original.

@@ -4,7 +4,7 @@ The enrollment guide below uses the available gateway registry. The Telegram
 tasks later on this page remain proposed. If you're starting a chat, see the
 [quickstart](quickstart.md).
 
-For the staged channel registration workflow, see
+For the channel registration workflow, see
 [channels and chat access](channel-access.md).
 
 ## Enroll an Agent Host

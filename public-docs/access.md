@@ -17,7 +17,7 @@ is a separate local development page with no administrative privileges. It needs
 no credentials and makes no gateway requests. The conversation rules below
 describe future chat behavior; they do not grant administrative HTTP access.
 
-The staged [channel and chat access workflow](channel-access.md) uses a separate
+The [channel and chat access workflow](channel-access.md) uses a separate
 adapter Host and bearer. Its management routes require this same human
 administrative boundary; an adapter bearer cannot open the protected page.
 

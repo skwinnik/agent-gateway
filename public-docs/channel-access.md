@@ -1,9 +1,8 @@
 # Channels and chat access
 
-This channel access workflow is staged and awaits storage integration and
-verification. Do not rely on these controls in a running gateway until that
-work is complete. It covers registration and access checks, not conversations,
-event delivery or agent routing.
+The gateway registers channels and checks whether an agent can access a chat
+or topic. Channel access is off by default. These checks do not start conversations,
+deliver events or route messages to agents.
 
 ## Configure separate roles
 
@@ -25,8 +24,8 @@ for a human administrator assertion or an agent's own credentials.
 
 Before enabling channels on an existing gateway store, stop its users and
 preserve a coherent private copy of the entire directory, including SQLite
-sidecars. The configured writable open migrates supported older gateway stores
-to v4 atomically; offline `storage status` only inspects and does not migrate.
+sidecars. Startup upgrades older gateway stores in stages. The v3-to-v4 migration
+is atomic; offline `storage status` only inspects and does not migrate.
 If startup is interrupted or fails, keep users stopped and follow
 [storage recovery](local-development.md#recover-after-a-storage-failure).
 The store may still be at its previous version or already at v4. Do not edit
