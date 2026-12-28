@@ -32,7 +32,7 @@ Gateway help, malformed argument handling and storage commands SHALL dispatch in
 
 ### Requirement: Finite exact route surface
 
-Only exact GET targets `/`, `/assets/admin.css`, `/assets/admin.js`, `/assets/gate.svg` and `/api/admin/status` SHALL enter administrative authorization when enabled. Exact `GET /healthz` and `GET /revision` SHALL remain unauthenticated at the gateway. Other raw targets or methods reaching the handler SHALL return empty 404 before authorization or key retrieval, with no normalization, fallback or redirect.
+Only exact GET targets `/`, `/assets/admin.css`, `/assets/admin.js`, `/assets/gate.svg`, `/api/admin/status` and the configured registry routes below SHALL enter administrative authorization. Exact `GET /healthz` and `GET /revision` SHALL remain unauthenticated at the gateway. Other raw targets or methods reaching the handler SHALL return empty 404 before authorization or key retrieval, with no normalization, fallback or redirect.
 
 #### Scenario: Parser rejects malformed HTTP
 
@@ -46,9 +46,14 @@ Only exact GET targets `/`, `/assets/admin.css`, `/assets/admin.js`, `/assets/ga
 
 #### Scenario: Every protected resource requires verification
 
-- **WHEN** each of the five exact routes is requested with administration enabled
+- **WHEN** each exact protected GET route and registry mutation is requested with administration enabled
 - **THEN** no HTML, CSS, script, SVG or status data is sent until that request independently passes verification
 - **AND** successful authorized HTML, CSS, JavaScript and SVG requests return 200 with Cache-Control: no-store and Content-Type media types text/html, text/css, text/javascript and image/svg+xml respectively
+
+#### Scenario: Registry route gating
+
+- **WHEN** `GET /api/admin/registry`, `PUT /api/admin/registry/defaults`, `POST /api/admin/registry/links`, `POST /api/admin/registry/links/revoke` or `POST /api/admin/registry/agents/disable` is called without configured enrollment or with an unsupported method, path, query or body shape
+- **THEN** it cannot mutate state; unconfigured and unknown routes return empty 404 before key retrieval
 
 ### Requirement: Raw header identity and neutral denials
 
@@ -162,12 +167,12 @@ Private `packages/admin-ui` SHALL be the sole source of UI resources consumed in
 
 ### Requirement: Self-contained exact package acceptance
 
-The single Node 24 ESM gateway SHALL embed protected assets, verifier, jose MIT notice and all required React and third-party notices. Packed metadata SHALL match the source after exactly three workspace devDependency rewrites with jose unchanged. Accept only two regular archive members and the existing two-file context. Validation SHALL reject wrong types, duplicate keys and unexpected fields.
+The single Node 24 ESM gateway SHALL embed protected assets, verifier, jose MIT notice and all required React, PKIjs, ASN1js and third-party notices. Packed metadata SHALL match the source after exactly three workspace devDependency rewrites with jose unchanged. Accept only two regular archive members and the existing two-file context. Validation SHALL reject wrong types, duplicate keys and unexpected fields.
 
 #### Scenario: Real package and negative metadata
 
 - **WHEN** actual packed output is validated by devops/package.sh and run without checkout or installed packages
-- **THEN** all protected resources, status, probes and offline commands work; workspace devDependencies are exactly gateway-probes, process-storage and admin-ui, jose remains exactly 6.3.1, and dependencies/optionalDependencies/peerDependencies remain absent
+- **THEN** all protected resources, registry operations, status, probes and offline commands work; workspace devDependencies are exactly gateway-probes, process-storage and admin-ui, jose remains exactly 6.3.1, and dependencies/optionalDependencies/peerDependencies remain absent
 - **AND** only package/package.json and package/dist/index.mjs are regular members, scratch contains only index.mjs and stamped Dockerfile, and missing/extra/duplicate/linked members, altered jose, dependency drift or unexpected metadata fail normally and with Python optimization
 - **AND** the isolated accepted bundle includes the required notices without extra members and serves the protected page without workspace dependencies
 
@@ -212,7 +217,7 @@ Documentation SHALL identify a private origin and one self-hosted Cloudflare Acc
 #### Scenario: Script unavailable
 
 - **WHEN** JavaScript is disabled, denied or fails to start on the protected page
-- **THEN** initial markup shows the read-only explanation, empty fields and neutral reload guidance, not a busy state or actionable Refresh; Refresh appears only when functional
+- **THEN** initial markup shows a non-actionable explanation, empty status fields and neutral reload guidance, not a busy state or actionable Refresh; Refresh appears only when functional
 
 ### Requirement: Bounded status client and lifecycle
 
@@ -238,3 +243,17 @@ Colocated TS(X) tests SHALL exercise both entries and their modules via `vite-pl
 
 - **WHEN** tests render the real components, navigate by keyboard, activate controls, vary streamed replies and exercise hide, resume and unmount
 - **THEN** accessible names, live updates, busy and empty states, recovery, isolation and cleanup are observable; separate real-browser source, dev, preview and actual-package acceptance remains required
+
+### Requirement: Protected registry client and CSRF boundary
+
+The protected React entry SHALL render the registry only when the exact bounded registry response succeeds. Registry reads and mutations SHALL be same-origin, no-store, redirect-rejecting and deadline-bound. Every mutation SHALL send a browser-derived exact Origin and require the gateway to compare it with the configured administrative origin after current Access verification; no browser-stored token SHALL substitute for Access.
+
+#### Scenario: Registry interaction and stale response
+
+- **WHEN** the administrator changes defaults, issues or revokes a link, or toggles an agent state
+- **THEN** the view shows the committed state, displays a new link only in the issue result, and clears that secret on navigation, hide or reload
+
+#### Scenario: Failed or superseded request
+
+- **WHEN** a registry request fails, redirects, exceeds limits, loses Access or finishes after a newer view request
+- **THEN** old registry values and any issued link clear, no stale result reappears, and the view shows neutral unavailability
