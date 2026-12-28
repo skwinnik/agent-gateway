@@ -91,6 +91,41 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function snapshotProxyHeaderConfig(config: unknown): ProxyHeaderConfig {
+  if (!record(config) || Object.keys(config).sort().join() !== "httpHeaders,origin") invalid();
+  const origin: unknown = config.origin;
+  const source: unknown = config.httpHeaders;
+  if (typeof origin !== "string" || !record(source)) invalid();
+  try {
+    if (parseEnrollmentOrigin(origin) !== origin) invalid();
+  } catch {
+    invalid();
+  }
+  const fields = Object.entries(source);
+  if (fields.length > 16) invalid();
+  const headers: Record<string, string> = Object.create(null);
+  const names = new Set<string>();
+  for (const [name, value] of fields) {
+    const lower = name.toLowerCase();
+    if (
+      name.length > 128 ||
+      !token.test(name) ||
+      names.has(lower) ||
+      reserved.has(lower) ||
+      lower.startsWith("sec-websocket-") ||
+      lower.startsWith("x-forwarded-") ||
+      typeof value !== "string" ||
+      value.length === 0 ||
+      value.length > 1024 ||
+      !/^[\x20-\x7e]+$/.test(value)
+    )
+      invalid();
+    names.add(lower);
+    headers[name] = value;
+  }
+  return Object.freeze({ origin, httpHeaders: Object.freeze(headers) });
+}
+
 export function parseProxyHeaderConfig(
   text: string,
   environment: Readonly<Record<string, string | undefined>>,
@@ -101,42 +136,17 @@ export function parseProxyHeaderConfig(
   const gateway = root.gateway;
   if (!record(gateway) || Object.keys(gateway).sort().join() !== "httpHeaders,origin") invalid();
   if (typeof gateway.origin !== "string" || !record(gateway.httpHeaders)) invalid();
-  let origin: string;
-  try {
-    origin = parseEnrollmentOrigin(gateway.origin);
-  } catch {
-    invalid();
-  }
   const fields = Object.entries(gateway.httpHeaders);
-  if (fields.length > 16) invalid();
   const headers: Record<string, string> = Object.create(null);
-  const names = new Set<string>();
   for (const [name, raw] of fields) {
-    const lower = name.toLowerCase();
-    if (
-      name.length > 128 ||
-      !token.test(name) ||
-      names.has(lower) ||
-      reserved.has(lower) ||
-      lower.startsWith("sec-websocket-") ||
-      lower.startsWith("x-forwarded-")
-    )
-      invalid();
-    names.add(lower);
     if (typeof raw !== "string") invalid();
     const match = reference.exec(raw);
     if (!match || !environmentName.test(match[1])) invalid();
     const value: unknown = environment[match[1]];
-    if (
-      typeof value !== "string" ||
-      value.length === 0 ||
-      value.length > 1024 ||
-      !/^[\x20-\x7e]+$/.test(value)
-    )
-      invalid();
+    if (typeof value !== "string") invalid();
     headers[name] = value;
   }
-  return Object.freeze({ origin, httpHeaders: Object.freeze(headers) });
+  return snapshotProxyHeaderConfig({ origin: gateway.origin, httpHeaders: headers });
 }
 
 export function loadProxyHeaderConfig(
@@ -174,7 +184,8 @@ export function proxyHeadersForRequest(
   requestUrl: string,
   savedOrigin?: string,
 ): Readonly<Record<string, string>> {
-  if (!config) return Object.freeze({});
+  if (config === undefined) return Object.freeze({});
+  const snapshot = snapshotProxyHeaderConfig(config);
   let url: URL;
   try {
     url = new URL(requestUrl);
@@ -185,10 +196,9 @@ export function proxyHeadersForRequest(
     url.username ||
     url.password ||
     url.protocol !== "https:" ||
-    url.hostname !== new URL(config.origin).hostname ||
-    (url.port || "443") !== "443" ||
-    (savedOrigin !== undefined && savedOrigin !== config.origin)
+    url.origin !== snapshot.origin ||
+    (savedOrigin !== undefined && savedOrigin !== snapshot.origin)
   )
     invalid();
-  return Object.freeze({ ...config.httpHeaders });
+  return snapshot.httpHeaders;
 }

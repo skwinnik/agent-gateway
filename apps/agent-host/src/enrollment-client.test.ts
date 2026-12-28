@@ -14,6 +14,7 @@ import { certificateFixture } from "./synthetic-certificate.test-fixture.ts";
 import * as asn1js from "asn1js";
 import { CertificationRequest } from "pkijs";
 import { parseProxyHeaderConfig } from "./proxy-headers.ts";
+import type { ProxyHeaderConfig } from "./proxy-headers.ts";
 
 test("enrollment links require one canonical HTTPS DNS origin and one fragment token", () => {
   const token = "A".repeat(43);
@@ -174,6 +175,54 @@ const loopbackLookup: LookupFunction = (_hostname, options, callback) => {
   if (options.all) callback(null, [{ address: "127.0.0.1", family: 4 }]);
   else callback(null, "127.0.0.1", 4);
 };
+
+test("registration rejects a directly supplied protected Host before connecting", async () => {
+  const link = parseEnrollmentLink(
+    `https://enroll.example/connect#${Buffer.alloc(32, 4).toString("base64url")}`,
+  );
+  const config: ProxyHeaderConfig = {
+    origin: link.origin,
+    httpHeaders: { Host: "other.example" },
+  };
+  let requests = 0;
+  await withTlsFixture(
+    "enroll.example",
+    (_request, response) => {
+      requests++;
+      response.end();
+    },
+    async (port, ca) => {
+      await expect(
+        registrationRequest(link, "synthetic-csr", port, loopbackLookup, ca, config),
+      ).rejects.toThrowError("Invalid Agent Host header configuration");
+    },
+  );
+  expect(requests).toBe(0);
+});
+
+test("registration rejects a directly supplied alternate port origin before connecting", async () => {
+  const link = parseEnrollmentLink(
+    `https://enroll.example/connect#${Buffer.alloc(32, 5).toString("base64url")}`,
+  );
+  const config: ProxyHeaderConfig = {
+    origin: "https://enroll.example:8443",
+    httpHeaders: { "CF-Access-Client-Id": "synthetic-proxy-value" },
+  };
+  let requests = 0;
+  await withTlsFixture(
+    "enroll.example",
+    (_request, response) => {
+      requests++;
+      response.end();
+    },
+    async (port, ca) => {
+      await expect(
+        registrationRequest(link, "synthetic-csr", port, loopbackLookup, ca, config),
+      ).rejects.toThrowError("Invalid Agent Host header configuration");
+    },
+  );
+  expect(requests).toBe(0);
+});
 
 test("proxy headers reach each TLS registration attempt without entering the payload or redirects", async () => {
   const fixture = await certificateFixture();

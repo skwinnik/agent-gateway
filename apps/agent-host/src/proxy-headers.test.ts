@@ -7,6 +7,7 @@ import {
   parseProxyHeaderConfig,
   proxyHeadersForRequest,
 } from "./proxy-headers.ts";
+import type { ProxyHeaderConfig } from "./proxy-headers.ts";
 
 const origin = "https://enroll.example";
 const config = (headers: Record<string, string>, selectedOrigin = origin): string =>
@@ -98,4 +99,36 @@ test("strict configuration rejects duplicates, extras, missing references and re
       }),
     ).toThrowError("Invalid Agent Host header configuration");
   }
+});
+
+test("direct configuration applies the same resolved-header rules and returns an immutable copy", () => {
+  const direct = (
+    httpHeaders: Record<string, string>,
+    selectedOrigin = origin,
+  ): ProxyHeaderConfig => ({
+    origin: selectedOrigin,
+    httpHeaders,
+  });
+  for (const candidate of [
+    direct({ Host: secret }),
+    direct({ "sIgNaTuRe-InPuT": secret }),
+    direct({ "Sec-WebSocket-Key": secret }),
+    direct({ Foo: secret, foo: secret }),
+    direct({ "Bad Name": secret }),
+    direct({ Foo: "" }),
+    direct({ Foo: "line\r\nbreak" }),
+    direct({ Foo: "x".repeat(1025) }),
+    direct(Object.fromEntries(Array.from({ length: 17 }, (_, index) => [`X-${index}`, secret]))),
+    direct({}, "https://enroll.example:8443"),
+  ]) {
+    expect(() => proxyHeadersForRequest(candidate, `${origin}/api/agent/register`)).toThrowError(
+      "Invalid Agent Host header configuration",
+    );
+  }
+  const source = { "CF-Access-Client-Id": secret };
+  const supplied = direct(source);
+  const snapshot = proxyHeadersForRequest(supplied, `${origin}/api/agent/register`);
+  source["CF-Access-Client-Id"] = "changed-proxy-value";
+  expect(snapshot["CF-Access-Client-Id"]).toBe(secret);
+  expect(Object.isFrozen(snapshot)).toBe(true);
 });
