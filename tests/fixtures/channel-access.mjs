@@ -481,6 +481,7 @@ export function channelAccessAcceptance(options = {}) {
   }, 30000);
 
   test("100 maximum-length chat pages preserve all 64 grants and advance cursors", async () => {
+    const clients = await Promise.all(Array.from({ length: 64 }, () => createHostKeyAndCsr()));
     await withAdministration(
       async (gateway) => {
         const assertion = gateway.key.assertion();
@@ -496,7 +497,6 @@ export function channelAccessAcceptance(options = {}) {
         for (let index = 0; index < 64; index++) {
           const link = await admin("/api/admin/registry/links", {});
           expect(link.status).toBe(200);
-          const client = await createHostKeyAndCsr();
           const enrollment = await send(
             "POST",
             "/api/agent/register",
@@ -506,7 +506,7 @@ export function channelAccessAcceptance(options = {}) {
             ],
             JSON.stringify({
               token: JSON.parse(link.body).url.split("#")[1],
-              csrPem: client.csrPem,
+              csrPem: clients[index].csrPem,
             }),
           );
           expect(enrollment.status).toBe(201);
@@ -522,20 +522,23 @@ export function channelAccessAcceptance(options = {}) {
           { length: 100 },
           (_, index) => String(index).padStart(3, "0") + "a".repeat(125),
         );
-        for (const chatId of chatIds) {
-          expect(
-            (await admin("/api/admin/chats/create", { channelId: "paging", chatId })).status,
-          ).toBe(200);
-          value(
-            await admin("/api/admin/chats/grants/replace", {
-              channelId: "paging",
-              chatId,
-              agentIds,
+        for (let start = 0; start < chatIds.length; start += 8)
+          await Promise.all(
+            chatIds.slice(start, start + 8).map(async (chatId) => {
+              expect(
+                (await admin("/api/admin/chats/create", { channelId: "paging", chatId })).status,
+              ).toBe(200);
+              value(
+                await admin("/api/admin/chats/grants/replace", {
+                  channelId: "paging",
+                  chatId,
+                  agentIds,
+                }),
+                200,
+                { channelId: "paging", chatId, agentIds },
+              );
             }),
-            200,
-            { channelId: "paging", chatId, agentIds },
           );
-        }
         const seen = [];
         let after = null;
         const pages = [];

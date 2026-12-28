@@ -1042,7 +1042,7 @@ test("channel policy rotates credentials, replaces grants and invalidates immuta
 });
 
 test("channel scopes stay revoked across an async gate while independent scopes remain current", async () => {
-  await fixture((context) => {
+  await fixture(async (context) => {
     const { api, stateDir } = context;
     const { agentId } = initializeChannelFixture(context, true);
     const store = api.openStore({ role: "gateway", stateDir });
@@ -1078,22 +1078,17 @@ test("channel scopes stay revoked across an async gate while independent scopes 
       expect(store.transaction((tx) => tx.isCurrent(active))).toBe(false);
       expect(store.transaction((tx) => tx.isCurrent(independent))).toBe(true);
       release();
-      return pending
-        .then((current) => {
-          expect(current).toBe(false);
-          const fresh = store.transaction((tx) => tx.checkChannelAccess(request));
-          expect(store.transaction((tx) => tx.isCurrent(fresh))).toBe(true);
-          store.transaction((tx) => tx.setChannelState({ id: "alpha", enabled: false }));
-          expect(store.transaction((tx) => tx.isCurrent(fresh))).toBe(false);
-          expect(store.transaction((tx) => tx.isCurrent(independent))).toBe(true);
-          store.transaction((tx) => tx.setChannelState({ id: "alpha", enabled: true }));
-          expect(store.transaction((tx) => tx.isCurrent(fresh))).toBe(false);
-          expect(store.transaction((tx) => tx.isCurrent(independent))).toBe(true);
-        })
-        .finally(() => store.close());
-    } catch (error) {
+      expect(await pending).toBe(false);
+      const fresh = store.transaction((tx) => tx.checkChannelAccess(request));
+      expect(store.transaction((tx) => tx.isCurrent(fresh))).toBe(true);
+      store.transaction((tx) => tx.setChannelState({ id: "alpha", enabled: false }));
+      expect(store.transaction((tx) => tx.isCurrent(fresh))).toBe(false);
+      expect(store.transaction((tx) => tx.isCurrent(independent))).toBe(true);
+      store.transaction((tx) => tx.setChannelState({ id: "alpha", enabled: true }));
+      expect(store.transaction((tx) => tx.isCurrent(fresh))).toBe(false);
+      expect(store.transaction((tx) => tx.isCurrent(independent))).toBe(true);
+    } finally {
       store.close();
-      throw error;
     }
   });
 });
