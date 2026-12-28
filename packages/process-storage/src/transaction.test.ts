@@ -38,7 +38,15 @@ test("typed transaction capabilities commit and reject late use", () => {
       return Reflect.get(target, key, receiver);
     },
   });
-  expect(() => engine.transaction(() => callableThenable)).toThrow(/synchronous/i);
+  expect("then" in callableThenable).toBe(false);
+  expect(() =>
+    engine.transaction((tx) => {
+      retained = tx;
+      tx.increment(3);
+      return callableThenable;
+    }),
+  ).toThrow(/synchronous/i);
   expect(engine.transaction((tx) => tx.read())).toBe(2);
+  expect(() => retained?.read()).toThrow(/expired/i);
   engine.close();
 });

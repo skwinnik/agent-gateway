@@ -30,8 +30,8 @@ jobs:
         run: bash devops/bootstrap-pnpm.sh "$RUNNER_TEMP/pnpm"
       - name: Validate and build
         run: bash devops/check.sh
-      - name: Package accepted context
-        run: bash devops/package.sh "$RUNNER_TEMP/context"
+      - name: Verify packed entry and retain context
+        run: bash devops/verify-package-context.sh "$RUNNER_TEMP/context"
       - name: Build one image
         run: bash devops/build-image.sh "$RUNNER_TEMP/context" "$RUNNER_TEMP/image.tar" "$RUNNER_TEMP/buildx-v0.33.0"
       - name: Bootstrap verified regctl

@@ -37,8 +37,8 @@ const contracts = [
             { name: "Bootstrap pnpm", run: 'bash devops/bootstrap-pnpm.sh "$RUNNER_TEMP/pnpm"' },
             { name: "Validate and build", run: "bash devops/check.sh" },
             {
-              name: "Package accepted context",
-              run: 'bash devops/package.sh "$RUNNER_TEMP/context"',
+              name: "Verify packed entry and retain context",
+              run: 'bash devops/verify-package-context.sh "$RUNNER_TEMP/context"',
             },
             {
               name: "Build one image",

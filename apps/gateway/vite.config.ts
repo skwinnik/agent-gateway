@@ -12,9 +12,13 @@ if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Invalid source revision")
 
 export default defineConfig(async () => ({
   pack: {
-    entry: ["src/index.ts"],
+    entry: ["src/packed-entry.ts"],
     platform: "node",
-    outputOptions: { codeSplitting: false, banner: `/*!\n${joseLicense}*/` },
+    outputOptions: {
+      codeSplitting: false,
+      entryFileNames: "index.mjs",
+      banner: `/*!\n${joseLicense}*/`,
+    },
     deps: {
       alwaysBundle: [
         "@agent-gateway/gateway-probes",

@@ -1,7 +1,13 @@
 import { runGateway } from "./gateway.ts";
-import type { GatewayResources } from "@agent-gateway/admin-ui/build";
+import { buildGatewayResources } from "@agent-gateway/admin-ui/build";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-declare const __GATEWAY_REVISION__: string;
-declare const __GATEWAY_RESOURCES__: GatewayResources;
+const revision = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: fileURLToPath(new URL("../../../", import.meta.url)),
+  encoding: "utf8",
+  timeout: 5000,
+  killSignal: "SIGKILL",
+}).trim();
 
-await runGateway(__GATEWAY_REVISION__, __GATEWAY_RESOURCES__);
+await runGateway(revision, await buildGatewayResources());

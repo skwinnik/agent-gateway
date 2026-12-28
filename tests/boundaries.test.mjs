@@ -35,7 +35,9 @@ test("Node pack configurations retain one Node 24 ESM entry and dependency closu
     expect(existsSync(`apps/${app}/src/index.ts`)).toBe(true);
     const { default: config } = await configs[app]();
     const resolved = typeof config === "function" ? await config() : config;
-    expect(resolved.pack.entry).toEqual(["src/index.ts"]);
+    expect(resolved.pack.entry).toEqual([
+      app === "gateway" ? "src/packed-entry.ts" : "src/index.ts",
+    ]);
     expect(resolved.pack.platform).toBe("node");
     expect(resolved.pack.target).toBe("node24");
     expect(resolved.pack.format).toBe("esm");

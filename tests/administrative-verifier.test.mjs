@@ -3,7 +3,7 @@ import { verifyAdministrativeAssertion } from "../apps/gateway/src/administrativ
 import { settings, signer } from "./fixtures/administrative-http.mjs";
 import { generateKeyPairSync, sign, webcrypto } from "node:crypto";
 import { resolve } from "node:path";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { launch, stop } from "./source-fixture.mjs";
 import { controller } from "./fixtures/administrative-jwks.mjs";
 
@@ -444,6 +444,50 @@ test.each(["pending", "response"])("rechecks current time after %s work", async 
   }
 });
 
+function signatureResult(child) {
+  return new Promise((resolveResult, rejectResult) => {
+    let acknowledgments = 0;
+    const cleanup = () => {
+      child.removeListener("message", onMessage);
+      child.removeListener("close", onClose);
+      child.removeListener("error", onError);
+    };
+    const onMessage = (message) => {
+      if (message?.administrative === "ack" && message.id === "signature-clock") {
+        acknowledgments++;
+      } else if (message && Object.hasOwn(message, "signatureJobs")) {
+        cleanup();
+        resolveResult({ message, acknowledgments });
+      }
+    };
+    const onClose = () => {
+      cleanup();
+      rejectResult(new Error("Signature clock closed before its result"));
+    };
+    const onError = (error) => {
+      cleanup();
+      rejectResult(error);
+    };
+    child.on("message", onMessage);
+    child.once("close", onClose);
+    child.once("error", onError);
+  });
+}
+
+test("captures a synchronous signature clock acknowledgment and result", async () => {
+  const child = new EventEmitter();
+  const completed = signatureResult(child);
+  child.emit("message", { administrative: "ack", id: "another-control" });
+  child.emit("message", { administrative: "ack", id: "signature-clock" });
+  child.emit("message", { signatureJobs: 1 });
+  const { message, acknowledgments } = await completed;
+  expect(message.signatureJobs).toBe(1);
+  expect(acknowledgments).toBe(1);
+  expect(child.listenerCount("message")).toBe(0);
+  expect(child.listenerCount("close")).toBe(0);
+  expect(child.listenerCount("error")).toBe(0);
+});
+
 test.each([
   { name: "unexpired positive control", wall: 0, authorized: true },
   { name: "expiry during signature verification", wall: 120000, authorized: false },
@@ -454,33 +498,26 @@ test.each([
     { NODE_OPTIONS: `--require=${resolve("tests/fixtures/administrative-transport.cjs")}` },
   );
   const control = controller(child);
-  let acknowledgments = 0;
-  const onMessage = (message) => {
-    if (message.administrative === "ack" && message.id === "signature-clock") acknowledgments++;
-  };
-  child.child.on("message", onMessage);
   try {
     let message;
     do {
       [message] = await once(child.child, "message");
     } while (!message.verifierReady);
     expect(message.valid).toBe(true);
-    const completed = once(child.child, "message");
+    const completed = signatureResult(child.child);
     child.child.send({ verifierRelease: true });
-    [message] = await completed;
-    while (message.administrative) [message] = await once(child.child, "message");
-    expect(message.signatureJobs).toBe(1);
-    expect(message.lookupCalls).toBe(1);
-    expect(message.ordered).toBe(true);
+    const { message: result, acknowledgments } = await completed;
+    expect(result.signatureJobs).toBe(1);
+    expect(result.lookupCalls).toBe(1);
+    expect(result.ordered).toBe(true);
     expect(acknowledgments).toBe(1);
-    expect(message.authorized).toBe(authorized);
+    expect(result.authorized).toBe(authorized);
     const ended = await child.done;
     expect(ended.code).toBe(0);
     expect(ended.stdout.length).toBe(0);
     expect(ended.stderr.length).toBe(0);
     expect(control.counts.egress).toBe(0);
   } finally {
-    child.child.removeListener("message", onMessage);
     control.close();
     await stop(child);
   }

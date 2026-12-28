@@ -4,7 +4,7 @@ export default defineConfig(({ mode }) => ({
   test: {
     include:
       mode === "storage-bundles"
-        ? ["tests/storage-bundles.test.mjs"]
+        ? ["tests/storage-bundles.test.mjs", "packages/**/*.bundle.test.ts"]
         : [
             "tests/**/*.test.mjs",
             "tests/**/*.test.ts",
@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => ({
     exclude:
       mode === "storage-bundles"
         ? ["**/node_modules/**"]
-        : ["**/node_modules/**", "tests/storage-bundles.test.mjs"],
+        : ["**/node_modules/**", "tests/storage-bundles.test.mjs", "packages/**/*.bundle.test.ts"],
     fileParallelism: false,
   },
   fmt: {

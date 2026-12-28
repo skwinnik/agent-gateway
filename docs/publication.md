@@ -22,10 +22,13 @@ leaves both files after success and rejects existing or linked destinations.
 For full package acceptance, run
 `node tests/fixtures/verify-storage-package.mjs --keep-context`. That helper
 prints the absolute accepted context path only after successful verification,
-cleans state, and retains the two files for both browser checks and the image
-build. Reuse that printed context for both; do not repeat package acceptance.
-Without the option,
-or on failure, it removes its own temporary context.
+cleans state, and retains the same two files it verified for the image build.
+CI runs `bash devops/verify-package-context.sh "$RUNNER_TEMP/context"` once.
+The wrapper accepts the helper's exact success output and canonical two-file
+directory, then moves that verified directory to the Buildx input path. It
+stops on verifier failure, unexpected output or changed context shape.
+Without `--keep-context`, or on failure, the helper removes its temporary
+context.
 The Dockerfile contains the full source revision and uses a pinned Node 24 base
 with its matching runtime libraries in a scratch final image.
 
@@ -73,7 +76,7 @@ The publisher needs no management/admin access, precreated repository, dummy
 image or mandatory immutable-tag configuration. Auto-creation does not prove
 public access: publication succeeds only after anonymous verification.
 
-PRs and every main push run checks, tests, build, actual package validation and
+PRs and every main push run checks, tests, build, actual packed-entry acceptance and
 smoke tests of one linux/amd64 image. CI needs Docker and downloads the checksum-pinned standalone Buildx binary. It keeps the
 original OCI archive and uploads one artifact. Builds use the commit timestamp
 from `git show -s --format=%ct HEAD` as `SOURCE_DATE_EPOCH` and enable

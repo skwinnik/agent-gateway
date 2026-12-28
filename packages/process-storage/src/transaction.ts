@@ -68,15 +68,13 @@ export function createTransactions<O extends Record<string, (...args: never[]) =
       const result = callback(tx);
       live = false;
       if (operationFailed) throw storageError;
-      if (
-        result != null &&
-        (typeof result === "object" || typeof result === "function") &&
-        "then" in result &&
-        typeof result.then === "function"
-      ) {
-        // Consume a native rejected Promise without allowing it to govern commit.
-        if (result instanceof Promise) result.catch(() => {});
-        throw new Error("Transaction result must be synchronous");
+      if (result != null && (typeof result === "object" || typeof result === "function")) {
+        const then: unknown = Reflect.get(result, "then");
+        if (typeof then === "function") {
+          // Consume a native rejected Promise without allowing it to govern commit.
+          if (result instanceof Promise) result.catch(() => {});
+          throw new Error("Transaction result must be synchronous");
+        }
       }
       phase = "commit";
       db.exec("COMMIT");
