@@ -39,7 +39,7 @@ function requireGatewayReplay(db: DatabaseSync): void {
   const row = db
     .prepare("SELECT role, schema_version FROM storage_metadata WHERE singleton=1")
     .get();
-  if (row?.role !== "gateway" || row.schema_version !== 3)
+  if (row?.role !== "gateway" || (row.schema_version !== 3 && row.schema_version !== 4))
     throw new Error("Gateway replay unavailable");
 }
 function withinSize(db: DatabaseSync): boolean {

@@ -21,6 +21,13 @@ export const gatewayReplaySchema = [
   "CREATE TABLE agent_nonces (fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64 AND fingerprint NOT GLOB '*[^0-9a-f]*'), nonce TEXT NOT NULL CHECK (length(nonce) = 43 AND nonce NOT GLOB '*[^A-Za-z0-9_-]*'), expires_at INTEGER NOT NULL CHECK (expires_at >= 0), PRIMARY KEY (fingerprint, nonce)) STRICT, WITHOUT ROWID",
   "CREATE INDEX agent_nonces_expiry ON agent_nonces(expires_at)",
 ];
+export const gatewayChannelSchema = [
+  "ALTER TABLE agents ADD COLUMN eligibility_incarnation INTEGER NOT NULL DEFAULT 1 CHECK (eligibility_incarnation > 0)",
+  "CREATE TABLE channels (id TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)), verifier TEXT UNIQUE, incarnation INTEGER NOT NULL DEFAULT 1 CHECK (incarnation > 0)) STRICT, WITHOUT ROWID",
+  "CREATE TABLE channel_chats (channel_id TEXT NOT NULL REFERENCES channels(id), id TEXT NOT NULL, grant_incarnation INTEGER NOT NULL DEFAULT 1 CHECK (grant_incarnation > 0), PRIMARY KEY (channel_id, id)) STRICT, WITHOUT ROWID",
+  "CREATE TABLE channel_grants (channel_id TEXT NOT NULL, chat_id TEXT NOT NULL, agent_id TEXT NOT NULL REFERENCES agents(id), PRIMARY KEY (channel_id, chat_id, agent_id), FOREIGN KEY (channel_id, chat_id) REFERENCES channel_chats(channel_id, id)) STRICT, WITHOUT ROWID",
+  "CREATE TABLE channel_topics (channel_id TEXT NOT NULL REFERENCES channels(id), id TEXT NOT NULL, parent_chat_id TEXT NOT NULL, PRIMARY KEY (channel_id, id), FOREIGN KEY (channel_id, parent_chat_id) REFERENCES channel_chats(channel_id, id)) STRICT, WITHOUT ROWID",
+];
 export const hostSchema = [
   "CREATE TABLE host_identity (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), state TEXT NOT NULL CHECK (state IN ('pending', 'enrolled')), origin TEXT NOT NULL, private_key_pem TEXT NOT NULL, agent_id TEXT, certificate_pem TEXT, issuer_certificate_pem TEXT, issuer_fingerprint TEXT, CHECK ((state = 'pending' AND agent_id IS NULL AND certificate_pem IS NULL AND issuer_certificate_pem IS NULL AND issuer_fingerprint IS NULL) OR (state = 'enrolled' AND agent_id IS NOT NULL AND certificate_pem IS NOT NULL AND issuer_certificate_pem IS NOT NULL AND issuer_fingerprint IS NOT NULL))) STRICT",
 ];
@@ -33,7 +40,8 @@ function expectedObjects(version: number, role: StorageRole): unknown[] {
       [
         schema,
         ...(version >= 2 ? (role === "gateway" ? gatewaySchema : hostSchema) : []),
-        ...(version === 3 ? gatewayReplaySchema : []),
+        ...(version >= 3 && role === "gateway" ? gatewayReplaySchema : []),
+        ...(version >= 4 && role === "gateway" ? gatewayChannelSchema : []),
       ].join(";"),
     );
     return expected
@@ -56,15 +64,15 @@ export function validate(db: DatabaseSync, role: StorageRole): StorageMetadata {
   if (pages * pageSize > maxDatabaseBytes) throw new Error("Storage database size limit");
   if (
     scalar("PRAGMA application_id") !== applicationId ||
-    ![1, 2, 3].includes(Number(scalar("PRAGMA user_version"))) ||
+    ![1, 2, 3, 4].includes(Number(scalar("PRAGMA user_version"))) ||
     scalar("PRAGMA journal_mode") !== "wal"
   )
     throw new Error("Unsupported storage headers");
   const version = scalar("PRAGMA user_version");
   if (
-    (version !== 1 && version !== 2 && version !== 3) ||
+    (version !== 1 && version !== 2 && version !== 3 && version !== 4) ||
     (version === 2 && role === "telegram") ||
-    (version === 3 && role !== "gateway")
+    (version >= 3 && role !== "gateway")
   )
     throw new Error("Unsupported storage version");
   const objects = db
@@ -74,6 +82,8 @@ export function validate(db: DatabaseSync, role: StorageRole): StorageMetadata {
     throw new Error("Unsupported storage schema");
   const checks = db.prepare("PRAGMA integrity_check").all();
   if (checks.length !== 1 || checks[0].integrity_check !== "ok")
+    throw new Error("Invalid storage integrity");
+  if (db.prepare("PRAGMA foreign_key_check").all().length !== 0)
     throw new Error("Invalid storage integrity");
   const rows = db.prepare("SELECT * FROM storage_metadata").all();
   const r = rows[0];

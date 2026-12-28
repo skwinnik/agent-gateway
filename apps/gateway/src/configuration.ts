@@ -32,13 +32,41 @@ export function agentOriginConfiguration(
     return false;
   return value;
 }
-function dnsName(value: string): boolean {
+export function dnsName(value: string): boolean {
   return (
     value.length <= 253 &&
     !/[^a-z0-9.-]/i.test(value) &&
     isIP(value) === 0 &&
     value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
   );
+}
+export function channelHostConfiguration(
+  admin: AdministrativeConfig | null,
+  agentOrigin: string | null,
+  hasState: boolean,
+): string | null | false {
+  const host = process.env.GATEWAY_CHANNEL_HOST;
+  if (host === undefined) return null;
+  let canonical: URL;
+  try {
+    canonical = new URL(`https://${host}`);
+  } catch {
+    return false;
+  }
+  if (
+    !admin ||
+    !hasState ||
+    !host ||
+    host !== host.toLowerCase() ||
+    !dnsName(host) ||
+    canonical.origin !== `https://${host}` ||
+    canonical.hostname !== host ||
+    isIP(canonical.hostname) !== 0 ||
+    host === admin.host ||
+    (agentOrigin !== null && host === agentOrigin.slice("https://".length))
+  )
+    return false;
+  return host;
 }
 export function administrativeConfiguration(): AdministrativeConfig | null | false {
   const values = [

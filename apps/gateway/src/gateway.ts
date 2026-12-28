@@ -3,11 +3,16 @@ import { runDnsChild } from "@agent-gateway/gateway-probes/dns-child";
 import { runCopyChild } from "@agent-gateway/process-storage/copy-child";
 import type { GatewayResources } from "@agent-gateway/admin-ui/build";
 import { createAdministrativeCoordinator } from "./administrative-coordinator.ts";
-import { administrativeConfiguration, agentOriginConfiguration } from "./configuration.ts";
+import {
+  administrativeConfiguration,
+  agentOriginConfiguration,
+  channelHostConfiguration,
+} from "./configuration.ts";
 import { dispatchGateway } from "./command.ts";
 import { createGatewayLifecycle } from "./lifecycle.ts";
 import { createGatewayServer } from "./serving.ts";
 import { createIssuer, validateIssuer } from "./enrollment-crypto.ts";
+import { channelStoreFrom } from "./registry-store.ts";
 
 export async function runGateway(revision: string, resources: GatewayResources): Promise<void> {
   if (process.env.AGENT_GATEWAY_COPY_CHILD === "1") {
@@ -37,6 +42,12 @@ export async function runGateway(revision: string, resources: GatewayResources):
     process.exitCode = 1;
     return;
   }
+  const channelHost = channelHostConfiguration(admin, agentOrigin, !!dispatch.stateDir);
+  if (channelHost === false) {
+    console.error("gateway: channel configuration invalid");
+    process.exitCode = 1;
+    return;
+  }
 
   const lifecycle = createGatewayLifecycle();
   try {
@@ -44,6 +55,7 @@ export async function runGateway(revision: string, resources: GatewayResources):
     lifecycle.setCoordinator(coordinator);
     let configured = false;
     let registration;
+    let channel;
     if (dispatch.stateDir) {
       try {
         const { openStore } = await import("@agent-gateway/process-storage");
@@ -51,7 +63,7 @@ export async function runGateway(revision: string, resources: GatewayResources):
           const store = openStore({ role: "gateway", stateDir: dispatch.stateDir });
           lifecycle.setStore(store);
           configured = true;
-          if (agentOrigin) {
+          if (agentOrigin || channelHost) {
             let issuer = store.transaction((tx) => tx.readIssuer());
             if (issuer === null) {
               const generated = await createIssuer();
@@ -64,7 +76,12 @@ export async function runGateway(revision: string, resources: GatewayResources):
             }
             if (issuer === null) throw new Error("Issuer unavailable");
             await validateIssuer(issuer);
-            registration = { origin: agentOrigin, store, issuer };
+            if (channelHost) {
+              const channelStore = channelStoreFrom(store);
+              channelStore.transaction((tx) => tx.initializeChannels());
+              channel = { host: channelHost, store: channelStore };
+            }
+            if (agentOrigin) registration = { origin: agentOrigin, store, issuer };
           }
         }
       } catch {
@@ -84,6 +101,7 @@ export async function runGateway(revision: string, resources: GatewayResources):
       storageMode: configured ? "configured" : "diskless",
       isStopping: () => lifecycle.stopping,
       registration,
+      channel,
     });
     lifecycle.setServer(server);
     server.listen(8080, "0.0.0.0");

@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 
 const source = new URL("../packages/process-storage/src/index.ts", import.meta.url).href;
 async function fixture(fn) {
@@ -369,17 +370,27 @@ test("production transactions expose bounded metadata operations, no SQL or data
             "advanceGeneration",
             "beginHostIdentity",
             "canEnroll",
+            "checkChannelAccess",
             "completeHostIdentity",
             "consumeLink",
+            "createChannel",
+            "createChat",
+            "initializeChannels",
             "initializeRegistry",
+            "isCurrent",
             "issueLink",
+            "listChannels",
             "metadata",
+            "pageChats",
             "readAgentCredential",
             "readHostIdentity",
             "readIssuer",
             "registrySnapshot",
+            "replaceChatGrants",
             "revokeLink",
+            "rotateChannelCredential",
             "setAgentDisabled",
+            "setChannelState",
             "setDefaultTtl",
           ]);
           expect(tx.db).toBeUndefined();
@@ -784,3 +795,442 @@ for (const mode of [
     15000,
   );
 }
+
+function certificateFixture(root, agentId) {
+  const command = (args) => {
+    const result = spawnSync("openssl", args, { stdio: "ignore", timeout: 5000 });
+    if (result.status !== 0) throw new Error("Certificate fixture unavailable");
+  };
+  const caKey = join(root, "ca.key");
+  const caCert = join(root, "ca.crt");
+  const leafKey = join(root, "leaf.key");
+  const request = join(root, "leaf.csr");
+  const leafCert = join(root, "leaf.crt");
+  const extension = join(root, "leaf.ext");
+  command([
+    "req",
+    "-x509",
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:prime256v1",
+    "-nodes",
+    "-subj",
+    "/CN=Agent Gateway Enrollment CA",
+    "-addext",
+    "basicConstraints=critical,CA:TRUE,pathlen:0",
+    "-keyout",
+    caKey,
+    "-out",
+    caCert,
+  ]);
+  writeFileSync(
+    extension,
+    `basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth\nsubjectAltName=URI:urn:agent-gateway:agent:${agentId}\n`,
+  );
+  command([
+    "req",
+    "-new",
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:prime256v1",
+    "-nodes",
+    "-subj",
+    `/CN=${agentId}`,
+    "-keyout",
+    leafKey,
+    "-out",
+    request,
+  ]);
+  command([
+    "x509",
+    "-req",
+    "-in",
+    request,
+    "-CA",
+    caCert,
+    "-CAkey",
+    caKey,
+    "-CAcreateserial",
+    "-days",
+    "1",
+    "-extfile",
+    extension,
+    "-out",
+    leafCert,
+  ]);
+  const certificatePem = readFileSync(leafCert, "utf8");
+  const cert = new X509Certificate(certificatePem);
+  return {
+    issuer: {
+      privateKeyPem: readFileSync(caKey, "utf8"),
+      issuerCertificatePem: readFileSync(caCert, "utf8"),
+    },
+    agent: {
+      id: agentId,
+      spki: createHash("sha256")
+        .update(cert.publicKey.export({ type: "spki", format: "der" }))
+        .digest("hex"),
+      certificatePem,
+      fingerprint: createHash("sha256").update(cert.raw).digest("hex"),
+    },
+  };
+}
+function initializeChannelFixture({ api, stateDir, file, root }, withAgent = false) {
+  const agentId = "00000000-0000-4000-8000-000000000001";
+  const certs = certificateFixture(root, agentId);
+  const store = api.openStore({ role: "gateway", stateDir, create: true });
+  store.transaction((tx) => tx.initializeRegistry(certs.issuer));
+  const v3 = store.metadata.identity;
+  store.close();
+  if (withAgent) {
+    const db = new DatabaseSync(file);
+    db.prepare(
+      "INSERT INTO agents (id, spki_sha256, certificate_pem, created_at, certificate_fingerprint) VALUES (?, ?, ?, ?, ?)",
+    ).run(
+      agentId,
+      certs.agent.spki,
+      certs.agent.certificatePem,
+      Date.now(),
+      certs.agent.fingerprint,
+    );
+    db.close();
+  }
+  return { v3, agentId, certs };
+}
+test("channel migration validates v3 and v4 while retaining replay and registry", async () => {
+  await fixture((context) => {
+    const { api, stateDir, file } = context;
+    const { v3, agentId, certs } = initializeChannelFixture(context, true);
+    expect(api.inspectStore({ role: "gateway", stateDir })).toMatchObject({
+      schemaVersion: 3,
+      identity: v3,
+    });
+    const before = snapshot(stateDir);
+    expect(api.inspectStore({ role: "gateway", stateDir }).schemaVersion).toBe(3);
+    expect(snapshot(stateDir)).toEqual(before);
+    const store = api.openStore({ role: "gateway", stateDir });
+    store.transaction((tx) => tx.initializeChannels());
+    store.transaction((tx) => tx.initializeChannels());
+    expect(store.metadata).toMatchObject({ schemaVersion: 4, identity: v3 });
+    expect(
+      store.transaction((tx) => tx.registrySnapshot(Date.now()).agents.map((a) => a.id)),
+    ).toContain(agentId);
+    expect(
+      store.transaction((tx) => tx.readAgentCredential(certs.agent.fingerprint)?.agentId),
+    ).toBe(agentId);
+    store.close();
+    expect(api.inspectStore({ role: "gateway", stateDir }).schemaVersion).toBe(4);
+    const reopen = api.openStore({ role: "gateway", stateDir });
+    expect(reopen.transaction((tx) => tx.listChannels())).toEqual({ channels: [] });
+    reopen.close();
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA ignore_check_constraints=ON");
+    db.exec("UPDATE agents SET eligibility_incarnation=0");
+    db.close();
+    rejectUnchanged(api, stateDir);
+  });
+});
+
+test("channel policy rotates credentials, replaces grants and invalidates immutable scopes", async () => {
+  await fixture((context) => {
+    const { api, stateDir } = context;
+    const { agentId } = initializeChannelFixture(context, true);
+    const store = api.openStore({ role: "gateway", stateDir });
+    const first = "a".repeat(64);
+    const second = "b".repeat(64);
+    const request = {
+      verifier: first,
+      destination: "chat",
+      agentId,
+      topic: { id: "topic", parentChatId: "chat" },
+    };
+    try {
+      store.transaction((tx) => tx.initializeChannels());
+      expect(store.transaction((tx) => tx.createChannel({ id: "alpha-1", enabled: true }))).toEqual(
+        { id: "alpha-1", enabled: true, hasCredential: false },
+      );
+      expect(
+        store.transaction((tx) => tx.createChannel({ id: "beta-2", enabled: true })),
+      ).toBeTruthy();
+      expect(
+        store.transaction((tx) => tx.createChat({ channelId: "alpha-1", chatId: "chat" })),
+      ).toEqual({ channelId: "alpha-1", chatId: "chat", agentIds: [] });
+      expect(
+        store.transaction((tx) => tx.createChat({ channelId: "alpha-1", chatId: "other" })),
+      ).toBeTruthy();
+      expect(
+        store.transaction((tx) => tx.createChat({ channelId: "beta-2", chatId: "chat" })),
+      ).toBeTruthy();
+      expect(
+        store.transaction((tx) => tx.rotateChannelCredential({ id: "alpha-1", verifier: first })),
+      ).toBe(true);
+      expect(
+        store.transaction((tx) => tx.rotateChannelCredential({ id: "alpha-1", verifier: first })),
+      ).toBe(false);
+      expect(
+        store.transaction((tx) =>
+          tx.checkChannelAccess({ verifier: first, destination: "chat", agentId }),
+        ),
+      ).toBe("denied");
+      expect(
+        store.transaction((tx) =>
+          tx.replaceChatGrants({ channelId: "alpha-1", chatId: "chat", agentIds: [agentId] }),
+        ),
+      ).toEqual({ channelId: "alpha-1", chatId: "chat", agentIds: [agentId] });
+      const scope = store.transaction((tx) => tx.checkChannelAccess(request));
+      expect(typeof scope).toBe("object");
+      expect(Object.isFrozen(scope)).toBe(true);
+      expect(store.transaction((tx) => tx.isCurrent(scope))).toBe(true);
+      expect(
+        store.transaction((tx) =>
+          tx.checkChannelAccess({
+            ...request,
+            destination: "other",
+            topic: { id: "topic", parentChatId: "other" },
+          }),
+        ),
+      ).toBe("conflict");
+      expect(
+        store.transaction((tx) =>
+          tx.replaceChatGrants({ channelId: "alpha-1", chatId: "chat", agentIds: [] }),
+        ),
+      ).toBeTruthy();
+      expect(store.transaction((tx) => tx.isCurrent(scope))).toBe(false);
+      expect(store.transaction((tx) => tx.checkChannelAccess(request))).toBe("denied");
+      store.transaction((tx) =>
+        tx.replaceChatGrants({ channelId: "alpha-1", chatId: "chat", agentIds: [agentId] }),
+      );
+      expect(store.transaction((tx) => tx.isCurrent(scope))).toBe(false);
+      const fresh = store.transaction((tx) => tx.checkChannelAccess(request));
+      expect(store.transaction((tx) => tx.isCurrent(fresh))).toBe(true);
+      expect(
+        store.transaction((tx) => tx.rotateChannelCredential({ id: "alpha-1", verifier: second })),
+      ).toBe(true);
+      expect(store.transaction((tx) => tx.checkChannelAccess(request))).toBe("unauthorized");
+      expect(store.transaction((tx) => tx.isCurrent(fresh))).toBe(false);
+      const next = store.transaction((tx) =>
+        tx.checkChannelAccess({ ...request, verifier: second }),
+      );
+      expect(store.transaction((tx) => tx.isCurrent(next))).toBe(true);
+      store.transaction((tx) => tx.setAgentDisabled(agentId, true));
+      expect(store.transaction((tx) => tx.isCurrent(next))).toBe(false);
+      store.transaction((tx) => tx.setAgentDisabled(agentId, false));
+      expect(store.transaction((tx) => tx.isCurrent(next))).toBe(false);
+      expect(() =>
+        store.transaction((tx) =>
+          tx.replaceChatGrants({
+            channelId: "alpha-1",
+            chatId: "chat",
+            agentIds: [agentId, agentId],
+          }),
+        ),
+      ).toThrow();
+    } finally {
+      store.close();
+    }
+    const reopen = api.openStore({ role: "gateway", stateDir });
+    expect(reopen.transaction((tx) => tx.listChannels()).channels).toEqual([
+      { id: "alpha-1", enabled: true, hasCredential: true },
+      { id: "beta-2", enabled: true, hasCredential: false },
+    ]);
+    expect(reopen.transaction((tx) => tx.checkChannelAccess(request))).toBe("unauthorized");
+    reopen.close();
+  });
+});
+
+test("channel migration rolls back atomically and rejects malformed channel rows", async () => {
+  await fixture((context) => {
+    const { api, stateDir, file } = context;
+    initializeChannelFixture(context);
+    const store = api.openStore({ role: "gateway", stateDir });
+    expect(() =>
+      store.transaction((tx) => {
+        tx.initializeChannels();
+        throw new Error("synthetic interruption");
+      }),
+    ).toThrow("synthetic interruption");
+    expect(store.metadata.schemaVersion).toBe(3);
+    store.transaction((tx) => tx.initializeChannels());
+    store.transaction((tx) => tx.createChannel({ id: "alpha", enabled: true }));
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA ignore_check_constraints=ON");
+    db.exec("UPDATE channels SET id='Bad' WHERE id='alpha'");
+    db.close();
+    rejectUnchanged(api, stateDir);
+  });
+});
+
+test("channel credential crash boundaries reopen at whole committed state", async () => {
+  await fixture((context) => {
+    const { api, stateDir } = context;
+    initializeChannelFixture(context);
+    const setup = api.openStore({ role: "gateway", stateDir });
+    setup.transaction((tx) => tx.initializeChannels());
+    setup.transaction((tx) => tx.createChannel({ id: "alpha", enabled: true }));
+    setup.transaction((tx) =>
+      tx.rotateChannelCredential({ id: "alpha", verifier: "a".repeat(64) }),
+    );
+    setup.close();
+    const run = (phase) =>
+      spawnSync(
+        process.execPath,
+        [
+          new URL("../packages/process-storage/src/channel-crash-child.ts", import.meta.url)
+            .pathname,
+          stateDir,
+          phase,
+        ],
+        { env: {}, encoding: "utf8", timeout: 10000 },
+      );
+    expect(run("before").signal).toBe("SIGKILL");
+    const first = api.openStore({ role: "gateway", stateDir });
+    expect(
+      first.transaction((tx) =>
+        tx.checkChannelAccess({
+          verifier: "a".repeat(64),
+          destination: "chat",
+          agentId: "00000000-0000-4000-8000-000000000001",
+        }),
+      ),
+    ).toBe("denied");
+    expect(
+      first.transaction((tx) =>
+        tx.checkChannelAccess({
+          verifier: "b".repeat(64),
+          destination: "chat",
+          agentId: "00000000-0000-4000-8000-000000000001",
+        }),
+      ),
+    ).toBe("unauthorized");
+    first.close();
+    expect(run("after").signal).toBe("SIGKILL");
+    const second = api.openStore({ role: "gateway", stateDir });
+    expect(
+      second.transaction((tx) =>
+        tx.checkChannelAccess({
+          verifier: "a".repeat(64),
+          destination: "chat",
+          agentId: "00000000-0000-4000-8000-000000000001",
+        }),
+      ),
+    ).toBe("unauthorized");
+    expect(
+      second.transaction((tx) =>
+        tx.checkChannelAccess({
+          verifier: "c".repeat(64),
+          destination: "chat",
+          agentId: "00000000-0000-4000-8000-000000000001",
+        }),
+      ),
+    ).toBe("denied");
+    second.close();
+  });
+});
+
+test("channel and grant limits reject changes without partial policy writes", async () => {
+  await fixture((context) => {
+    const { api, stateDir } = context;
+    const { agentId } = initializeChannelFixture(context, true);
+    const store = api.openStore({ role: "gateway", stateDir });
+    try {
+      store.transaction((tx) => tx.initializeChannels());
+      for (let n = 0; n < 32; n++)
+        expect(
+          store.transaction((tx) => tx.createChannel({ id: `channel-${n}`, enabled: true })),
+        ).toBeTruthy();
+      expect(
+        store.transaction((tx) => tx.createChannel({ id: "channel-32", enabled: true })),
+      ).toBeNull();
+      expect(store.transaction((tx) => tx.listChannels().channels)).toHaveLength(32);
+      store.transaction((tx) => tx.createChat({ channelId: "channel-0", chatId: "chat" }));
+      store.transaction((tx) =>
+        tx.replaceChatGrants({ channelId: "channel-0", chatId: "chat", agentIds: [agentId] }),
+      );
+      expect(
+        store.transaction((tx) =>
+          tx.replaceChatGrants({
+            channelId: "channel-0",
+            chatId: "chat",
+            agentIds: ["00000000-0000-4000-8000-000000000002"],
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        store.transaction(
+          (tx) => tx.pageChats({ channelId: "channel-0", after: null, limit: 100 })?.items,
+        ),
+      ).toEqual([{ id: "chat", agentIds: [agentId] }]);
+      expect(() =>
+        store.transaction((tx) =>
+          tx.replaceChatGrants({
+            channelId: "channel-0",
+            chatId: "chat",
+            agentIds: Array(65).fill(agentId),
+          }),
+        ),
+      ).toThrow();
+    } finally {
+      store.close();
+    }
+  });
+});
+
+test("chat paging respects complete UTF-8 byte bounded items and exclusive cursors", async () => {
+  await fixture(async (context) => {
+    const { api, stateDir, file } = context;
+    initializeChannelFixture(context);
+    const store = api.openStore({ role: "gateway", stateDir });
+    store.transaction((tx) => tx.initializeChannels());
+    store.transaction((tx) => tx.createChannel({ id: "alpha", enabled: true }));
+    store.close();
+    const db = new DatabaseSync(file);
+    const channelOperations = (await import("../packages/process-storage/src/channels.ts"))
+      .channelOperations;
+    const chatInsert = db.prepare("INSERT INTO channel_chats (channel_id, id) VALUES ('alpha', ?)");
+    const agentInsert = db.prepare(
+      "INSERT INTO agents (id, spki_sha256, certificate_pem, created_at, certificate_fingerprint) VALUES (?, ?, ?, 1, ?)",
+    );
+    const grantInsert = db.prepare(
+      "INSERT INTO channel_grants (channel_id, chat_id, agent_id) VALUES ('alpha', ?, ?)",
+    );
+    const agents = Array.from(
+      { length: 64 },
+      (_, n) => `00000000-0000-4000-8000-${(n + 1).toString().padStart(12, "0")}`,
+    );
+    const chats = Array.from(
+      { length: 100 },
+      (_, n) => `a${n.toString().padStart(3, "0")}${"z".repeat(124)}`,
+    );
+    db.exec("BEGIN IMMEDIATE");
+    for (const id of agents)
+      agentInsert.run(
+        id,
+        "0".repeat(64),
+        "synthetic",
+        createHash("sha256").update(id).digest("hex"),
+      );
+    for (const chat of chats) {
+      chatInsert.run(chat);
+      for (const id of agents) grantInsert.run(chat, id);
+    }
+    db.exec("COMMIT");
+    const operations = channelOperations(db);
+    const seen = [];
+    let after = null;
+    do {
+      const page = operations.pageChats({ channelId: "alpha", after, limit: 100 });
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(128 * 1024);
+      expect(page.items.length).toBeGreaterThan(0);
+      for (const item of page.items) {
+        expect(item.agentIds).toEqual(agents);
+        seen.push(item.id);
+      }
+      after = page.nextAfter;
+    } while (after !== null);
+    expect(seen).toEqual(chats);
+    db.close();
+  });
+});

@@ -377,6 +377,8 @@ open. Agent Host connection migrates its v1 store to v2. The status command
 itself never migrates. Telegram stays v1. The `wal` journal mode uses a write-ahead
 log (WAL). Status validates metadata without changing the original database or
 sidecars, but uses temporary private inspection space inside the state directory.
+The staged [channel workflow](channel-access.md#configure-separate-roles) adds a
+gateway v4 migration on configured writable open.
 It does not prove that writes will succeed or that the original is free of
 conflicting locks. See [storage command results](reference.md#storage-command-results)
 for errors and exit codes.
@@ -443,7 +445,8 @@ or sync failure retires the affected handle. Follow these steps before retrying:
    ```
 
    Require exit `0`, then compare the reported role, schema version (`1` before
-   registry initialization or `2` afterward), journal
+   registry initialization, `2` or `3` for an existing registry, or `4` after
+   staged channel initialization), journal
    mode `wal` and validation `valid` with the store's known state. If status
    reports missing or unavailable, stop instead of initializing. The CLI exposes
    neither identity nor generation, so valid status does not prove a particular

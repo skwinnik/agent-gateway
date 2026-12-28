@@ -81,7 +81,10 @@ function issuer(input: IssuerInput): void {
 }
 function requireGateway(db: DatabaseSync): void {
   const row = db.prepare("SELECT role, schema_version FROM storage_metadata").get();
-  if (row?.role !== "gateway" || (row.schema_version !== 2 && row.schema_version !== 3))
+  if (
+    row?.role !== "gateway" ||
+    (row.schema_version !== 2 && row.schema_version !== 3 && row.schema_version !== 4)
+  )
     throw new Error("Gateway registry unavailable");
 }
 function withinSize(db: DatabaseSync): boolean {
@@ -250,10 +253,15 @@ export function registryOperations(db: DatabaseSync): RegistryOperations {
       requireGateway(db);
       requireUuid(id);
       if (typeof disabled !== "boolean") throw new Error("Invalid registry input");
-      return (
-        db.prepare("UPDATE agents SET disabled=? WHERE id=?").run(disabled ? 1 : 0, id).changes ===
-        1
-      );
+      const version = db
+        .prepare("SELECT schema_version FROM storage_metadata WHERE singleton=1")
+        .get()?.schema_version;
+      const sql =
+        version === 4
+          ? "UPDATE agents SET disabled=?, eligibility_incarnation=eligibility_incarnation+1 WHERE id=? AND disabled<>?"
+          : "UPDATE agents SET disabled=? WHERE id=? AND disabled<>?";
+      const changed = db.prepare(sql).run(disabled ? 1 : 0, id, disabled ? 1 : 0).changes;
+      return changed === 1 || !!db.prepare("SELECT 1 FROM agents WHERE id=?").get(id);
     },
     canEnroll(tokenDigest: string, now: number): boolean {
       requireGateway(db);

@@ -1,5 +1,65 @@
 import { expect, test } from "vite-plus/test";
-import { administrativeConfiguration, agentOriginConfiguration } from "./configuration.ts";
+import {
+  administrativeConfiguration,
+  agentOriginConfiguration,
+  channelHostConfiguration,
+} from "./configuration.ts";
+
+test("channel host requires separate canonical DNS and writable state", () => {
+  const saved = process.env.GATEWAY_CHANNEL_HOST;
+  const admin = {
+    host: "admin.example.test",
+    issuer: "https://team.cloudflareaccess.com",
+    audience: "a".repeat(64),
+    email: "admin@example.test",
+  };
+  try {
+    delete process.env.GATEWAY_CHANNEL_HOST;
+    expect(channelHostConfiguration(null, null, false)).toBe(null);
+    process.env.GATEWAY_CHANNEL_HOST = "channel.example.test";
+    expect(channelHostConfiguration(admin, null, true)).toBe("channel.example.test");
+    expect(channelHostConfiguration(null, null, true)).toBe(false);
+    expect(channelHostConfiguration(admin, null, false)).toBe(false);
+    for (const host of [
+      "admin.example.test",
+      "agent.example.test",
+      "CHANNEL.example.test",
+      "channel.example.test:443",
+      "127.0.0.1",
+      "channel.example.test.",
+      "bad..example.test",
+    ]) {
+      process.env.GATEWAY_CHANNEL_HOST = host;
+      expect(channelHostConfiguration(admin, "https://agent.example.test", true)).toBe(false);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.GATEWAY_CHANNEL_HOST;
+    else process.env.GATEWAY_CHANNEL_HOST = saved;
+  }
+});
+
+test("channel host rejects numeric aliases and accepts canonical DNS controls", () => {
+  const saved = process.env.GATEWAY_CHANNEL_HOST;
+  const admin = {
+    host: "admin.example.test",
+    issuer: "https://team.cloudflareaccess.com",
+    audience: "a".repeat(64),
+    email: "admin@example.test",
+  };
+  try {
+    for (const host of ["127.1", "0x7f000001", "2130706433", "channel.123"]) {
+      process.env.GATEWAY_CHANNEL_HOST = host;
+      expect(channelHostConfiguration(admin, null, true)).toBe(false);
+    }
+    for (const host of ["channel", "1channel.example.test"]) {
+      process.env.GATEWAY_CHANNEL_HOST = host;
+      expect(channelHostConfiguration(admin, null, true)).toBe(host);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.GATEWAY_CHANNEL_HOST;
+    else process.env.GATEWAY_CHANNEL_HOST = saved;
+  }
+});
 
 test("agent origin is canonical, separate, and requires complete administration", () => {
   const saved = process.env.GATEWAY_AGENT_ORIGIN;

@@ -5,7 +5,6 @@ import { performance } from "node:perf_hooks";
 import { HEALTH_PATH, HEALTH_BODY, REVISION_PATH } from "@agent-gateway/gateway-probes";
 import type { GatewayResources } from "@agent-gateway/admin-ui/build";
 import type { AdministrativeConfig } from "./configuration.ts";
-import type { createAdministrativeCoordinator } from "./administrative-coordinator.ts";
 import {
   createRegistrationHandler,
   handleRegistryAdmin,
@@ -15,20 +14,39 @@ import {
 import type { RegistryStore } from "./registry-store.ts";
 import type { IssuerState } from "./enrollment-crypto.ts";
 import { createAgentIngress } from "./agent-ingress.ts";
+import {
+  channelAdminRoutes,
+  createChannelAccessHandler,
+  handleChannelAdmin,
+} from "./channel-http.ts";
+import type { ChannelStore } from "./registry-store.ts";
 
 export function createGatewayServer(options: {
   revision: string;
   resources: GatewayResources;
   admin: AdministrativeConfig | null;
-  coordinator: ReturnType<typeof createAdministrativeCoordinator> | null;
+  coordinator: {
+    verify(token: string, signal?: AbortSignal): Promise<{ isCurrent(): boolean } | null>;
+    shutdown(): void;
+  } | null;
   storageMode: "configured" | "diskless";
   isStopping: () => boolean;
   registration?: { origin: string; store: RegistryStore; issuer: IssuerState };
+  channel?: { host: string; store: ChannelStore };
 }): Server {
-  const { revision, resources, admin, coordinator, storageMode, isStopping, registration } =
-    options;
+  const {
+    revision,
+    resources,
+    admin,
+    coordinator,
+    storageMode,
+    isStopping,
+    registration,
+    channel,
+  } = options;
   const adminPaths = new Set([...Object.keys(resources), "/api/admin/status"]);
   const register = registration ? createRegistrationHandler(registration) : null;
+  const accessCheck = channel ? createChannelAccessHandler(channel.store) : null;
   const agentIngress = registration
     ? createAgentIngress({
         authority: registration.origin.slice("https://".length),
@@ -52,6 +70,39 @@ export function createGatewayServer(options: {
     if (request.method === "GET" && request.url === HEALTH_PATH) response.end(HEALTH_BODY);
     else if (request.method === "GET" && request.url === REVISION_PATH) response.end(revision);
     else {
+      if (
+        request.method === "POST" &&
+        request.url === "/api/channel/access/check" &&
+        channel &&
+        accessCheck
+      ) {
+        response.setHeader("Cache-Control", "no-store");
+        if (rawField(request, "host") !== channel.host) {
+          if (!request.complete) {
+            request.pause();
+            response.shouldKeepAlive = false;
+          }
+          response.statusCode = 404;
+          response.end();
+          return;
+        }
+        const controller = new AbortController();
+        const deadline = performance.now() + 5000;
+        const disconnect = () => controller.abort();
+        response.once("close", disconnect);
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const signal = AbortSignal.any([
+          controller.signal,
+          connections.get(request.socket)?.signal ?? controller.signal,
+        ]);
+        try {
+          await accessCheck(request, response, signal, deadline, isStopping);
+        } finally {
+          clearTimeout(timer);
+          response.off("close", disconnect);
+        }
+        return;
+      }
       if (request.method === "POST" && request.url === "/api/agent/events" && agentIngress) {
         await agentIngress.post(
           request,
@@ -61,13 +112,26 @@ export function createGatewayServer(options: {
         return;
       }
       const registry = !!registration && registryRoutes.has(`${request.method} ${request.url}`);
+      const channelAdmin = !!channel && channelAdminRoutes.has(`${request.method} ${request.url}`);
       const agent =
         !!registration && request.method === "POST" && request.url === "/api/agent/register";
       if (
         !agent &&
         !registry &&
+        !channelAdmin &&
         (request.method !== "GET" || !request.url || !adminPaths.has(request.url))
       ) {
+        if (
+          channel &&
+          request.method === "POST" &&
+          request.url?.startsWith("/api/channel/access/check")
+        ) {
+          response.setHeader("Cache-Control", "no-store");
+          if (!request.complete) {
+            request.pause();
+            response.shouldKeepAlive = false;
+          }
+        }
         response.statusCode = 404;
         response.end();
         return;
@@ -109,12 +173,13 @@ export function createGatewayServer(options: {
       const deadline = performance.now() + 5000;
       const disconnect = () => controller.abort();
       response.once("close", disconnect);
-      const timer = registry
-        ? setTimeout(() => {
-            controller.abort();
-            response.destroy();
-          }, 5000)
-        : undefined;
+      const timer =
+        registry || channelAdmin
+          ? setTimeout(() => {
+              controller.abort();
+              if (registry) response.destroy();
+            }, 5000)
+          : undefined;
       // Node only closes the current response on a disconnected socket;
       // queued pipelined responses must also cancel their own waiters.
       const signal = AbortSignal.any([
@@ -138,15 +203,38 @@ export function createGatewayServer(options: {
       ) {
         if (timer) clearTimeout(timer);
         response.off("close", disconnect);
-        if (!response.destroyed && !response.writableEnded) response.destroy();
+        if (!response.destroyed && !response.writableEnded) {
+          if (channelAdmin && !isStopping()) {
+            response.statusCode = 503;
+            response.end();
+          } else response.destroy();
+        }
         return;
       }
       if (verified?.isCurrent() !== true) {
         if (timer) clearTimeout(timer);
         response.off("close", disconnect);
-        if (registry) response.shouldKeepAlive = false;
+        if (registry || channelAdmin) response.shouldKeepAlive = false;
         response.statusCode = 403;
         response.end();
+        return;
+      }
+      if (channelAdmin && channel) {
+        try {
+          await handleChannelAdmin({
+            request,
+            response,
+            signal,
+            current: verified,
+            adminHost: admin.host,
+            store: channel.store,
+            deadline,
+            stopping: isStopping,
+          });
+        } finally {
+          if (timer) clearTimeout(timer);
+          response.off("close", disconnect);
+        }
         return;
       }
       if (registry && registration) {
@@ -181,8 +269,11 @@ export function createGatewayServer(options: {
       }
       response.setHeader("Content-Type", resource.contentType);
       response.end(
-        registration && request.url === "/" && resource.contentType.startsWith("text/html")
-          ? resource.body.replace("<html", '<html data-registry="enabled"')
+        request.url === "/" && resource.contentType.startsWith("text/html")
+          ? resource.body.replace(
+              "<html",
+              `<html${registration ? ' data-registry="enabled"' : ""}${channel ? ' data-channels="enabled"' : ""}`,
+            )
           : resource.body,
       );
     }

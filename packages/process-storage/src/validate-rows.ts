@@ -8,7 +8,11 @@ const digest = /^[0-9a-f]{64}$/;
 function safeTime(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
-export function validateProductRows(db: DatabaseSync, role: StorageRole, version: 1 | 2 | 3): void {
+export function validateProductRows(
+  db: DatabaseSync,
+  role: StorageRole,
+  version: 1 | 2 | 3 | 4,
+): void {
   if (version === 1) return;
   if (role === "gateway") {
     const defaults = db.prepare("SELECT * FROM registry_defaults").all();
@@ -70,10 +74,12 @@ export function validateProductRows(db: DatabaseSync, role: StorageRole, version
         typeof row.certificate_pem !== "string" ||
         row.certificate_pem.length > 8192 ||
         !safeTime(row.created_at) ||
-        (version === 3 &&
+        (version >= 3 &&
           (typeof row.certificate_fingerprint !== "string" ||
             !digest.test(row.certificate_fingerprint))) ||
-        (row.disabled !== 0 && row.disabled !== 1)
+        (row.disabled !== 0 && row.disabled !== 1) ||
+        (version === 4 &&
+          (!safeTime(row.eligibility_incarnation) || row.eligibility_incarnation < 1))
       )
         throw new Error("Invalid registry state");
       try {
@@ -88,7 +94,7 @@ export function validateProductRows(db: DatabaseSync, role: StorageRole, version
           cert.subject !== `CN=${row.id}` ||
           cert.subjectAltName !== `URI:urn:agent-gateway:agent:${row.id}` ||
           spki !== row.spki_sha256 ||
-          (version === 3 &&
+          (version >= 3 &&
             createHash("sha256").update(cert.raw).digest("hex") !== row.certificate_fingerprint)
         )
           throw new Error("Invalid registry state");
@@ -96,7 +102,7 @@ export function validateProductRows(db: DatabaseSync, role: StorageRole, version
         throw new Error("Invalid registry state");
       }
     }
-    if (version === 3) {
+    if (version >= 3) {
       const nonces = db.prepare("SELECT fingerprint, nonce, expires_at FROM agent_nonces").all();
       if (nonces.length > 10000) throw new Error("Invalid replay state");
       for (const row of nonces) {
@@ -110,6 +116,71 @@ export function validateProductRows(db: DatabaseSync, role: StorageRole, version
           !safeTime(row.expires_at)
         )
           throw new Error("Invalid replay state");
+      }
+    }
+    if (version === 4) {
+      const channelId = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+      const chatId = /^[A-Za-z0-9._:-]+$/;
+      const channels = db.prepare("SELECT * FROM channels").all();
+      const chats = db.prepare("SELECT * FROM channel_chats").all();
+      const grants = db.prepare("SELECT * FROM channel_grants").all();
+      const topics = db.prepare("SELECT * FROM channel_topics").all();
+      if (
+        channels.length > 32 ||
+        chats.length > 4096 ||
+        grants.length > 65536 ||
+        topics.length > 16384
+      )
+        throw new Error("Invalid channel state");
+      for (const row of channels) {
+        if (
+          typeof row.id !== "string" ||
+          row.id.length > 64 ||
+          !channelId.test(row.id) ||
+          (row.enabled !== 0 && row.enabled !== 1) ||
+          (row.verifier !== null &&
+            (typeof row.verifier !== "string" || !digest.test(row.verifier))) ||
+          !safeTime(row.incarnation) ||
+          row.incarnation < 1
+        )
+          throw new Error("Invalid channel state");
+      }
+      for (const row of chats) {
+        if (
+          typeof row.channel_id !== "string" ||
+          typeof row.id !== "string" ||
+          row.id.length > 128 ||
+          !chatId.test(row.id) ||
+          !safeTime(row.grant_incarnation) ||
+          row.grant_incarnation < 1
+        )
+          throw new Error("Invalid channel state");
+      }
+      const perChat = new Map<string, number>();
+      for (const row of grants) {
+        if (
+          typeof row.channel_id !== "string" ||
+          typeof row.chat_id !== "string" ||
+          typeof row.agent_id !== "string" ||
+          !uuid.test(row.agent_id)
+        )
+          throw new Error("Invalid channel state");
+        const key = JSON.stringify([row.channel_id, row.chat_id]);
+        const count = (perChat.get(key) ?? 0) + 1;
+        if (count > 64) throw new Error("Invalid channel state");
+        perChat.set(key, count);
+      }
+      for (const row of topics) {
+        if (
+          typeof row.channel_id !== "string" ||
+          typeof row.id !== "string" ||
+          row.id.length > 128 ||
+          !chatId.test(row.id) ||
+          typeof row.parent_chat_id !== "string" ||
+          row.parent_chat_id.length > 128 ||
+          !chatId.test(row.parent_chat_id)
+        )
+          throw new Error("Invalid channel state");
       }
     }
     return;

@@ -20,6 +20,7 @@ import { createTransactions } from "./transaction.ts";
 import { registryOperations } from "./registry.ts";
 import { migrateGatewayReplay, replayOperations } from "./replay.ts";
 import { hostOperations } from "./host-identity.ts";
+import { channelOperations } from "./channels.ts";
 import type { StorageRole, StorageMetadata } from "./types.ts";
 
 function checkRole(role: unknown): asserts role is StorageRole {
@@ -108,6 +109,7 @@ export function openStore({
       ...registryOperations(openedDb),
       ...replayOperations(openedDb),
       ...hostOperations(openedDb),
+      ...channelOperations(openedDb),
       metadata: () => validate(openedDb, role),
       advanceGeneration: () => {
         openedDb

@@ -8,5 +8,6 @@ events yet. The Telegram experience described here remains planned.
 - [Quickstart](quickstart.md) — Start your first conversation.
 - [Guides](guides.md) — Enroll an Agent Host and manage invitations.
 - [Access and privacy](access.md) — Protect registry access and private state.
+- [Channels and chat access](channel-access.md) — Staged administrator and adapter guidance.
 - [Reference](reference.md) — Settings, registry routes, enrollment and signed requests.
 - [Local development](local-development.md) — Build and run the available applications.

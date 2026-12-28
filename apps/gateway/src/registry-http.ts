@@ -89,7 +89,7 @@ export function rawField(request: IncomingMessage, name: string): string | undef
   }
   return count === 1 && value !== undefined && !value.includes(",") ? value : undefined;
 }
-function exact(value: unknown, names: string[]): value is Record<string, unknown> {
+export function exact(value: unknown, names: string[]): value is Record<string, unknown> {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -98,7 +98,12 @@ function exact(value: unknown, names: string[]): value is Record<string, unknown
     names.every((name) => Object.hasOwn(value, name))
   );
 }
-function reply(response: ServerResponse, status: number, value?: unknown, cap = 131072): void {
+export function reply(
+  response: ServerResponse,
+  status: number,
+  value?: unknown,
+  cap = 131072,
+): void {
   if (response.destroyed || response.writableEnded) return;
   response.setHeader("Cache-Control", "no-store");
   response.statusCode = status;
@@ -119,7 +124,7 @@ function rejectAndClose(_request: IncomingMessage, response: ServerResponse, sta
   response.shouldKeepAlive = false;
   reply(response, status);
 }
-function readBody(
+export function readBody(
   request: IncomingMessage,
   response: ServerResponse,
   cap: number,
@@ -186,7 +191,7 @@ function readBody(
     signal.addEventListener("abort", aborted, { once: true });
   });
 }
-function jsonContent(request: IncomingMessage): boolean {
+export function jsonContent(request: IncomingMessage): boolean {
   return rawField(request, "content-type")?.toLowerCase() === "application/json";
 }
 function available(
@@ -220,7 +225,7 @@ function unavailable(
   else reply(response, 403);
   return true;
 }
-function declaredBody(request: IncomingMessage): boolean {
+export function declaredBody(request: IncomingMessage): boolean {
   return request.rawHeaders.some((field, index) => {
     if (index % 2 !== 0) return false;
     const name = field.toLowerCase();
