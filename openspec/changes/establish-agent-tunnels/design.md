@@ -52,10 +52,10 @@ Use these initial fixed limits, with injected clocks for fast unit tests and rea
 
 | Resource                      | Bound and action                                                                                                                                                      |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Upgrade admission             | 8 KiB headers, 64 concurrent verifications, five-second total authentication deadline; upgrade overload returns retryable HTTP 503                                                                        |
+| Upgrade admission             | 8 KiB headers, 64 concurrent verifications, five-second total authentication deadline; upgrade overload returns retryable HTTP 503                                    |
 | Live and initializing sockets | 256 total, one current generation per agent; replacement at capacity is allowed only after releasing its old slot                                                     |
 | Replaced closing sockets      | 64 globally; terminate excess retired sockets immediately                                                                                                             |
-| Host dial                     | Five seconds total from attempt start through DNS, TCP, TLS and HTTP upgrade; abort unanswered work and retry |
+| Host dial                     | Five seconds total from attempt start through DNS, TCP, TLS and HTTP upgrade; abort unanswered work and retry                                                         |
 | Initialization                | Five seconds after upgrade on both peers; close on timeout or invalid result                                                                                          |
 | Input                         | 64 KiB per complete message, 100 messages per second per connection; close on excess, binary input or malformed envelopes                                             |
 | Output                        | 256 KiB queued/buffered bytes per connection, no unbounded application queue; close a slow consumer on excess                                                         |
