@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, X509Certificate } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -343,6 +343,108 @@ test("nonce admission crash boundaries recover only committed rows", () => {
     }
   }
 }, 20000);
+
+test("nonce admission WAL failures withhold the result and retire the real store", () => {
+  const root = mkdtempSync(join(tmpdir(), "replay-fault-"));
+  try {
+    const interposer = new URL("../../../tests/fixtures/process-storage-eio.c", import.meta.url)
+      .pathname;
+    const preload = join(root, "wal-eio.so");
+    const compiled = spawnSync(
+      "cc",
+      ["-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-o", preload, interposer, "-ldl"],
+      { encoding: "utf8", timeout: 5000 },
+    );
+    expect(compiled.status).toBe(0);
+    for (const mode of ["write", "sync"] as const) {
+      for (const control of [true, false]) {
+        const dir = join(root, `${mode}-${control ? "control" : "fault"}`);
+        mkdirSync(dir, { mode: 0o700 });
+        const { agentId, fingerprint, now } = prepareAgent(dir);
+        const baselineNonce = randomBytes(32).toString("base64url");
+        const attemptNonce = randomBytes(32).toString("base64url");
+        const baseline = openStore({ role: "gateway", stateDir: dir });
+        expect(
+          baseline.transaction((tx) =>
+            tx.admitAgentNonce({
+              agentId,
+              fingerprint,
+              nonce: baselineNonce,
+              now,
+              expiresAt: now + 30000,
+            }),
+          ),
+        ).toBe(true);
+        baseline.close();
+        const reportPath = join(dir, "fault-report.json");
+        const result = spawnSync(
+          process.execPath,
+          [
+            new URL("./replay-fault-child.ts", import.meta.url).pathname,
+            dir,
+            reportPath,
+            agentId,
+            fingerprint,
+            attemptNonce,
+            String(now),
+          ],
+          {
+            env: {
+              LD_PRELOAD: preload,
+              STORAGE_FAULT: control ? "control" : mode,
+              STORAGE_TARGET: join(dir, "state.sqlite-wal"),
+              STORAGE_ARM: join(dir, "fault.arm"),
+            },
+            stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
+            encoding: "utf8",
+            timeout: 10000,
+            maxBuffer: 4096,
+          },
+        );
+        expect(result.status).toBe(0);
+        expect(result.stdout).toBe("");
+        expect(result.output[3]).toBe("");
+        expect(result.output[4]).toMatch(
+          new RegExp(
+            `${control ? "CONTROL" : "EIO"} ${mode === "write" ? "(write|pwrite|pwrite64)" : "(fsync|fdatasync)"}`,
+          ),
+        );
+        const report: unknown = JSON.parse(readFileSync(reportPath, "utf8"));
+        expect(report).toEqual({
+          admittedInCallback: true,
+          returned: control,
+          result: control ? true : null,
+          code: control ? null : expect.any(Number),
+          retired: !control,
+        });
+        expect(inspectStore({ role: "gateway", stateDir: dir }).schemaVersion).toBe(3);
+        const reopened = openStore({ role: "gateway", stateDir: dir });
+        expect(reopened.transaction((tx) => tx.readAgentCredential(fingerprint)?.agentId)).toBe(
+          agentId,
+        );
+        reopened.close();
+        const db = new DatabaseSync(join(dir, "state.sqlite"), { readOnly: true });
+        try {
+          const count = (nonce: string): unknown =>
+            db
+              .prepare("SELECT count(*) AS n FROM agent_nonces WHERE fingerprint=? AND nonce=?")
+              .get(fingerprint, nonce)?.n;
+          expect(count(baselineNonce)).toBe(1);
+          const admitted = count(attemptNonce);
+          if (control) expect(admitted).toBe(1);
+          else expect([0, 1]).toContain(admitted);
+          expect(db.prepare("SELECT count(*) AS n FROM agent_nonces").get()?.n).toBe(
+            admitted === 1 ? 2 : 1,
+          );
+        } finally {
+          db.close();
+        }
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60000);
 
 test("concurrent processes admit the same nonce at most once", async () => {
   const dir = mkdtempSync(join(tmpdir(), "replay-"));

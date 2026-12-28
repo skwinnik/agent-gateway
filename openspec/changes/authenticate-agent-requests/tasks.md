@@ -7,7 +7,7 @@
 
 ## 2. Durable replay and registry authority
 
-- [ ] 2.1 Add an exact versioned gateway nonce schema and atomic migration from ledger 05's registry store, with typed synchronous admission and bounded expiry pruning; verify adjacent tests for role isolation, preflight, interrupted migration, duplicate races, storage failure, capacity, restart and commit-before-result.
+- [x] 2.1 Add an exact versioned gateway nonce schema and atomic migration from ledger 05's registry store, with typed synchronous admission and bounded expiry pruning; verify adjacent tests for role isolation, preflight, interrupted migration, duplicate races, storage failure, capacity, restart and commit-before-result.
 - [ ] 2.2 Extend the typed registry transaction with credential lookup, derive the leaf certificate fingerprint from its stored PEM, resolve it to a valid issuer-signed registry identity and check its current disabled state on every request; verify tests for expired, wrong-purpose, mismatched and disabled credentials, plus re-enable after validated reopen.
 
 ## 3. Gateway authentication boundary
