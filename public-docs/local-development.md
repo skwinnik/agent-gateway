@@ -7,26 +7,184 @@ Install the locked dependencies first:
 pnpm install --frozen-lockfile
 ```
 
-Each build includes its shared dependencies without building sibling applications.
+Keep build filters quoted: the trailing `...` selects the application and its
+shared dependencies without building sibling applications. Start filters omit
+`...` to run only that application. For the Agent Host and Telegram diagnostics
+below, only the explicit probe checks need a running gateway.
+
 The gateway, Agent Host and Telegram builds include the shared probe and process
 storage packages in a single `dist/index.mjs` per application. Run these bundles
-with Node 24; they need no installed workspace packages. Gateway Admin builds
-separately and has no process storage dependency.
+with Node 24; they need no installed workspace packages. The gateway also includes
+the shared administrative page and assets. The gateway and standalone Gateway
+Admin build independently from the same UI sources; the standalone application
+has no process storage dependency.
 
-To verify changes from the repository root, run source tests before building,
-then check the generated bundles:
+## Verify sources, independent builds and packages
+
+Use an installed checkout, Node 24, pnpm 12.23.0, Bash, Python 3, Git with a valid
+`HEAD`, and Linux with readable `/proc/locks`. The main checks also require `cc`
+with support for `-shared -fPIC`, Linux development headers and libdl (`-ldl`)
+to compile the test interposers. Stop local servers; free ports 8080,
+5173 and 4173. Use an isolated disposable environment without administrative settings
+or credentials. Set `TMPDIR` to an absolute writable directory outside the
+checkout, with no `node_modules` in that temporary directory or any ancestor.
+Keep `STORAGE_BUNDLES` unset and Git `HEAD` unchanged through build and acceptance.
+
+Start with all application `dist` outputs (`gateway`, `agent-host`, `telegram`,
+`gateway-admin`) and shared-package outputs (`gateway-probes`, `process-storage`,
+`admin-ui`) absent. Preserve needed outputs elsewhere. From the repository root,
+run these commands in order, continuing only after success:
 
 ```sh
 pnpm check
 pnpm test
+node tests/fixtures/verify-storage-builds.mjs
 pnpm build
 pnpm test:storage-bundles
+node tests/fixtures/verify-storage-package.mjs
 ```
 
-The default tests use actual sources and work without generated output. The
-separate bundle suite requires all three Node application builds and fails if
-any output is missing. It runs copied bundles outside the workspace to verify
-commands, gateway lifecycle and diagnostic compatibility.
+`pnpm check` checks formatting, lint and types; `pnpm test` tests sources without
+build output. The independent-build helper requires outputs still absent, builds
+each app with its dependencies, checks documented starts and no sibling outputs,
+and reports each app stopped. It removes its outputs even on failure. Standalone
+HTML is checked over HTTP, without a browser. Root build then builds dependencies
+in order; the bundle suite requires the three Node bundles and tests copied
+bundles outside the checkout, including storage, probes and protected resources.
+
+The package helper instead invokes `scripts/package.sh` and runs the actual
+accepted tarball entry outside the checkout without installed runtime packages.
+It checks accepted bytes against the build, served revision against `HEAD`, offline
+commands, storage reopen/shutdown, probes, and synthetic administrative routes,
+claims, rotation, failures, lifecycle, assets and both status modes. Success exits
+zero with `Actual pack accepted`: all cases pass, none pending or errored. It removes
+disposable context/state and retains a report. The runner uses checkout dependencies;
+key retrieval uses test-only loopback.
+
+## Run the accepted gateway package locally
+
+Use the built gateway and prerequisites above. Packaging validates the manifest
+and two regular archive members, leaving accepted `index.mjs` and revision-stamped
+`Dockerfile`; it does not build. All four
+[administrative settings](reference.md#administrative-settings) must be absent:
+this example serves public probes only, with administration disabled. Port 8080
+may be reachable beyond loopback: use an isolated environment only.
+
+From the repository root, package into an absent child, then run help and start
+from the accepted context in the same shell; stop if any command fails:
+
+```sh
+package_parent=$(mktemp -d) &&
+  package_context="$package_parent/context" &&
+  bash scripts/package.sh "$package_context" &&
+  (cd "$package_context" && node index.mjs --help && node index.mjs)
+```
+
+Help prints usage and exits zero offline; startup runs disklessly. In another
+terminal, use [Gateway probes](#gateway-probes): expect `ok` and the full lowercase
+revision, without trailing newlines. Compare `/revision` with `git rev-parse HEAD`
+from the checkout. Press Ctrl+C and wait for exit before another server or storage
+inspection. For storage, follow [the storage guide](#initialize-separate-local-stores).
+
+## Optional real-browser checks
+
+Use the prerequisites above, already available Playwright Core and Chromium with
+its sandbox enabled. Before any source, dev, preview or accepted-package browser
+check, externally isolate the runner, browser and servers to loopback traffic
+only. Request observation detects traffic; it does not prevent egress. Neither
+helper nor the source/copied-bundle suites run these checks.
+
+From the repository root, replace these fictional paths. `TMPDIR` must be short
+(for Chromium sockets), absolute, existing and writable, outside the checkout,
+with no `node_modules` in it or any ancestor. Playwright Core's `index.mjs` must
+be absolute and readable; Chromium must be an absolute executable file.
+
+```sh
+export TMPDIR=/tmp/smoke
+export SMOKE_PLAYWRIGHT=/absolute/playwright-core/index.mjs
+export SMOKE_CHROMIUM=/absolute/chromium
+unset SMOKE_PNG
+```
+
+For screenshots, optionally set `SMOKE_PNG` to an absolute writable directory
+such as `/absolute/private-smoke-png`. Define this function in the runner shell;
+it keeps `TMPDIR` unchanged and creates a private directory only for each retained
+JSON report:
+
+```sh
+browser_smoke() (
+  unset STORAGE_BUNDLES SMOKE_ENTRY SMOKE_REVISION
+  d=$(mktemp -d "$TMPDIR/browser-smoke.XXXXXX") || return 1
+  export SMOKE_TARGET="$1"
+  shift
+  printf 'Browser report: %s/verification.json\n' "$d"
+  env "$@" pnpm exec vp test run \
+    --config tests/fixtures/browser-smoke.config.mjs \
+    --reporter=json --outputFile="$d/verification.json"
+)
+```
+
+Stop all application servers for source checks; the fixture starts and stops its
+own source gateway and test-only loopback proxy without a built gateway:
+
+```sh
+browser_smoke source SMOKE_REVISION="$(git rev-parse HEAD)"
+```
+
+Expect 10 passing cases at 1440×900 and 390×844: diskless/configured storage,
+status requests and rendered values, Refresh, denial/expiry clearing,
+reload guidance after script denial, keyboard access, no overflow and no unexpected
+console/network errors. The proxy injects synthetic assertions upstream, hidden
+from the browser.
+
+For dev, keep siblings and preview stopped. In another terminal in the same
+isolated network, run from the repository root:
+
+```sh
+pnpm --filter '@agent-gateway/gateway-admin' run dev
+```
+
+Wait for `http://127.0.0.1:5173`, then run `browser_smoke dev` in the runner shell.
+Stop dev with Ctrl+C and wait for exit. For preview, keep siblings stopped and
+all application/shared-package `dist` outputs listed above absent; preserve
+needed outputs elsewhere first. In the server terminal, build only the standalone
+application and dependencies, continuing only on success:
+
+```sh
+pnpm --filter '@agent-gateway/gateway-admin...' run build
+pnpm --filter '@agent-gateway/gateway-admin' run start
+```
+
+Wait for `http://127.0.0.1:4173`, then run `browser_smoke preview` in the runner
+shell. Expect 4 passing cases each for dev and preview: both viewports, keyboard
+access, no overflow, only local assets/tooling, no credentials or status script/API
+calls, and no query or runtime enablement of administration. Stop preview afterward.
+Require successful exits and no failed or skipped cases in every JSON report.
+
+Reuse the actual preserved `context/index.mjs` from
+[Run the accepted gateway package locally](#run-the-accepted-gateway-package-locally).
+Keep `package_context` set to that context's canonical absolute path, with a
+readable `index.mjs` and no `node_modules` in the context or any ancestor. In
+another runner shell, set `package_context` to that same real path and define
+`browser_smoke` above. Do not use the package helper's deleted temporary context
+or a copied `dist` bundle. Once the accepted context is preserved, `dist` outputs
+are no longer needed; keep Git `HEAD` unchanged from build and acceptance.
+
+Stop the manually started package server and all other application servers and
+wait for exit. Keep the same loopback-only isolation for the runner, browser and
+servers, with Chromium's sandbox enabled. From the repository root, run:
+
+```sh
+browser_smoke package SMOKE_ENTRY="$package_context/index.mjs" SMOKE_REVISION="$(git rev-parse HEAD)"
+```
+
+The fixture starts and stops the accepted gateway and test-only proxy, which
+injects synthetic assertions upstream, hidden from the browser. Expect 10 passing
+cases across both viewports and storage modes, including status requests,
+revision/storage values, Refresh, denial/expiry clearing, reload guidance after
+script denial, keyboard access, no overflow and no unexpected console/network errors.
+Require a successful exit with no failed or skipped cases in the JSON report.
+External access prerequisites remain unverified.
 
 ## Gateway probes
 
@@ -45,7 +203,12 @@ curl --fail http://127.0.0.1:8080/revision
 ```
 
 The first response is exactly `ok`; the second is the full lowercase Git revision
-baked into the build. Neither response ends with a newline. Other routes return 404. Runtime environment overrides do not change the port or revision.
+baked into the build. Neither response ends with a newline. With all four
+administrative settings absent, only exact `GET /healthz` and `GET /revision`
+succeed at the gateway; other requests reaching its handler return `404`.
+These probes remain public at the gateway when administration is enabled.
+The opt-in [protected status page](#protected-gateway-status) adds five authorized
+GET routes. Runtime environment overrides do not change the port or revision.
 Press Ctrl+C to stop the gateway.
 
 Without `--state-dir`, the gateway stays diskless, even if you have initialized
@@ -53,6 +216,60 @@ a store. To use storage, initialize it explicitly and pass its directory at
 startup as shown below.
 
 The [Telegram commands](reference.md#telegram-commands) remain planned.
+
+## Protected gateway status
+
+This walkthrough is for the designated gateway administrator only. Your running
+gateway must already have a private origin, whole-hostname Cloudflare Access
+protection and all four [administrative settings](reference.md#administrative-settings)
+in place. See the [external prerequisites](access.md#external-prerequisites);
+these real external conditions have not been verified here.
+
+1. Open your browser's Network panel, then navigate to `/` on your established
+   administrative HTTPS hostname through Access using the designated
+   administrator account. The page has the heading
+   **Gateway Admin** and identifies itself as **Read-only / Live status**.
+   This is served by the gateway; no standalone Gateway Admin server is needed.
+2. In your browser's Network panel, confirm successful `200` responses for the
+   exact GET requests below, all on the same origin. Each response has
+   `Cache-Control: no-store`, and each request is authorized separately.
+
+   | Request                 | Response                                                                    |
+   | ----------------------- | --------------------------------------------------------------------------- |
+   | `GET /`                 | HTML status page (`text/html`).                                             |
+   | `GET /assets/admin.css` | Styles (`text/css`).                                                        |
+   | `GET /assets/admin.js`  | Status script (`text/javascript`).                                          |
+   | `GET /assets/gate.svg`  | Icon (`image/svg+xml`).                                                     |
+   | `GET /api/admin/status` | Exactly `revision` and `storageMode` in a JSON object (`application/json`). |
+
+3. Wait for **Status updated.** Under **Current status**, compare **Revision**
+   with the API's `revision`: both must show the same full 40-character lowercase
+   hexadecimal revision baked into the running build, also returned by
+   `GET /revision`. Compare **Storage mode** with the API's `storageMode` and
+   the gateway's startup choice: `diskless` without `--state-dir`, or `configured`
+   after startup successfully opened the configured store. `configured` describes
+   startup, not current database health. Reading status does not query or change
+   the database.
+4. Select **Refresh**. The page clears both previous values, shows
+   **Checking status…**, and sends another same-origin `GET /api/admin/status`
+   with caching disabled. Confirm both fields return with **Status updated.**
+   Hiding or leaving the page also clears the values; returning requests fresh
+   status instead of restoring old values.
+
+If `GET /` returns HTML `200` but `/assets/admin.js` is denied or fails to load,
+the page leaves both fields empty and shows
+**Status unavailable. Reload the page after access is restored.** Refresh stays
+hidden until the script has attached its click listener, so there is no misleading
+active control. Restore access or connectivity, then reload the page through
+your established Access entry to load the script and request status.
+
+If the script has loaded but a status request is denied or fails, the page clears
+both fields and shows **Status unavailable. Refresh to try again.** It does not retain stale
+values or retry automatically. After access or connectivity returns, select
+**Refresh** to retry.
+If the initial page request is denied, there is no loaded status page or Refresh
+button: return to `/` through your established Access entry after access is
+restored. See [route and denial behavior](access.md#exact-routes-and-denials).
 
 ## Initialize separate local stores
 
@@ -274,9 +491,11 @@ origin and restart the gateway if needed, then repeat the successful check above
 
 ## Standalone admin entry
 
-Gateway Admin is a nonprivileged local scaffold. Administration is not implemented.
-It requires no credentials and makes no gateway or provider requests. You can
-use it with all other applications stopped.
+The standalone Gateway Admin is a nonprivileged local scaffold, distinct from
+the same-named [protected gateway status page](#protected-gateway-status).
+Its **Administration is not implemented.** message describes this standalone
+entry. It requires no credentials and makes no gateway or provider requests.
+You can build, develop and preview it with all other applications stopped.
 
 For development:
 
@@ -296,3 +515,5 @@ Open `http://127.0.0.1:4173`. Both servers bind to loopback and fail if their po
 is occupied. Stop preview with Ctrl+C. The page shows its scaffold status and
 an expandable explanation of the available functionality; it has no dashboard
 or configuration forms.
+It loads no live status script and makes no `/api/admin/status` requests.
+Query parameters or runtime settings cannot enable administration in this entry.

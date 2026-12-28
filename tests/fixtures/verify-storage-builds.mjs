@@ -1,13 +1,21 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
 
 const apps = ["gateway", "agent-host", "telegram", "gateway-admin"];
+const sharedPackages = ["gateway-probes", "process-storage", "admin-ui"];
+const requiredShared = {
+  gateway: ["gateway-probes", "process-storage", "admin-ui"],
+  "agent-host": ["gateway-probes", "process-storage"],
+  telegram: ["gateway-probes", "process-storage"],
+  "gateway-admin": ["admin-ui"],
+};
 const outputs = [
   ...apps.map((app) => `apps/${app}/dist`),
-  ...["gateway-probes", "process-storage"].map((name) => `packages/${name}/dist`),
+  ...sharedPackages.map((name) => `packages/${name}/dist`),
 ];
+assert.equal(outputs.length, 7);
 for (const path of outputs)
   assert.equal(existsSync(path), false, "Verification requires absent outputs");
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -71,11 +79,26 @@ async function serve(app, action, port, verify) {
 }
 for (const app of apps) {
   try {
+    const manifestPath = `apps/${app}/package.json`;
+    assert.ok(existsSync(manifestPath), "Independent application manifest must exist");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    assert.deepEqual(manifest.devDependencies, {
+      ...Object.fromEntries(
+        requiredShared[app].map((name) => [`@agent-gateway/${name}`, "workspace:*"]),
+      ),
+      ...(app === "gateway" ? { jose: "6.3.1" } : {}),
+    });
+    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])
+      assert.equal(manifest[field], undefined);
     command(["--filter", `@agent-gateway/${app}...`, "run", "build"]);
     assert.ok(existsSync(`apps/${app}/dist`));
     noSiblings(app);
-    for (const shared of ["gateway-probes", "process-storage"]) {
-      assert.equal(existsSync(`packages/${shared}/dist`), app !== "gateway-admin");
+    for (const shared of sharedPackages) {
+      assert.equal(
+        existsSync(`packages/${shared}/dist`),
+        requiredShared[app].includes(shared),
+        `${app} must build exactly its required shared packages: ${shared}`,
+      );
     }
     if (app === "gateway") {
       assert.deepEqual(readdirSync("apps/gateway/dist"), ["index.mjs"]);
@@ -85,13 +108,30 @@ for (const app of apps) {
         assert.equal((await fetch("http://127.0.0.1:8080/unknown")).status, 404);
       });
     } else if (app === "gateway-admin") {
+      const builtHtml = "apps/gateway-admin/dist/index.html";
+      assert.ok(existsSync(builtHtml), "Standalone build emits its static entry");
+      assert.doesNotMatch(readFileSync(builtHtml, "utf8"), /<script\b|api\/admin|admin\.js/i);
+      for (const file of readdirSync("apps/gateway-admin/dist", { recursive: true }))
+        assert.doesNotMatch(file, /\.m?js$/i, "Standalone build must not emit browser JavaScript");
       for (const [action, port] of [
         ["start", 4173],
         ["dev", 5173],
       ]) {
         await serve(app, action, port, async (response) => {
           assert.equal(response.status, 200);
-          assert.match(await response.text(), /Administration is not implemented/);
+          const html = await response.text();
+          assert.match(html, /Administration is not implemented/);
+          assert.doesNotMatch(
+            html,
+            /api\/admin|admin\.js|fetch\s*\(|indexedDB|localStorage|sessionStorage|document\.cookie/i,
+          );
+          const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+          if (action === "dev") {
+            for (const [, attributes, body] of scripts) {
+              assert.match(attributes, /\bsrc=["']\/@vite\/client["']/);
+              assert.equal(body.trim(), "");
+            }
+          } else assert.equal(scripts.length, 0, "Standalone preview sends no script");
         });
       }
     } else {

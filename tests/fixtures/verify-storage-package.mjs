@@ -1,24 +1,42 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { launch, ready, stop } from "../source-fixture.mjs";
+import { launch, ready, stop, requireAcceptedEntry } from "../source-fixture.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "accepted-storage-package-"));
 const context = join(root, "context");
 const stateDir = join(root, "state");
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 let child;
+const reportDir = mkdtempSync(join(tmpdir(), "package-verification-"));
+chmodSync(reportDir, 0o700);
+const reportFile = join(reportDir, "verification.json");
 try {
+  assert.ok(/^[a-f0-9]{40}$/.test(revision), "Independent HEAD must be a full SHA");
+  assert.ok(process.env.STORAGE_BUNDLES !== "1", "Package acceptance requires explicit entries");
   const packed = spawnSync("bash", ["scripts/package.sh", context], {
     encoding: "utf8",
     timeout: 30000,
   });
-  assert.equal(packed.status, 0, packed.stderr);
+  assert.equal(packed.status, 0, "Package validation failed");
   assert.deepEqual(readdirSync(context).sort(), ["Dockerfile", "index.mjs"]);
   assert.ok(readFileSync(join(context, "Dockerfile"), "utf8").includes(revision));
   const entry = join(context, "index.mjs");
+  requireAcceptedEntry(entry);
+  const acceptedBytes = readFileSync(entry);
+  assert.ok(
+    acceptedBytes.equals(readFileSync("apps/gateway/dist/index.mjs")),
+    "Accepted build bytes",
+  );
+  for (let dir = context; ; dir = dirname(dir)) {
+    assert.ok(
+      !existsSync(join(dir, "node_modules")),
+      "Accepted package has no installed dependencies",
+    );
+    if (dirname(dir) === dir) break;
+  }
   const run = async (args) => {
     const process = launch(entry, args);
     try {
@@ -48,10 +66,74 @@ try {
       assert.equal((await run(["storage", "status", "--state-dir", stateDir])).code, 0);
     }
   }
-  assert.deepEqual(readdirSync(context).sort(), ["Dockerfile", "index.mjs"]);
-  console.log(
-    "Actual pack accepted: exactly two context files, stamped revision, exact probes, isolated init/status and configured reopen",
+  const verification = spawnSync(
+    "pnpm",
+    [
+      "exec",
+      "vp",
+      "test",
+      "run",
+      "--config",
+      "tests/fixtures/package-acceptance.config.mjs",
+      "--reporter=json",
+      `--outputFile=${reportFile}`,
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, ACCEPTED_GATEWAY_ENTRY: entry, ACCEPTED_GATEWAY_REVISION: revision },
+      stdio: "ignore",
+    },
   );
+  assert.ok(acceptedBytes.equals(readFileSync(entry)), "Accepted entry remains unchanged");
+  assert.ok(
+    acceptedBytes.equals(readFileSync("apps/gateway/dist/index.mjs")),
+    "Build bytes remain unchanged",
+  );
+  assert.deepEqual(readdirSync(context).sort(), ["Dockerfile", "index.mjs"]);
+  assert.equal(verification.status, 0, "Package verification failed; private report retained");
+  const report = JSON.parse(readFileSync(reportFile, "utf8"));
+  const expectedGroups = [
+    ["accepted administration", 148],
+    ["accepted routes", 146],
+    ["accepted serving disabled", 24],
+    ["accepted serving enabled", 24],
+  ];
+  const expectedCount = expectedGroups.reduce((total, [, count]) => total + count, 0);
+  assert.equal(report.success, true);
+  assert.equal(report.numTotalTests, expectedCount);
+  assert.equal(report.numPassedTests, expectedCount);
+  for (const field of [
+    "numFailedTests",
+    "numPendingTests",
+    "numTodoTests",
+    "numFailedTestSuites",
+    "numPendingTestSuites",
+  ])
+    assert.equal(report[field], 0);
+  assert.ok(report.numTotalTestSuites > 0);
+  assert.ok(!report.numRuntimeErrorTestSuites);
+  assert.ok(!report.unhandledErrors?.length);
+  assert.equal(report.testResults.length, 1);
+  const suite = report.testResults[0];
+  assert.equal(suite.status, "passed");
+  assert.ok(!suite.message && !suite.testExecError);
+  const results = suite.assertionResults;
+  assert.equal(results.length, expectedCount);
+  assert.ok(
+    results.every((result) => result.status === "passed" && !result.failureMessages.length),
+  );
+  for (const [group, count] of expectedGroups) {
+    const registered = results.filter((result) => result.ancestorTitles.includes(group));
+    assert.equal(registered.length, count, "All acceptance groups must register");
+  }
+  console.log(
+    "Actual pack accepted: exactly two context files, stamped revision, exact probes, isolated init/status, configured reopen and administrative acceptance",
+  );
+} catch {
+  console.error(
+    "Actual package acceptance failed; private verification report retained when produced",
+  );
+  process.exitCode = 1;
 } finally {
   if (child) await stop(child);
   rmSync(root, { recursive: true, force: true });

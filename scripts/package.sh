@@ -42,19 +42,19 @@ def equal(actual, expected):
 
 expected = read_json(pathlib.Path(manifest).read_text())
 shared_versions = {}
-for name in ('gateway-probes', 'process-storage'):
+for name in ('gateway-probes', 'process-storage', 'admin-ui'):
     shared = read_json(pathlib.Path('packages', name, 'package.json').read_text())
     require(shared['name'] == '@agent-gateway/' + name, 'Unexpected shared package')
     require(isinstance(shared['version'], str) and
             re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', shared['version']),
             'Invalid shared version')
     shared_versions[shared['name']] = shared['version']
-require(equal(expected.get('devDependencies'), {name: 'workspace:*' for name in shared_versions}),
+require(equal(expected.get('devDependencies'), {**{name: 'workspace:*' for name in shared_versions}, 'jose': '6.3.1'}),
         'Unexpected gateway dependencies')
 for field in ('dependencies', 'optionalDependencies', 'peerDependencies'):
     require(field not in expected, 'Unexpected dependency field')
-# Pinned pnpm rewrites exactly these two workspace development dependencies.
-expected['devDependencies'] = shared_versions
+# Pinned pnpm rewrites exactly these three workspace development dependencies, retaining jose.
+expected['devDependencies'].update(shared_versions)
 with tarfile.open(archive, 'r:gz') as package:
     members = package.getmembers()
     require(sorted(m.name for m in members) == ['package/dist/index.mjs', 'package/package.json'], 'Unexpected package members')

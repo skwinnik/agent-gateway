@@ -1,4 +1,4 @@
-:root {
+export const css = `:root {
   --paper: #f4f1e9;
   --ink: #24292c;
   --rule: #c9c7bc;
@@ -261,3 +261,60 @@ footer {
     animation: none;
   }
 }
+`;
+
+// Only the protected resource includes these layout additions.
+export const gatewayCss = `
+.gateway .intro {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  padding: 40px 0;
+}
+.gateway .copy { min-width: 0; }
+.gateway h1 { font-size: clamp(56px, 6vw, 86px); }
+.gateway .eyebrow { margin-bottom: 16px; }
+.gateway .description { margin: 12px 0 24px; }
+.status-panel {
+  border-top: 1px solid var(--rule);
+  padding-top: 20px;
+}
+.status-panel h2 { font-size: 26px; margin-bottom: 16px; }
+.status-panel dl { margin: 0; }
+.status-panel dl > div { margin: 0 0 14px; }
+.status-panel dt {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #51594d;
+  margin-bottom: 6px;
+}
+.status-panel dd {
+  margin: 0;
+  min-height: 1.5em;
+  font-family: "Courier New", monospace;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#admin-message { min-height: 2.8em; margin: 12px 0; font-size: 14px; line-height: 1.4; }
+#admin-refresh {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--paper);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 12px 24px;
+  min-height: 44px;
+  cursor: pointer;
+}
+#admin-refresh:hover { background: #1d2e9c; }
+@media (max-width: 640px) {
+  .gateway .intro { grid-template-columns: minmax(0, 1fr); padding: 28px 0; gap: 28px; }
+  .gateway h1 { font-size: 56px; margin-bottom: 20px; }
+  .gateway .lead { font-size: 20px; }
+  .gateway .description { margin-bottom: 20px; }
+  .gateway .art { min-height: 240px; }
+  .status-panel dd { font-size: 14px; }
+}
+`;

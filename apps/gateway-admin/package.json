@@ -7,5 +7,8 @@
     "build": "vp build",
     "dev": "vp dev --host 127.0.0.1",
     "start": "vp preview --host 127.0.0.1"
+  },
+  "devDependencies": {
+    "@agent-gateway/admin-ui": "workspace:*"
   }
 }

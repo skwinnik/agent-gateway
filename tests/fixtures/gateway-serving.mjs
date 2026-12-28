@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { openStore, inspectStore } from "../../packages/process-storage/src/index.mjs";
 const observer = resolve("tests/fixtures/storage-lifecycle.cjs");
-import { fixture, launch, ready, stop } from "../source-fixture.mjs";
+import { gatewayFixture, launch as launchSource, ready, stop } from "../source-fixture.mjs";
 
 function withoutSqliteWarning(stderr) {
   return stderr.replace(
@@ -14,9 +14,12 @@ function withoutSqliteWarning(stderr) {
 }
 
 vi.setConfig({ testTimeout: 12000 });
-export function gatewayServingTests(revision) {
+export function gatewayServingTests(revision, administrative = {}, options = {}) {
+  const fixture = (bakedRevision) => gatewayFixture(options.entry, bakedRevision);
+  const launch = (entry, args, overrides) =>
+    launchSource(entry, args, { ...administrative, ...overrides });
   test.each(["SIGTERM", "SIGINT"])("gateway exact contract and clean %s", async (signal) => {
-    const { dir, entry } = fixture("gateway", revision);
+    const { dir, entry } = fixture(revision);
     const process = launch(entry, [], {
       PORT: "9090",
       GATEWAY_REVISION: "b".repeat(40),
@@ -64,7 +67,7 @@ export function gatewayServingTests(revision) {
   ])(
     "configured gateway durable restart: $phase $signal cleanup failure=$failClose",
     async ({ phase, signal, failClose }) => {
-      const { dir, entry } = fixture("gateway");
+      const { dir, entry } = fixture();
       const stateDir = join(dir, "state");
       const store = openStore({ role: "gateway", stateDir, create: true });
       expect(store.metadata.synchronous).toBe(2);
@@ -143,7 +146,7 @@ export function gatewayServingTests(revision) {
   test.each(["SIGINT", "SIGTERM"])(
     "configured gateway stops during pending import on %s event",
     async (signal) => {
-      const { dir, entry } = fixture("gateway");
+      const { dir, entry } = fixture();
       const stateDir = join(dir, "state");
       openStore({ role: "gateway", stateDir, create: true }).close();
       const initial = inspectStore({ role: "gateway", stateDir });
@@ -171,7 +174,7 @@ export function gatewayServingTests(revision) {
   test.each(["missing", "corrupt", "unwritable", "busy"])(
     "configured gateway rejects %s before listening",
     async (scenario) => {
-      const { dir, entry } = fixture("gateway");
+      const { dir, entry } = fixture();
       const stateDir = join(dir, "state");
       let store;
       if (scenario !== "missing") {
@@ -201,7 +204,7 @@ export function gatewayServingTests(revision) {
   test.each(["bind", "listen", "startup", "normal", "close failure", "signal close failure"])(
     "configured gateway closes resources on %s",
     async (scenario) => {
-      const { dir, entry } = fixture("gateway");
+      const { dir, entry } = fixture();
       const stateDir = join(dir, "state");
       openStore({ role: "gateway", stateDir, create: true }).close();
       let blocker;
@@ -242,7 +245,7 @@ export function gatewayServingTests(revision) {
   );
 
   test("gateway rejects configured argument variants before storage and network", async () => {
-    const { dir, entry } = fixture("gateway");
+    const { dir, entry } = fixture();
     try {
       for (const args of [
         ["unknown"],

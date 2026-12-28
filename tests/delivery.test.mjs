@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vite-plus/test";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, readdirSync, lstatSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -466,6 +466,36 @@ const packageCases = [
   "unrewritten",
   "duplicate json",
   "numeric boolean",
+  "missing admin-ui",
+  "wrong admin-ui",
+  "unrewritten admin-ui",
+  "missing jose",
+  "wrong jose",
+  "range jose",
+  "dependencies",
+  "optionalDependencies",
+  "peerDependencies",
+  "nested duplicate json",
+  "string boolean",
+  "array object",
+  "object array",
+  "null metadata",
+  "duplicate bundle",
+  "manifest link",
+  "manifest hardlink",
+  "source missing dependency",
+  "source wrong dependency",
+  "source missing storage",
+  "source wrong storage",
+  "source missing admin-ui",
+  "source wrong admin-ui",
+  "source missing jose",
+  "source wrong jose",
+  "source range jose",
+  "source unknown dependency",
+  "source dependencies",
+  "source optionalDependencies",
+  "source peerDependencies",
 ];
 test.each(packageCases.flatMap((scenario) => [0, 1].map((optimized) => ({ scenario, optimized }))))(
   "packed package: $scenario (optimization $optimized)",
@@ -475,36 +505,71 @@ test.each(packageCases.flatMap((scenario) => [0, 1].map((optimized) => ({ scenar
     const manifest = readFileSync("apps/gateway/package.json", "utf8");
     const shared = JSON.parse(readFileSync("packages/gateway-probes/package.json", "utf8"));
     const storage = JSON.parse(readFileSync("packages/process-storage/package.json", "utf8"));
+    const admin = JSON.parse(readFileSync("packages/admin-ui/package.json", "utf8"));
+    const dockerfile = readFileSync("apps/gateway/Dockerfile", "utf8");
     const fixture = spawnSync(
       "python3",
       [
         "-c",
         `
-import io, json, sys, tarfile
-manifest = json.loads(sys.argv[2])
+import copy, io, json, pathlib, sys, tarfile
+source = json.loads(sys.argv[2])
 scenario = sys.argv[3]
-if scenario != 'unrewritten': manifest['devDependencies']['@agent-gateway/gateway-probes'] = sys.argv[4]
-if scenario != 'unrewritten storage': manifest['devDependencies']['@agent-gateway/process-storage'] = sys.argv[5]
+root = pathlib.Path(sys.argv[1]).parent
+versions = dict(zip(('gateway-probes', 'process-storage', 'admin-ui'), sys.argv[4:7]))
+fields = ('dependencies', 'optionalDependencies', 'peerDependencies')
+source_case = scenario.removeprefix('source ')
+if scenario.startswith('source '):
+ for label, name in (('dependency', 'gateway-probes'), ('storage', 'process-storage'), ('admin-ui', 'admin-ui')):
+  if source_case == 'missing ' + label: del source['devDependencies']['@agent-gateway/' + name]
+  if source_case == 'wrong ' + label: source['devDependencies']['@agent-gateway/' + name] = '9.9.9'
+ if source_case == 'missing jose': del source['devDependencies']['jose']
+ if source_case == 'wrong jose': source['devDependencies']['jose'] = '6.3.0'
+ if source_case == 'range jose': source['devDependencies']['jose'] = '^6.3.1'
+ if source_case == 'unknown dependency': source['devDependencies']['@agent-gateway/unknown'] = '0.0.0'
+ if source_case in fields: source[source_case] = {}
+ (root / 'source.json').write_text(json.dumps(source))
+manifest = copy.deepcopy(source)
+for name, version in versions.items():
+ key = '@agent-gateway/' + name
+ if manifest['devDependencies'].get(key) == 'workspace:*': manifest['devDependencies'][key] = version
+if scenario == 'unrewritten': manifest['devDependencies']['@agent-gateway/gateway-probes'] = 'workspace:*'
+if scenario == 'unrewritten storage': manifest['devDependencies']['@agent-gateway/process-storage'] = 'workspace:*'
+if scenario == 'unrewritten admin-ui': manifest['devDependencies']['@agent-gateway/admin-ui'] = 'workspace:*'
 if scenario == 'missing storage': del manifest['devDependencies']['@agent-gateway/process-storage']
 if scenario == 'wrong storage': manifest['devDependencies']['@agent-gateway/process-storage'] = '9.9.9'
+if scenario == 'missing admin-ui': del manifest['devDependencies']['@agent-gateway/admin-ui']
+if scenario == 'wrong admin-ui': manifest['devDependencies']['@agent-gateway/admin-ui'] = '9.9.9'
+if scenario == 'missing jose': del manifest['devDependencies']['jose']
+if scenario == 'wrong jose': manifest['devDependencies']['jose'] = '6.3.0'
+if scenario == 'range jose': manifest['devDependencies']['jose'] = '^6.3.1'
 if scenario == 'metadata': manifest['version'] = '9.9.9'
 if scenario == 'missing dependency': del manifest['devDependencies']['@agent-gateway/gateway-probes']
 if scenario == 'wrong dependency': manifest['devDependencies']['@agent-gateway/gateway-probes'] = '9.9.9'
 if scenario == 'unknown dependency': manifest['devDependencies']['@agent-gateway/unknown'] = '0.0.0'
 if scenario == 'unknown field': manifest['unexpected'] = True
 if scenario == 'numeric boolean': manifest['private'] = 1
+if scenario == 'string boolean': manifest['private'] = 'true'
+if scenario == 'array object': manifest['scripts'] = list(manifest['scripts'])
+if scenario == 'object array': manifest['files'] = {'0': 'dist'}
+if scenario == 'null metadata': manifest['engines'] = None
+if scenario in fields: manifest[scenario] = {}
 text = json.dumps(manifest)
 if scenario == 'duplicate json': text = '{"private":false,' + text[1:]
+if scenario == 'nested duplicate json': text = text.replace('"jose": "6.3.1"', '"jose": "6.3.1", "jose": "6.3.1"')
 entries = [('package/package.json', text), ('package/dist/index.mjs', 'export {};')]
 if scenario == 'extra': entries.append(('package/extra.txt', 'extra'))
 if scenario == 'duplicate': entries.append(entries[0])
+if scenario == 'duplicate bundle': entries.append(entries[1])
 if scenario == 'missing manifest': entries = entries[1:]
 if scenario == 'missing bundle': entries = entries[:1]
 with tarfile.open(sys.argv[1], 'w:gz') as archive:
  for name, value in entries:
   member = tarfile.TarInfo(name); data = value.encode(); member.size = len(data)
-  if scenario in ('link', 'hardlink') and name.endswith('index.mjs'):
-   member.type = tarfile.LNKTYPE if scenario == 'hardlink' else tarfile.SYMTYPE; member.linkname = 'other'; member.size = 0
+  linked_bundle = scenario in ('link', 'hardlink') and name.endswith('index.mjs')
+  linked_manifest = scenario in ('manifest link', 'manifest hardlink') and name.endswith('package.json')
+  if linked_bundle or linked_manifest:
+   member.type = tarfile.LNKTYPE if 'hardlink' in scenario else tarfile.SYMTYPE; member.linkname = 'other'; member.size = 0
   archive.addfile(member, io.BytesIO(data))
 `,
         archive,
@@ -512,6 +577,7 @@ with tarfile.open(sys.argv[1], 'w:gz') as archive:
         scenario,
         shared.version,
         storage.version,
+        admin.version,
       ],
       { encoding: "utf8", timeout: 5000 },
     );
@@ -528,7 +594,7 @@ with tarfile.open(sys.argv[1], 'w:gz') as archive:
         archive,
         context,
         sha,
-        "apps/gateway/package.json",
+        scenario.startsWith("source ") ? join(root, "source.json") : "apps/gateway/package.json",
         "apps/gateway/Dockerfile",
       ],
       {
@@ -537,10 +603,42 @@ with tarfile.open(sys.argv[1], 'w:gz') as archive:
         env: { PATH: "/usr/bin:/bin", PYTHONOPTIMIZE: String(optimized) },
       },
     );
-    expect(result.status === 0, result.stderr).toBe(scenario === "valid");
     if (scenario === "valid") {
-      expect(readdirSync(context).sort()).toEqual(["Dockerfile", "index.mjs"]);
-      expect(readFileSync(join(context, "Dockerfile"), "utf8")).toContain(sha);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      const files = readdirSync(context, { withFileTypes: true });
+      expect(files.map((file) => file.name).sort()).toEqual(["Dockerfile", "index.mjs"]);
+      expect(files.every((file) => file.isFile())).toBe(true);
+      expect(files.every((file) => lstatSync(join(context, file.name)).nlink === 1)).toBe(true);
+      expect(readFileSync(join(context, "index.mjs"))).toEqual(Buffer.from("export {};"));
+      const stamped = readFileSync(join(context, "Dockerfile"), "utf8");
+      expect(stamped).toBe(dockerfile.replaceAll("__REVISION__", sha));
+      expect(stamped).toContain(sha);
+      expect(stamped).not.toContain("__REVISION__");
+    } else {
+      let category = "Packed metadata mismatch";
+      if (
+        ["extra", "duplicate", "duplicate bundle", "missing manifest", "missing bundle"].includes(
+          scenario,
+        )
+      ) {
+        category = "Unexpected package members";
+      } else if (["link", "hardlink", "manifest link", "manifest hardlink"].includes(scenario)) {
+        category = "Expected regular files";
+      } else if (["duplicate json", "nested duplicate json"].includes(scenario)) {
+        category = "Duplicate JSON key";
+      } else if (
+        ["source dependencies", "source optionalDependencies", "source peerDependencies"].includes(
+          scenario,
+        )
+      ) {
+        category = "Unexpected dependency field";
+      } else if (scenario.startsWith("source ")) {
+        category = "Unexpected gateway dependencies";
+      }
+      expect(result.status).toBe(1);
+      expect(result.stderr.trim().split("\n").at(-1)).toBe(`ValueError: ${category}`);
+      expect(readdirSync(root)).not.toContain("context");
     }
   },
 );

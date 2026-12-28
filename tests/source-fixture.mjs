@@ -1,21 +1,55 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  realpathSync,
+} from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
+
+let acceptedEntry;
+export function requireAcceptedEntry(entry) {
+  assert.ok(typeof entry === "string" && isAbsolute(entry), "Accepted entry is required");
+  assert.ok(realpathSync(entry) === entry, "Accepted entry must be the actual file");
+  acceptedEntry = entry;
+}
+
+export function gatewayFixture(entry, revision) {
+  if (entry === undefined) return fixture("gateway", revision);
+  assert.ok(isAbsolute(entry), "Accepted entry must be absolute");
+  return { dir: mkdtempSync(join(tmpdir(), "accepted-gateway-test-")), entry };
+}
 
 export function fixture(app, revision = "a".repeat(40)) {
+  assert.ok(!acceptedEntry, "Source fixtures are forbidden during package acceptance");
   const dir = mkdtempSync(join(tmpdir(), "app-test-"));
   try {
     const bundled = process.env.STORAGE_BUNDLES === "1";
 
     if (!bundled) {
-      for (const name of ["gateway-probes", "process-storage"]) {
+      for (const name of [
+        "gateway-probes",
+        "process-storage",
+        ...(app === "gateway" ? ["admin-ui"] : []),
+      ]) {
         const shared = join(dir, "node_modules/@agent-gateway", name);
         mkdirSync(shared, { recursive: true });
         cpSync(`packages/${name}/src`, join(shared, "src"), { recursive: true });
         cpSync(`packages/${name}/package.json`, join(shared, "package.json"));
       }
     }
+    if (!bundled && app === "gateway") {
+      cpSync(realpathSync("apps/gateway/node_modules/jose"), join(dir, "node_modules/jose"), {
+        recursive: true,
+        dereference: true,
+      });
+    }
+    if (!bundled) cpSync(`apps/${app}/src`, dir, { recursive: true });
     const entry = join(dir, "index.mjs");
     writeFileSync(
       entry,
@@ -33,15 +67,20 @@ export function fixture(app, revision = "a".repeat(40)) {
 }
 
 export function launch(entry, args = [], overrides = {}) {
+  if (acceptedEntry) assert.ok(entry === acceptedEntry, "Launch must use the accepted entry");
   const started = performance.now();
   const child = spawn(process.execPath, [entry, ...args], {
     cwd: tmpdir(),
     env: { PATH: "/usr/bin:/bin", ...overrides },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
+  if (acceptedEntry && child.spawnargs[1] !== acceptedEntry) {
+    child.kill("SIGKILL");
+    throw new Error("Launch did not use the accepted entry");
+  }
   let readyAt;
-  child.on("message", () => {
-    readyAt = performance.now();
+  child.on("message", (message) => {
+    if (message.ready === true) readyAt = performance.now();
   });
   let stdout = "",
     stderr = "";

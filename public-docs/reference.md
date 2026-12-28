@@ -30,9 +30,16 @@ are optional additional protection.
 
 ## Local application commands
 
-See [local development](local-development.md) for verified build, start and probe
-commands. The local gateway currently provides only `GET /healthz` and
-`GET /revision` on port 8080.
+See [local development](local-development.md) for independent build, start and probe
+commands. With all administrative settings absent, the gateway serves only
+`GET /healthz` and `GET /revision` on port 8080; other requests that reach the
+request handler return `404`. Node's HTTP parser can reject malformed requests
+before they reach the handler, with different status codes or headers.
+The opt-in [administrative boundary](access.md#exact-routes-and-denials) adds
+per-request authorization checks for five exact GET routes.
+The [protected status walkthrough](local-development.md#protected-gateway-status)
+covers the page, its three assets, the same-origin API, both read-only status
+fields and Refresh failure recovery.
 
 Agent Host and Telegram provide offline usage with no arguments or `--help`.
 Their explicit `check --gateway <origin>` command validates both gateway probes
@@ -42,7 +49,97 @@ for origin syntax, examples and failure behavior.
 
 Gateway Admin uses loopback port 5173 for development and 4173 for preview.
 See the [standalone admin entry](local-development.md#standalone-admin-entry)
-for commands and scaffold limitations.
+for commands and scaffold limitations. This standalone application has no
+administrative privileges or gateway API requests. The Telegram commands above
+describe future chat functionality.
+
+## Administrative settings
+
+These four environment settings apply only when the gateway starts serving.
+Leaving all four absent disables administration. Any explicit empty value,
+incomplete combination or invalid value prevents startup before storage opening
+or listening:
+exit `1`, with only `gateway: administrative configuration invalid` on stderr.
+Values are not trimmed or silently normalized. To disable administration, remove
+all four settings before the next start; removing only some prevents startup.
+
+| Setting                 | Accepted value                                                                                                                                                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GATEWAY_ADMIN_HOST`    | A lowercase DNS name without a port, scheme or trailing dot, such as `console.example.test`.                                                                                                                   |
+| `GATEWAY_ACCESS_ISSUER` | Exactly `https://<team>.cloudflareaccess.com`, where `<team>` is one lowercase DNS label. No credentials, port, trailing slash, path, query or fragment.                                                       |
+| `GATEWAY_ACCESS_AUD`    | Exactly 64 lowercase hexadecimal characters (`0`–`9`, `a`–`f`). This is the gateway's locally supported audience profile, not a guarantee about all Cloudflare audience formats.                               |
+| `GATEWAY_ADMIN_EMAIL`   | One ASCII mailbox, 1–254 characters in total, with exactly one `@`, a dot-atom local part of at most 64 characters and a DNS domain. The entire signed email must match exactly, including case in both parts. |
+
+DNS names have at most 253 characters. Each nonempty label has 1–63 ASCII letters,
+digits or hyphens, beginning and ending with a letter or digit. Empty labels,
+underscores, trailing dots and IP literals are rejected. Email domains may use
+uppercase letters; the host and issuer may not.
+
+The mailbox local part consists of nonempty atoms separated by single dots.
+Each atom may contain ASCII letters, digits and these punctuation characters:
+
+```text
+!#$%&'*+/=?^_`{|}~-
+```
+
+Leading, trailing or consecutive dots are invalid. Quoted local parts, display
+names, address lists, whitespace, control characters and non-ASCII characters
+are rejected.
+
+See [required human claims](access.md#required-human-assertion),
+[cache and revocation limits](access.md#signing-key-cache-and-access-delays) and
+[external prerequisites](access.md#external-prerequisites) before configuring
+administrative access.
+
+### Check a local denial without credentials
+
+As the local administrator, use an isolated development machine with no external
+inbound access: the gateway binds to `0.0.0.0:8080`. You need Node 24, an already
+built gateway containing this boundary, and a free port 8080. Run from the
+repository root. These values are fictional; the audience is a fixed synthetic
+value of 64 `a` characters.
+
+In one terminal, start diskless serving with all four settings:
+
+```sh
+GATEWAY_ADMIN_HOST=console.example.test \
+GATEWAY_ACCESS_ISSUER=https://fictional-team.cloudflareaccess.com \
+GATEWAY_ACCESS_AUD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+GATEWAY_ADMIN_EMAIL=operator@example.test \
+pnpm --filter '@agent-gateway/gateway' run start
+```
+
+In another terminal, send only this local request, without an assertion:
+
+```sh
+curl -q --noproxy '*' --max-time 5 --include \
+  --header 'Host: console.example.test' \
+  http://127.0.0.1:8080/api/admin/status
+```
+
+Expect HTTP `403`, `Cache-Control: no-store` and an empty body, with no redirect
+or authentication challenge. Missing assertions are rejected before key retrieval,
+so this check needs no external service. The numeric loopback URL avoids DNS;
+`-q` ignores curl configuration and `--noproxy '*'` bypasses proxies. Stop the
+gateway with Ctrl+C. This checks only a local denial, not external Access policy.
+
+### Offline gateway commands
+
+Gateway `--help`, malformed argument handling and `storage init/status` dispatch
+before administrative configuration is read. They do not listen or retrieve
+signing keys, even with partial or invalid administrative settings. Help and
+argument rejection do not open storage; storage commands retain their existing
+[storage behavior and results](#process-storage-commands).
+
+For example, with the same built gateway, this deliberately empty setting does
+not prevent offline help:
+
+```sh
+GATEWAY_ADMIN_HOST= pnpm --filter '@agent-gateway/gateway' run start --help
+```
+
+The application prints gateway usage and exits `0`. It does not report an
+administrative configuration error. Pnpm may add its own script output.
 
 ## Process storage commands
 

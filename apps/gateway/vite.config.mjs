@@ -1,6 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite-plus";
 
+const joseLicense = readFileSync(
+  new URL("./node_modules/jose/LICENSE.md", import.meta.url),
+  "utf8",
+);
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Invalid source revision");
 
@@ -8,7 +13,7 @@ export default defineConfig({
   pack: {
     entry: ["src/index.mjs"],
     platform: "node",
-    outputOptions: { codeSplitting: false },
+    outputOptions: { codeSplitting: false, banner: `/*!\n${joseLicense}*/` },
     plugins: [
       {
         name: "lazy-storage-builtin",
@@ -23,7 +28,14 @@ export default defineConfig({
         },
       },
     ],
-    deps: { alwaysBundle: ["@agent-gateway/gateway-probes", "@agent-gateway/process-storage"] },
+    deps: {
+      alwaysBundle: [
+        "@agent-gateway/gateway-probes",
+        "@agent-gateway/process-storage",
+        "@agent-gateway/admin-ui",
+        "jose",
+      ],
+    },
     target: "node24",
     format: "esm",
     sourcemap: false,

@@ -212,14 +212,24 @@ importers:
 
   apps/gateway:
     devDependencies:
+      '@agent-gateway/admin-ui':
+        specifier: workspace:*
+        version: link:../../packages/admin-ui
       '@agent-gateway/gateway-probes':
         specifier: workspace:*
         version: link:../../packages/gateway-probes
       '@agent-gateway/process-storage':
         specifier: workspace:*
         version: link:../../packages/process-storage
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
 
-  apps/gateway-admin: {}
+  apps/gateway-admin:
+    devDependencies:
+      '@agent-gateway/admin-ui':
+        specifier: workspace:*
+        version: link:../../packages/admin-ui
 
   apps/telegram:
     devDependencies:
@@ -229,6 +239,8 @@ importers:
       '@agent-gateway/process-storage':
         specifier: workspace:*
         version: link:../../packages/process-storage
+
+  packages/admin-ui: {}
 
   packages/gateway-probes: {}
 
@@ -1063,6 +1075,9 @@ packages:
 
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
+
+  jose@6.3.1:
+    resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -1975,6 +1990,8 @@ snapshots:
   is-unicode-supported@2.1.0: {}
 
   isexe@2.0.0: {}
+
+  jose@6.3.1: {}
 
   js-tokens@4.0.0: {}
 
