@@ -1,7 +1,18 @@
 import { test, expect } from "vite-plus/test";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { build } from "vite-plus/pack";
 import rootConfig from "../vite.config.ts";
 
 const read = (path) => readFileSync(path, "utf8");
@@ -38,6 +49,12 @@ test("Node pack configurations retain one Node 24 ESM entry and dependency closu
     expect(resolved.pack.entry).toEqual([
       app === "gateway" ? "src/packed-entry.ts" : "src/index.ts",
     ]);
+    if (app !== "telegram") {
+      expect(resolved.pack.define["process.env.WS_NO_BUFFER_UTIL"]).toBe('"1"');
+      expect(resolved.pack.define["process.env.WS_NO_UTF_8_VALIDATE"]).toBe('"1"');
+      const license = read(`apps/${app}/node_modules/ws/LICENSE`);
+      expect(resolved.pack.outputOptions.banner).toContain(license);
+    }
     expect(resolved.pack.platform).toBe("node");
     expect(resolved.pack.target).toBe("node24");
     expect(resolved.pack.format).toBe("esm");
@@ -51,6 +68,7 @@ test("Node pack configurations retain one Node 24 ESM entry and dependency closu
         ? [
             "@agent-gateway/admin-ui",
             "jose",
+            "ws",
             "pkijs",
             "asn1js",
             "http-message-sig",
@@ -58,7 +76,7 @@ test("Node pack configurations retain one Node 24 ESM entry and dependency closu
           ]
         : []),
       ...(app === "agent-host"
-        ? ["pkijs", "asn1js", "http-message-sig", "structured-headers"]
+        ? ["pkijs", "asn1js", "http-message-sig", "structured-headers", "ws"]
         : []),
     ];
     expect([...resolved.pack.deps.alwaysBundle].sort((a, b) => a.localeCompare(b))).toEqual(
@@ -78,12 +96,14 @@ test("private package closure and application boundaries remain explicit", () =>
     "structured-headers": "2.1.1",
     pkijs: "4.0.1",
     asn1js: "4.1.0",
+    ws: "8.23.4",
   });
   expect(manifest("apps/agent-host").devDependencies).toEqual({
     "@agent-gateway/gateway-probes": "workspace:*",
     "@agent-gateway/process-storage": "workspace:*",
     pkijs: "4.0.1",
     asn1js: "4.1.0",
+    ws: "8.23.4",
     "http-message-sig": "0.4.0",
   });
   expect(manifest("apps/agent-host").files).toEqual(["dist"]);
@@ -114,3 +134,79 @@ test("private package closure and application boundaries remain explicit", () =>
   });
   expect(gateway.scripts.build).toBe("vp pack");
 });
+
+test("WebSocket dependencies use exact pins and omit native accelerators", () => {
+  expect(manifest(".").devDependencies["@types/ws"]).toBe("8.18.2");
+  const workspace = read("pnpm-workspace.yaml");
+  expect(workspace).toMatch(/minimumReleaseAge: 1440/);
+  expect(workspace).toMatch(/minimumReleaseAgeStrict: true/);
+  expect(workspace).not.toContain("minimumReleaseAgeExclude");
+  const lock = read("pnpm-lock.yaml");
+  expect(lock).not.toMatch(/^  (?:bufferutil|utf-8-validate)@/m);
+  for (const app of ["gateway", "agent-host"]) {
+    const fromApp = createRequire(resolve(`apps/${app}/package.json`));
+    expect(fromApp("ws/package.json").version).toBe("8.23.4");
+  }
+});
+
+test.each(["gateway", "agent-host"])(
+  "%s pack options eliminate native resolution even when accelerators are installed",
+  async (app) => {
+    const root = mkdtempSync(join(tmpdir(), "websocket-pack-"));
+    try {
+      const modules = join(root, "node_modules");
+      mkdirSync(modules);
+      cpSync(`apps/${app}/node_modules/ws`, join(modules, "ws"), {
+        recursive: true,
+        dereference: true,
+      });
+      for (const name of ["bufferutil", "utf-8-validate"]) {
+        const directory = join(modules, name);
+        mkdirSync(directory);
+        writeFileSync(
+          join(directory, "package.json"),
+          JSON.stringify({ name, version: "0.0.0", main: "index.cjs" }),
+        );
+        cpSync("devops/fixtures/forbidden-native.cjs", join(directory, "index.cjs"));
+      }
+      cpSync("devops/fixtures/websocket-entry.ts", join(root, "entry.ts"));
+      const { default: config } = await import(`../apps/${app}/vite.config.ts`);
+      const resolved = typeof config === "function" ? await config() : config;
+      const nativeResolutions = [];
+      await build({
+        ...resolved.pack,
+        config: false,
+        cwd: root,
+        entry: ["entry.ts"],
+        outDir: join(root, "dist"),
+        plugins: [
+          {
+            name: "observe-native-resolution",
+            resolveId(source) {
+              if (["bufferutil", "utf-8-validate"].includes(source)) nativeResolutions.push(source);
+            },
+          },
+        ],
+      });
+      expect(nativeResolutions).toEqual([]);
+      const entry = join(root, "dist", app === "gateway" ? "index.mjs" : "entry.mjs");
+      const output = read(entry);
+      expect(output).not.toMatch(
+        /bufferutil|utf-8-validate|WS_NO_BUFFER_UTIL|WS_NO_UTF_8_VALIDATE/,
+      );
+      expect(output).toContain(read(`apps/${app}/node_modules/ws/LICENSE`));
+      rmSync(modules, { recursive: true });
+      const child = spawnSync(process.execPath, [entry], {
+        cwd: root,
+        env: { PATH: process.env.PATH },
+        encoding: "utf8",
+        timeout: 5000,
+      });
+      expect(child.status, child.stderr).toBe(0);
+      expect(child.stdout).toBe("WebSocket bundle loaded\n");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  30000,
+);

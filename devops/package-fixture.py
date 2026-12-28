@@ -15,7 +15,7 @@ if scenario.startswith('source '):
  if source_case == 'missing jose': del source['devDependencies']['jose']
  if source_case == 'wrong jose': source['devDependencies']['jose'] = '6.3.0'
  if source_case == 'range jose': source['devDependencies']['jose'] = '^6.3.1'
- for name, version in (('http-message-sig', '0.4.0'), ('structured-headers', '2.1.1')):
+ for name, version in (('http-message-sig', '0.4.0'), ('structured-headers', '2.1.1'), ('ws', '8.23.4')):
   if source_case == 'missing ' + name: del source['devDependencies'][name]
   if source_case == 'wrong ' + name: source['devDependencies'][name] = '0.0.0'
   if source_case == 'range ' + name: source['devDependencies'][name] = '^' + version
@@ -40,7 +40,7 @@ if scenario == 'wrong admin-ui': manifest['devDependencies']['@agent-gateway/adm
 if scenario == 'missing jose': del manifest['devDependencies']['jose']
 if scenario == 'wrong jose': manifest['devDependencies']['jose'] = '6.3.0'
 if scenario == 'range jose': manifest['devDependencies']['jose'] = '^6.3.1'
-for name, version in (('http-message-sig', '0.4.0'), ('structured-headers', '2.1.1')):
+for name, version in (('http-message-sig', '0.4.0'), ('structured-headers', '2.1.1'), ('ws', '8.23.4')):
  if scenario == 'missing ' + name: del manifest['devDependencies'][name]
  if scenario == 'wrong ' + name: manifest['devDependencies'][name] = '0.0.0'
  if scenario == 'range ' + name: manifest['devDependencies'][name] = '^' + version
@@ -64,8 +64,14 @@ if scenario == 'duplicate json': text = '{"private":false,' + text[1:]
 if scenario == 'nested duplicate json': text = text.replace('"jose": "6.3.1"', '"jose": "6.3.1", "jose": "6.3.1"')
 bundle = (pathlib.Path(__file__).parent / 'fixtures' / 'minimal-bundle.txt').read_text()
 for name, license_bytes in required_notices():
- bundle += '/*! ' + name + ' LICENSE\n' + license_bytes.decode().replace('\r\n', '\n').replace('\n    ', '\n').replace('\n  ', '\n') + '\n*/\n'
+ notice = license_bytes.decode().replace('\r\n', '\n').replace('\n    ', '\n').replace('\n  ', '\n')
+ if scenario == 'altered ws notice' and name == 'ws':
+  altered_notice = notice.replace('Permission is hereby granted', 'Permission is hereby withheld', 1)
+  if altered_notice == notice: raise ValueError('The ws notice mutation must change the installed license text')
+  notice = altered_notice
+ bundle += '/*! ' + name + ' LICENSE\n' + notice + '\n*/\n'
 if scenario == 'missing notices': bundle = bundle.replace('/*! pkijs LICENSE\n', '/*! omitted LICENSE\n')
+if scenario == 'missing ws notice': bundle = bundle.replace('/*! ws LICENSE\n', '/*! omitted LICENSE\n')
 entries = [('package/package.json', text), ('package/dist/index.mjs', bundle)]
 if scenario == 'extra': entries.append(('package/extra.txt', 'extra'))
 if scenario == 'duplicate': entries.append(entries[0])

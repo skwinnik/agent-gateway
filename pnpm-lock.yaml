@@ -215,6 +215,9 @@ importers:
       '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.4)
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
       jsdom:
         specifier: 31.3.0
         version: 31.3.0(@noble/hashes@2.5.1)
@@ -251,6 +254,9 @@ importers:
       pkijs:
         specifier: 4.0.1
         version: 4.0.1(asn1js@4.1.0)
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
 
   apps/gateway:
     devDependencies:
@@ -278,6 +284,9 @@ importers:
       structured-headers:
         specifier: 2.1.1
         version: 2.1.1
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
 
   apps/gateway-admin:
     devDependencies:
@@ -857,6 +866,9 @@ packages:
 
   '@types/react@19.3.4':
     resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
+
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
 
   '@typescript/typescript-aix-ppc64@7.1.2':
     resolution: {integrity: sha512-YsNgZa+GznqU44qLeZgixR7cwSCJO9WHuI0bf7CtPV8Z1knfzy5kIU/I+P5b4BLtNNLyz6OAbDHLzCFN+jJLpg==}
@@ -2206,6 +2218,10 @@ snapshots:
   '@types/react@19.3.4':
     dependencies:
       csstype: 3.2.4
+
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 24.19.5
 
   '@typescript/typescript-aix-ppc64@7.1.2':
     optional: true

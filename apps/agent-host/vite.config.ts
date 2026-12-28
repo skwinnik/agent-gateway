@@ -10,6 +10,7 @@ const signatureModules = dirname(
 );
 const fromPkijs = createRequire(pkijsPath);
 const notices = [
+  ["ws", dirname(realpathSync(new URL("./node_modules/ws/package.json", import.meta.url)))],
   ["http-message-sig", join(signatureModules, "http-message-sig")],
   ["structured-headers", join(signatureModules, "structured-headers")],
   ["pkijs", dirname(pkijsPath)],
@@ -29,6 +30,10 @@ export default defineConfig({
     target: "node24",
     format: "esm",
     clean: true,
+    define: {
+      "process.env.WS_NO_BUFFER_UTIL": '"1"',
+      "process.env.WS_NO_UTF_8_VALIDATE": '"1"',
+    },
     sourcemap: false,
     deps: {
       alwaysBundle: [
@@ -36,6 +41,7 @@ export default defineConfig({
         "@agent-gateway/process-storage",
         "pkijs",
         "asn1js",
+        "ws",
         "http-message-sig",
         "structured-headers",
       ],

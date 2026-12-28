@@ -11,6 +11,7 @@ const joseLicense = readFileSync(
 const pkijsModules = dirname(realpathSync(new URL("./node_modules/pkijs", import.meta.url)));
 const asn1jsModules = dirname(realpathSync(new URL("./node_modules/asn1js", import.meta.url)));
 const notices = [
+  ["ws", readFileSync(new URL("./node_modules/ws/LICENSE", import.meta.url), "utf8")],
   ["jose", joseLicense],
   [
     "http-message-sig",
@@ -48,6 +49,7 @@ export default defineConfig(async () => ({
         "structured-headers",
         "pkijs",
         "asn1js",
+        "ws",
       ],
     },
     target: "node24",
@@ -55,6 +57,8 @@ export default defineConfig(async () => ({
     sourcemap: false,
     clean: true,
     define: {
+      "process.env.WS_NO_BUFFER_UTIL": '"1"',
+      "process.env.WS_NO_UTF_8_VALIDATE": '"1"',
       __GATEWAY_REVISION__: JSON.stringify(revision),
       __GATEWAY_RESOURCES__: JSON.stringify(await buildGatewayResources()),
     },

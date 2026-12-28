@@ -89,7 +89,9 @@ for (const app of apps) {
       ),
       ...(app === "gateway" ? { jose: "6.3.1", "structured-headers": "2.1.1" } : {}),
       ...(["gateway", "agent-host"].includes(app) ? { "http-message-sig": "0.4.0" } : {}),
-      ...(["gateway", "agent-host"].includes(app) ? { asn1js: "4.1.0", pkijs: "4.0.1" } : {}),
+      ...(["gateway", "agent-host"].includes(app)
+        ? { asn1js: "4.1.0", pkijs: "4.0.1", ws: "8.23.4" }
+        : {}),
       ...(app === "gateway-admin" ? { react: "19.3.1", "react-dom": "19.3.1" } : {}),
     });
     for (const field of ["dependencies", "optionalDependencies", "peerDependencies"])

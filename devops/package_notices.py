@@ -4,6 +4,7 @@ gateway = pathlib.Path('apps/gateway/node_modules')
 pkijs_modules = (gateway / 'pkijs').resolve().parent
 asn1js_modules = (gateway / 'asn1js').resolve().parent
 LICENSES = (
+    ('ws', gateway / 'ws' / 'LICENSE'),
     ('jose', gateway / 'jose' / 'LICENSE.md'),
     ('http-message-sig', gateway / 'http-message-sig' / 'LICENSE'),
     ('structured-headers', gateway / 'structured-headers' / 'LICENSE'),

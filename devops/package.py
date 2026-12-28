@@ -39,7 +39,7 @@ for name in ('gateway-probes', 'process-storage', 'admin-ui'):
             re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', shared['version']),
             'Invalid shared version')
     shared_versions[shared['name']] = shared['version']
-require(equal(expected.get('devDependencies'), {**{name: 'workspace:*' for name in shared_versions}, 'jose': '6.3.1', 'pkijs': '4.0.1', 'asn1js': '4.1.0', 'http-message-sig': '0.4.0', 'structured-headers': '2.1.1'}),
+require(equal(expected.get('devDependencies'), {**{name: 'workspace:*' for name in shared_versions}, 'jose': '6.3.1', 'pkijs': '4.0.1', 'asn1js': '4.1.0', 'http-message-sig': '0.4.0', 'structured-headers': '2.1.1', 'ws': '8.23.4'}),
         'Unexpected gateway dependencies')
 for field in ('dependencies', 'optionalDependencies', 'peerDependencies'):
     require(field not in expected, 'Unexpected dependency field')

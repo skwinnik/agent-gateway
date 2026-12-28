@@ -21,7 +21,7 @@ test.each(["gateway", "agent-host", "telegram"])(
     ).toBe(true);
     const text = readFileSync(entry, "utf8");
     expect(
-      /\b(?:from\s*|import\s*(?:\(\s*)?|(?:__)?require\s*\(\s*)["'`](?:@agent-gateway\/|jose(?:[/'"`])|\.\.?\/)/.test(
+      /\b(?:from\s*|import\s*(?:\(\s*)?|(?:__)?require\s*\(\s*)["'`](?:@agent-gateway\/|(?:jose|ws|bufferutil|utf-8-validate)(?:[/'"`])|\.\.?\/)/.test(
         text,
       ),
       "no unresolved static, side-effect, dynamic or require package imports",
@@ -39,6 +39,10 @@ test.each(["gateway", "agent-host", "telegram"])(
       [resolve("."), realpathSync(".")].some((root) => text.includes(root)),
       "no absolute checkout paths",
     ).toBe(false);
+    if (["gateway", "agent-host"].includes(app)) {
+      expect(text).toContain(readFileSync(`apps/${app}/node_modules/ws/LICENSE`, "utf8"));
+      expect(text).not.toMatch(/bufferutil|utf-8-validate|WS_NO_BUFFER_UTIL|WS_NO_UTF_8_VALIDATE/);
+    }
     if (app === "gateway") {
       const notice = readFileSync("apps/gateway/node_modules/jose/LICENSE.md", "utf8");
       expect(

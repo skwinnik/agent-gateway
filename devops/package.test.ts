@@ -42,6 +42,7 @@ function expectedBundle(): Buffer {
   const asn1js = dirname(realpathSync(join(gateway, "asn1js")));
   let bundle = readFileSync("devops/fixtures/minimal-bundle.txt", "utf8");
   for (const [name, path] of [
+    ["ws", join(gateway, "ws/LICENSE")],
     ["jose", join(gateway, "jose/LICENSE.md")],
     ["http-message-sig", join(gateway, "http-message-sig/LICENSE")],
     ["structured-headers", join(gateway, "structured-headers/LICENSE")],
@@ -90,6 +91,14 @@ const cases = [
   "missing asn1js",
   "wrong asn1js",
   "missing notices",
+  "missing ws notice",
+  "altered ws notice",
+  "missing ws",
+  "wrong ws",
+  "range ws",
+  "source missing ws",
+  "source wrong ws",
+  "source range ws",
   "dependencies",
   "optionalDependencies",
   "peerDependencies",
