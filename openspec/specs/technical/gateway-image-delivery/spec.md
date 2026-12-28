@@ -24,7 +24,7 @@ The gateway SHALL run on Node 24 at port 8080 with exact public probes and only 
 #### Scenario: Configured signed-agent exception
 
 - **WHEN** the actual accepted package runs with initialized writable gateway registry storage and a separate configured agent origin
-- **THEN** only exact signed tunnel and event request attempts enter agent authentication on that origin; valid proof still produces no tunnel upgrade, event acceptance or receipt
+- **THEN** only exact signed tunnel and event request attempts enter agent authentication on that origin; valid fresh proof and a valid WebSocket handshake permit a tunnel under technical/agent-tunnels, while events remain unsupported with no acceptance or receipt
 
 #### Scenario: Configured channel access exception
 

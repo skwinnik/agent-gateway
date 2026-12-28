@@ -22,7 +22,7 @@ The Agent Host SHALL accept an optional map of HTTP header names to resolved sec
 
 ### Requirement: Exact origin application
 
-The host SHALL apply optional headers only when request scheme, hostname and effective port exactly match the configured origin. After enrollment it SHALL also require the saved gateway origin to match. It SHALL reject redirects while credentials are present.
+The host SHALL apply optional headers only when request scheme, hostname and effective port exactly match the configured origin. After enrollment it SHALL also require the saved gateway origin to match. WSS SHALL use the equivalent HTTPS handshake origin on port 443. The host SHALL reject redirects while credentials are present.
 
 #### Scenario: Origin mismatch or redirect
 
@@ -33,6 +33,12 @@ The host SHALL apply optional headers only when request scheme, hostname and eff
 
 - **WHEN** the host prepares an upgrade attempt, reconnect attempt or event POST for the exact saved origin
 - **THEN** it adds the configured proxy headers only to the HTTP request, without changing the agent signature identity
+
+#### Scenario: Actual WSS reconnect
+
+- **WHEN** the Host opens or reopens its WSS tunnel
+- **THEN** the actual upgrade carries only the saved origin's optional headers and a newly generated signed proof, with one authoritative value for each generated handshake field
+- **AND** TLS hostname and certificate validation stay enabled, redirects are not followed, and headers do not appear in frames, logs or errors
 
 ### Requirement: Protected protocol fields and secrecy
 
