@@ -184,8 +184,31 @@ but those headers alone do not grant agent access. The gateway verification
 code derives the agent ID from the registered certificate, checks the current
 disabled flag and rejects repeated nonces. The
 [signed request contract](reference.md#signed-agent-request-contract) describes
-the exact proof and explains why authentication does not start a tunnel or
-confirm delivery.
+the exact proof. Tunnels also require a valid WebSocket handshake
+and protocol initialization; authentication alone does not confirm readiness or
+event delivery.
+
+### Disable and restore tunnel access
+
+As administrator, select **Disable** to revoke an agent's current connection and prevent new connections.
+Once the change is saved, access ends even if the response is lost. Select
+**Refresh registry** to check the saved flag before repeating the action.
+A failed save does not revoke the current connection.
+
+Disable closes the tunnel with code `4003`, forcibly within two seconds.
+It does not delete the identity or cancel work already owned locally by the
+Host. This does not imply runtime drivers or recovery after a Host process
+crash; those features remain unavailable.
+
+To restore access, select **Re-enable**, confirm the saved flag, then have the
+operator stop and restart the intended [Host tunnel](guides.md#open-an-agent-tunnel).
+Re-enable permits a fresh connection with the same valid identity; it does
+not revive the old connection or require a new invitation.
+
+Certificate expiry also revokes a live tunnel with `4003`. The Host also
+pauses even if it misses the close message. Re-enabling or restarting cannot make
+an expired certificate valid. There is no automatic renewal or reenrollment;
+do not delete the saved identity as a troubleshooting shortcut.
 
 ## Who can see my conversations?
 

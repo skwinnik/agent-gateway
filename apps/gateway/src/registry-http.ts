@@ -246,6 +246,7 @@ export async function handleRegistryAdmin(input: {
   store: RegistryStore;
   deadline: number;
   stopping: () => boolean;
+  onAgentDisabled?: (agentId: string) => void;
 }): Promise<void> {
   const { request, response, signal, current, adminHost, agentOrigin, store, deadline, stopping } =
     input;
@@ -372,6 +373,8 @@ export async function handleRegistryAdmin(input: {
           throw new Error("Unavailable");
         return tx.setAgentDisabled(id, disabled);
       });
+      // Revocation follows durable commit, independently of response delivery.
+      if (changed && disabled) input.onAgentDisabled?.(id);
       if (!unavailable(signal, response, deadline, stopping, current))
         reply(
           response,

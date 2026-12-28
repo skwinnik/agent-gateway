@@ -83,7 +83,23 @@ export function hostRequest(prepared) {
   return {
     method: prepared.method,
     target: prepared.target,
-    headers: Object.entries(prepared.headers),
+    // The raw HTTPS test adapter owns the handshake, just as ws owns it for WSS.
+    // This also accepts preparers that return only signed and scoped proxy fields.
+    headers:
+      prepared.method === "GET" && prepared.target === "/api/agent/tunnel"
+        ? [
+            ...Object.entries(prepared.headers).filter(
+              ([name]) =>
+                !["connection", "upgrade", "sec-websocket-version", "sec-websocket-key"].includes(
+                  name.toLowerCase(),
+                ),
+            ),
+            ["connection", "Upgrade"],
+            ["upgrade", "websocket"],
+            ["sec-websocket-version", "13"],
+            ["sec-websocket-key", randomBytes(16).toString("base64")],
+          ]
+        : Object.entries(prepared.headers),
     body: prepared.body,
   };
 }

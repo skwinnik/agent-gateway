@@ -1,48 +1,8 @@
+export { agentRequestEdge, listenAgentEdge, closeAgentEdge } from "./tunnel-tls.ts";
 import { request as httpsRequest } from "node:https";
-import { connect } from "node:net";
-import { createServer as createTlsServer } from "node:tls";
 import { performance } from "node:perf_hooks";
 
 const limit = 16 * 1024;
-
-export function agentRequestEdge(key, cert) {
-  const sockets = new Set();
-  const server = createTlsServer({ key, cert }, (incoming) => {
-    sockets.add(incoming);
-    incoming.once("close", () => sockets.delete(incoming));
-    const upstream = connect(8080, "127.0.0.1");
-    incoming.once("close", () => upstream.destroy());
-    upstream.once("close", () => {
-      if (!upstream.readableEnded) incoming.destroy();
-    });
-    upstream.once("error", () => incoming.destroy());
-    incoming.pipe(upstream);
-    upstream.pipe(incoming);
-  });
-  server.destroyConnections = () => {
-    for (const socket of sockets) socket.destroy();
-  };
-  return server;
-}
-
-export function listenAgentEdge(server) {
-  return new Promise((resolveListen, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", reject);
-      const address = server.address();
-      if (!address || typeof address === "string") reject(new Error("Missing edge port"));
-      else resolveListen(address.port);
-    });
-  });
-}
-
-export function closeAgentEdge(server) {
-  return new Promise((resolveClose) => {
-    server.close(resolveClose);
-    server.destroyConnections();
-  });
-}
 
 export function edgeRequest({ port, ca, method, target, headers, body }) {
   return new Promise((resolveRequest, reject) => {

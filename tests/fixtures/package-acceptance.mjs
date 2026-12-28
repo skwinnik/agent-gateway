@@ -7,6 +7,7 @@ import { administrativeRoutes } from "./administrative-routes.mjs";
 import { gatewayServingTests } from "./gateway-serving.mjs";
 import { settings } from "./administrative-http.mjs";
 import { registryAcceptance } from "./registry-acceptance.mjs";
+import { tunnelAcceptance } from "./tunnel-acceptance.mjs";
 import { agentRequestAcceptance } from "./agent-request-acceptance.mjs";
 import { channelAccessAcceptance } from "./channel-access.mjs";
 
@@ -30,3 +31,17 @@ describe("accepted serving enabled", () => gatewayServingTests(revision, setting
 describe("accepted registry", () => registryAcceptance({ entry, revision }));
 describe("accepted agent requests", () => agentRequestAcceptance({ entry, revision }));
 describe("accepted channel access", () => channelAccessAcceptance({ entry, revision }));
+
+describe("accepted agent tunnels", () => tunnelAcceptance({ entry, revision }));
+
+import { resolve } from "node:path";
+import { registerRealHostAcceptance } from "./host-tunnel-registration.ts";
+import { registerHostPeerAcceptance } from "./host-tunnel-peer-scenarios.ts";
+describe("accepted Host real gateway", () =>
+  registerRealHostAcceptance({
+    entry,
+    revision,
+    hostBundle: resolve("apps/agent-host/dist/index.mjs"),
+  }));
+describe("accepted Host independent peer", () =>
+  registerHostPeerAcceptance(resolve("apps/agent-host/dist/index.mjs")));

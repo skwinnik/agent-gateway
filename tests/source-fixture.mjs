@@ -76,7 +76,9 @@ export function fixture(app, revision = "a".repeat(40)) {
 
 export function launch(entry, args = [], overrides = {}, { childLifetime } = {}) {
   assert.ok(
-    childLifetime === undefined || childLifetime === "bulkEnrollmentAndPagination",
+    childLifetime === undefined ||
+      childLifetime === "bulkEnrollmentAndPagination" ||
+      childLifetime === "tunnelAcceptance",
     "Unknown child lifetime",
   );
   if (acceptedEntry) assert.ok(entry === acceptedEntry, "Launch must use the accepted entry");
@@ -121,7 +123,11 @@ export function launch(entry, args = [], overrides = {}, { childLifetime } = {})
   const done = new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => child.kill("SIGKILL"),
-      childLifetime === "bulkEnrollmentAndPagination" ? 30000 : 7500,
+      childLifetime === "tunnelAcceptance"
+        ? 180000
+        : childLifetime === "bulkEnrollmentAndPagination"
+          ? 30000
+          : 7500,
     );
     child.once("error", reject);
     child.once("close", (code, signal) => {
@@ -146,8 +152,11 @@ export async function stop(process) {
 }
 
 export async function ready(process) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (process.child.exitCode !== null) throw new Error("Gateway exited before readiness");
+  // Source startup includes real module and storage initialization under CI load.
+  const deadline = performance.now() + 5000;
+  while (performance.now() < deadline) {
+    if (process.child.exitCode !== null || process.child.signalCode !== null)
+      throw new Error("Gateway exited before readiness");
     try {
       const response = await fetch("http://127.0.0.1:8080/healthz", {
         signal: AbortSignal.timeout(100),

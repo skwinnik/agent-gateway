@@ -19,6 +19,13 @@ the shared administrative page and assets. The gateway and standalone Gateway
 Admin build independently from the same UI sources; the standalone application
 has no process storage dependency.
 
+Keep the 24-hour minimum dependency release age in
+effect without exclusions. Gateway and Host bundle the pinned `ws`
+JavaScript and required license notices; optional native accelerators are not
+required. Use the locked versions rather than installing transport packages by
+hand. The gateway package retains its two archive members and two-file
+image context.
+
 ## Verify sources, independent builds and packages
 
 Use an installed checkout, Node 24, pnpm 12.23.0, Bash, Python 3.11+, Git with a valid
@@ -28,7 +35,7 @@ including `realpath`, `sha256sum`, `stat`, `date`, `mkdir`, `rm` and `chmod`.
 To bootstrap pnpm, run `bash devops/bootstrap-pnpm.sh <absolute-directory>`
 with a new, absent directory at a canonical absolute path whose parent exists,
 then add its `bin` directory to your shell's PATH.
-The main checks also require `cc`
+The TLS fixtures require `openssl` on PATH. The main checks also require `cc`
 with support for `-shared -fPIC`, Linux development headers and libdl (`-ldl`)
 to compile the test interposers. Stop local servers; free ports 8080,
 5173 and 4173. Use an isolated disposable environment without administrative settings
@@ -74,6 +81,39 @@ browser checks and the image build described in [publication](../docs/publicatio
 without repeating package acceptance. Without this option,
 or if verification fails, it removes its temporary context. The acceptance runner
 uses `tests/fixtures/package-acceptance.config.ts`.
+
+## Verify agent tunnels
+
+Use the [verification sequence above](#verify-sources-independent-builds-and-packages)
+in a disposable environment with synthetic identities, certificates and proxy
+values. Tunnel fixtures use local TLS and preserve the public hostname, TLS
+server name and signed authority. Keep certificate validation enabled; the
+production CLI has no test redirection option.
+
+For focused source checks that use ephemeral loopback ports, run:
+
+```sh
+pnpm exec vp test apps/agent-host/src/tunnel-command.test.ts apps/agent-host/src/tunnel-protocol.test.ts apps/agent-host/src/tunnel-supervisor.test.ts apps/agent-host/src/tunnel-connection.test.ts apps/gateway/src/agent-tunnels.test.ts apps/gateway/src/agent-tunnel-wire.test.ts
+```
+
+These checks cover the Host CLI and local WSS peer, protocol validation,
+retry and pause behavior, and gateway replacement and revocation. They do not
+replace combined process and package acceptance. In the full sequence,
+`pnpm test` checks source behavior, `pnpm test:storage-bundles` checks copied
+bundles outside the checkout, and
+`node tests/fixtures/verify-storage-package.mjs --keep-context` checks the entry
+from the accepted gateway archive. Build the shared admin UI resources once
+before launching source gateway fixtures that need them.
+
+A Host-owned test job can check that tunnel interruption leaves local work
+running. Such a fixture does not establish support for runtime drivers, session
+recovery, event delivery or recovery after a Host process crash. No production
+command starts this test job.
+
+For documentation-only edits, check formatting with
+`pnpm exec vp fmt 'public-docs/*.md' --check`. Follow the
+[operator walkthrough](guides.md#open-an-agent-tunnel) with a matching CLI build;
+`start` remains offline, while `tunnel` explicitly opts into networking.
 
 ## Run the accepted gateway package locally
 
@@ -489,8 +529,8 @@ or disk loss; maintain coherent backups on independent storage when needed.
 
 ## Agent Host and Telegram diagnostics
 
-These are one-shot diagnostic scaffolds. Agent execution and Telegram polling
-are not implemented. You need no credentials or gateway for the default and
+The default and help commands are one-shot diagnostics. Agent execution and
+Telegram polling are not implemented. You need no credentials or gateway for the default and
 help commands; both print usage and exit `0` without network requests or storage
 access, even after you initialize stores. Explicit probe checks also remain
 storage-free.

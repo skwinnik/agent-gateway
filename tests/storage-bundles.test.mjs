@@ -1,8 +1,9 @@
-import { test, expect } from "vite-plus/test";
+import { describe, test, expect } from "vite-plus/test";
 import { readFileSync, readdirSync, rmSync, existsSync, lstatSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fixture } from "./source-fixture.mjs";
+import { tunnelAcceptance } from "./fixtures/tunnel-acceptance.mjs";
 import { gatewayServingTests } from "./fixtures/gateway-serving.mjs";
 import { resources } from "./fixtures/administrative-http.mjs";
 import { successfulResource, withAdministration } from "./fixtures/administrative-scenarios.mjs";
@@ -87,3 +88,17 @@ test.each([false, true])(
   },
 );
 gatewayServingTests(revision);
+
+tunnelAcceptance({ revision });
+
+// Built Host cases live only in this dedicated artifact suite.
+import { registerRealHostAcceptance } from "./fixtures/host-tunnel-registration.ts";
+import { registerHostPeerAcceptance } from "./fixtures/host-tunnel-peer-scenarios.ts";
+describe("built Host real gateway", () =>
+  registerRealHostAcceptance({
+    entry: resolve("apps/gateway/dist/index.mjs"),
+    revision,
+    hostBundle: resolve("apps/agent-host/dist/index.mjs"),
+  }));
+describe("built Host independent peer", () =>
+  registerHostPeerAcceptance(resolve("apps/agent-host/dist/index.mjs")));

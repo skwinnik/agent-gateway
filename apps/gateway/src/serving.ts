@@ -242,6 +242,7 @@ export function createGatewayServer(options: {
             current: verified,
             adminHost: admin.host,
             agentOrigin: registration.origin,
+            onAgentDisabled: (agentId) => agentIngress?.disable(agentId),
             store: registration.store,
             deadline,
             stopping: isStopping,
@@ -299,8 +300,10 @@ export function createGatewayServer(options: {
       );
   });
   server.on("agent-shutdown", () => {
+    agentIngress?.shutdown();
     for (const socket of agentSockets) socket.destroy();
   });
+  server.once("close", () => agentIngress?.shutdown());
   // Preserve the parser byte cap while retaining every raw header field.
   server.maxHeadersCount = 0;
   return server;

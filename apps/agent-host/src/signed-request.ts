@@ -1,4 +1,4 @@
-import { createPrivateKey, randomBytes } from "node:crypto";
+import { createPrivateKey, randomBytes, X509Certificate } from "node:crypto";
 import { openStore } from "@agent-gateway/process-storage";
 import { parseEnrollmentOrigin, verifyEnrollment } from "./enrollment-client.ts";
 import { pemDecode } from "./host-identity.ts";
@@ -42,6 +42,7 @@ export type PreparedSignedRequest = Readonly<{
   hostname: string;
   port: 443;
   headers: Readonly<Record<string, string>>;
+  credentialExpiresAt: number;
   followRedirects: false;
   body: Uint8Array | undefined;
 }>;
@@ -65,7 +66,7 @@ function addHeader(headers: Record<string, string>, name: string, value: string)
   headers[name] = value;
 }
 
-function checkHeaderSize(headers: Readonly<Record<string, string>>): void {
+export function checkSignedHeaderSize(headers: Readonly<Record<string, string>>): void {
   let bytes = 2;
   for (const [name, value] of Object.entries(headers)) {
     bytes += Buffer.byteLength(name) + 2 + Buffer.byteLength(value) + 2;
@@ -73,8 +74,9 @@ function checkHeaderSize(headers: Readonly<Record<string, string>>): void {
   }
 }
 
-export async function prepareSignedRequest(
+async function prepare(
   input: PrepareSignedRequestInput,
+  completeHandshake: boolean,
 ): Promise<PreparedSignedRequest> {
   try {
     const kind = input.kind;
@@ -156,15 +158,15 @@ export async function prepareSignedRequest(
       addHeader(headers, name, value);
     }
     for (const field of signed) addHeader(headers, field.name, field.value);
-    if (kind === "upgrade") {
+    if (kind === "upgrade" && completeHandshake) {
       addHeader(headers, "connection", "Upgrade");
       addHeader(headers, "upgrade", "websocket");
       addHeader(headers, "sec-websocket-version", "13");
       addHeader(headers, "sec-websocket-key", randomBytes(16).toString("base64"));
-    } else {
+    } else if (kind === "event") {
       addHeader(headers, "content-length", String(savedBody?.byteLength ?? 0));
     }
-    checkHeaderSize(headers);
+    checkSignedHeaderSize(headers);
     const result = {
       kind,
       method: kind === "upgrade" ? "GET" : "POST",
@@ -173,6 +175,7 @@ export async function prepareSignedRequest(
       hostname: url.hostname,
       port: 443,
       headers: Object.freeze(headers),
+      credentialExpiresAt: new X509Certificate(identity.certificatePem).validToDate.getTime(),
       followRedirects: false,
       get body() {
         return savedBody === undefined ? undefined : Uint8Array.from(savedBody);
@@ -182,4 +185,19 @@ export async function prepareSignedRequest(
   } catch {
     unavailable();
   }
+}
+
+// Existing consumers retain a complete standalone HTTP upgrade request.
+export function prepareSignedRequest(
+  input: PrepareSignedRequestInput,
+): Promise<PreparedSignedRequest> {
+  return prepare(input, true);
+}
+
+// ws alone generates handshake fields. The adapter checks its actual final
+// headers before sending, including the generated key and version.
+export function prepareTunnelRequest(
+  input: Omit<PrepareSignedRequestInput, "kind" | "body">,
+): Promise<PreparedSignedRequest> {
+  return prepare({ ...input, kind: "upgrade" }, false);
 }

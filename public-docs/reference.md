@@ -56,6 +56,25 @@ for commands and scaffold limitations. This standalone application has no
 administrative privileges or gateway API requests. The Telegram commands above
 describe future chat functionality.
 
+### Agent Host commands
+
+Pass these arguments to `pnpm --filter '@agent-gateway/agent-host' run start`
+after building the Host. `--state-dir` takes the absolute protected directory
+used for enrollment.
+
+| Arguments                                  | Purpose                                                          |
+| ------------------------------------------ | ---------------------------------------------------------------- |
+| `--help`                                   | Show offline usage and exit.                                     |
+| `connect --state-dir <absolute-directory>` | Enroll using an invitation entered at the hidden prompt.         |
+| `start --state-dir <absolute-directory>`   | Check saved identity offline once and exit; no tunnel is opened. |
+| `tunnel --state-dir <absolute-directory>`  | Keep a signed outbound WSS connection open using saved identity. |
+
+See the [operator walkthrough](guides.md#open-an-agent-tunnel). Malformed
+`tunnel` arguments exit `1` before connecting. Missing or unavailable identity
+and invalid proxy configuration instead pause the process with a neutral reason;
+stop it with Ctrl+C or SIGTERM, correct the cause and restart. Graceful shutdown
+exits `0`, including after a pause; that exit code does not prove readiness.
+
 ## Administrative settings
 
 These four environment settings apply only when the gateway starts serving.
@@ -169,7 +188,7 @@ revoked link returns `409`; capacity or storage failure may return `409` or
 ## Agent Host proxy header configuration
 
 If your Agent Host must pass an access proxy, set `AGENT_HOST_CONFIG_FILE` to a
-local regular file before `connect`. The optional file is UTF-8 JSON with exactly
+local regular file before `connect` or `tunnel`. The optional file is UTF-8 JSON with exactly
 one top-level `gateway` object containing exactly `origin` and `httpHeaders`:
 
 ```json
@@ -210,12 +229,19 @@ credentials are not sent to another origin. These headers permit proxy transit;
 they do not authenticate the agent to the gateway. Keep the file and resolved
 environment values private.
 
+The `tunnel` command loads this same configuration for actual WSS
+attempts and reconnects. WSS uses the equivalent HTTPS origin on port 443;
+the configured origin must match the saved enrollment origin. Proxy headers
+appear only in the HTTP handshake, never in protocol messages or local
+status. TLS certificate and hostname checks remain required; redirects
+pause attempts without forwarding credentials.
+
 ## Signed agent request contract
 
 This wire contract is for developers of native clients using an enrolled P-256
-key and its registered leaf certificate. The Agent Host code can prepare these
-requests, but its `start` command only checks identity offline; it does not send
-them. Signing a request does not establish a tunnel or deliver an event.
+key and its registered leaf certificate. The Agent Host `tunnel` command sends signed upgrades; `start` only checks
+identity offline. Native clients must also complete the WebSocket handshake
+and AHP initialization. Signing an event does not deliver it.
 
 The two exact request attempts are a WebSocket upgrade `GET /api/agent/tunnel`
 and `POST /api/agent/events`, both at the configured agent HTTPS origin. Use one
@@ -248,13 +274,120 @@ again. Never reuse a previous proof, even if its response was lost.
 
 For requests that reach the configured agent handler:
 
-- `501 Not Implemented` means the gateway authenticated the attempt and recorded
-  its nonce. It did not open a WebSocket (`101`) or accept or acknowledge an event.
-- `403 Forbidden` means the gateway denied the attempt. This includes invalid
-  signatures, replayed proofs and disabled registrations.
+- `101 Switching Protocols` opens a valid signed WebSocket upgrade. Protocol
+  readiness still requires [initialization](#protocol-roles-and-readiness).
+- `501 Not Implemented` on an authenticated event means its nonce was recorded,
+  but the event was not accepted or acknowledged. There is no delivery receipt.
+- `403 Forbidden` denies the attempt, including invalid signatures, replayed
+  proofs and disabled registrations. Event verification saturation also returns
+  `403`.
+- `503 Service Unavailable` on an upgrade is retryable: all 64 verification
+  slots or all 256 tunnel slots may be occupied. Verification overload does not
+  spend a nonce; a nonce recorded before tunnel-capacity rejection remains spent.
+  Always use fresh proof for the next attempt.
 
 A wrong authority or target grants no agent access. A connection can close
 without a response on timeout; never infer delivery from a missing response.
+
+## Agent tunnels
+
+The Host dials `wss://agent.example.test/api/agent/tunnel`, substituting
+its saved agent hostname, on port 443. Each attempt uses a fresh signed
+HTTPS upgrade with the exact saved authority. There is no separate tunnel URL
+setting. `start` remains offline.
+
+### Protocol roles and readiness
+
+For native integrations, the gateway accepts the WebSocket but acts as the
+Agent Host Protocol (AHP) client. The Host or native agent dials the WebSocket
+and acts as the AHP server. This implementation supports the `0.3.0`
+initialization and ping subset, pinned to upstream commit `47e5e83367002182b13cbd5acb6587790edda77a`:
+[lifecycle](https://github.com/microsoft/agent-host-protocol/blob/47e5e83367002182b13cbd5acb6587790edda77a/docs/specification/lifecycle.md),
+[commands](https://github.com/microsoft/agent-host-protocol/blob/47e5e83367002182b13cbd5acb6587790edda77a/types/common/commands.ts)
+and [root state](https://github.com/microsoft/agent-host-protocol/blob/47e5e83367002182b13cbd5acb6587790edda77a/types/channels-root/state.ts).
+A backend name in the catalogue cannot change the authenticated registry identity.
+
+Each text message carries one JSON-RPC object. Binary messages, batches and
+compression are unsupported. Use a standard WebSocket version 13 handshake
+without a subprotocol or request body. The gateway sends `initialize` with a
+request ID and these parameters:
+
+```json
+{
+  "channel": "ahp-root://",
+  "protocolVersions": ["0.3.0"],
+  "clientId": "example-connection-1",
+  "initialSubscriptions": ["ahp-root://"]
+}
+```
+
+The client ID is nonempty and specific to the connection. The Host responds
+with the matching request ID and this result:
+
+```json
+{
+  "protocolVersion": "0.3.0",
+  "serverSeq": 0,
+  "snapshots": [{ "resource": "ahp-root://", "state": { "agents": [] }, "fromSeq": 0 }]
+}
+```
+
+An empty `agents` catalogue is valid and advertises no runtime. Native catalogues
+must use standard backend descriptors, including `provider`, `displayName`,
+`description` strings and a `models` array. Each model requires `id`, `provider`
+and `name` strings; unknown optional metadata is tolerated but not used to grant
+capabilities. The gateway requires exactly one snapshot, for `ahp-root://`.
+Sequence values must be nonnegative safe integers with `fromSeq <= serverSeq`.
+A missing root snapshot, wrong response ID or unoffered version cannot establish readiness. Unsupported
+version offers receive error code `-32005` with `data.supportedVersions`.
+
+The agent answers `ping` with `params: {"channel":"ahp-root://"}` using the
+matching ID and `result: null`, even before initialization. WebSocket control
+ping/pong does not replace this AHP exchange. Unknown requests receive a
+method-not-found error; optional notifications may be ignored within the limits.
+
+Every new connection initializes afresh. There is no AHP `reconnect`, session
+replay, remote command dispatch or event delivery. Protocol readiness does not
+mean conversations or runtime drivers are available. Session indexing, catalogue
+tracking, capability negotiation, outbox delivery and chat routing remain later
+milestones.
+
+### Tunnel failures and limits
+
+Host status appears locally on stderr: `connecting`, `initializing`,
+`ready`, `retrying`, `paused`, `stopping` and `stopped`. `ready` follows successful
+initialization. Retry status includes a delay and neutral reason; pause status
+includes a reason and explicit restart guidance. These names do not specify
+exact output lines. Status omits credentials, headers, IDs and peer payloads;
+it does not add a remote status API or an online indicator in the admin page.
+
+| Situation                                                                                                                                      | Behavior and operator action                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Network loss, dial timeout, Host heartbeat timeout, temporary server failure or upgrade `503`                                                  | Automatic retry with fresh proof. Wait for the reported delay.                                                                                                    |
+| Invalid configuration or credentials, TLS trust failure, redirect, access-proxy or gateway denial, incompatible protocol or protocol violation | Pause attempts. Stop the process, correct the cause and explicitly restart it. Keep TLS verification enabled.                                                     |
+| Another accepted connection uses the same identity                                                                                             | The older connection closes with `4001` and pauses. Restart only the intended Host. Failed initialization of the replacement does not restore the old connection. |
+| Administrator disables access                                                                                                                  | Close with `4003` and pause. An administrator must re-enable access before the operator restarts the Host.                                                        |
+| Certificate expires while connected                                                                                                            | Revoke access and close with `4003`; the Host also checks local expiry. Correct credentials before restarting; no automatic renewal or reenrollment is provided.  |
+
+Retries allow one attempt at a time. Delays grow from 0.5–1 second to a maximum
+range of 15–30 seconds, with random variation, and reset after 60 seconds ready.
+
+| Limit                   | Bound                                                                                                                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host connection attempt | Five seconds total for DNS, TCP, TLS and upgrade; progress does not reset the deadline.                                                                                                           |
+| Protocol initialization | Five seconds after upgrade.                                                                                                                                                                       |
+| Gateway heartbeat       | AHP ping every 20 seconds once ready. No reply within 10 seconds closes the tunnel with `1011` and the Host retries. A malformed reply is a protocol failure (`1002`).                            |
+| Host heartbeat          | Leave ready state within 30 seconds without a valid root AHP ping; terminate the stale connection by 32 seconds. Other traffic does not extend this.                                              |
+| Gateway admission       | 8 KiB headers, 64 concurrent verifications, five-second authentication deadline.                                                                                                                  |
+| Gateway connections     | 256 live or initializing tunnels, one current tunnel per identity. A valid replacement can proceed at capacity; unrelated identities are not evicted. At most 64 replaced sockets may be closing. |
+| Per-connection traffic  | 64 KiB per message, 100 messages per second, 256 KiB queued output and one pending gateway request. Excess or malformed traffic closes the connection.                                            |
+| Close and shutdown      | Two-second close grace, then forced closure. SIGINT or SIGTERM stops retries and releases resources within five seconds under normal local filesystem conditions.                                 |
+
+Connection loss, replacement, disable and gateway shutdown do not cancel or
+restart work already owned locally by the Host. This is not a promise of recovery
+after a Host crash or support for real runtime drivers. See
+[local verification](local-development.md#verify-agent-tunnels) for the
+limits of continuity fixtures.
 
 ## Check a local denial without credentials
 

@@ -367,7 +367,7 @@ test("signed event admits one nonce, respects disable and re-enable, and fails c
   try {
     const first = await signed(randomBytes(32).toString("base64url"));
     expect(await post(first)).toBe(501);
-    expect(await upgrade()).toBe(501);
+    expect(await upgrade()).toBe(403);
     expect(await post(first)).toBe(403);
     const tampered = await signed(randomBytes(32).toString("base64url"));
     expect(await post(tampered, Buffer.from("tampered"))).toBe(403);

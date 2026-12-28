@@ -1,7 +1,7 @@
 # Guides
 
-The enrollment guide below uses the available gateway registry. The Telegram
-tasks later on this page remain proposed. If you're starting a chat, see the
+You can enroll an Agent Host and open a tunnel with the gateway. Telegram
+tasks remain planned. If you're starting a chat, see the
 [quickstart](quickstart.md).
 
 For the channel registration workflow, see
@@ -57,8 +57,9 @@ current build but does not erase registry records or convert the store.
    check; it does not connect an agent session. The administrator can select
    **Refresh registry** to see that ID listed as **Offline**.
 
-Tunnel connection, event delivery and online presence are unavailable in this
-version; enrollment does not start them. See the
+Enrollment does not start a tunnel. The
+[tunnel command](#open-an-agent-tunnel) is a separate opt-in; event
+delivery and online presence are unavailable in this version. See the
 [signed request contract](reference.md#signed-agent-request-contract) if you
 build a native integration.
 
@@ -74,6 +75,50 @@ reused. The old link may already have been consumed; never assume a failed
 response means it is safe to reuse. If the origin differs, stop and investigate
 before proceeding. An already enrolled store cannot enroll again.
 
+## Open an agent tunnel
+
+Use `tunnel` to keep an outbound connection open using your saved enrollment.
+Conversations, runtime drivers, session recovery and event delivery remain
+unavailable.
+
+You need built Host and gateway applications, an enabled enrollment
+with an unexpired certificate, and the Host's protected state directory. The
+gateway administrator must provide a reachable agent HTTPS origin on port 443
+with a valid TLS certificate and WebSocket forwarding. If an access proxy is
+required, supply the same [proxy configuration](reference.md#agent-host-proxy-header-configuration)
+and referenced environment values to the tunnel process.
+
+1. Stop other processes using the Host store. Set `host_state_dir` to the
+   absolute directory used for enrollment. Run the existing offline check:
+
+   ```sh
+   pnpm --filter '@agent-gateway/agent-host' run start start --state-dir "$host_state_dir"
+   ```
+
+   Its `Agent ready: <agent-id>` result confirms local identity only. It does
+   not check gateway reachability or whether the administrator disabled access.
+
+2. Run the command from the repository root after
+   [building the Host](local-development.md#agent-host-and-telegram-diagnostics):
+
+   ```sh
+   pnpm --filter '@agent-gateway/agent-host' run start tunnel --state-dir "$host_state_dir"
+   ```
+
+3. Keep the process running and watch stderr. `tunnel ready` means protocol
+   initialization succeeded. `tunnel retrying` includes `reason` and `delay-ms`;
+   let it retry temporary outages. `tunnel paused` includes a reason and
+   restart guidance. A paused process stays running but makes no new attempts;
+   stop it before correcting the cause and restarting. The admin registry still
+   displays **Offline**, even when the tunnel is ready.
+4. Stop with Ctrl+C and wait for `tunnel stopped` and process exit before
+   reopening the store.
+
+For `paused`, follow the [failure guidance](reference.md#tunnel-failures-and-limits).
+After an administrator re-enables access, stop and restart the intended Host.
+Restarting cannot repair an expired certificate; no renewal command or automatic
+reenrollment is provided. Keep the saved identity.
+
 ## Manage invitations and agents
 
 Only the designated administrator can use these controls. The protected page
@@ -87,7 +132,10 @@ registry** and inspect the committed state before repeating an operation.
 For a lost invitation response, issue a new link; the old token cannot be
 retrieved. If the old link is still listed, revoke its ID first.
 
-## Resume a conversation
+Saved **Disable** changes also end the current connection. See
+[disable and restore tunnel access](access.md#disable-and-restore-tunnel-access).
+
+## Resume a conversation (planned)
 
 1. Send `/sessions` in the main chat.
 2. Choose the agent and the conversation you want to continue.
@@ -95,7 +143,7 @@ retrieved. If the old link is still listed, revoke its ID first.
 
 Your message continues the selected conversation with its earlier context.
 
-## Review a pending request
+## Review a pending request (planned)
 
 An agent may ask for permission before it takes an action. Anyone with
 [access to that agent](access.md) can respond, so check that the request

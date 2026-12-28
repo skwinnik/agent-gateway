@@ -82,6 +82,7 @@ try {
     {
       encoding: "utf8",
       env: { ...process.env, ACCEPTED_GATEWAY_ENTRY: entry, ACCEPTED_GATEWAY_REVISION: revision },
+      timeout: 600000,
       stdio: "ignore",
     },
   );
@@ -100,6 +101,9 @@ try {
     ["accepted serving enabled", 24],
     ["accepted registry", 1],
     ["accepted agent requests", 1],
+    ["accepted agent tunnels", 27],
+    ["accepted Host real gateway", 2],
+    ["accepted Host independent peer", 15],
     ["accepted channel access", 7],
   ];
   const expectedCount = expectedGroups.reduce((total, [, count]) => total + count, 0);
@@ -125,6 +129,23 @@ try {
   assert.equal(results.length, expectedCount);
   assert.ok(
     results.every((result) => result.status === "passed" && !result.failureMessages.length),
+  );
+  for (const result of results) {
+    assert.equal(
+      expectedGroups.filter(([group]) => result.ancestorTitles.includes(group)).length,
+      1,
+      "Every assertion belongs to exactly one expected group",
+    );
+    assert.equal(
+      new Set(result.ancestorTitles).size,
+      result.ancestorTitles.length,
+      "No duplicated group ancestors",
+    );
+  }
+  assert.equal(
+    new Set(results.map((result) => JSON.stringify([result.ancestorTitles, result.title]))).size,
+    results.length,
+    "No duplicate acceptance registrations",
   );
   for (const [group, count] of expectedGroups) {
     const registered = results.filter((result) => result.ancestorTitles.includes(group));

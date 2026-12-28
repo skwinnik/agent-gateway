@@ -43,6 +43,13 @@ function noOperation(response) {
   expect(response.headers["receipt"], "no receipt").toBeUndefined();
 }
 
+function upgraded(response) {
+  expect(response.status, "valid signed upgrade").toBe(101);
+  expect(response.upgraded).toBe(true);
+  expect(typeof response.headers["sec-websocket-accept"]).toBe("string");
+  expect(response.headers.receipt).toBeUndefined();
+}
+
 function denied(response) {
   expect(response.status, "invalid agent proof").toBe(403);
   expect(response.upgraded, "denial never upgrades").toBe(false);
@@ -304,13 +311,13 @@ export function agentRequestAcceptance(options = {}) {
           phase = "upgrades";
           const hostUpgrade = hostRequest(await prepare("upgrade"));
           phase = "host upgrade valid";
-          noOperation(await send(hostUpgrade));
+          upgraded(await send(hostUpgrade));
           phase = "host upgrade replay";
           denied(await send(hostUpgrade));
           phase = "host upgrade fresh";
-          noOperation(await send(hostRequest(await prepare("upgrade"))));
+          upgraded(await send(hostRequest(await prepare("upgrade"))));
           phase = "native upgrade valid";
-          noOperation(await send(await native("upgrade")));
+          upgraded(await send(await native("upgrade")));
           phase = "wrong host";
           const wrongHost = await native("event", { body: eventBytes });
           const wrongAuthority = await send({
