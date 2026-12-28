@@ -15,6 +15,12 @@ export const gatewaySchema = [
   "CREATE TABLE agents (id TEXT PRIMARY KEY, spki_sha256 TEXT NOT NULL, certificate_pem TEXT NOT NULL, created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1))) STRICT",
   "CREATE TABLE issuer (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), private_key_pem TEXT NOT NULL, certificate_pem TEXT NOT NULL) STRICT",
 ];
+export const gatewayReplaySchema = [
+  "ALTER TABLE agents ADD COLUMN certificate_fingerprint TEXT",
+  "CREATE UNIQUE INDEX agents_certificate_fingerprint ON agents(certificate_fingerprint)",
+  "CREATE TABLE agent_nonces (fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64 AND fingerprint NOT GLOB '*[^0-9a-f]*'), nonce TEXT NOT NULL CHECK (length(nonce) = 43 AND nonce NOT GLOB '*[^A-Za-z0-9_-]*'), expires_at INTEGER NOT NULL CHECK (expires_at >= 0), PRIMARY KEY (fingerprint, nonce)) STRICT, WITHOUT ROWID",
+  "CREATE INDEX agent_nonces_expiry ON agent_nonces(expires_at)",
+];
 export const hostSchema = [
   "CREATE TABLE host_identity (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), state TEXT NOT NULL CHECK (state IN ('pending', 'enrolled')), origin TEXT NOT NULL, private_key_pem TEXT NOT NULL, agent_id TEXT, certificate_pem TEXT, issuer_certificate_pem TEXT, issuer_fingerprint TEXT, CHECK ((state = 'pending' AND agent_id IS NULL AND certificate_pem IS NULL AND issuer_certificate_pem IS NULL AND issuer_fingerprint IS NULL) OR (state = 'enrolled' AND agent_id IS NOT NULL AND certificate_pem IS NOT NULL AND issuer_certificate_pem IS NOT NULL AND issuer_fingerprint IS NOT NULL))) STRICT",
 ];
@@ -24,9 +30,11 @@ function expectedObjects(version: number, role: StorageRole): unknown[] {
   const expected = new sqlite.DatabaseSync(":memory:");
   try {
     expected.exec(
-      [schema, ...(version === 2 ? (role === "gateway" ? gatewaySchema : hostSchema) : [])].join(
-        ";",
-      ),
+      [
+        schema,
+        ...(version >= 2 ? (role === "gateway" ? gatewaySchema : hostSchema) : []),
+        ...(version === 3 ? gatewayReplaySchema : []),
+      ].join(";"),
     );
     return expected
       .prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY name")
@@ -48,12 +56,16 @@ export function validate(db: DatabaseSync, role: StorageRole): StorageMetadata {
   if (pages * pageSize > maxDatabaseBytes) throw new Error("Storage database size limit");
   if (
     scalar("PRAGMA application_id") !== applicationId ||
-    ![1, 2].includes(Number(scalar("PRAGMA user_version"))) ||
+    ![1, 2, 3].includes(Number(scalar("PRAGMA user_version"))) ||
     scalar("PRAGMA journal_mode") !== "wal"
   )
     throw new Error("Unsupported storage headers");
   const version = scalar("PRAGMA user_version");
-  if ((version !== 1 && version !== 2) || (version === 2 && role === "telegram"))
+  if (
+    (version !== 1 && version !== 2 && version !== 3) ||
+    (version === 2 && role === "telegram") ||
+    (version === 3 && role !== "gateway")
+  )
     throw new Error("Unsupported storage version");
   const objects = db
     .prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY name")

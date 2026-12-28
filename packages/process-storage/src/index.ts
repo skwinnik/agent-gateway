@@ -18,6 +18,7 @@ import {
 
 import { createTransactions } from "./transaction.ts";
 import { registryOperations } from "./registry.ts";
+import { migrateGatewayReplay, replayOperations } from "./replay.ts";
 import { hostOperations } from "./host-identity.ts";
 import type { StorageRole, StorageMetadata } from "./types.ts";
 
@@ -94,6 +95,7 @@ export function openStore({
       const actual = validate(db, role);
       if (!inspected || !same(actual, inspected.metadata))
         throw new Error("Storage metadata identity changed");
+      if (role === "gateway" && actual.schemaVersion === 2) migrateGatewayReplay(db);
     }
     db.prepare("UPDATE storage_metadata SET generation=generation+1 WHERE singleton=1").run();
     validate(db, role);
@@ -104,6 +106,7 @@ export function openStore({
     checkCapacity(stateDir, inventory(file));
     const engine = createTransactions(openedDb, {
       ...registryOperations(openedDb),
+      ...replayOperations(openedDb),
       ...hostOperations(openedDb),
       metadata: () => validate(openedDb, role),
       advanceGeneration: () => {

@@ -365,6 +365,7 @@ test("production transactions expose bounded metadata operations, no SQL or data
         s.transaction((tx) => {
           escaped = tx;
           expect(Object.keys(tx).sort()).toEqual([
+            "admitAgentNonce",
             "advanceGeneration",
             "beginHostIdentity",
             "canEnroll",
@@ -373,6 +374,7 @@ test("production transactions expose bounded metadata operations, no SQL or data
             "initializeRegistry",
             "issueLink",
             "metadata",
+            "readAgentCredential",
             "readHostIdentity",
             "readIssuer",
             "registrySnapshot",

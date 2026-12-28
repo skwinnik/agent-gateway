@@ -8,7 +8,7 @@ const digest = /^[0-9a-f]{64}$/;
 function safeTime(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
-export function validateProductRows(db: DatabaseSync, role: StorageRole, version: 1 | 2): void {
+export function validateProductRows(db: DatabaseSync, role: StorageRole, version: 1 | 2 | 3): void {
   if (version === 1) return;
   if (role === "gateway") {
     const defaults = db.prepare("SELECT * FROM registry_defaults").all();
@@ -70,6 +70,9 @@ export function validateProductRows(db: DatabaseSync, role: StorageRole, version
         typeof row.certificate_pem !== "string" ||
         row.certificate_pem.length > 8192 ||
         !safeTime(row.created_at) ||
+        (version === 3 &&
+          (typeof row.certificate_fingerprint !== "string" ||
+            !digest.test(row.certificate_fingerprint))) ||
         (row.disabled !== 0 && row.disabled !== 1)
       )
         throw new Error("Invalid registry state");
@@ -84,11 +87,29 @@ export function validateProductRows(db: DatabaseSync, role: StorageRole, version
           !cert.verify(issuer.publicKey) ||
           cert.subject !== `CN=${row.id}` ||
           cert.subjectAltName !== `URI:urn:agent-gateway:agent:${row.id}` ||
-          spki !== row.spki_sha256
+          spki !== row.spki_sha256 ||
+          (version === 3 &&
+            createHash("sha256").update(cert.raw).digest("hex") !== row.certificate_fingerprint)
         )
           throw new Error("Invalid registry state");
       } catch {
         throw new Error("Invalid registry state");
+      }
+    }
+    if (version === 3) {
+      const nonces = db.prepare("SELECT fingerprint, nonce, expires_at FROM agent_nonces").all();
+      if (nonces.length > 10000) throw new Error("Invalid replay state");
+      for (const row of nonces) {
+        if (
+          typeof row.fingerprint !== "string" ||
+          !digest.test(row.fingerprint) ||
+          typeof row.nonce !== "string" ||
+          !/^[A-Za-z0-9_-]{43}$/.test(row.nonce) ||
+          Buffer.from(row.nonce, "base64url").length !== 32 ||
+          Buffer.from(row.nonce, "base64url").toString("base64url") !== row.nonce ||
+          !safeTime(row.expires_at)
+        )
+          throw new Error("Invalid replay state");
       }
     }
     return;

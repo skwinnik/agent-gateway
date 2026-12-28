@@ -122,14 +122,14 @@ function stateBytes(dir: string): Map<string, string> {
   );
 }
 
-test("gateway v1 migrates only on explicit registry initialization", () => {
+test("gateway v1 migrates to v3 only on explicit registry initialization", () => {
   fixture("gateway", (dir) => {
     const before = inspectStore({ role: "gateway", stateDir: dir });
     expect(before.schemaVersion).toBe(1);
     const store = openStore({ role: "gateway", stateDir: dir });
     expect(store.metadata.schemaVersion).toBe(1);
     store.transaction((tx) => tx.initializeRegistry(issuer(dir)));
-    expect(store.metadata.schemaVersion).toBe(2);
+    expect(store.metadata.schemaVersion).toBe(3);
     expect(store.metadata.identity).toBe(before.identity);
     expect(store.metadata.synchronous).toBe(2);
     expect(store.transaction((tx) => tx.registrySnapshot(0))).toEqual({
@@ -139,7 +139,7 @@ test("gateway v1 migrates only on explicit registry initialization", () => {
     });
     expect(store.transaction((tx) => tx.readIssuer())?.issuerCertificatePem).toBeTruthy();
     store.close();
-    expect(inspectStore({ role: "gateway", stateDir: dir }).schemaVersion).toBe(2);
+    expect(inspectStore({ role: "gateway", stateDir: dir }).schemaVersion).toBe(3);
     expect(() => inspectStore({ role: "agent-host", stateDir: dir })).toThrow();
     expect(statSync(join(dir, "state.sqlite")).mode & 0o777).toBe(0o600);
   });
@@ -419,7 +419,7 @@ test("real consume crashes preserve assignment and link as one commit", async ()
       expect(result.code).toBeNull();
       expect(result.signal).toBe("SIGKILL");
       expect(result.ack).toBe(stage === "ack");
-      expect(inspectStore({ role: "gateway", stateDir: dir }).schemaVersion).toBe(2);
+      expect(inspectStore({ role: "gateway", stateDir: dir }).schemaVersion).toBe(3);
       const reopened = openStore({ role: "gateway", stateDir: dir });
       expect(reopened.transaction((tx) => tx.canEnroll(tokenDigest, 1000))).toBe(
         stage === "before",
@@ -437,7 +437,7 @@ test("real consume crashes preserve assignment and link as one commit", async ()
   }
 }, 20000);
 
-test("interrupted v1 to v2 migration reopens as complete v1 or v2", () => {
+test("interrupted v1 to v3 migration reopens as complete v1 or v3", () => {
   for (const stage of ["migrate-before", "migrate-after", "migrate-ack"]) {
     fixture("gateway", (dir) => {
       const initial = inspectStore({ role: "gateway", stateDir: dir });
@@ -451,7 +451,7 @@ test("interrupted v1 to v2 migration reopens as complete v1 or v2", () => {
       expect(stage === "migrate-ack" ? child.stdout : "").toBe(
         stage === "migrate-ack" ? "ack" : "",
       );
-      const expected = stage === "migrate-before" ? 1 : 2;
+      const expected = stage === "migrate-before" ? 1 : 3;
       const recovered = inspectStore({ role: "gateway", stateDir: dir });
       expect(recovered.schemaVersion).toBe(expected);
       expect(recovered.identity).toBe(initial.identity);
@@ -462,7 +462,7 @@ test("interrupted v1 to v2 migration reopens as complete v1 or v2", () => {
   }
 });
 
-test("v1 and v2 inspection leaves original bytes and sidecars unchanged", () => {
+test("v1 and v3 inspection leaves original bytes and sidecars unchanged", () => {
   fixture("gateway", (dir) => {
     for (const version of [1, 2]) {
       if (version === 2) {
@@ -471,7 +471,9 @@ test("v1 and v2 inspection leaves original bytes and sidecars unchanged", () => 
         store.close();
       }
       const before = stateBytes(dir);
-      expect(inspectStore({ role: "gateway", stateDir: dir }).schemaVersion).toBe(version);
+      expect(inspectStore({ role: "gateway", stateDir: dir }).schemaVersion).toBe(
+        version === 2 ? 3 : 1,
+      );
       expect(stateBytes(dir)).toEqual(before);
       expect(() => inspectStore({ role: "agent-host", stateDir: dir })).toThrow();
       expect(stateBytes(dir)).toEqual(before);

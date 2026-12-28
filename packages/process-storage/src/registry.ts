@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, X509Certificate } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { gatewaySchema, maxDatabaseBytes, validate } from "./schema.ts";
+import { migrateGatewayReplay } from "./replay.ts";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const digest = /^[0-9a-f]{64}$/;
@@ -80,7 +81,7 @@ function issuer(input: IssuerInput): void {
 }
 function requireGateway(db: DatabaseSync): void {
   const row = db.prepare("SELECT role, schema_version FROM storage_metadata").get();
-  if (row?.role !== "gateway" || row.schema_version !== 2)
+  if (row?.role !== "gateway" || (row.schema_version !== 2 && row.schema_version !== 3))
     throw new Error("Gateway registry unavailable");
 }
 function withinSize(db: DatabaseSync): boolean {
@@ -165,6 +166,7 @@ export function registryOperations(db: DatabaseSync): RegistryOperations {
       db.prepare("UPDATE storage_metadata SET schema_version=2 WHERE singleton=1").run();
       requireSize(db);
       validate(db, "gateway");
+      migrateGatewayReplay(db);
     },
     registrySnapshot(now: number): RegistrySnapshot {
       requireGateway(db);
@@ -285,8 +287,14 @@ export function registryOperations(db: DatabaseSync): RegistryOperations {
       db.exec("SAVEPOINT consume_link");
       try {
         db.prepare(
-          "INSERT INTO agents (id, spki_sha256, certificate_pem, created_at) VALUES (?, ?, ?, ?)",
-        ).run(input.agentId, input.spkiSha256, input.certificatePem, now);
+          "INSERT INTO agents (id, spki_sha256, certificate_pem, created_at, certificate_fingerprint) VALUES (?, ?, ?, ?, ?)",
+        ).run(
+          input.agentId,
+          input.spkiSha256,
+          input.certificatePem,
+          now,
+          createHash("sha256").update(new X509Certificate(input.certificatePem).raw).digest("hex"),
+        );
         db.prepare("DELETE FROM enrollment_links WHERE token_digest=?").run(input.tokenDigest);
         if (!withinSize(db)) {
           db.exec("ROLLBACK TO consume_link; RELEASE consume_link");
