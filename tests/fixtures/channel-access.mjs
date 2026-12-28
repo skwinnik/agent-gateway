@@ -103,7 +103,9 @@ export function channelAccessAcceptance(options = {}) {
         const health = await send("GET", "/healthz", [["Host", channelHost]]);
         expect(health.status).toBe(200);
         expect(health.body).toBe("ok");
-        expect((await send("POST", checkTarget, [["Host", channelHost]])).status).toBe(404);
+        const unconfiguredMiss = await send("POST", checkTarget, [["Host", channelHost]]);
+        expect(unconfiguredMiss.status).toBe(404);
+        expect(unconfiguredMiss.headers["cache-control"]).toBeUndefined();
         expect(
           (await send("GET", "/api/admin/channels", [["Host", settings().GATEWAY_ADMIN_HOST]]))
             .status,
@@ -619,6 +621,7 @@ export function channelAccessAcceptance(options = {}) {
         for (const target of [
           checkTarget + "/",
           checkTarget + "?x=1",
+          "/api/channel/access/%63heck",
           "/api/admin/channels",
           "/api/agent/register",
         ])

@@ -406,7 +406,7 @@ test("server gates raw adapter variants before administrative verification", asy
   }
 });
 
-test("channel-only server marks exact-path misses no-store before reading bodies", async () => {
+test("channel-only server marks generic misses no-store before reading bodies", async () => {
   const { store } = fixture();
   const server = createGatewayServer({
     revision: "a".repeat(40),
@@ -437,7 +437,11 @@ test("channel-only server marks exact-path misses no-store before reading bodies
       socket.once("error", reject);
     });
   try {
-    for (const target of ["/api/channel/access/check?", "/api/channel/access/check/"]) {
+    for (const target of [
+      "/api/channel/access/check?",
+      "/api/channel/access/check/",
+      "/api/channel/access/%63heck",
+    ]) {
       const reply = await raw(target, "POST", "channel.example.test");
       expect(reply).toMatch(/^HTTP\/1\.1 404 /);
       expect(reply).toMatch(/\r\nCache-Control: no-store\r\n/i);
@@ -445,7 +449,7 @@ test("channel-only server marks exact-path misses no-store before reading bodies
     }
     const adminMiss = await raw("/api/admin/channels?x=1", "GET", "admin.example.test");
     expect(adminMiss).toMatch(/^HTTP\/1\.1 404 /);
-    expect(adminMiss).not.toMatch(/\r\nCache-Control:/i);
+    expect(adminMiss).toMatch(/\r\nCache-Control: no-store\r\n/i);
     expect(adminMiss.split("\r\n\r\n")[1]).toBe("");
   } finally {
     server.closeAllConnections();

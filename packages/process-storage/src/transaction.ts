@@ -14,6 +14,7 @@ export function createTransactions<O extends Record<string, (...args: never[]) =
   let active = false;
   let retired = false;
   let closed = false;
+  const rolledBackScopes = new WeakSet<object>();
   function transaction<T>(
     callback: (tx: O) => T,
     ..._sync: T extends PromiseLike<unknown> ? [never] : []
@@ -32,6 +33,7 @@ export function createTransactions<O extends Record<string, (...args: never[]) =
     let live = true;
     let storageError: unknown;
     let operationFailed = false;
+    const issuedScopes: object[] = [];
     let phase = "begin";
     const wrappers = new Map<string, (...args: never[]) => unknown>();
     const wrapper = (name: string): ((...args: never[]) => unknown) | undefined => {
@@ -43,7 +45,17 @@ export function createTransactions<O extends Record<string, (...args: never[]) =
         if (!live) throw new Error("Transaction handle expired");
         if (operationFailed) throw storageError;
         try {
-          return operation(...args);
+          if (
+            name === "isCurrent" &&
+            typeof args[0] === "object" &&
+            args[0] !== null &&
+            rolledBackScopes.has(args[0])
+          )
+            return false;
+          const result = operation(...args);
+          if (name === "checkChannelAccess" && typeof result === "object" && result !== null)
+            issuedScopes.push(result);
+          return result;
         } catch (error) {
           operationFailed = true;
           storageError = error;
@@ -81,6 +93,7 @@ export function createTransactions<O extends Record<string, (...args: never[]) =
       return result;
     } catch (error) {
       live = false;
+      for (const scope of issuedScopes) rolledBackScopes.add(scope);
       try {
         if (db.isTransaction) db.exec("ROLLBACK");
       } catch {

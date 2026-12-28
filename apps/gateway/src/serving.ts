@@ -121,11 +121,7 @@ export function createGatewayServer(options: {
         !channelAdmin &&
         (request.method !== "GET" || !request.url || !adminPaths.has(request.url))
       ) {
-        if (
-          channel &&
-          request.method === "POST" &&
-          request.url?.startsWith("/api/channel/access/check")
-        ) {
+        if (channel) {
           response.setHeader("Cache-Control", "no-store");
           if (!request.complete) {
             request.pause();
