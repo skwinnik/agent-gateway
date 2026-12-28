@@ -31,7 +31,12 @@ Each eligible request SHALL carry one RFC 9421 signature labeled `agent`, using 
 
 ### Requirement: Verified registry identity and revocation
 
-The gateway SHALL derive the agent ID only from a verified registered certificate whose issuer, purpose, validity, key binding and registry record are valid. It SHALL read the current durable disabled state on every request; disabling revokes request authority until the parent registry re-enables that same identity.
+The gateway SHALL derive agent ID only from the registered leaf certificate selected by its DER SHA-256 fingerprint `keyid`. It SHALL validate the issuer, purpose, validity, SAN ID and SPKI SHA-256 binding to the current registry row. It SHALL read durable disabled state for every attempt; disable revokes request authority until re-enable of the same identity.
+
+#### Scenario: Existing registry certificate fields
+
+- **WHEN** the verifier reads a ledger 05 agent row containing `certificate_pem`, `spki_sha256`, `id` and `disabled`
+- **THEN** it derives the leaf fingerprint from certificate DER, checks the singleton issuer certificate and binds the leaf key and SAN ID to that row without requiring a stored fingerprint column
 
 #### Scenario: Disabled or mismatched credential
 

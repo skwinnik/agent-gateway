@@ -8,7 +8,7 @@ Let an Agent Host pass an access proxy on its configured gateway origin without 
 
 ### Requirement: Optional origin-bound header configuration
 
-The Agent Host SHALL accept an optional map of HTTP header names to resolved secret values bound to one configured HTTPS origin. It SHALL validate the origin, names and nonempty values before a network request. A missing referenced secret SHALL fail locally, and an empty map SHALL remain valid.
+The Agent Host SHALL accept an optional map of HTTP header names to resolved secret values bound to one configured canonical HTTPS DNS origin without an explicit port, matching the ledger 05 Agent Host enrollment origin. It SHALL validate the origin, names and nonempty values before a network request. A missing referenced secret SHALL fail locally, and an empty map SHALL remain valid.
 
 #### Scenario: Configured registration
 

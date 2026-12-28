@@ -2,7 +2,7 @@
 
 ## Why
 
-Enrollment in `gateway-registry-enrollment` creates a durable agent identity, but possession of that identity alone cannot authenticate later requests through a TLS-terminating proxy. This change defines request proof and replay protection before tunnel and event capabilities are implemented.
+The implemented and synchronized ledger 05 registry creates a durable agent identity, but possession of that identity alone cannot authenticate later requests through a TLS-terminating proxy. This change defines request proof and replay protection before tunnel and event capabilities are implemented.
 
 ## What Changes
 
@@ -22,8 +22,12 @@ Enrollment in `gateway-registry-enrollment` creates a durable agent identity, bu
 
 ### Modified Capabilities
 
-Ledger 05's proposed enrollment contract is a dependency. Align the route exceptions in `technical/administrative-access`, `technical/application-boundaries` and `technical/gateway-image-delivery`, the credential scope in `technical/agent-registry-enrollment` and the schema in `technical/durable-process-storage` after the parent specs synchronize. Keep those changes out of the parent PR.
+- `technical/administrative-access`: Preserve the exact human Access gate and add separately authenticated signed-agent routes without administrative key retrieval; retain exact packed metadata, members and notices.
+- `technical/application-boundaries`: Extend only the configured gateway route exception and isolated package behavior; keep source, diagnostic and sibling application boundaries.
+- `technical/gateway-image-delivery`: Extend the minimal gateway's configured route exception while preserving probes, revision, packaging and delivery constraints.
+- `technical/agent-registry-enrollment`: Make enrolled credentials eligible for separate signed-request proof, while registration remains unsigned and possession alone authorizes nothing.
+- `technical/durable-process-storage`: Migrate the implemented gateway registry v2 to gateway v3 for durable nonce state; preserve role isolation, preflight, durability and restart recovery.
 
 ## Impact
 
-The planned work touches gateway ingress and process storage, Agent Host request construction, an independent native-client fixture, adjacent tests, actual packed-gateway acceptance and relevant `public-docs/` pages. A maintained RFC 9421 library must be selected only after local compatibility and release-age review. No deployment, publication, secrets or later transport and delivery work is included.
+The planned work touches gateway ingress and process storage, Agent Host request construction, an independent native-client fixture, adjacent tests, actual packed-gateway acceptance and relevant `public-docs/` pages. A maintained RFC 9421 library must be selected only after local compatibility and release-age review. Ledger 05 exposes `GATEWAY_AGENT_ORIGIN` as canonical HTTPS DNS without a port, exact `POST /api/agent/register`, gateway registry v2, Agent Host identity v2 and the issuer/agent rows described in the design. These concrete interfaces are the starting contract for implementation. No deployment, publication, secrets or later transport and delivery work is included.

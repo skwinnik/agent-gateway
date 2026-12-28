@@ -2,13 +2,13 @@
 
 ## 1. Dependency and signature profile
 
-- [ ] 1.1 Check the implemented ledger 05 registry, issuer certificate, Host identity and storage schema against this change's contracts; align the affected route, schema and credential-scope deltas with the synchronized parent specs, run strict validation and verify the mapped interfaces with adjacent synthetic registration and reopen tests before writing the authenticator.
+- [x] 1.1 Check the implemented ledger 05 registry API, issuer and leaf certificate binding, Host identity, canonical origin and gateway/Host schemas against this change; carry full parent requirements and scenarios into corresponding MODIFIED deltas for route, package, credential and storage exceptions, reconcile proposal/design, run strict validation, and verify with focused adjacent synthetic enrollment, certificate and registry/reopen tests before writing the authenticator.
 - [ ] 1.2 Evaluate a maintained RFC 9421 library with local Node 24 signed-request fixtures for both upgrade and event profiles, including proxy-preserved authority and negative canonicalization cases; pin it only after compatibility, license, integrity and 24-hour release-age review, then verify frozen installation and notices. Do not implement signature-base or ECDSA code.
 
 ## 2. Durable replay and registry authority
 
 - [ ] 2.1 Add an exact versioned gateway nonce schema and atomic migration from ledger 05's registry store, with typed synchronous admission and bounded expiry pruning; verify adjacent tests for role isolation, preflight, interrupted migration, duplicate races, storage failure, capacity, restart and commit-before-result.
-- [ ] 2.2 Resolve the certificate fingerprint to a valid issuer-signed registry identity and check its current disabled state on every request; verify tests for expired, wrong-purpose, mismatched and disabled credentials, plus re-enable after validated reopen.
+- [ ] 2.2 Extend the typed registry transaction with credential lookup, derive the leaf certificate fingerprint from its stored PEM, resolve it to a valid issuer-signed registry identity and check its current disabled state on every request; verify tests for expired, wrong-purpose, mismatched and disabled credentials, plus re-enable after validated reopen.
 
 ## 3. Gateway authentication boundary
 
