@@ -100,6 +100,7 @@ try {
     ["accepted serving enabled", 24],
     ["accepted registry", 1],
     ["accepted agent requests", 1],
+    ["accepted channel access", 7],
   ];
   const expectedCount = expectedGroups.reduce((total, [, count]) => total + count, 0);
   assert.equal(report.success, true);
