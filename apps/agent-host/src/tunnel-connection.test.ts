@@ -411,3 +411,78 @@ test("control pong output obeys the same queue cap", async () => {
     saved.cleanup();
   }
 }, 3000);
+
+test.each(["success", "rejection"])(
+  "synchronous preparation %s crossing the deadline rejects late work before timers run",
+  async (kind) => {
+    const saved = await savedTunnelIdentity();
+    const prepared = await prepareTunnelRequest({
+      stateDir: saved.stateDir,
+      requestUrl: `${origin}/api/agent/tunnel`,
+    });
+    const peer = await tunnelPeer();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    const lookup = vi.fn(loopback);
+    const phases: string[] = [];
+    const failures: TunnelFailure[] = [];
+    const abort = new AbortController();
+    const run = runTunnelConnection(
+      { stateDir: saved.stateDir, origin },
+      abort.signal,
+      { phase: (phase) => phases.push(phase), failed: (failure) => failures.push(failure) },
+      {
+        tcpPort: peer.port,
+        ca: peer.ca,
+        lookup,
+        prepare: async () => {
+          clock.mockReturnValue(5100);
+          if (kind === "rejection") throw new Error("Synthetic preparation failure");
+          return prepared;
+        },
+      },
+    );
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(lookup).not.toHaveBeenCalled();
+      expect(failures).toEqual([{ retry: true, reason: "dial-timeout" }]);
+      expect(await run).toEqual(failures[0]);
+      expect(phases).toEqual([]);
+    } finally {
+      abort.abort();
+      await run;
+      clock.mockRestore();
+      await peer.close();
+      saved.cleanup();
+    }
+  },
+);
+
+test("late successful upgrade cannot initialize before the dial timer callback", async () => {
+  const saved = await savedTunnelIdentity();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+  const peer = await tunnelPeer(() => clock.mockReturnValue(5100));
+  const abort = new AbortController();
+  const phases: string[] = [];
+  try {
+    const result = await runTunnelConnection(
+      { stateDir: saved.stateDir, origin },
+      abort.signal,
+      {
+        phase(phase) {
+          phases.push(phase);
+          abort.abort();
+        },
+        failed() {},
+      },
+      { tcpPort: peer.port, ca: peer.ca, lookup: loopback },
+    );
+    expect(result).toEqual({ retry: true, reason: "dial-timeout" });
+    expect(phases).toEqual([]);
+  } finally {
+    abort.abort();
+    clock.mockRestore();
+    await peer.close();
+    saved.cleanup();
+  }
+});

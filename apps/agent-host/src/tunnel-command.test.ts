@@ -219,7 +219,7 @@ test("invalid proxy config pauses locally with redacted restart guidance", async
   }
 });
 
-test.each(["dns", "tcp", "tls", "upgrade"])(
+test.each(["dns", "tcp", "tls", "upgrade", "storage"])(
   "actual CLI %s has one five-second total dial deadline",
   async (stage) => {
     const saved = await savedTunnelIdentity();
@@ -251,6 +251,12 @@ test.each(["dns", "tcp", "tls", "upgrade"])(
       expect(run.output().match(/tunnel connecting/g)).toHaveLength(1);
       await run.close("SIGTERM");
       if (stage === "dns") expect(run.output()).toContain("fixture dns drained");
+      if (stage === "storage") {
+        expect(run.output()).toContain("fixture storage pending");
+        expect(run.output()).toContain("fixture storage timed out and drained");
+        expect(run.output()).not.toContain("fixture dial entered");
+        expect(run.output()).not.toContain("reason=credentials");
+      }
     } finally {
       await run.cleanup();
       for (const socket of sockets) socket.destroy();
@@ -261,3 +267,24 @@ test.each(["dns", "tcp", "tls", "upgrade"])(
   },
   15_000,
 );
+
+test("actual CLI prompt saved-state preparation failure remains credentials", async () => {
+  const saved = await savedTunnelIdentity();
+  const peer = await tunnelPeer();
+  const run = launch(saved.stateDir, peer.port, peer.caFile, "storage-reject");
+  try {
+    await run.waitFor("tunnel connecting");
+    const started = performance.now();
+    await run.waitFor("reason=credentials");
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(run.output()).toContain("fixture storage rejected");
+    expect(run.output()).not.toContain("fixture dial entered");
+    expect(run.output()).not.toContain("reason=dial-timeout");
+    expect(run.output().match(/tunnel connecting/g)).toHaveLength(1);
+    await run.close("SIGTERM");
+  } finally {
+    await run.cleanup();
+    await peer.close();
+    saved.cleanup();
+  }
+});

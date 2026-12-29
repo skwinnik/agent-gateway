@@ -34,18 +34,45 @@ process.on("message", async (message) => {
         }
       }
       process.send({ selfcheck: true, valid: manual.status === 302 && rejected === 2 });
-    } else if (message.action === "deadline") {
-      const started = process.uptime();
-      const outgoing = https.get(fixed, { signal: AbortSignal.timeout(100) });
-      outgoing.on("error", () =>
+    } else if (message.action === "deadline" || message.action === "deadline-total") {
+      const abort = new AbortController();
+      let started;
+      let deadline;
+      let failure;
+      const expire = () => abort.abort(deadline.reason);
+      const arm = (command) => {
+        if (command?.administrative !== "selfcheck" || command.action !== "arm-deadline") return;
+        process.removeListener("message", arm);
+        started = process.uptime();
+        deadline = AbortSignal.timeout(100);
+        deadline.addEventListener("abort", expire, { once: true });
+        process.send({ deadlineArmed: true });
+      };
+      process.on("message", arm);
+      if (message.action === "deadline-total")
+        arm({ administrative: "selfcheck", action: "arm-deadline" });
+      const outgoing = https.get(fixed, { signal: abort.signal });
+      outgoing.on("response", (response) => response.resume());
+      outgoing.on("error", (error) => {
+        failure = error;
+      });
+      outgoing.once("close", () => {
+        process.removeListener("message", arm);
+        deadline?.removeEventListener("abort", expire);
+        const elapsed = process.uptime() - started;
         process.send({
           selfcheck: true,
           valid:
+            abort.signal.aborted &&
+            deadline?.aborted === true &&
+            abort.signal.reason?.name === "TimeoutError" &&
+            failure?.code === "ABORT_ERR" &&
             outgoing.destroyed &&
-            process.uptime() - started >= 0.08 &&
-            process.uptime() - started < 1,
-        }),
-      );
+            (!outgoing.socket || outgoing.socket.destroyed) &&
+            elapsed >= 0.08 &&
+            elapsed < 1,
+        });
+      });
     } else if (message.action === "deny") {
       let denied = 0;
       const attempts = [

@@ -1,4 +1,4 @@
-import { test, expect } from "vite-plus/test";
+import { beforeAll, describe, test, expect } from "vite-plus/test";
 import {
   mkdirSync,
   chmodSync,
@@ -11,8 +11,12 @@ import {
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fixture, launch, stop } from "./source-fixture.mjs";
+import { fixture, gatewayResourceFixture, launch, stop } from "./source-fixture.mjs";
 import { openStore, inspectStore } from "../packages/process-storage/src/index.ts";
+
+beforeAll(() => {
+  if (process.env.STORAGE_BUNDLES !== "1") gatewayResourceFixture();
+});
 
 const offline = resolve("tests/fixtures/storage-offline.cjs");
 function snapshot(dir) {
@@ -39,7 +43,7 @@ function snapshot(dir) {
   expect(result.status).toBe(0);
   return JSON.parse(result.stdout);
 }
-async function withApp(app, fn) {
+function appFixture(app) {
   const f = fixture(app);
   const stateDir = join(f.dir, "state");
   const run = async (args, forbid = false) => {
@@ -53,44 +57,69 @@ async function withApp(app, fn) {
       await stop(child);
     }
   };
+  return { ...f, stateDir, run, cleanup: () => rmSync(f.dir, { recursive: true, force: true }) };
+}
+async function withApp(app, fn) {
+  const f = appFixture(app);
   try {
-    await fn({ ...f, stateDir, run });
+    await fn(f);
   } finally {
-    rmSync(f.dir, { recursive: true, force: true });
+    f.cleanup();
   }
 }
 for (const app of ["gateway", "agent-host", "telegram"]) {
-  test(`${app} init commits and closes before success, status is bounded and non-mutating`, async () => {
-    await withApp(app, async ({ stateDir, run }) => {
-      for (const generation of [1, 2]) {
-        const result = await run(["storage", "init", "--state-dir", stateDir]);
-        expect(result).toMatchObject({
-          code: 0,
-          signal: null,
-          stdout: `${app}: storage initialized\n`,
+  describe(`${app} storage generations`, () => {
+    for (const generation of [1, 2]) {
+      test(`generation ${generation} commits and reports status without mutation`, async () => {
+        await withApp(app, async ({ stateDir, run }) => {
+          if (generation === 2) {
+            const first = openStore({ role: app, stateDir, create: true });
+            first.close();
+            expect(inspectStore({ role: app, stateDir })).toMatchObject({
+              role: app,
+              schemaVersion: 1,
+              generation: 1,
+              journalMode: "wal",
+            });
+          }
+          const result = await run(["storage", "init", "--state-dir", stateDir]);
+          expect(result).toMatchObject({
+            code: 0,
+            signal: null,
+            stdout: `${app}: storage initialized\n`,
+          });
+          expect(result.stderr).not.toMatch(/NETWORK_FORBIDDEN|Error:|at /);
+          const metadata = inspectStore({ role: app, stateDir });
+          expect(metadata).toMatchObject({
+            role: app,
+            schemaVersion: 1,
+            generation,
+            journalMode: "wal",
+          });
+          const before = snapshot(stateDir);
+          const status = await run(["storage", "status", "--state-dir", stateDir]);
+          expect(status.code).toBe(0);
+          expect(status.stdout).toBe(
+            JSON.stringify({
+              role: app,
+              schemaVersion: 1,
+              journalMode: "wal",
+              validation: "valid",
+            }) + "\n",
+          );
+          expect(snapshot(stateDir)).toEqual(before);
+          if (generation === 2) {
+            const store = openStore({ role: app, stateDir });
+            try {
+              for (const name of readdirSync(stateDir))
+                expect(lstatSync(join(stateDir, name)).mode & 0o777).toBe(0o600);
+            } finally {
+              store.close();
+            }
+          }
         });
-        expect(result.stderr).not.toMatch(/NETWORK_FORBIDDEN|Error:|at /);
-        const metadata = inspectStore({ role: app, stateDir });
-        expect(metadata).toMatchObject({
-          role: app,
-          schemaVersion: 1,
-          generation,
-          journalMode: "wal",
-        });
-        const before = snapshot(stateDir);
-        const status = await run(["storage", "status", "--state-dir", stateDir]);
-        expect(status.code).toBe(0);
-        expect(status.stdout).toBe(
-          JSON.stringify({ role: app, schemaVersion: 1, journalMode: "wal", validation: "valid" }) +
-            "\n",
-        );
-        expect(snapshot(stateDir)).toEqual(before);
-      }
-      const store = openStore({ role: app, stateDir });
-      for (const name of readdirSync(stateDir))
-        expect(lstatSync(join(stateDir, name)).mode & 0o777).toBe(0o600);
-      store.close();
-    });
+      });
+    }
   });
   test(`${app} missing status creates nothing`, async () => {
     await withApp(app, async ({ stateDir, run }) => {
