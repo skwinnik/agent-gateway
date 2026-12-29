@@ -515,7 +515,7 @@ test.each(["timeout", "shutdown"])(
       expect(cc.status).toBe(0);
       writeFileSync(records, "");
       await setup(
-        async ({ call, rpc, service }) => {
+        async ({ call, rpc, service, control, observations, keys }) => {
           const start = performance.now();
           const pending = call("verify");
           for (let i = 0; i < 100 && !readFileSync(records, "utf8").trim(); i++)
@@ -545,10 +545,17 @@ test.each(["timeout", "shutdown"])(
             }
             expect(alive).toBe(false);
           }
-          expect(performance.now() - start).toBeLessThan(4000);
-          if (mode === "timeout") expect(performance.now() - start).toBeGreaterThanOrEqual(2800);
+          const elapsed = performance.now() - start;
+          expect(elapsed).toBeLessThan(4000);
+          if (mode === "timeout") expect(elapsed).toBeGreaterThanOrEqual(2800);
+          expect(observations.helper).toBe(1);
+          expect(control.counts.dns).toBe(1);
+          expect(control.counts.headers).toBe(0);
+          expect(control.counts.egress).toBe(0);
           expect(service.calls()).toBe(0);
           expect(service.active()).toBe(0);
+          // DNS denial needs a real signed assertion, but no rotation signer.
+          expect(keys.length).toBe(1);
         },
         {
           ADMIN_TEST_NATIVE_DNS: "1",

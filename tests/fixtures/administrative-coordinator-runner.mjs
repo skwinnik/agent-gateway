@@ -7,7 +7,10 @@ import { settings, signer } from "./administrative-http.mjs";
 if (process.env.AGENT_GATEWAY_LOOKUP_CHILD === "1") runDnsChild();
 else {
   const config = settings();
-  const keys = [signer(config), signer(config)];
+  // Native DNS denial uses only key 0; avoid generating an unused rotation key
+  // inside the same five-second budget as the real three-second resolver timeout.
+  const keys = [signer(config)];
+  if (process.env.ADMIN_TEST_NATIVE_DNS !== "1") keys.push(signer(config));
   const identity = {
     issuer: config.GATEWAY_ACCESS_ISSUER,
     audience: config.GATEWAY_ACCESS_AUD,
