@@ -1817,3 +1817,130 @@ test("review identity regression: refreshed membership cannot retain a contradic
     t.shutdown();
   }
 });
+
+for (const path of ["session interest", "session removal", "chat interest"] as const)
+  for (const late of [false, true])
+    test(`paced cleanup precedes renewed ${path}, late reply ${late}`, () => {
+      const { t, p } = setup([{ ...summary, chats: [member] }]);
+      try {
+        const parent = t.interest("a", summary.resource);
+        expect(parent).toBeDefined();
+        let handle = parent;
+        let resource = summary.resource;
+        let state: Record<string, unknown> = { ...sessionState, chats: [] };
+        if (path === "chat interest") {
+          snapshotReply(p, summary.resource, sessionState);
+          handle = t.interest("a", summary.resource, member.resource);
+          expect(handle).toBeDefined();
+          resource = member.resource;
+          state = { ...member, turns: [] };
+          vi.advanceTimersByTime(10);
+        }
+        const old = p.sent.at(-1);
+        expect(old).toMatchObject({ method: "subscribe", params: { channel: resource } });
+        if (!late) snapshotReply(p, resource, state);
+        if (path === "session removal") {
+          p.notify("root/sessionRemoved", { channel: "ahp-root://", session: resource });
+          p.notify("root/sessionAdded", {
+            channel: "ahp-root://",
+            summary: { ...summary, chats: [member] },
+          });
+        } else handle?.dispose();
+        const renewed = t.interest(
+          "a",
+          summary.resource,
+          path === "chat interest" ? member.resource : undefined,
+        );
+        expect(renewed).toBeDefined();
+        vi.advanceTimersByTime(30);
+        expect(p.sent.filter((r) => r.params.channel === resource).map((r) => r.method)).toEqual([
+          "subscribe",
+          "unsubscribe",
+          "subscribe",
+        ]);
+        snapshotReply(p, resource, state);
+        if (late) {
+          p.emit(
+            "message",
+            Buffer.from(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: old?.id,
+                result: {
+                  snapshot: { resource, fromSeq: 0, state: { ...state, title: "Obsolete" } },
+                },
+              }),
+            ),
+            false,
+          );
+          vi.advanceTimersByTime(30);
+          expect(
+            p.sent.filter((r) => r.params.channel === resource && r.method === "unsubscribe"),
+          ).toHaveLength(1);
+        }
+        const observed = t.read("a")?.sessions[0];
+        expect(
+          path === "chat interest" ? observed?.chats[0]?.state : observed?.state,
+        ).toMatchObject(state);
+        renewed?.dispose();
+      } finally {
+        t.shutdown();
+      }
+    });
+
+for (const kind of ["session", "chat"] as const)
+  test(`resynchronizing a ${kind} retires its previous wire subscription`, () => {
+    const { t, p } = setup([{ ...summary, chats: [member] }]);
+    try {
+      t.interest("a", summary.resource);
+      snapshotReply(p, summary.resource, sessionState);
+      const resource = kind === "session" ? summary.resource : member.resource;
+      if (kind === "chat") {
+        t.interest("a", summary.resource, member.resource);
+        vi.advanceTimersByTime(10);
+        snapshotReply(p, member.resource, { ...member, turns: [] });
+      }
+      action(p, resource, 1, { type: `${kind}/unknown` });
+      vi.advanceTimersByTime(30);
+      expect(p.sent.filter((r) => r.params.channel === resource).map((r) => r.method)).toEqual([
+        "subscribe",
+        "unsubscribe",
+        "subscribe",
+      ]);
+    } finally {
+      t.shutdown();
+    }
+  });
+
+test("refresh retires an unavailable subscription after the resync budget is exhausted", () => {
+  const { t, p } = setup([{ ...summary, chats: [member] }]);
+  try {
+    t.interest("a", summary.resource);
+    snapshotReply(p, summary.resource, { ...sessionState, chats: [] });
+    for (let seq = 1; seq <= 3; seq++) {
+      action(p, summary.resource, seq, { type: "session/unknown" });
+      vi.advanceTimersByTime(30);
+      if (seq < 3) snapshotReply(p, summary.resource, { ...sessionState, chats: [] }, seq);
+    }
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(20000);
+      p.reply("ping", null);
+    }
+    vi.advanceTimersByTime(30);
+    p.reply("listSessions", { items: [{ ...summary, chats: [member] }] });
+    vi.advanceTimersByTime(30);
+    expect(
+      p.sent.filter((r) => r.params.channel === summary.resource).map((r) => r.method),
+    ).toEqual([
+      "subscribe",
+      "unsubscribe",
+      "subscribe",
+      "unsubscribe",
+      "subscribe",
+      "unsubscribe",
+      "subscribe",
+    ]);
+  } finally {
+    t.shutdown();
+  }
+});

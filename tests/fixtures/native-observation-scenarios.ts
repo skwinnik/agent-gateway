@@ -347,6 +347,13 @@ export function registerNativeObservationAcceptance(options: NativeGatewayOption
     async (context) => {
       const identity = await context.gateway.enroll();
       const script = new NativeObservationScript();
+      const state = sessionState();
+      assert.ok(Array.isArray(state.chats));
+      state.chats = state.chats.map((value) => {
+        const member = object(value);
+        return member.resource === activeChat ? { ...member, provider: "override" } : member;
+      });
+      script.states.set(session, state);
       script.states.set(activeChat, {
         ...chat(),
         provider: "override",

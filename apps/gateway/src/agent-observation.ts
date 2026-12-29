@@ -115,7 +115,9 @@ export function createObservationContext(
       "unsubscribe",
       { channel: resource },
       () => {
-        if (!live() || resources.has(resource)) {
+        // Renewed demand queues a fresh subscribe behind this cleanup. Cancelling
+        // it would leave the peer subscribed to the retired incarnation.
+        if (!live()) {
           cleanups.delete(resource);
           return false;
         }
@@ -317,6 +319,7 @@ export function createObservationContext(
       return;
     }
     resyncs++;
+    cleanup(key);
     r.unavailable = false;
     r.state = undefined;
     r.actions = [];
@@ -417,8 +420,9 @@ export function createObservationContext(
       if (!live()) return;
       probes = 0;
       probed.clear();
-      for (const r of resources.values())
+      for (const [key, r] of resources)
         if (r.unavailable) {
+          cleanup(key);
           r.unavailable = false;
           r.state = undefined;
         }

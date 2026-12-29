@@ -328,3 +328,11 @@ test("native script tracks only subscriptions actually resumed by either result 
     }
   }
 });
+
+test("native delegated execution identifies the client that owns the running tool", () => {
+  const request = pendingInput("delegation");
+  assert.deepEqual(object(request.toolCall).contributor, {
+    kind: "client",
+    clientId: request.clientId,
+  });
+});

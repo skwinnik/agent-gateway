@@ -125,7 +125,12 @@ export function pendingInput(kind: PendingKind): WireObject {
       kind: "toolClientExecution",
       turnId: "turn-native",
       clientId: "local-owner",
-      toolCall: { ...tool, ...confirmed, status: "running" },
+      toolCall: {
+        ...tool,
+        ...confirmed,
+        status: "running",
+        contributor: { kind: "client", clientId: "local-owner" },
+      },
     };
   return {
     ...base,
