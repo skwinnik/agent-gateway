@@ -17,13 +17,16 @@ export type HostKit = {
     entry?: string,
     environment?: Record<string, string>,
     args?: string[],
+    imports?: string[],
   ): FixtureProcess;
+  lose(child: FixtureProcess): Promise<void>;
   close(): Promise<void>;
 };
 export function hostKit(identity: HostCredential, port: number, ca: Buffer): HostKit {
   const directory = mkdtempSync(join(tmpdir(), "host-tunnel-"));
   const stateDir = join(directory, "state");
   const children: FixtureProcess[] = [];
+  const lost = new Set<FixtureProcess>();
   const caFile = join(directory, "ca.pem");
   const config = join(directory, "config.json");
   const preload = join(directory, "redirect.ts");
@@ -44,7 +47,7 @@ export function hostKit(identity: HostCredential, port: number, ca: Buffer): Hos
   );
   return {
     stateDir,
-    launch(kind, entry, environment = {}, args) {
+    launch(kind, entry, environment = {}, args, imports = []) {
       let selected =
         entry ??
         resolve(
@@ -65,10 +68,16 @@ export function hostKit(identity: HostCredential, port: number, ca: Buffer): Hos
           SYNTHETIC_PROXY_SECRET: proxySecret,
           ...environment,
         },
-        [pathToFileURL(preload).href],
+        [pathToFileURL(preload).href, ...imports],
       );
       children.push(process);
       return process;
+    },
+    async lose(child) {
+      assert.ok(children.includes(child));
+      lost.add(child);
+      await child.stop("SIGKILL");
+      assert.deepEqual(await child.done, { code: null, signal: "SIGKILL" });
     },
     async close() {
       try {
@@ -78,7 +87,11 @@ export function hostKit(identity: HostCredential, port: number, ca: Buffer): Hos
           "Every Host child reaped",
         );
         for (const child of children) {
-          assert.deepEqual(await child.done, { code: 0, signal: null }, "Host exits cleanly");
+          assert.deepEqual(
+            await child.done,
+            lost.has(child) ? { code: null, signal: "SIGKILL" } : { code: 0, signal: null },
+            "Expected Host exit",
+          );
           const output = child.output();
           for (const sensitive of [
             identity.agentId,
@@ -165,9 +178,10 @@ export type ContinuityHarness = {
 export async function hostContinuityScenario(
   harness: ContinuityHarness,
   hostBundle?: string,
+  ownedBundle?: string,
 ): Promise<void> {
   const { kit } = harness;
-  const owner = kit.launch("owned");
+  const owner = kit.launch("owned", ownedBundle);
   await ready(owner);
   await harness.authenticated(1);
   await progresses(owner, "connected");
@@ -225,6 +239,7 @@ export type GatewayHostHarness = ContinuityHarness & {
 };
 export type GatewayHostOptions = {
   hostBundle?: string;
+  ownedBundle?: string;
   withGateway(run: (harness: GatewayHostHarness) => Promise<void>): Promise<void>;
 };
 // Registration hook for source/copy/accepted gateway runners. The caller must use
@@ -232,7 +247,10 @@ export type GatewayHostOptions = {
 export function registerHostTunnelAcceptance(options: GatewayHostOptions): void {
   test(
     "Host-owned live job survives real gateway disconnect, restart, replacement and committed disable",
-    () => options.withGateway((harness) => hostContinuityScenario(harness, options.hostBundle)),
+    () =>
+      options.withGateway((harness) =>
+        hostContinuityScenario(harness, options.hostBundle, options.ownedBundle),
+      ),
     45000,
   );
   const kind = options.hostBundle ? "isolated bundle" : "source";

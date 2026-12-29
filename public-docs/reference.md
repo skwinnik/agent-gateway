@@ -301,7 +301,8 @@ setting. `start` remains offline.
 For native integrations, the gateway accepts the WebSocket but acts as the
 Agent Host Protocol (AHP) client. The Host or native agent dials the WebSocket
 and acts as the AHP server. This implementation supports the `0.3.0`
-initialization and ping subset, pinned to upstream commit `47e5e83367002182b13cbd5acb6587790edda77a`:
+observation subset (initialize, reconnect, ping, listSessions, subscribe and
+unsubscribe), pinned to upstream commit `47e5e83367002182b13cbd5acb6587790edda77a`:
 [lifecycle](https://github.com/microsoft/agent-host-protocol/blob/47e5e83367002182b13cbd5acb6587790edda77a/docs/specification/lifecycle.md),
 [commands](https://github.com/microsoft/agent-host-protocol/blob/47e5e83367002182b13cbd5acb6587790edda77a/types/common/commands.ts)
 and [root state](https://github.com/microsoft/agent-host-protocol/blob/47e5e83367002182b13cbd5acb6587790edda77a/types/channels-root/state.ts).
@@ -309,7 +310,7 @@ A backend name in the catalogue cannot change the authenticated registry identit
 
 Each text message carries one JSON-RPC object. Binary messages, batches and
 compression are unsupported. Use a standard WebSocket version 13 handshake
-without a subprotocol or request body. The gateway sends `initialize` with a
+without a subprotocol or request body. For a fresh connection, the gateway sends `initialize` with a
 request ID and these parameters:
 
 ```json
@@ -321,7 +322,8 @@ request ID and these parameters:
 }
 ```
 
-The client ID is nonempty and specific to the connection. The Host responds
+The client ID is nonempty, new for fresh initialization and reused only with
+matching retained recovery state. An empty Host responds
 with the matching request ID and this result:
 
 ```json
@@ -346,18 +348,72 @@ matching ID and `result: null`, even before initialization. WebSocket control
 ping/pong does not replace this AHP exchange. Unknown requests receive a
 method-not-found error; optional notifications may be ignored within the limits.
 
-Every new connection initializes afresh. There is no AHP `reconnect`, session
-replay, remote command dispatch or event delivery. Protocol readiness does not
-mean conversations or runtime drivers are available. Session indexing, catalogue
-tracking, capability negotiation, outbox delivery and chat routing remain later
-milestones.
+### Observation recovery and coverage
+
+The gateway keeps an ephemeral index keyed by verified registration and opaque
+session URI. It discovers `listSessions` pages after every successful handshake,
+reconciles catalogue notifications, and observes relevant sessions and chats,
+including active non-default chats and pending input. Missing compact activity
+metadata triggers bounded probes; unknown activity is not treated as idle.
+There is no remote session API or conversation UI. Runtime drivers, execution
+commands, approval responses, event outbox delivery and chat routing remain
+unavailable.
+
+On transport loss, retained observations become stale immediately. With matching
+registration, credential eligibility, client ID, protocol version, subscriptions,
+validated state and sequence, the gateway sends standard `reconnect` instead of
+`initialize`. Native replay applies ordered actions once before buffered live
+traffic; gaps in global sequence numbers are valid. Snapshot recovery replaces
+each resource at its own sequence boundary. Removed or omitted session/chat
+state cannot leave old active turns or pending input current. A disappeared
+request means no longer pending, not proof of an approval or execution outcome.
+
+The Host supports snapshot recovery from process-owned state, not a durable
+replay journal. Its default root has `agents: []` and discovery returns
+`items: []`. Neither subscription nor reconnect starts work. If the combined
+recovery snapshot exceeds 1 MiB, the Host returns a bounded error; the gateway
+can initialize afresh and subscribe to resources individually within the same
+limits.
+
+A gateway restart, expired/evicted cache or rejected resume takes the fresh
+initialization and discovery path. Rejected resume permits one fresh fallback
+on a new authenticated transport; malformed recovery is a protocol failure.
+Every handshake restarts catalogue discovery from page one. Disable, credential
+expiry or eligibility change, and gateway shutdown discard recovery authority.
+Re-enable cannot resurrect old observation handles.
+
+Readiness confirms the handshake, not complete discovery. Internal results track
+freshness and coverage separately. Failed or limited discovery retains unconfirmed
+entries without deleting them merely because they were unseen. A completed walk
+reconciles absence, but is not an atomic historical snapshot of a changing peer.
+Unknown relevant mutations invalidate affected observation and trigger bounded
+resynchronization. History availability, active observation and continuation
+eligibility are separate; none provides a command to execute or approve work.
+
+| Observation resource           | Local bound                                                                                                                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Catalogue per registration     | 1,024 sessions; requested pages of 100; at most 128 pages or 30 seconds per walk. Repeated cursors abort the walk. Larger non-paginating pages still share count/byte limits.    |
+| Subscriptions per registration | 128 total root/session/chat resources including pending subscriptions; at most 64 chats and 256 pending input entries per session.                                               |
+| Gateway aggregate              | 16,384 catalogue entries and 2,048 subscriptions; 8 MiB cached/staged bytes per registration and 64 MiB total. Disconnected cache is evicted first.                              |
+| Staging per registration       | 2,048 notifications/actions and 2 MiB, inside the cache budget. Excess aborts the affected walk or recovery.                                                                     |
+| Refresh and recovery           | 60-second catalogue refresh; retry after 30 seconds on failure; at most two resource resynchronizations per minute. Disconnected resume cache expires after five minutes.        |
+| Unknown-activity probes        | At most 16 new probe subscriptions per refresh epoch, rotating across eligible sessions/chats and sharing RPC/subscription budgets. Retained active/pending work takes priority. |
+| Host source                    | 1,024 sessions, 64 chats and 256 pending entries per session, 8 MiB observation state; 128 connection subscriptions and one captured catalogue walk per connection.              |
+
+Capacity exhaustion leaves affected coverage incomplete or unavailable. Valid
+native state can exceed these local limits; successful transport does not promise
+universal snapshot compatibility. Session/chat subscriptions request
+`view: {"turns": 0}` to avoid unnecessary history, while still validating any
+history supplied within limits. These observations cannot recover a lost Host
+runtime or guarantee execution after process loss.
 
 ### Tunnel failures and limits
 
 Host status appears locally on stderr: `connecting`, `initializing`,
 `ready`, `closing`, `retrying`, `paused`, `stopping` and `stopped`. `ready` follows
-successful initialization. `closing` means the Host is no longer ready and is
-waiting for the peer's close outcome before deciding whether to retry or pause.
+successful initialization or reconnect. `closing` means the Host is no longer
+ready and is waiting for the peer's close outcome before deciding whether to retry
+or pause.
 Retry status includes a delay and neutral reason; pause status
 includes a reason and explicit restart guidance. These names do not specify
 exact output lines. Status omits credentials, headers, IDs and peer payloads;
@@ -372,18 +428,29 @@ it does not add a remote status API or an online indicator in the admin page.
 | Certificate expires while connected                                                                                                            | Revoke access and close with `4003`; the Host also checks local expiry. Correct credentials before restarting; no automatic renewal or reenrollment is provided.  |
 
 Retries allow one attempt at a time. Delays grow from 0.5–1 second to a maximum
-range of 15–30 seconds, with random variation, and reset after 60 seconds ready.
+range of 15–30 seconds, with random variation, and reset after 60 seconds
+continuously ready. Peer Close removes readiness immediately; closing time does
+not count toward that reset.
 
-| Limit                   | Bound                                                                                                                                                                                             |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Host connection attempt | Five seconds total for DNS, TCP, TLS and upgrade; progress does not reset the deadline.                                                                                                           |
-| Protocol initialization | Five seconds after upgrade.                                                                                                                                                                       |
-| Gateway heartbeat       | AHP ping every 20 seconds once ready. No reply within 10 seconds closes the tunnel with `1011` and the Host retries. A malformed reply is a protocol failure (`1002`).                            |
-| Host heartbeat          | Leave ready state within 30 seconds without a valid root AHP ping; terminate the stale connection by 32 seconds. Other traffic does not extend this.                                              |
-| Gateway admission       | 8 KiB headers, 64 concurrent verifications, five-second authentication deadline.                                                                                                                  |
-| Gateway connections     | 256 live or initializing tunnels, one current tunnel per identity. A valid replacement can proceed at capacity; unrelated identities are not evicted. At most 64 replaced sockets may be closing. |
-| Per-connection traffic  | 64 KiB per message, 100 messages per second, 256 KiB queued output and one pending gateway request. Excess or malformed traffic closes the connection.                                            |
-| Close and shutdown      | Two-second close grace, then forced closure. SIGINT or SIGTERM stops retries and releases resources within five seconds under normal local filesystem conditions.                                 |
+| Limit                   | Bound                                                                                                                                                                                                      |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host connection attempt | Five seconds total for DNS, TCP, TLS and upgrade; progress does not reset the deadline.                                                                                                                    |
+| Protocol handshake      | Initialize or reconnect within five seconds, including outbound queue wait.                                                                                                                                |
+| Gateway heartbeat       | AHP ping every 20 seconds once ready. No reply within 10 seconds closes the tunnel with `1011` and the Host retries. A malformed reply is a protocol failure (`1002`).                                     |
+| Host heartbeat          | Leave ready state within 30 seconds without a valid root AHP ping; terminate the stale connection by 32 seconds. Other traffic does not extend this.                                                       |
+| Gateway admission       | 8 KiB headers, 64 concurrent verifications, five-second authentication deadline.                                                                                                                           |
+| Gateway connections     | 256 live or initializing tunnels, one current tunnel per identity. A valid replacement can proceed at capacity; unrelated identities are not evicted. At most 64 replaced sockets may be closing.          |
+| Per-connection traffic  | 1 MiB per message, 100 received messages per second (see receive windows below), 4 MiB queued plus socket-buffered output. Excess or malformed traffic closes the connection.                              |
+| Outbound pacing         | Both peers send at most 80 ordinary messages and 90 total messages per sliding second, at least 10 ms apart, without burst credit. RPCs, replies, actions, notifications and cleanup share this scheduler. |
+| Outbound queue          | At most 256 unsent messages; two entries and 4 KiB reserved for heartbeat. Overflow closes rather than silently dropping actions. Closing invalidates queued work.                                         |
+| Gateway requests        | Four outstanding requests, one reserved for heartbeat. Other RPCs have ten-second deadlines including queue wait; catalogue pages are serialized.                                                          |
+| Close and shutdown      | Two-second close grace, then forced closure. SIGINT or SIGTERM stops retries and releases resources within five seconds under normal local filesystem conditions.                                          |
+
+For receive-rate accounting, the gateway counts messages over a sliding second.
+The Host resets its receive counter when a message arrives at least one second
+after the current window began. Messages on opposite sides of a Host reset can
+therefore exceed 100 in a sliding second. Both peers retain the sliding-second
+outbound pacing limits above.
 
 Connection loss, replacement, disable and gateway shutdown do not cancel or
 restart work already owned locally by the Host. This is not a promise of recovery

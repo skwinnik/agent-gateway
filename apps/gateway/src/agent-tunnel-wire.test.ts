@@ -56,7 +56,7 @@ test("real serving boundary initializes independent AHP peers, replaces, revokes
         clearTimeout(timer);
         reject(error);
       });
-      peer.once("message", (bytes, binary) => {
+      peer.on("message", (bytes, binary) => {
         clearTimeout(timer);
         try {
           const request: unknown = JSON.parse(
@@ -68,6 +68,29 @@ test("real serving boundary initializes independent AHP peers, replaces, revokes
             ).toString(),
           );
           expect(binary).toBe(false);
+          if (!object(request) || typeof request.id !== "number") throw new Error("Missing ID");
+          if (request.method === "listSessions") {
+            peer.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { items: [] } }));
+            return;
+          }
+          if (request.method === "reconnect") {
+            peer.send(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: request.id,
+                result: {
+                  type: "snapshot",
+                  snapshots: [{ resource: "ahp-root://", fromSeq: 4, state: { agents: [] } }],
+                },
+              }),
+            );
+            resolve();
+            return;
+          }
+          if (request.method === "ping") {
+            peer.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: null }));
+            return;
+          }
           expect(request).toMatchObject({
             jsonrpc: "2.0",
             method: "initialize",

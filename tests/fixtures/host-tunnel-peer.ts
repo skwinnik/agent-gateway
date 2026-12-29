@@ -31,12 +31,14 @@ export type PeerConnection = {
   replies: Record<string, unknown>[];
   nonce: string;
   closed?: number;
+  received: { at: number; bytes: number; message: Record<string, unknown> }[];
 };
 export type IndependentPeer = Awaited<ReturnType<typeof independentPeer>>;
 export async function independentPeer(
   material: { key: Buffer; ca: Buffer },
   certificatePem: string,
   proxyValue: string,
+  connected?: (connection: PeerConnection, index: number) => void,
 ): Promise<{
   port: number;
   connections: PeerConnection[];
@@ -56,7 +58,7 @@ export async function independentPeer(
   const connections: PeerConnection[] = [];
   const sockets = new Set<Socket>();
   const mode = { response: 101, initialize: true, controlsOnly: false };
-  const websocket = new Server({ noServer: true, perMessageDeflate: false, maxPayload: 65536 });
+  const websocket = new Server({ noServer: true, perMessageDeflate: false, maxPayload: 1048576 });
   const server = createServer({ key: material.key, cert: material.ca }, (_request, response) => {
     response.writeHead(404).end();
   });
@@ -146,7 +148,7 @@ export async function independentPeer(
       websocket.handleUpgrade(request, socket, head, (ws) => {
         const previous = connections.at(-1);
         previous?.socket.close(4001);
-        const connection: PeerConnection = { socket: ws, replies: [], nonce };
+        const connection: PeerConnection = { socket: ws, replies: [], received: [], nonce };
         connections.push(connection);
         ws.on("error", () => {
           errors.push("WebSocket error");
@@ -168,13 +170,22 @@ export async function independentPeer(
               !bytes.toString("utf8").includes(proxyValue),
               "Proxy value absent from frames",
             );
-            assert.ok(connection.replies.length < 128, "Bounded replies");
+            assert.ok(connection.replies.length < 8192, "Bounded replies");
             connection.replies.push(value);
+            connection.received.push({
+              at: performance.now(),
+              bytes: bytes.length,
+              message: value,
+            });
           } catch {
             errors.push("Invalid AHP response");
             ws.terminate();
           }
         });
+        if (connected) {
+          connected(connection, connections.length - 1);
+          return;
+        }
         ws.send(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -220,6 +231,7 @@ export async function independentPeer(
   }
   const port = await listen(0);
   const heartbeat = setInterval(() => {
+    if (connected) return;
     for (const connection of connections)
       if (connection.socket.readyState === 1) {
         if (mode.controlsOnly) connection.socket.ping();

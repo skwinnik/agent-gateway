@@ -105,3 +105,43 @@ test("shutdown bounds an unresponsive execution owner and invokes force cleanup 
   expect(terminate).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("one lifecycle source and execution owner survive retries and clean up together", async () => {
+  vi.useFakeTimers();
+  const started = vi.fn();
+  const closed = vi.fn();
+  const sources: unknown[] = [];
+  let owner: import("./host-observation.ts").HostObservation | undefined;
+  const host = createHostLifecycle({
+    report() {},
+    random: () => 1,
+    execution: {
+      start(source) {
+        started();
+        owner = source;
+        source.setRoot({ agents: [] });
+        return {
+          async close() {
+            closed();
+          },
+          terminate() {},
+        };
+      },
+    },
+    async attempt(_signal, _events, source) {
+      sources.push(source);
+      return sources.length < 2
+        ? { retry: true, reason: "network" }
+        : { retry: false, reason: "superseded" };
+    },
+  });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(sources).toHaveLength(2);
+  expect(sources[0]).toBe(sources[1]);
+  expect(started).toHaveBeenCalledOnce();
+  expect(owner?.sequence()).toBe(1);
+  await host.stop();
+  expect(closed).toHaveBeenCalledOnce();
+  expect(() => owner?.snapshot("ahp-root://")).toThrow();
+  expect(vi.getTimerCount()).toBe(0);
+});

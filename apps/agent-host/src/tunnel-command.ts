@@ -38,7 +38,8 @@ export async function tunnelCommand(args: string[]): Promise<number> {
   const host = createHostLifecycle({
     report,
     attempt: selected
-      ? (signal, events) => runTunnelConnection(selected, signal, events)
+      ? (signal, events, observation) =>
+          runTunnelConnection({ ...selected, observation }, signal, events)
       : async () => ({ retry: false, reason }),
   });
   // Terminal pause keeps the process and its owners alive for explicit shutdown.

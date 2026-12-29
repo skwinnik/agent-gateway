@@ -424,7 +424,7 @@ export function tunnelAcceptance(options = {}) {
       if (kind === "malformed") peer.socket.send("{");
       if (kind === "binary") peer.socket.send(Buffer.from("{}"));
       if (kind === "batch") peer.send([]);
-      if (kind === "oversized") peer.socket.send("x".repeat(65537));
+      if (kind === "oversized") peer.socket.send("x".repeat(1048577));
       if (kind === "rate")
         for (let i = 0; i < 101; i++) peer.send({ jsonrpc: "2.0", method: "optional-fixture" });
       if (kind === "wrong-id")

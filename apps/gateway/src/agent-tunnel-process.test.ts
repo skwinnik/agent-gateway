@@ -121,6 +121,10 @@ test.each(["SIGINT", "SIGTERM"] as const)(
                     },
                   }),
                 );
+              } else if (request.method === "listSessions") {
+                socket.send(
+                  JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { items: [] } }),
+                );
               } else if (request.method === "ping" && phase === "heartbeat") {
                 clearTimeout(phaseTimer);
                 resolve();

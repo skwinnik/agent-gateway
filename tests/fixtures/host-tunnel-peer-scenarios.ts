@@ -193,7 +193,7 @@ export function registerHostPeerAcceptance(bundle?: string): void {
         if (failure === "malformed") connection.socket.send("{");
         if (failure === "binary") connection.socket.send(Buffer.from("{}"));
         if (failure === "batch") connection.socket.send("[]");
-        if (failure === "oversized") connection.socket.send("x".repeat(65537));
+        if (failure === "oversized") connection.socket.send("x".repeat(1048577));
         await until(() => host.output().includes("paused reason=protocol"), "Protocol pause", 2500);
         await until(() => connection.closed !== undefined, "Protocol socket cleanup", 2500);
         expect(performance.now() - started).toBeLessThan(5000);

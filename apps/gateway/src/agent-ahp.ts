@@ -1,8 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import type { RawData } from "ws";
 
 export type TunnelSocket = {
   readonly bufferedAmount: number;
+  readonly readyState?: number;
   send(data: string, callback: (error?: Error) => void): void;
   pong(data: Uint8Array, mask: boolean, callback: (error?: Error) => void): void;
   close(code: number): void;
@@ -15,215 +16,358 @@ export type TunnelSocket = {
   off(event: "close" | "error", listener: () => void): unknown;
 };
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function sequence(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-function model(value: unknown): boolean {
-  return object(value) && ["id", "provider", "name"].every((key) => typeof value[key] === "string");
-}
-function agent(value: unknown): boolean {
-  return (
-    object(value) &&
-    ["provider", "displayName", "description"].every((key) => typeof value[key] === "string") &&
-    Array.isArray(value.models) &&
-    value.models.every(model)
-  );
-}
-// Required root contract from AHP 0.3.0, upstream commit
-// 47e5e83367002182b13cbd5acb6587790edda77a. Optional metadata is not interpreted.
-function initialized(value: unknown): boolean {
-  if (
-    !object(value) ||
-    value.protocolVersion !== "0.3.0" ||
-    !sequence(value.serverSeq) ||
-    !Array.isArray(value.snapshots) ||
-    value.snapshots.length !== 1
-  )
-    return false;
-  const snapshot: unknown = value.snapshots[0];
-  return (
-    object(snapshot) &&
-    snapshot.resource === "ahp-root://" &&
-    sequence(snapshot.fromSeq) &&
-    snapshot.fromSeq <= value.serverSeq &&
-    object(snapshot.state) &&
-    Array.isArray(snapshot.state.agents) &&
-    snapshot.state.agents.every(agent)
-  );
-}
-function rpcId(value: unknown): value is string | number {
-  return typeof value === "string" || (typeof value === "number" && Number.isSafeInteger(value));
-}
-
+import { object, sequence, string } from "./agent-state.ts";
+export type RpcResult = { ok: true; value: unknown } | { ok: false; code: number };
+export type AgentRpc = {
+  request(
+    method: string,
+    params: unknown,
+    done: (result: RpcResult) => void,
+    valid?: () => boolean,
+  ): boolean;
+  notify(method: string, params: unknown, valid?: () => boolean, sent?: () => void): void;
+  available(): boolean;
+  dispose(): void;
+};
+type Outbound = {
+  text: string;
+  bytes: number;
+  heartbeat: boolean;
+  valid: () => boolean;
+  sent: () => void;
+};
+type Pending = {
+  deadline: number;
+  heartbeat: boolean;
+  done: (result: RpcResult) => void;
+  timer: ReturnType<typeof setTimeout>;
+  valid: () => boolean;
+  sent: boolean;
+};
+const queueDiagnostics = channel("agent-gateway.gateway.outbound");
 export function startAgentAhp(input: {
   socket: TunnelSocket;
   current: () => boolean;
-  ready: () => void;
   fail: (reason: "protocol" | "timeout") => void;
-}): { dispose(): void } {
+  notification: (method: string, params: unknown) => void;
+  capacity: () => void;
+}): AgentRpc {
   const { socket } = input;
   let disposed = false;
   let nextId = 1;
-  let pending: { id: number; method: "initialize" | "ping" } | undefined;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let heartbeat: ReturnType<typeof setTimeout> | undefined;
-  let windowStart = performance.now();
-  let messages = 0;
+  const pending = new Map<number, Pending>();
+  const queue: Outbound[] = [];
+  let queuedBytes = 0;
+  // Measurement only: a socket write remains pending until its callback runs.
+  let writing = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Keep 100ms of window headroom for transport/receiver scheduling jitter.
+  // This is a rolling bound, not refill credit after an idle period.
+  const windowMs = 1100;
+  let lastSend = -Infinity;
+  const sent: { at: number; heartbeat: boolean }[] = [];
+  const received: number[] = [];
   const live = (): boolean => !disposed && input.current();
   const fail = (reason: "protocol" | "timeout" = "protocol"): void => {
     if (live()) input.fail(reason);
   };
-  const send = (value: unknown): void => {
+  // Numeric scheduler accounting only; no allocation or socket read without a subscriber.
+  const measure = (): void => {
+    if (queueDiagnostics.hasSubscribers)
+      queueDiagnostics.publish({
+        pending: queue.length + writing,
+        queuedBytes,
+        bufferedBytes: socket.bufferedAmount,
+      });
+  };
+  let draining = false;
+  const drain = (): void => {
+    if (draining) return;
+    draining = true;
+    try {
+      clearTimeout(timer);
+      timer = undefined;
+      if (!live()) return;
+      for (let i = queue.length - 1; i >= 0; i--) {
+        const q = queue[i];
+        if (q && !q.valid()) {
+          queue.splice(i, 1);
+          queuedBytes -= q.bytes;
+        }
+      }
+      measure();
+      if (!queue.length) return;
+      const now = performance.now();
+      while (sent[0] && sent[0].at <= now - windowMs) sent.shift();
+      const heartbeatIndex = queue.findIndex((q) => q.heartbeat);
+      const index = heartbeatIndex < 0 ? 0 : heartbeatIndex;
+      const q = queue[index];
+      if (!q) return;
+      let delay = Math.max(0, lastSend + 10 - now);
+      if (sent.length >= 90) delay = Math.max(delay, (sent[0]?.at ?? now) + windowMs - now);
+      const ordinary = sent.filter((s) => !s.heartbeat);
+      if (!q.heartbeat && ordinary.length >= 80)
+        delay = Math.max(delay, (ordinary[0]?.at ?? now) + windowMs - now);
+      if (delay > 0) {
+        timer = setTimeout(drain, delay);
+        return;
+      }
+      queue.splice(index, 1);
+      queuedBytes -= q.bytes;
+      if (queuedBytes + q.bytes + socket.bufferedAmount > 4194304) {
+        fail();
+        return;
+      }
+      let writeFailed = false;
+      let completed = false;
+      writing++;
+      try {
+        socket.send(q.text, (error) => {
+          if (!completed) writing--;
+          completed = true;
+          measure();
+          if (error) {
+            writeFailed = true;
+            fail();
+          }
+        });
+        measure();
+        // Socket work may consume time. Anchor the next send after that work,
+        // before publishing causal completion or allowing reentrant enqueue.
+        lastSend = performance.now();
+        sent.push({ at: lastSend, heartbeat: q.heartbeat });
+        if (!writeFailed && live()) q.sent();
+      } catch {
+        if (!completed) writing--;
+        completed = true;
+        measure();
+        fail();
+      }
+      if (queue.length && live()) timer = setTimeout(drain, 10);
+    } finally {
+      draining = false;
+      if (queue.length && timer === undefined && live()) timer = setTimeout(drain, 10);
+    }
+  };
+  const send = (
+    value: unknown,
+    heartbeat = false,
+    valid: () => boolean = () => true,
+    onSent: () => void = () => {},
+  ): void => {
     if (!live()) return;
     const text = JSON.stringify(value);
-    if (socket.bufferedAmount + Buffer.byteLength(text) + 10 > 262144) {
+    const bytes = Buffer.byteLength(text) + 10;
+    const ordinary = queue.filter((q) => !q.heartbeat).length;
+    if (
+      bytes > 1048586 ||
+      queue.length >= 256 ||
+      (!heartbeat && ordinary >= 254) ||
+      queuedBytes + bytes + socket.bufferedAmount > 4194304 - (heartbeat ? 0 : 4096)
+    ) {
       fail();
       return;
     }
-    try {
-      socket.send(text, (error) => {
-        if (error) fail();
-      });
-    } catch {
-      fail();
-    }
+    queue.push({ text, bytes, heartbeat, valid, sent: onSent });
+    queuedBytes += bytes;
+    measure();
+    drain();
   };
-  const request = (method: "initialize" | "ping"): void => {
-    if (!live()) return;
+  const available = (): boolean =>
+    live() && pending.size < 4 && [...pending.values()].filter((p) => !p.heartbeat).length < 3;
+  const request: AgentRpc["request"] = (method, params, done, valid = () => true) => {
+    const heartbeat = method === "ping";
+    if (!live() || (heartbeat ? pending.size >= 4 : !available())) return false;
     const id = nextId++;
-    pending = { id, method };
-    if (method === "ping") heartbeat = setTimeout(() => request("ping"), 20000);
-    timeout = setTimeout(() => fail("timeout"), method === "initialize" ? 5000 : 10000);
-    send({
-      jsonrpc: "2.0",
-      id,
-      method,
-      params:
-        method === "initialize"
-          ? {
-              channel: "ahp-root://",
-              protocolVersions: ["0.3.0"],
-              clientId: randomUUID(),
-              initialSubscriptions: ["ahp-root://"],
-            }
-          : { channel: "ahp-root://" },
-    });
+    const deadline =
+      performance.now() + (["initialize", "reconnect"].includes(method) ? 5000 : 10000);
+    const p: Pending = {
+      deadline,
+      heartbeat,
+      done,
+      valid,
+      sent: false,
+      timer: setTimeout(
+        () => {
+          if (!live()) return;
+          pending.delete(id);
+          fail("timeout");
+        },
+        ["initialize", "reconnect"].includes(method) ? 5000 : 10000,
+      ),
+    };
+    pending.set(id, p);
+    send(
+      { jsonrpc: "2.0", id, method, params },
+      heartbeat,
+      () => {
+        if (!pending.has(id)) return false;
+        if (performance.now() >= deadline) {
+          clearTimeout(p.timer);
+          pending.delete(id);
+          fail("timeout");
+          return false;
+        }
+        if (!valid()) {
+          clearTimeout(p.timer);
+          pending.delete(id);
+          done({ ok: false, code: -32800 });
+          queueMicrotask(() => {
+            if (live()) input.capacity();
+          });
+          return false;
+        }
+        return true;
+      },
+      () => {
+        p.sent = true;
+      },
+    );
+    return true;
   };
-  const withinRate = (): boolean => {
+  const rate = (): boolean => {
     if (!live()) return false;
     const now = performance.now();
-    if (now - windowStart >= 1000) {
-      windowStart = now;
-      messages = 0;
-    }
-    if (++messages <= 100) return true;
+    while (received[0] !== undefined && received[0] <= now - 1000) received.shift();
+    received.push(now);
+    if (received.length <= 100) return true;
     fail();
     return false;
   };
-  const controlPong = (): void => {
-    withinRate();
-  };
   const controlPing = (data: Buffer): void => {
-    if (!withinRate()) return;
-    if (socket.bufferedAmount + data.byteLength + 10 > 262144) {
+    if (!rate()) return;
+    if (socket.bufferedAmount + queuedBytes + data.byteLength + 10 > 4194304) {
       fail();
       return;
     }
     try {
       socket.pong(data, false, (error) => {
+        measure();
         if (error) fail();
       });
+      measure();
     } catch {
       fail();
     }
   };
+  const controlPong = (): void => {
+    rate();
+  };
   const message = (data: RawData, binary: boolean): void => {
-    if (!withinRate()) return;
-    if (binary) {
-      fail();
-      return;
-    }
-    const size = Array.isArray(data)
-      ? data.reduce((sum, part) => sum + part.byteLength, 0)
-      : data.byteLength;
-    if (size > 65536) {
-      fail();
-      return;
-    }
+    if (!rate()) return;
     const bytes = Array.isArray(data)
       ? Buffer.concat(data)
       : Buffer.isBuffer(data)
         ? data
         : Buffer.from(data);
-    let value: unknown;
+    if (binary || bytes.byteLength > 1048576) {
+      fail();
+      return;
+    }
+    let v: unknown;
     try {
-      value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      v = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch {
       fail();
       return;
     }
-    if (!object(value) || value.jsonrpc !== "2.0") {
+    const nodes: { value: unknown; depth: number }[] = [{ value: v, depth: 0 }];
+    let visited = 0;
+    while (nodes.length) {
+      const node = nodes.pop();
+      if (!node) break;
+      if (++visited > 65536 || node.depth > 64) {
+        fail();
+        return;
+      }
+      if (node.value !== null && typeof node.value === "object")
+        for (const value of Object.values(node.value)) nodes.push({ value, depth: node.depth + 1 });
+    }
+    if (!object(v) || v.jsonrpc !== "2.0") {
       fail();
       return;
     }
-    if ("method" in value) {
+    if ("method" in v) {
       if (
-        typeof value.method !== "string" ||
-        "result" in value ||
-        "error" in value ||
-        ("id" in value && !rpcId(value.id)) ||
-        ("params" in value && !object(value.params) && !Array.isArray(value.params))
+        !string(v.method) ||
+        "result" in v ||
+        "error" in v ||
+        ("id" in v && !string(v.id) && !(typeof v.id === "number" && Number.isSafeInteger(v.id))) ||
+        ("params" in v && !object(v.params) && !Array.isArray(v.params))
       ) {
         fail();
         return;
       }
-      if ("id" in value) {
-        if (value.method === "ping") {
-          if (!object(value.params) || value.params.channel !== "ahp-root://")
-            send({
-              jsonrpc: "2.0",
-              id: value.id,
-              error: { code: -32602, message: "Invalid params" },
-            });
-          else send({ jsonrpc: "2.0", id: value.id, result: null });
-        } else
-          send({
-            jsonrpc: "2.0",
-            id: value.id,
-            error: { code: -32601, message: "Method not found" },
-          });
-      }
+      if ("id" in v) {
+        const ping = v.method === "ping";
+        const good = ping && object(v.params) && v.params.channel === "ahp-root://";
+        send(
+          good
+            ? { jsonrpc: "2.0", id: v.id, result: null }
+            : {
+                jsonrpc: "2.0",
+                id: v.id,
+                error: {
+                  code: ping ? -32602 : -32601,
+                  message: ping ? "Invalid params" : "Method not found",
+                },
+              },
+          ping,
+        );
+      } else input.notification(v.method, v.params);
       return;
     }
-    if (!pending || value.id !== pending.id || !("result" in value) || "error" in value) {
+    if (!sequence(v.id) || "result" in v === "error" in v) {
       fail();
       return;
     }
-    const method = pending.method;
-    if (method === "initialize" ? !initialized(value.result) : value.result !== null) {
+    const p = pending.get(v.id);
+    if (p && performance.now() >= p.deadline) {
+      fail("timeout");
+      return;
+    }
+    if (!p || !p.sent) {
       fail();
       return;
     }
-    clearTimeout(timeout);
-    timeout = undefined;
-    pending = undefined;
-    if (!live()) return;
-    if (method === "initialize") input.ready();
-    if (method === "initialize") heartbeat = setTimeout(() => request("ping"), 20000);
+    if (
+      "error" in v &&
+      (!object(v.error) || !Number.isSafeInteger(v.error.code) || !string(v.error.message))
+    ) {
+      fail();
+      return;
+    }
+    clearTimeout(p.timer);
+    pending.delete(v.id);
+    if (p.valid())
+      p.done(
+        "result" in v
+          ? { ok: true, value: v.result }
+          : {
+              ok: false,
+              code: object(v.error) && typeof v.error.code === "number" ? v.error.code : -32603,
+            },
+      );
+    else p.done({ ok: false, code: -32800 });
+    if (live()) input.capacity();
   };
   socket.on("message", message);
   socket.on("ping", controlPing);
   socket.on("pong", controlPong);
-  request("initialize");
   return {
-    dispose(): void {
+    request,
+    available,
+    notify: (method, params, valid, sent) =>
+      send({ jsonrpc: "2.0", method, params }, false, valid, sent),
+    dispose() {
+      measure();
       disposed = true;
-      clearTimeout(timeout);
-      clearTimeout(heartbeat);
-      pending = undefined;
+      clearTimeout(timer);
+      for (const p of pending.values()) clearTimeout(p.timer);
+      pending.clear();
+      queue.length = 0;
+      queuedBytes = 0;
+      measure();
       socket.off("message", message);
       socket.off("ping", controlPing);
       socket.off("pong", controlPong);

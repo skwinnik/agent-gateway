@@ -5,12 +5,16 @@ import { createServer } from "node:tls";
 import type { Server } from "node:tls";
 
 export type TunnelEdge = Server & { destroyConnections(): void; sni: string[] };
-export function agentRequestEdge(key: Buffer, cert: Buffer): TunnelEdge {
+export function agentRequestEdge(
+  key: Buffer,
+  cert: Buffer,
+  upstreamPort: () => number = () => 8080,
+): TunnelEdge {
   const sockets = new Set<Socket>();
   const sni: string[] = [];
   const server = createServer({ key, cert }, (incoming) => {
     if (sni.length < 4096) sni.push(incoming.servername || "");
-    const upstream = connect(8080, "127.0.0.1");
+    const upstream = connect(upstreamPort(), "127.0.0.1");
     sockets.add(upstream);
     upstream.once("close", () => {
       sockets.delete(upstream);

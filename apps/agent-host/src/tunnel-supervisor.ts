@@ -1,3 +1,5 @@
+import { createHostObservation } from "./host-observation.ts";
+import type { HostObservation } from "./host-observation.ts";
 import type { ExecutionOwner, TunnelAttempt, TunnelFailure } from "./tunnel-types.ts";
 
 export type HostLifecycle = Readonly<{ stop(): Promise<void> }>;
@@ -5,11 +7,13 @@ export type HostLifecycleOptions = Readonly<{
   attempt: TunnelAttempt;
   report(record: string): void;
   execution?: ExecutionOwner;
+  observation?: HostObservation;
   random?: () => number;
 }>;
 
 export function createHostLifecycle(options: HostLifecycleOptions): HostLifecycle {
-  const execution = options.execution?.start();
+  const observation = options.observation ?? createHostObservation();
+  const execution = options.execution?.start(observation);
   let stopping = false;
   let generation = 0;
   let failures = 0;
@@ -53,18 +57,22 @@ export function createHostLifecycle(options: HostLifecycleOptions): HostLifecycl
     running = (async () => {
       let result: TunnelFailure;
       try {
-        result = await options.attempt(abort.signal, {
-          phase(phase) {
-            if (!active() || ended) return;
-            if (phase === "ready") readySince = Date.now();
-            if (phase === "closing" && readySince !== undefined) {
-              if (Date.now() - readySince >= 60_000) failures = 0;
-              readySince = undefined;
-            }
-            report(`tunnel ${phase}`);
+        result = await options.attempt(
+          abort.signal,
+          {
+            phase(phase) {
+              if (!active() || ended) return;
+              if (phase === "ready") readySince = Date.now();
+              if (phase === "closing" && readySince !== undefined) {
+                if (Date.now() - readySince >= 60_000) failures = 0;
+                readySince = undefined;
+              }
+              report(`tunnel ${phase}`);
+            },
+            failed,
           },
-          failed,
-        });
+          observation,
+        );
       } catch {
         result = { retry: false, reason: "configuration" };
       }
@@ -114,6 +122,7 @@ export function createHostLifecycle(options: HostLifecycleOptions): HostLifecycl
             });
           }
         } finally {
+          observation.close();
           report("tunnel stopped");
         }
       })();

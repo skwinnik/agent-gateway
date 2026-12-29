@@ -54,6 +54,8 @@ export function launchHostFixture(
   const messages: unknown[] = [];
   let output = "";
   child.on("message", (value: unknown) => {
+    // Private measurement replies are consumed by their checkpoint listener only.
+    if (record(value) && "queueMeasurement" in value) return;
     if (messages.length >= 4096) child.kill("SIGKILL");
     else messages.push(value);
   });
@@ -89,4 +91,23 @@ export function launchHostFixture(
       }
     },
   };
+}
+
+// Preserve primary assertions as well as every cleanup failure in private evidence.
+export async function settleHostFixtures(
+  failures: unknown[],
+  cleanup: readonly (() => Promise<void>)[],
+): Promise<void> {
+  for (const close of cleanup) {
+    try {
+      await close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length)
+    throw new AggregateError(
+      failures,
+      failures.map((error) => (error instanceof Error ? error.message : String(error))).join("\n"),
+    );
 }

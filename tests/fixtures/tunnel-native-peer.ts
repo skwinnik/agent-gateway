@@ -82,6 +82,8 @@ export type NativePeerOptions = {
   servername?: string;
   result?: WireObject;
   silentInitialize?: boolean;
+  // Empty catalogue compatibility is explicit; scripted peers handle observation methods.
+  observation?: (message: WireObject, peer: NativePeer) => void;
   pingMode?: "reply" | "silent" | "wrong-id" | "wrong-result";
 };
 export class NativePeer {
@@ -90,6 +92,7 @@ export class NativePeer {
   readonly opened: Promise<number>;
   readonly messages: WireObject[] = [];
   readonly started = performance.now();
+  private receivedBytes = 0;
   initializedAt = 0;
   closeAt = 0;
   code: number | undefined;
@@ -109,7 +112,7 @@ export class NativePeer {
       ca: options.ca,
       perMessageDeflate: false,
       handshakeTimeout: 5000,
-      maxPayload: 65536,
+      maxPayload: 1048576,
       createConnection: (tlsOptions) =>
         connect({
           ...tlsOptions,
@@ -146,11 +149,19 @@ export class NativePeer {
     this.socket.on("message", (data: unknown, binary: unknown) => {
       try {
         assert.equal(binary, false, "Gateway uses text JSON-RPC");
-        assert.ok(Buffer.isBuffer(data) && data.length <= 65536, "Bounded gateway frame");
+        assert.ok(Buffer.isBuffer(data) && data.length <= 1048576, "Bounded gateway frame");
+        this.receivedBytes += data.length;
+        assert.ok(this.receivedBytes <= 16 * 1024 * 1024, "Bounded fixture capture bytes");
         const message = object(JSON.parse(data.toString("utf8")));
         assert.equal(message.jsonrpc, "2.0");
-        assert.ok(this.messages.length < 256, "Bounded gateway traffic");
+        assert.ok(this.messages.length < 8192, "Bounded gateway traffic");
         this.messages.push(message);
+        if (options.observation) {
+          options.observation(message, this);
+          if (message.method === "initialize" || message.method === "reconnect")
+            this.initializedAt = performance.now();
+          return;
+        }
         if (message.method === "initialize") {
           assert.ok(
             typeof message.id === "number" || typeof message.id === "string",
@@ -175,11 +186,43 @@ export class NativePeer {
               id: options.pingMode === "wrong-id" ? "unrelated" : message.id,
               result: options.pingMode === "wrong-result" ? {} : null,
             });
+        } else if (message.method === "listSessions") {
+          assert.ok(
+            typeof message.id === "number" || typeof message.id === "string",
+            "Discovery ID",
+          );
+          assert.equal(object(message.params).channel, "ahp-root://");
+          assert.equal(object(message.params).limit, 100);
+          assert.equal(object(message.params).cursor, undefined);
+          this.send({ jsonrpc: "2.0", id: message.id, result: { items: [] } });
+        } else if (message.method === "reconnect") {
+          const params = object(message.params);
+          assert.equal(params.channel, "ahp-root://");
+          assert.deepEqual(params.subscriptions, ["ahp-root://"]);
+          assert.ok(typeof params.clientId === "string" && params.clientId.length > 0);
+          assert.ok(
+            typeof message.id === "number" || typeof message.id === "string",
+            "Reconnect ID",
+          );
+          assert.ok(
+            Number.isSafeInteger(params.lastSeenServerSeq) && Number(params.lastSeenServerSeq) >= 0,
+          );
+          this.initializedAt = performance.now();
+          this.send({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { type: "snapshot", snapshots: (options.result ?? rootResult()).snapshots },
+          });
         } else {
-          assert.equal(message.method, undefined, "No session, reconnect or command traffic");
+          assert.equal(
+            message.method,
+            undefined,
+            "No execution or unsolicited subscription traffic",
+          );
         }
-      } catch {
-        this.failure = new Error("Gateway violated independent AHP contract");
+      } catch (error) {
+        this.failure =
+          error instanceof Error ? error : new Error("Gateway violated independent AHP contract");
       }
     });
   }
@@ -198,7 +241,9 @@ export class NativePeer {
       "Initialize deadline",
     );
     this.check();
-    const message = this.messages.find((item) => item.method === "initialize");
+    const message = this.messages.find(
+      (item) => item.method === "initialize" || item.method === "reconnect",
+    );
     assert.ok(message, "Gateway sends initialize");
     return message;
   }

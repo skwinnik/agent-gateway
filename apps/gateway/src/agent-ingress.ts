@@ -141,7 +141,7 @@ export function createAgentIngress(input: {
     clientTracking: false,
     autoPong: false,
     perMessageDeflate: false,
-    maxPayload: 65536,
+    maxPayload: 1048576,
   };
   const websocket = new WebSocketServer(websocketOptions);
   const pending = new Set<AbortController>();

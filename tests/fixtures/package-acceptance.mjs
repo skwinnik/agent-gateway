@@ -35,10 +35,10 @@ describe("accepted channel access", () => channelAccessAcceptance({ entry, revis
 describe("accepted agent tunnels", () => tunnelAcceptance({ entry, revision }));
 
 import { resolve } from "node:path";
-import { registerRealHostAcceptance } from "./host-tunnel-registration.ts";
+import { registerParentHostAcceptance } from "./observation-registration.ts";
 import { registerHostPeerAcceptance } from "./host-tunnel-peer-scenarios.ts";
 describe("accepted Host real gateway", () =>
-  registerRealHostAcceptance({
+  registerParentHostAcceptance({
     entry,
     revision,
     hostBundle: resolve("apps/agent-host/dist/index.mjs"),

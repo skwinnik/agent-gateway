@@ -78,8 +78,9 @@ before proceeding. An already enrolled store cannot enroll again.
 ## Open an agent tunnel
 
 Use `tunnel` to keep an outbound connection open using your saved enrollment.
-Conversations, runtime drivers, session recovery and event delivery remain
-unavailable.
+The default Host advertises no backends or sessions: opening a tunnel does not
+start a runtime. Internal observation recovery is available; conversation
+controls, runtime drivers and event delivery remain unavailable.
 
 You need built Host and gateway applications, an enabled enrollment
 with an unexpired certificate, and the Host's protected state directory. The
@@ -106,7 +107,8 @@ and referenced environment values to the tunnel process.
    ```
 
 3. Keep the process running and watch stderr. `tunnel ready` means protocol
-   initialization succeeded. `tunnel retrying` includes `reason` and `delay-ms`;
+   initialization or reconnect succeeded. It does not mean session discovery is
+   complete or every chat is current. `tunnel retrying` includes `reason` and `delay-ms`;
    let it retry temporary outages. `tunnel paused` includes a reason and
    restart guidance. A paused process stays running but makes no new attempts;
    stop it before correcting the cause and restarting. The admin registry still
@@ -118,6 +120,26 @@ For `paused`, follow the [failure guidance](reference.md#tunnel-failures-and-lim
 After an administrator re-enables access, stop and restart the intended Host.
 Restarting cannot repair an expired certificate; no renewal command or automatic
 reenrollment is provided. Keep the saved identity.
+
+## Understand observation after an outage
+
+You need no additional command to recover observation. After an authenticated
+connection returns, the gateway uses matching retained state to reconnect, or
+initializes and discovers sessions afresh when that state is unavailable. It
+always refreshes the session catalogue. The production Host returns current
+snapshots of its process-owned state; a compatible native peer may replay actions.
+
+During an outage, cached observations are stale. A successful handshake can
+precede discovery or exceed the available observation capacity, so `tunnel ready`
+is not a completeness indicator. Missing state after recovery cannot establish
+that a turn failed or that someone approved a pending request. See
+[recovery and coverage](reference.md#observation-recovery-and-coverage) for limits.
+
+Socket loss and gateway restart do not themselves restart or cancel locally
+owned work. Losing the Host process is different: there is no runtime driver,
+durable execution recovery or guarantee that work continues after process loss.
+A restarted default Host again has an empty catalogue. There is no remote session
+API, session CLI, conversation UI or approval action in this implementation.
 
 ## Manage invitations and agents
 

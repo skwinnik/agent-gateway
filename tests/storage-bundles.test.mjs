@@ -92,10 +92,10 @@ gatewayServingTests(revision);
 tunnelAcceptance({ revision });
 
 // Built Host cases live only in this dedicated artifact suite.
-import { registerRealHostAcceptance } from "./fixtures/host-tunnel-registration.ts";
+import { registerParentHostAcceptance } from "./fixtures/observation-registration.ts";
 import { registerHostPeerAcceptance } from "./fixtures/host-tunnel-peer-scenarios.ts";
 describe("built Host real gateway", () =>
-  registerRealHostAcceptance({
+  registerParentHostAcceptance({
     entry: resolve("apps/gateway/dist/index.mjs"),
     revision,
     hostBundle: resolve("apps/agent-host/dist/index.mjs"),

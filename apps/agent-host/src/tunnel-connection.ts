@@ -8,12 +8,17 @@ import { checkSignedHeaderSize, prepareTunnelRequest } from "./signed-request.ts
 import type { PreparedSignedRequest } from "./signed-request.ts";
 import type { ProxyHeaderConfig } from "./proxy-headers.ts";
 import { createRootProtocol } from "./tunnel-protocol.ts";
+import { createOutbound } from "./tunnel-outbound.ts";
+import type { Outbound } from "./tunnel-outbound.ts";
+import type { RootProtocol } from "./tunnel-protocol.ts";
+import type { HostObservationSource } from "./host-observation.ts";
 import type { AttemptEvents, TunnelFailure } from "./tunnel-types.ts";
 
 export type TunnelConnectionOptions = Readonly<{
   stateDir: string;
   origin: string;
   proxyConfig?: ProxyHeaderConfig;
+  observation?: HostObservationSource;
 }>;
 // Internal fixture injection only; production CLI has no redirection options.
 export type TunnelDialOptions = Readonly<{
@@ -78,7 +83,7 @@ function textData(data: RawData): string {
     : data instanceof ArrayBuffer
       ? Buffer.from(data)
       : data;
-  if (bytes.byteLength > 65_536) throw new Error("Message limit");
+  if (bytes.byteLength > 1_048_576) throw new Error("Message limit");
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 function validateFinalHeaders(req: ClientRequest, hostname: string): void {
@@ -114,6 +119,14 @@ export async function runTunnelConnection(
   let ending = false;
   let opened = false;
   let ready = false;
+  let outbound: Outbound | undefined;
+  let protocol: RootProtocol | undefined;
+  let initDeadline = Infinity;
+  let heartbeatDeadline = Infinity;
+  const stopObservation = (): void => {
+    outbound?.close();
+    protocol?.close();
+  };
   let expiresAt = Infinity;
   let outcome: TunnelFailure | undefined;
   let settle: () => void = () => {};
@@ -130,6 +143,7 @@ export async function runTunnelConnection(
     clearTimeout(initTimer);
     clearTimeout(heartbeatTimer);
     clearTimeout(expiryTimer);
+    stopObservation();
   };
   const finish = (): void => {
     if (closed) return;
@@ -140,6 +154,7 @@ export async function runTunnelConnection(
     settle();
   };
   const leaveReady = (): void => {
+    stopObservation();
     if (!ready || ending || closed) return;
     ready = false;
     clearTimeout(heartbeatTimer);
@@ -222,13 +237,39 @@ export async function runTunnelConnection(
         return;
       }
       expire();
-      const protocol = createRootProtocol();
+      outbound = createOutbound({
+        current: () => !ending && !closed && socket?.readyState === WebSocket.OPEN,
+        buffered: () => socket?.bufferedAmount ?? 0,
+        send(text, done) {
+          if (expired()) {
+            expire();
+            return;
+          }
+          if (
+            (!ready && Date.now() >= initDeadline) ||
+            (ready && Date.now() >= heartbeatDeadline)
+          ) {
+            end(ready ? { retry: true, reason: "heartbeat-timeout" } : protocolFailure, 1002);
+            return;
+          }
+          socket?.send(text, done);
+        },
+        failed: (reason) =>
+          end(reason === "network" ? network : protocolFailure, reason === "network" ? 1000 : 1002),
+      });
+      protocol = createRootProtocol(options.observation, (message, valid) => {
+        outbound?.enqueue(message, { valid });
+      });
       let windowStart = Date.now();
       let messages = 0;
       const acceptInput = (): boolean => {
-        if (ending || closed) return false;
+        if (ending || closed || socket?.readyState !== WebSocket.OPEN) return false;
         if (expired()) {
           expire();
+          return false;
+        }
+        if ((!ready && Date.now() >= initDeadline) || (ready && Date.now() >= heartbeatDeadline)) {
+          end(ready ? { retry: true, reason: "heartbeat-timeout" } : protocolFailure, 1002);
           return false;
         }
         if (Date.now() - windowStart >= 1000) {
@@ -243,6 +284,7 @@ export async function runTunnelConnection(
       };
       const heartbeat = (): void => {
         clearTimeout(heartbeatTimer);
+        heartbeatDeadline = Date.now() + 30_000;
         heartbeatTimer = setTimeout(
           () => end({ retry: true, reason: "heartbeat-timeout" }),
           30_000,
@@ -258,7 +300,7 @@ export async function runTunnelConnection(
         followRedirects: false,
         perMessageDeflate: false,
         autoPong: false,
-        maxPayload: 65_536,
+        maxPayload: 1_048_576,
         maxHeaderSize: 8192,
         headers: prepared.headers,
         finishRequest(req) {
@@ -297,6 +339,7 @@ export async function runTunnelConnection(
           expire();
           return;
         }
+        initDeadline = Date.now() + 5000;
         events.phase("initializing");
         initTimer = setTimeout(() => {
           if (socket?.readyState === WebSocket.OPEN) end(protocolFailure, 1002);
@@ -304,7 +347,10 @@ export async function runTunnelConnection(
       });
       socket.on("ping", (data: Buffer) => {
         if (!acceptInput()) return;
-        if (!socket || socket.bufferedAmount + data.byteLength + 14 > 262_144) {
+        if (
+          !socket ||
+          socket.bufferedAmount + (outbound?.size().bytes ?? 0) + data.byteLength + 14 > 4_194_304
+        ) {
           end(protocolFailure, 1002);
           return;
         }
@@ -322,27 +368,36 @@ export async function runTunnelConnection(
           return;
         }
         try {
-          const result = protocol.receive(textData(data));
-          if (result.response) {
-            const text = JSON.stringify(result.response);
-            if (!socket || socket.bufferedAmount + Buffer.byteLength(text) + 14 > 262_144) {
+          const result = protocol?.receive(textData(data));
+          if (!result) return;
+          const receivedAt = Date.now();
+          const completed = (): void => {
+            if (ending || closed || socket?.readyState !== WebSocket.OPEN) return;
+            if (result.fatal) {
               end(protocolFailure, 1002);
               return;
             }
-            socket.send(text, (error) => {
-              if (error) end(network);
+            if (result.initialized) {
+              if (Date.now() >= initDeadline) {
+                end(protocolFailure, 1002);
+                return;
+              }
+              clearTimeout(initTimer);
+              ready = true;
+              events.phase("ready");
+              heartbeat();
+            }
+          };
+          if (result.ping && ready) heartbeat();
+          if (result.response) {
+            outbound?.enqueue(result.response, {
+              heartbeat: result.ping,
+              valid: result.valid,
+              invalid: result.invalid,
+              deadline: result.initialized ? initDeadline : receivedAt + 10_000,
+              sent: completed,
             });
-          }
-          if (result.fatal) {
-            end(protocolFailure, 1002);
-            return;
-          }
-          if (result.initialized && !ending) {
-            clearTimeout(initTimer);
-            ready = true;
-            events.phase("ready");
-            heartbeat();
-          } else if (result.ping && ready) heartbeat();
+          } else if (result.fatal) end(protocolFailure, 1002);
         } catch {
           end(protocolFailure, 1002);
         }

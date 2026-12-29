@@ -237,7 +237,7 @@ test.each(["binary", "batch", "malformed", "oversized", "rate", "version"])(
       if (kind === "binary") ws.send(Buffer.from("{}"));
       if (kind === "batch") ws.send("[]");
       if (kind === "malformed") ws.send("{");
-      if (kind === "oversized") ws.send("x".repeat(65_537));
+      if (kind === "oversized") ws.send("x".repeat(1_048_577));
       if (kind === "rate")
         for (let i = 0; i < 101; i++) ws.send('{"jsonrpc":"2.0","method":"optional"}');
       if (kind === "version") ws.send(initFrame.replace("0.3.0", "0.2.0"));
@@ -373,7 +373,9 @@ test("one total deadline covers a stalled DNS callback and ignores its late answ
 test("queued output limit rejects a slow consumer before readiness", async () => {
   const saved = await savedTunnelIdentity();
   const peer = await tunnelPeer((ws) => ws.send(initFrame));
-  const buffered = vi.spyOn(WebSocket.prototype, "bufferedAmount", "get").mockReturnValue(262_144);
+  const buffered = vi
+    .spyOn(WebSocket.prototype, "bufferedAmount", "get")
+    .mockReturnValue(4_194_304);
   try {
     const phases: string[] = [];
     expect(
@@ -395,7 +397,9 @@ test("queued output limit rejects a slow consumer before readiness", async () =>
 test("control pong output obeys the same queue cap", async () => {
   const saved = await savedTunnelIdentity();
   const peer = await tunnelPeer((ws) => ws.ping("control"));
-  const buffered = vi.spyOn(WebSocket.prototype, "bufferedAmount", "get").mockReturnValue(262_144);
+  const buffered = vi
+    .spyOn(WebSocket.prototype, "bufferedAmount", "get")
+    .mockReturnValue(4_194_304);
   try {
     expect(
       await runTunnelConnection(
@@ -486,3 +490,40 @@ test("late successful upgrade cannot initialize before the dial timer callback",
     saved.cleanup();
   }
 });
+
+test.each([-10000, 10000])(
+  "on-time upgrade uses monotonic dial time after a wall clock jump of %i",
+  async (jump) => {
+    const saved = await savedTunnelIdentity();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    const wall = vi.spyOn(Date, "now");
+    const peer = await tunnelPeer(() => {
+      clock.mockReturnValue(5099);
+      wall.mockReturnValue(Date.now() + jump);
+    });
+    const abort = new AbortController();
+    const phases: string[] = [];
+    try {
+      const result = await runTunnelConnection(
+        { stateDir: saved.stateDir, origin },
+        abort.signal,
+        {
+          phase(phase) {
+            phases.push(phase);
+            abort.abort();
+          },
+          failed() {},
+        },
+        { tcpPort: peer.port, ca: peer.ca, lookup: loopback },
+      );
+      expect(result).toEqual({ retry: true, reason: "network" });
+      expect(phases).toEqual(["initializing"]);
+    } finally {
+      abort.abort();
+      wall.mockRestore();
+      clock.mockRestore();
+      await peer.close();
+      saved.cleanup();
+    }
+  },
+);

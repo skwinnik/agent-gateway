@@ -1,3 +1,5 @@
+import { queueCheckpoint, queueMeasurementPreload } from "./queue-measurement-client.ts";
+import type { QueueCheckpoint } from "./queue-measurement-client.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -42,12 +44,15 @@ export async function realHostGateway(
   resourcesFile: string,
   entry?: string,
   revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+  measureQueues = false,
 ): Promise<
   GatewayHostHarness & {
     kit: HostKit;
     close(): Promise<void>;
     status(): string;
     statuses: number[];
+    connections: WireConnection[];
+    queueCheckpoint?: QueueCheckpoint;
   }
 > {
   const directory = mkdtempSync(join(tmpdir(), "host-tunnel-gateway-"));
@@ -66,7 +71,10 @@ export async function realHostGateway(
         ...config,
         ...transportEnvironment(service),
       },
-      [resolve("tests/fixtures/host-tunnel-gateway-port.ts")],
+      [
+        resolve("tests/fixtures/host-tunnel-gateway-port.ts"),
+        ...(measureQueues ? [queueMeasurementPreload] : []),
+      ],
     );
   let gateway = launchGateway();
   const connections: WireConnection[] = [];
@@ -113,19 +121,25 @@ export async function realHostGateway(
       await kit?.close();
     } finally {
       try {
-        await gateway.stop();
-        assert.deepEqual(await gateway.done, { code: 0, signal: null }, "Gateway exits cleanly");
-        await within(
-          new Promise<void>((resolveClose) => {
-            edge.close(() => resolveClose());
-            for (const socket of sockets) socket.destroy();
-          }),
-          2500,
-          "gateway TLS edge cleanup",
-        );
+        try {
+          await gateway.stop();
+          assert.deepEqual(await gateway.done, { code: 0, signal: null }, "Gateway exits cleanly");
+        } finally {
+          await within(
+            new Promise<void>((resolveClose) => {
+              edge.close(() => resolveClose());
+              for (const socket of sockets) socket.destroy();
+            }),
+            2500,
+            "gateway TLS edge cleanup",
+          );
+        }
       } finally {
-        await service.close();
-        rmSync(directory, { recursive: true, force: true });
+        try {
+          await service.close();
+        } finally {
+          rmSync(directory, { recursive: true, force: true });
+        }
       }
     }
   };
@@ -240,8 +254,10 @@ export async function realHostGateway(
     const upgrades = () => connections.filter((connection) => connection.status === 101);
     return {
       kit,
+      queueCheckpoint: measureQueues ? queueCheckpoint(gateway, "gateway") : undefined,
       close,
       statuses,
+      connections,
       status: () => gateway.output(),
       async sever() {
         for (const socket of sockets) socket.destroy();
@@ -291,14 +307,33 @@ export async function realHostGateway(
         );
       },
       async authenticated(count: number) {
-        await until(() => upgrades().length >= count, "Fresh accepted connection");
+        await until(
+          () =>
+            upgrades().filter((connection) =>
+              connection.sent.some(
+                (request) =>
+                  ["initialize", "reconnect"].includes(String(request.method)) &&
+                  connection.received.some(
+                    (reply) => reply.id === request.id && record(reply.result),
+                  ),
+              ),
+            ).length >= count,
+          "Fresh accepted ready connection",
+        );
         const current = upgrades();
-        assert.equal(current.length, count);
+        assert.ok(
+          current.length >= count && current.length <= count + 1,
+          "At most one rejected-resume fallback",
+        );
         const proofs = current.map(
           (connection) => /;nonce="([A-Za-z0-9_-]{43})"/.exec(connection.request)?.[1],
         );
         assert.ok(proofs.every((proof) => typeof proof === "string"));
-        assert.equal(new Set(proofs).size, count, "Fresh proof on every admitted connection");
+        assert.equal(
+          new Set(proofs).size,
+          current.length,
+          "Fresh proof on every admitted connection",
+        );
         if (count === 4)
           assert.ok(current[2].closes.includes(4001), "Replacement observed on old wire");
         for (const connection of current) {
@@ -311,32 +346,46 @@ export async function realHostGateway(
             () =>
               connection.sent.some(
                 (message) =>
-                  message.method === "initialize" &&
+                  ["initialize", "reconnect"].includes(String(message.method)) &&
                   connection.received.some(
                     (reply) =>
-                      reply.id === message.id &&
-                      record(reply.result) &&
-                      reply.result.protocolVersion === "0.3.0",
+                      reply.id === message.id && (record(reply.result) || record(reply.error)),
                   ),
               ),
-            "Independent fresh initialization",
+            "Independent correlated handshake",
           );
-          const initialize = connection.sent.find((message) => message.method === "initialize");
-          assert.ok(initialize);
-          assert.deepEqual(
-            connection.received.find((reply) => reply.id === initialize.id)?.result,
-            {
-              protocolVersion: "0.3.0",
-              serverSeq: 0,
-              snapshots: [{ resource: "ahp-root://", state: { agents: [] }, fromSeq: 0 }],
-            },
+          for (const message of connection.sent) {
+            assert.ok(
+              [
+                "initialize",
+                "reconnect",
+                "listSessions",
+                "subscribe",
+                "unsubscribe",
+                "ping",
+              ].includes(String(message.method)),
+              "Observation-only gateway traffic",
+            );
+          }
+          const handshake = connection.sent.find((message) =>
+            ["initialize", "reconnect"].includes(String(message.method)),
           );
-          assert.ok(
-            connection.sent.every((message) =>
-              ["initialize", "ping"].includes(String(message.method)),
-            ),
-            "No remote execution or session traffic",
+          assert.ok(handshake);
+          const reply = connection.received.find((reply) => reply.id === handshake.id);
+          if (record(reply?.error)) {
+            assert.equal(handshake.method, "reconnect");
+            assert.equal(reply.error.code, -32600, "Only unavailable resume may fall back");
+            continue;
+          }
+          const result = reply?.result;
+          assert.ok(record(result));
+          if (handshake.method === "initialize") assert.equal(result.protocolVersion, "0.3.0");
+          else assert.equal(result.type, "snapshot");
+          assert.ok(Array.isArray(result.snapshots));
+          const root: unknown = result.snapshots.find(
+            (value: unknown) => record(value) && value.resource === "ahp-root://",
           );
+          assert.ok(record(root) && record(root.state) && Array.isArray(root.state.agents));
         }
       },
     };

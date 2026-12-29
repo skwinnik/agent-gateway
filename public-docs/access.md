@@ -196,19 +196,35 @@ Once the change is saved, access ends even if the response is lost. Select
 A failed save does not revoke the current connection.
 
 Disable closes the tunnel with code `4003`, forcibly within two seconds.
-It does not delete the identity or cancel work already owned locally by the
-Host. This does not imply runtime drivers or recovery after a Host process
+It immediately discards gateway observation recovery authority and invalidates
+old observation handles. It does not delete the identity or cancel work already
+owned locally by the Host. This does not imply runtime drivers or recovery after a Host process
 crash; those features remain unavailable.
 
 To restore access, select **Re-enable**, confirm the saved flag, then have the
 operator stop and restart the intended [Host tunnel](guides.md#open-an-agent-tunnel).
 Re-enable permits a fresh connection with the same valid identity; it does
-not revive the old connection or require a new invitation.
+not revive the old connection or old observation handles, or require a new invitation.
 
 Certificate expiry also revokes a live tunnel with `4003`. The Host also
 pauses even if it misses the close message. Re-enabling or restarting cannot make
 an expired certificate valid. There is no automatic renewal or reenrollment;
 do not delete the saved identity as a troubleshooting shortcut.
+
+## Internal session observations
+
+Session and chat observations are scoped to the verified agent registration;
+identical resource URIs from different agents do not share state. Transport loss
+makes cached state stale. Disable, expiry, changed credential eligibility and
+gateway shutdown discard recovery authority. Cached state does not grant access
+to conversations or permission to answer pending requests.
+
+There is no remote session API or conversation UI in this implementation.
+Internal history, observation and continuation eligibility are separate facts;
+a successful subscription grants no execution or approval authority. Observation
+payloads may include partial responses and pending questions, so keep local test
+reports private. Lifecycle logs omit peer payloads and pending-input content.
+See [recovery and coverage](reference.md#observation-recovery-and-coverage).
 
 ## Who can see my conversations?
 

@@ -15,6 +15,34 @@ class Peer extends EventEmitter {
   send(data: string, callback: (error?: Error) => void): void {
     this.sent.push(data);
     callback();
+    const request: unknown = JSON.parse(data);
+    if (
+      typeof request === "object" &&
+      request !== null &&
+      "method" in request &&
+      request.method === "listSessions" &&
+      "id" in request &&
+      typeof request.id === "number"
+    ) {
+      const id = request.id;
+      // A real peer cannot reply until send returns and the RPC is marked sent.
+      queueMicrotask(() => this.reply({ items: [] }, id));
+    }
+  }
+  requestId(method: string): number {
+    for (const text of [...this.sent].reverse()) {
+      const r: unknown = JSON.parse(text);
+      if (
+        typeof r === "object" &&
+        r !== null &&
+        "method" in r &&
+        r.method === method &&
+        "id" in r &&
+        typeof r.id === "number"
+      )
+        return r.id;
+    }
+    throw new Error("Missing request");
   }
   close(code: number): void {
     this.closes.push(code);
@@ -23,7 +51,7 @@ class Peer extends EventEmitter {
     this.terminated = true;
     this.emit("close");
   }
-  reply(result: unknown, id = 1): void {
+  reply(result: unknown, id = this.requestId("initialize")): void {
     this.emit("message", Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, result })), false);
   }
 }
@@ -70,6 +98,7 @@ test("initializes the standard root and permits empty and complete native catalo
     expect(tunnels.phase("a")).toBe("initializing");
     peer.reply(result(agents));
     expect(tunnels.phase("a")).toBe("ready");
+    tunnels.disable("a");
   }
   tunnels.shutdown();
   expect(vi.getTimerCount()).toBe(0);
@@ -85,19 +114,19 @@ test.each([
   result([{}]),
   result([{ provider: "x", displayName: "X", description: 1, models: [] }]),
   result([{ provider: "x", displayName: "X", description: "", models: [{}] }]),
-])("invalid initialization cannot grant readiness: %j", (value) => {
+])("invalid initialization cannot grant readiness: %j", async (value) => {
   vi.useFakeTimers();
   const tunnels = createAgentTunnels();
   const peer = new Peer();
   tunnels.accept(identity(), peer);
   peer.reply(value);
   expect(tunnels.phase("a")).toBeUndefined();
-  vi.advanceTimersByTime(2000);
+  await vi.advanceTimersByTimeAsync(2000);
   expect(peer.terminated).toBe(true);
   tunnels.shutdown();
 });
 
-test("replacement revokes old callbacks and expiry; disable closes within two seconds", () => {
+test("replacement revokes old callbacks and expiry; disable closes within two seconds", async () => {
   vi.useFakeTimers();
   const tunnels = createAgentTunnels();
   const old = new Peer();
@@ -107,13 +136,13 @@ test("replacement revokes old callbacks and expiry; disable closes within two se
   expect(old.closes).toEqual([4001]);
   old.reply(result());
   old.emit("close");
-  vi.advanceTimersByTime(1000);
+  await vi.advanceTimersByTimeAsync(1000);
   expect(tunnels.phase("a")).toBe("initializing");
   fresh.reply(result());
   tunnels.disable("a");
   expect(tunnels.phase("a")).toBeUndefined();
   expect(fresh.closes).toEqual([4003]);
-  vi.advanceTimersByTime(2000);
+  await vi.advanceTimersByTimeAsync(2000);
   expect(fresh.terminated).toBe(true);
   tunnels.shutdown();
   expect(vi.getTimerCount()).toBe(0);
@@ -121,17 +150,17 @@ test("replacement revokes old callbacks and expiry; disable closes within two se
 
 test.each([false, true])(
   "expiry removes authority even when close frames are lost (ready=%s)",
-  (ready) => {
+  async (ready) => {
     vi.useFakeTimers();
     const tunnels = createAgentTunnels();
     const peer = new Peer();
     tunnels.accept(identity("a", Date.now() + 1000), peer);
     if (ready) peer.reply(result());
-    vi.advanceTimersByTime(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(tunnels.phase("a")).toBeUndefined();
     expect(peer.closes).toEqual([4003]);
     peer.reply(result());
-    vi.advanceTimersByTime(2000);
+    await vi.advanceTimersByTimeAsync(2000);
     expect(peer.terminated).toBe(true);
     tunnels.shutdown();
   },
@@ -154,31 +183,31 @@ test("bounds current and retired generations while allowing replacement at capac
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("only a correlated AHP ping result sustains readiness; control pong cannot", () => {
+test("only a correlated AHP ping result sustains readiness; control pong cannot", async () => {
   vi.useFakeTimers();
   const tunnels = createAgentTunnels();
   const peer = new Peer();
   tunnels.accept(identity(), peer);
   peer.reply(result());
-  vi.advanceTimersByTime(20000);
-  expect(JSON.parse(peer.sent[1] ?? "")).toEqual({
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(JSON.parse(peer.sent.at(-1) ?? "")).toEqual({
     jsonrpc: "2.0",
-    id: 2,
+    id: peer.requestId("ping"),
     method: "ping",
     params: { channel: "ahp-root://" },
   });
   peer.emit("pong", Buffer.alloc(0));
-  vi.advanceTimersByTime(10000);
+  await vi.advanceTimersByTimeAsync(10000);
   expect(tunnels.phase("a")).toBeUndefined();
   expect(peer.closes).toEqual([1011]);
-  vi.advanceTimersByTime(2000);
+  await vi.advanceTimersByTimeAsync(2000);
   expect(peer.terminated).toBe(true);
   tunnels.shutdown();
 });
 
 test.each(["wrong-id", "binary", "batch", "malformed", "oversized", "rate", "slow", "timeout"])(
   "bounds invalid peer traffic: %s",
-  (kind) => {
+  async (kind) => {
     vi.useFakeTimers();
     const tunnels = createAgentTunnels();
     const peer = new Peer();
@@ -187,16 +216,16 @@ test.each(["wrong-id", "binary", "batch", "malformed", "oversized", "rate", "slo
     if (kind === "binary") peer.emit("message", Buffer.from("{}"), true);
     if (kind === "batch") peer.emit("message", Buffer.from("[]"), false);
     if (kind === "malformed") peer.emit("message", Buffer.from("{"), false);
-    if (kind === "oversized") peer.emit("message", Buffer.alloc(65537), false);
+    if (kind === "oversized") peer.emit("message", Buffer.alloc(1048577), false);
     if (kind === "rate")
       for (let i = 0; i < 101; i++)
         peer.emit("message", Buffer.from('{"jsonrpc":"2.0","method":"future"}'), false);
     if (kind === "slow") {
-      peer.bufferedAmount = 262145;
+      peer.bufferedAmount = 4194305;
       peer.reply(result());
-      vi.advanceTimersByTime(20000);
+      await vi.advanceTimersByTimeAsync(20000);
     }
-    if (kind === "timeout") vi.advanceTimersByTime(5000);
+    if (kind === "timeout") await vi.advanceTimersByTimeAsync(5000);
     expect(tunnels.phase("a")).toBeUndefined();
     tunnels.shutdown();
     expect(vi.getTimerCount()).toBe(0);
@@ -239,7 +268,7 @@ test.each(["id", "provider", "name"])("requires each native model field: %s", (f
   }
 });
 
-test("standard incoming ping works before initialization; other requests are never dispatched", () => {
+test("standard incoming ping works before initialization; other requests are never dispatched", async () => {
   vi.useFakeTimers();
   const tunnels = createAgentTunnels();
   const peer = new Peer();
@@ -251,12 +280,14 @@ test("standard incoming ping works before initialization; other requests are nev
     ),
     false,
   );
+  await vi.advanceTimersByTimeAsync(10);
   expect(JSON.parse(peer.sent[1] ?? "")).toEqual({ jsonrpc: "2.0", id: "peer-ping", result: null });
   peer.emit(
     "message",
     Buffer.from('{"jsonrpc":"2.0","id":"command","method":"createSession","params":{}}'),
     false,
   );
+  await vi.advanceTimersByTimeAsync(10);
   expect(JSON.parse(peer.sent[2] ?? "")).toEqual({
     jsonrpc: "2.0",
     id: "command",
@@ -269,12 +300,15 @@ test("standard incoming ping works before initialization; other requests are nev
     serverInfo: { name: "Fixture", version: "1" },
   });
   expect(tunnels.phase("a")).toBe("ready");
-  vi.advanceTimersByTime(20000);
-  vi.advanceTimersByTime(9000);
-  peer.reply(null, 2);
+  await vi.advanceTimersByTimeAsync(20000);
+  await vi.advanceTimersByTimeAsync(9000);
+  peer.reply(null, peer.requestId("ping"));
   expect(tunnels.phase("a")).toBe("ready");
-  vi.advanceTimersByTime(11000);
-  expect(JSON.parse(peer.sent.at(-1) ?? "")).toMatchObject({ id: 3, method: "ping" });
+  await vi.advanceTimersByTimeAsync(11000);
+  expect(JSON.parse(peer.sent.at(-1) ?? "")).toMatchObject({
+    id: peer.requestId("ping"),
+    method: "ping",
+  });
   tunnels.shutdown();
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -313,13 +347,13 @@ test("wall-clock expiry is checked before readiness even before its timer runs",
   tunnels.shutdown();
 });
 
-test("long-lived certificate timers do not overflow Node timers", () => {
+test("long-lived certificate timers do not overflow Node timers", async () => {
   vi.useFakeTimers();
   const tunnels = createAgentTunnels();
   const peer = new Peer();
   tunnels.accept(identity("a", Date.now() + 90 * 86400000), peer);
   peer.reply(result());
-  vi.advanceTimersByTime(1);
+  await vi.advanceTimersByTimeAsync(1);
   expect(tunnels.phase("a")).toBe("ready");
   tunnels.shutdown();
 });
@@ -339,8 +373,11 @@ test("late send failure and duplicate result cannot mutate a replacement", () =>
   const replacement = new Peer();
   tunnels.accept(identity(), replacement);
   replacement.reply(result());
+  expect(tunnels.phase("a"), "before late callback").toBe("ready");
   old.callback?.(new Error("Late failure"));
+  expect(tunnels.phase("a"), "after late callback").toBe("ready");
   old.reply(result());
+  expect(tunnels.phase("a"), "after old reply").toBe("ready");
   old.emit("error", new Error("Late transport failure"));
   expect(tunnels.phase("a")).toBe("ready");
   expect(replacement.closes).toEqual([]);
@@ -368,7 +405,7 @@ test("control traffic has the same rate and output bounds and never grants readi
   expect(tunnels.phase("a")).toBeUndefined();
   const slow = new ControlPeer();
   tunnels.accept(identity(), slow);
-  slow.bufferedAmount = 262144;
+  slow.bufferedAmount = 4194304;
   slow.emit("ping", Buffer.from("hello"));
   expect(slow.pongs).toBe(0);
   expect(tunnels.phase("a")).toBeUndefined();
