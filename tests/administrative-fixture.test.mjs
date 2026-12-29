@@ -187,9 +187,25 @@ test.each(["dns", "headers", "body"])(
     try {
       await once(child.child, "message");
       await control.advance({ stallDns: phase === "dns" });
-      const arrived = once(control.events, phase === "body" ? "headers" : "dns");
+      const arrived =
+        phase === "headers"
+          ? once(service.events, "request")
+          : once(control.events, phase === "body" ? "headers" : "dns");
+      // Install both response listeners before sending commands: the 100 ms
+      // result may arrive while the parent is awaiting the arm/clock IPC ack.
+      const armed = new Promise((resolveArmed) => {
+        const listener = (message) => {
+          if (message.deadlineArmed === true) {
+            child.child.removeListener("message", listener);
+            resolveArmed();
+          }
+        };
+        child.child.on("message", listener);
+      });
       const result = selfcheck(child, "deadline");
       await arrived;
+      child.child.send({ administrative: "selfcheck", action: "arm-deadline" });
+      await armed;
       await control.advance({ wall: 300001, monotonic: 300001 });
       expect((await result).valid).toBe(true);
       expect(service.calls()).toBe(phase === "dns" ? 0 : 1);
@@ -237,6 +253,28 @@ test("fetch redirect policies preserve manual handling and expose attempted foll
     expect((await selfcheck(child, "redirect")).valid).toBe(true);
     expect(service.calls()).toBe(3);
     expect(control.counts.egress).toBe(1);
+    expect(await service.idle()).toBe(true);
+  } finally {
+    control.close();
+    await stop(child);
+    await service.close();
+  }
+});
+
+test("total transport deadline includes stalled DNS before phase control", async () => {
+  const service = await keyService([]);
+  const child = launch(
+    resolve("tests/fixtures/administrative-selfcheck.mjs"),
+    [],
+    transportEnvironment(service),
+  );
+  const control = controller(child);
+  try {
+    await once(child.child, "message");
+    await control.advance({ stallDns: true });
+    expect((await selfcheck(child, "deadline-total")).valid).toBe(true);
+    expect(service.calls()).toBe(0);
+    expect(control.counts.egress).toBe(0);
     expect(await service.idle()).toBe(true);
   } finally {
     control.close();

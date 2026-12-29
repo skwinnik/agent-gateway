@@ -605,14 +605,14 @@ test("racing consume processes leave one assignment and spend one link", async (
     const gate = join(dir, "gate");
     const consumeGate = join(dir, "consume-gate");
     const tokenDigest = randomBytes(32).toString("hex");
-    const now = Date.now();
-    setup.transaction((tx) => tx.issueLink({ id: randomUUID(), tokenDigest, now }));
-    setup.close();
     const ids = [randomUUID(), randomUUID()];
     for (const id of ids) {
       leaf(dir, id);
       copyFileSync(join(dir, "leaf.crt"), join(dir, `${id}.crt`));
     }
+    const now = Date.now();
+    setup.transaction((tx) => tx.issueLink({ id: randomUUID(), tokenDigest, now }));
+    setup.close();
     const launch = (
       id: string,
     ): { ready: Promise<void>; checked: Promise<void>; done: Promise<number> } => {

@@ -104,6 +104,7 @@ export async function runTunnelConnection(
   events: AttemptEvents,
   dial: TunnelDialOptions = {},
 ): Promise<TunnelFailure> {
+  const dialDeadline = performance.now() + 5000;
   const resolverAbort = new AbortController();
   const resolver = createIsolatedLookup(resolverAbort.signal);
   let socket: WebSocket | undefined;
@@ -183,9 +184,20 @@ export async function runTunnelConnection(
     }
     socket.close(code);
   };
+  const rejectLateDial = (): boolean => {
+    if (ending || closed) return true;
+    if (!opened && performance.now() >= dialDeadline) {
+      end({ retry: true, reason: "dial-timeout" });
+      return true;
+    }
+    return false;
+  };
   const abort = (): void => end(network);
   signal.addEventListener("abort", abort, { once: true });
-  dialTimer = setTimeout(() => end({ retry: true, reason: "dial-timeout" }), 5000);
+  dialTimer = setTimeout(
+    () => end({ retry: true, reason: "dial-timeout" }),
+    Math.max(0, dialDeadline - performance.now()),
+  );
   if (signal.aborted) abort();
   const prepare =
     dial.prepare ??
@@ -196,7 +208,9 @@ export async function runTunnelConnection(
     try {
       if (ending) return;
       const prepared = await prepare();
-      if (ending || closed) return;
+      // Synchronous storage preflight can block the timer. Promise continuations
+      // must enforce the same deadline before starting any transport work.
+      if (rejectLateDial()) return;
       expiresAt = prepared.credentialExpiresAt;
       const expired = (): boolean => Date.now() >= expiresAt;
       const expire = (): void => {
@@ -264,14 +278,16 @@ export async function runTunnelConnection(
       };
       const port = dial.tcpPort === undefined ? "" : `:${dial.tcpPort}`;
       socket = new HostSocket(`wss://${prepared.hostname}${port}${prepared.target}`, socketOptions);
-      socket.on("error", (error: unknown) => end(classifyError(error)));
+      socket.on("error", (error: unknown) => {
+        if (!rejectLateDial()) end(classifyError(error));
+      });
       socket.on("unexpected-response", (req, response) => {
-        end(classifyUpgrade(response.statusCode ?? 0));
+        if (!rejectLateDial()) end(classifyUpgrade(response.statusCode ?? 0));
         response.destroy();
         req.destroy();
       });
       socket.on("open", () => {
-        if (ending || closed || signal.aborted) {
+        if (rejectLateDial() || signal.aborted) {
           socket?.terminate();
           return;
         }
@@ -340,7 +356,7 @@ export async function runTunnelConnection(
         finish();
       });
     } catch {
-      end({ retry: false, reason: "credentials" });
+      if (!rejectLateDial()) end({ retry: false, reason: "credentials" });
     }
   })();
   await finished;
