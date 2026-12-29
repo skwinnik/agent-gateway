@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 import { withNativeControl, initializeRequest } from "./fixtures/native-observation-control.ts";
 import { NativeObservationScript, assertWirePacing } from "./fixtures/native-observation-script.ts";
 import { object, rootResult, until } from "./fixtures/tunnel-native-peer.ts";
@@ -44,6 +44,92 @@ test("native fixture explicitly serves empty baseline, discovery and root snapsh
     send(rpc("heartbeat", "ping", { channel: root }));
     assert.equal((await reply("heartbeat")).result, null);
   });
+});
+
+test("native fence shares one deadline across causal rounds", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  const script = new NativeObservationScript();
+  const send = vi.spyOn(script, "send").mockImplementation((message) => {
+    script.sent.push({ at: performance.now(), bytes: 1, message });
+    setTimeout(() => {
+      script.received.push({
+        at: performance.now(),
+        bytes: 1,
+        message: { id: "native-barrier", error: { code: -32601 } },
+      });
+      // A reply sent after this marker requires another round, not a fresh deadline.
+      script.sent.push({ at: performance.now(), bytes: 1, message: { id: "causal-reply" } });
+    }, 3000);
+  });
+  try {
+    const rejected = assert.rejects(script.fence(), /Ordered wire processing fence/);
+    await vi.advanceTimersByTimeAsync(5000);
+    await rejected;
+    assert.equal(send.mock.calls.length, 2);
+    assert.equal(performance.now(), 5000);
+  } finally {
+    script.stop();
+    send.mockRestore();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
+test("native fence rejects an acknowledgement observed after its deadline", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const script = new NativeObservationScript();
+  const send = vi.spyOn(script, "send").mockImplementation((message) => {
+    script.sent.push({ at: performance.now(), bytes: 1, message });
+    setTimeout(() => {
+      // Simulate a delayed event-loop turn: the acknowledgement is visible
+      // before the next poll, but the shared five-second deadline has passed.
+      now = 5001;
+      script.received.push({
+        at: performance.now(),
+        bytes: 1,
+        message: { id: "native-barrier", error: { code: -32601 } },
+      });
+    }, 10);
+  });
+  try {
+    const rejected = assert.rejects(script.fence(), /Ordered wire processing fence deadline/);
+    void rejected.catch(() => {});
+    await vi.advanceTimersByTimeAsync(10);
+    await rejected;
+    assert.equal(send.mock.calls.length, 1);
+    assert.equal(script.received.length, 1);
+    assert.equal(performance.now(), 5001);
+  } finally {
+    script.stop();
+    send.mockRestore();
+    clock.mockRestore();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+});
+
+test("native scheduler still fails on a closing transport instead of dropping a reply", async () => {
+  const script = new NativeObservationScript();
+  try {
+    await withNativeControl({ observation: script.receive }, async ({ send, reply, peer }) => {
+      send(initializeRequest());
+      await reply("initialize-control");
+      const sent = script.sent.length;
+      const state = vi.spyOn(peer.socket, "readyState", "get").mockReturnValue(2);
+      try {
+        script.reply(rpc("late", "ping", { channel: root }), null);
+        await until(() => script.failure !== undefined, 1000, "Closing transport assertion");
+        assert.throws(() => script.check(), /No delayed send after transport close/);
+        assert.equal(script.sent.length, sent);
+      } finally {
+        state.mockRestore();
+      }
+    });
+  } finally {
+    script.stop();
+  }
 });
 
 test("native scripted discovery and ordinary snapshots correlate arbitrary IDs and detach", async () => {
@@ -336,3 +422,64 @@ test("native delegated execution identifies the client that owns the running too
     clientId: request.clientId,
   });
 });
+
+for (const timing of ["held", "sent"] as const)
+  test(`native fence includes causal subscription replies ${timing} after its marker`, async () => {
+    let held: ReturnType<typeof rpc> | undefined;
+    const script = new NativeObservationScript({
+      onRequest(message) {
+        if (message.method !== "subscribe") return false;
+        assert.equal(typeof message.id, "string");
+        held = rpc(String(message.id), "subscribe", message.params);
+        return true;
+      },
+    });
+    try {
+      await withNativeControl({ observation: script.receive }, async ({ send, reply, replies }) => {
+        send(initializeRequest());
+        await reply("initialize-control");
+        let completed = false;
+        const fenced = script.fence().then(() => {
+          completed = true;
+        });
+        // Attach a rejection handler immediately, including when a test assertion fails.
+        void fenced.catch(() => {});
+        await reply("native-barrier");
+        send(rpc("causal-subscription", "subscribe", { channel: activeChat }));
+        await script.waitFor("subscribe");
+        assert.ok(held);
+        if (timing === "sent") {
+          script.reply(held, { snapshot: script.snapshot(activeChat) });
+          await reply("causal-subscription");
+          await script.drained();
+        }
+        send({ jsonrpc: "2.0", id: "native-barrier", error: { code: -32601 } });
+        await until(
+          () => script.received.some((item) => item.message.id === "native-barrier"),
+          1000,
+          "First marker acknowledged",
+        );
+        // A subsequent event-loop turn lets the fence consume that acknowledgement.
+        await new Promise<void>((done) => setTimeout(done, 20));
+        assert.equal(completed, false, "Causal reply still needs its own processing fence");
+        if (timing === "held") {
+          script.reply(held, { snapshot: script.snapshot(activeChat) });
+          await reply("causal-subscription");
+        }
+        await until(
+          () => replies.filter((item) => item.id === "native-barrier").length === 2,
+          1000,
+          "Causal reply followed by a second marker",
+        );
+        send({ jsonrpc: "2.0", id: "native-barrier", error: { code: -32601 } });
+        await fenced;
+        assert.equal(completed, true);
+        assert.equal(script.outstanding.size, 0);
+        assert.equal(script.queue.length, 0);
+        assert.equal(script.peer?.code, undefined);
+        script.check();
+      });
+    } finally {
+      script.stop();
+    }
+  });

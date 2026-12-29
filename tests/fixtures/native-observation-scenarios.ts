@@ -224,6 +224,11 @@ export function registerNativeObservationAcceptance(options: NativeGatewayOption
         action(session, 10, { type: "session/inputNeededSet", request: pendingInput(kind) }),
       );
       await next.observed(activeChat);
+      await next.fence();
+      assert.ok(
+        next.subscribed.has(activeChat),
+        "Live pending input retains its originating chat through snapshot processing",
+      );
       next.emit(
         action(session, 11, { type: "session/inputNeededRemoved", id: `session-request-${kind}` }),
       );
@@ -507,6 +512,7 @@ export function registerNativeObservationAcceptance(options: NativeGatewayOption
     await context.attach(leftIdentity, left);
     await context.attach(rightIdentity, right);
     await Promise.all([left.observed(activeChat), right.observed(activeChat)]);
+    await Promise.all([left.fence(), right.fence()]);
     await context.gateway.disable(leftIdentity);
     assert.ok(left.peer);
     assert.equal(await within(left.peer.closed, 2500, "Revoked native peer"), 4003);
@@ -558,7 +564,7 @@ export function registerNativeObservationAcceptance(options: NativeGatewayOption
       await script.waitFor("listSessions");
       if (failure === "oversized-frame") {
         assert.ok(script.peer);
-        await script.drained();
+        await script.fence();
         script.peer.socket.send("x".repeat(1048577));
         await within(script.peer.closed, 2500, "Over 1 MiB closes");
         return;

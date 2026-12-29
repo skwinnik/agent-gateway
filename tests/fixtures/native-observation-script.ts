@@ -263,25 +263,54 @@ export class NativeObservationScript {
     );
   }
   async fence(): Promise<void> {
-    const before = this.received.filter((item) => item.message.id === "native-barrier").length;
-    this.send({
-      jsonrpc: "2.0",
-      id: "native-barrier",
-      method: "native/barrier",
-      params: { channel: root },
-    });
-    await until(
-      () => {
-        this.check();
-        return (
-          this.peer?.code !== undefined ||
-          this.received.filter((item) => item.message.id === "native-barrier").length > before
-        );
-      },
-      5000,
-      "Ordered wire processing fence",
-    );
-    assert.equal(this.peer?.code, undefined, "Peer stays connected through ordered wire fence");
+    const deadline = performance.now() + 5000;
+    for (;;) {
+      this.check();
+      assert.equal(this.peer?.code, undefined, "Peer stays connected through ordered wire fence");
+      assert.ok(performance.now() < deadline, "Ordered wire processing fence deadline");
+      const before = this.received.filter((item) => item.message.id === "native-barrier").length;
+      const marker = {
+        jsonrpc: "2.0",
+        id: "native-barrier",
+        method: "native/barrier",
+        params: { channel: root },
+      };
+      this.send(marker);
+      await until(
+        () => {
+          this.check();
+          return (
+            this.peer?.code !== undefined ||
+            this.received.filter((item) => item.message.id === "native-barrier").length > before
+          );
+        },
+        Math.max(0, deadline - performance.now()),
+        "Ordered wire processing fence",
+      );
+      assert.equal(this.peer?.code, undefined, "Peer stays connected through ordered wire fence");
+      // Processing a catalogue or snapshot can cause another request before the
+      // marker acknowledgement. Its reply must also precede an acknowledged
+      // marker, even if the local queue has already drained in the meantime.
+      if (
+        this.sent.at(-1)?.message === marker &&
+        this.queue.length === 0 &&
+        this.outstanding.size === 0
+      ) {
+        assert.ok(performance.now() < deadline, "Ordered wire processing fence deadline");
+        return;
+      }
+      await until(
+        () => {
+          this.check();
+          return (
+            this.peer?.code !== undefined ||
+            (this.queue.length === 0 && this.outstanding.size === 0)
+          );
+        },
+        Math.max(0, deadline - performance.now()),
+        "Causal fixture replies before wire fence deadline",
+      );
+    }
   }
   async drained(): Promise<void> {
     await until(
