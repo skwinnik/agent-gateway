@@ -58,8 +58,9 @@ export function startAgentAhp(input: {
   const pending = new Map<number, Pending>();
   const queue: Outbound[] = [];
   let queuedBytes = 0;
-  // Measurement only: a socket write remains pending until its callback runs.
+  // A socket write retains its count reservation until its callback runs.
   let writing = 0;
+  let ordinaryWriting = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Keep 100ms of window headroom for transport/receiver scheduling jitter.
   // This is a rolling bound, not refill credit after an idle period.
@@ -121,11 +122,18 @@ export function startAgentAhp(input: {
       let writeFailed = false;
       let completed = false;
       writing++;
+      if (!q.heartbeat) ordinaryWriting++;
+      const complete = (): boolean => {
+        if (completed || disposed) return false;
+        completed = true;
+        writing--;
+        if (!q.heartbeat) ordinaryWriting--;
+        measure();
+        return true;
+      };
       try {
         socket.send(q.text, (error) => {
-          if (!completed) writing--;
-          completed = true;
-          measure();
+          if (!complete()) return;
           if (error) {
             writeFailed = true;
             fail();
@@ -138,9 +146,7 @@ export function startAgentAhp(input: {
         sent.push({ at: lastSend, heartbeat: q.heartbeat });
         if (!writeFailed && live()) q.sent();
       } catch {
-        if (!completed) writing--;
-        completed = true;
-        measure();
+        complete();
         fail();
       }
       if (queue.length && live()) timer = setTimeout(drain, 10);
@@ -158,10 +164,10 @@ export function startAgentAhp(input: {
     if (!live()) return;
     const text = JSON.stringify(value);
     const bytes = Buffer.byteLength(text) + 10;
-    const ordinary = queue.filter((q) => !q.heartbeat).length;
+    const ordinary = queue.filter((q) => !q.heartbeat).length + ordinaryWriting;
     if (
       bytes > 1048586 ||
-      queue.length >= 256 ||
+      queue.length + writing >= 256 ||
       (!heartbeat && ordinary >= 254) ||
       queuedBytes + bytes + socket.bufferedAmount > 4194304 - (heartbeat ? 0 : 4096)
     ) {
@@ -367,6 +373,8 @@ export function startAgentAhp(input: {
       pending.clear();
       queue.length = 0;
       queuedBytes = 0;
+      writing = 0;
+      ordinaryWriting = 0;
       measure();
       socket.off("message", message);
       socket.off("ping", controlPing);
