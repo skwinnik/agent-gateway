@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import * as ahp from "./agent-ahp.ts";
+import type { AgentRpc, RpcResult } from "./agent-ahp.ts";
 import { createObservationContext } from "./agent-observation.ts";
 import { createAgentTunnels } from "./agent-tunnels.ts";
 
@@ -60,6 +62,274 @@ const root = {
   snapshots: [{ resource: "ahp-root://", fromSeq: 0, state: { agents: [] } }],
 };
 afterEach(() => vi.useRealTimers());
+
+type LimitRequest = { method: string; done: (result: RpcResult) => void };
+type LimitRpc = {
+  requests: LimitRequest[];
+  input: Parameters<typeof ahp.startAgentAhp>[0];
+  available: boolean;
+  disposed: boolean;
+};
+type LimitConnection = {
+  peer: LimitRpc;
+  failures: string[];
+  ready: ReturnType<typeof vi.fn>;
+  dispose(): void;
+};
+type LimitHarness = {
+  create(id: string): ReturnType<typeof createObservationContext>;
+  connect(context: ReturnType<typeof createObservationContext>): LimitConnection;
+  close(): void;
+};
+function limitHarness(): LimitHarness {
+  vi.useFakeTimers();
+  // Exercise coordinator budgets directly: the wire's 100/s receiver limit and
+  // five-second handshake otherwise reject before 2048 recovery notifications.
+  // The stub retains callbacks for stale-reply probes and honors RPC disposal.
+  const peers: LimitRpc[] = [];
+  const contexts: ReturnType<typeof createObservationContext>[] = [];
+  const connections: { dispose(): void }[] = [];
+  const spy = vi.spyOn(ahp, "startAgentAhp").mockImplementation((input): AgentRpc => {
+    const peer: LimitRpc = { input, requests: [], available: true, disposed: false };
+    peers.push(peer);
+    return {
+      request(method, _params, done) {
+        peer.requests.push({
+          method,
+          done: (result) => {
+            if (!peer.disposed && input.current()) done(result);
+          },
+        });
+        return true;
+      },
+      notify(_method, _params, valid, sent) {
+        if (!valid || valid()) sent?.();
+      },
+      available: () => peer.available,
+      dispose: () => {
+        peer.disposed = true;
+      },
+    };
+  });
+  const create = (id: string): ReturnType<typeof createObservationContext> => {
+    const context = createObservationContext(id, () => true);
+    contexts.push(context);
+    return context;
+  };
+  const connect = (context: ReturnType<typeof createObservationContext>): LimitConnection => {
+    let live = true;
+    const failures: string[] = [];
+    const ready = vi.fn();
+    const connection = context.connect(
+      new Peer(),
+      () => live,
+      ready,
+      (reason) => {
+        failures.push(reason);
+        live = false;
+        connection.dispose();
+      },
+    );
+    const peer = peers.at(-1);
+    if (!peer) throw new Error("Missing coordinator RPC fixture");
+    const dispose = (): void => {
+      live = false;
+      connection.dispose();
+    };
+    connections.push({ dispose });
+    return { peer, failures, ready, dispose };
+  };
+  return {
+    create,
+    connect,
+    close(): void {
+      for (const connection of connections) connection.dispose();
+      for (const context of contexts) context.revoke();
+      spy.mockRestore();
+      expect(peers.every((peer) => peer.disposed)).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  };
+}
+function limitRequest(peer: LimitRpc, method: string): LimitRequest {
+  const request = [...peer.requests].reverse().find((request) => request.method === method);
+  if (!request) throw new Error(`Missing ${method} coordinator request`);
+  return request;
+}
+function limitReply(peer: LimitRpc, method: string, value: unknown): void {
+  limitRequest(peer, method).done({ ok: true, value });
+}
+
+test.each([
+  ["count", 0],
+  ["count", 1],
+  ["bytes", 0],
+  ["bytes", 1],
+] as const)(
+  "recovery staging exact %s boundary plus %i",
+  (kind, excess) => {
+    const h = limitHarness();
+    try {
+      const c = h.create("affected");
+      const other = h.create("unrelated");
+      for (const context of [c, other]) {
+        const initial = h.connect(context);
+        limitReply(initial.peer, "initialize", root);
+        limitReply(initial.peer, "listSessions", { items: [summary] });
+        if (context === c) initial.dispose();
+      }
+      const unaffected = other.read();
+      const unaffectedCounts = other.counts();
+      // Disconnect only the affected registration, retaining its validated root.
+      // Connecting again below exercises the actual reconnect branch.
+      const baseline = c.counts();
+      const recovery = h.connect(c);
+      const reply = limitRequest(recovery.peer, "reconnect");
+      const notifications = Array.from({ length: kind === "count" ? 2048 + excess : 3 }, () => ({
+        method: "root/sessionSummaryChanged",
+        params: { channel: "ahp-root://", session: summary.resource, changes: { title: "雪😀" } },
+      }));
+      if (kind === "bytes") {
+        // Empty walk accounting (2) plus one root action array ([[]], 4).
+        const target = 2097152 - 2 - 4 + excess;
+        let padding = target - Buffer.byteLength(JSON.stringify(notifications));
+        for (const n of notifications) {
+          const size = Math.min(700000, padding);
+          n.params.changes.title += "x".repeat(size);
+          padding -= size;
+        }
+        expect(padding).toBe(0);
+        expect(Buffer.byteLength(JSON.stringify(notifications)) + 6).toBe(2097152 + excess);
+      }
+      for (const n of notifications) recovery.peer.input.notification(n.method, n.params);
+      expect(recovery.failures).toEqual(excess ? ["protocol"] : []);
+      expect(recovery.ready).not.toHaveBeenCalled();
+      expect(c.read().freshness).toBe(excess ? "stale" : "recovering");
+      expect(c.read().catalogueComplete).toBe(false);
+      expect(c.read().sessions[0]?.summary.title).toBe(summary.title);
+      expect(c.resumable()).toBe(excess === 0);
+      if (excess) {
+        expect(c.read().reasons).toContain("capacity");
+        expect(recovery.peer.disposed).toBe(true);
+        expect(c.counts()).toEqual(baseline);
+        const failed = c.read();
+        reply.done({ ok: true, value: { type: "replay", missing: [], actions: [] } });
+        expect(c.read()).toEqual(failed);
+        const fresh = h.connect(c);
+        expect(fresh.peer.requests[0]?.method).toBe("initialize");
+        limitReply(fresh.peer, "initialize", root);
+        limitReply(fresh.peer, "listSessions", { items: [summary] });
+        reply.done({ ok: true, value: { type: "replay", missing: [], actions: [] } });
+        expect(c.read().sessions[0]?.summary.title).toBe(summary.title);
+        expect(recovery.ready).not.toHaveBeenCalled();
+      } else {
+        expect(c.counts().bytes).toBe(
+          baseline.bytes + Buffer.byteLength(JSON.stringify(notifications)) - 2,
+        );
+        reply.done({ ok: true, value: { type: "replay", missing: [], actions: [] } });
+        expect(recovery.ready).toHaveBeenCalledTimes(1);
+        expect(c.read().freshness).toBe("current");
+        expect(c.read().sessions[0]?.summary.title).toBe(
+          notifications.at(-1)?.params.changes.title,
+        );
+        limitReply(recovery.peer, "listSessions", { items: [summary] });
+        expect(c.read().catalogueComplete).toBe(true);
+        recovery.dispose();
+        const retained = c.counts();
+        const next = h.connect(c);
+        expect(next.peer.requests[0]?.method).toBe("reconnect");
+        expect(c.counts()).toEqual(retained);
+        limitReply(next.peer, "reconnect", { type: "replay", missing: [], actions: [] });
+        limitReply(next.peer, "listSessions", { items: [summary] });
+        expect(c.read().sessions[0]?.summary.title).toBe(summary.title);
+      }
+      expect(other.read()).toEqual(unaffected);
+      expect(other.counts()).toEqual(unaffectedCounts);
+    } finally {
+      h.close();
+    }
+  },
+  30000,
+);
+
+test.each([
+  ["reply", 29999],
+  ["reply", 30000],
+  ["reply", 30001],
+  ["dispatch", 29999],
+  ["dispatch", 30000],
+  ["dispatch", 30001],
+] as const)("catalogue walk %s deadline at %i ms", (phase, elapsed) => {
+  const h = limitHarness();
+  try {
+    const c = h.create("affected");
+    const other = h.create("unrelated");
+    const connection = h.connect(c);
+    const isolated = h.connect(other);
+    for (const peer of [connection.peer, isolated.peer]) {
+      limitReply(peer, "initialize", root);
+      limitReply(peer, "listSessions", { items: [summary] });
+    }
+    const unaffected = other.read();
+    const unaffectedCounts = other.counts();
+    const baseline = c.counts();
+    vi.advanceTimersByTime(60000);
+    limitReply(isolated.peer, "listSessions", { items: [summary] });
+    const start = Date.now();
+    const staged = { ...summary, resource: "ahp-session:/staged" };
+    if (phase === "dispatch") connection.peer.available = false;
+    limitReply(connection.peer, "listSessions", { items: [staged], nextCursor: "next" });
+    const oldReply = limitRequest(connection.peer, "listSessions");
+    expect(c.read().sessions.map((s) => s.summary.resource)).toEqual([summary.resource]);
+    expect(c.counts().bytes).toBeGreaterThan(baseline.bytes);
+    const requests = connection.peer.requests.length;
+    // Move wall time without expiring an individual RPC: this isolates the walk
+    // deadline from the independent ten-second request timeout.
+    vi.setSystemTime(start + elapsed);
+    connection.peer.available = true;
+    if (phase === "dispatch") connection.peer.input.capacity();
+    else oldReply.done({ ok: true, value: { items: [staged] } });
+    const accepted = elapsed < 30000;
+    if (phase === "dispatch") {
+      expect(connection.peer.requests.length).toBe(requests + Number(accepted));
+      if (accepted) limitReply(connection.peer, "listSessions", { items: [staged] });
+    }
+    expect(connection.failures).toEqual([]);
+    expect(c.read().freshness).toBe("current");
+    expect(c.read().catalogueComplete).toBe(accepted);
+    if (!accepted) expect(c.read().observationComplete).toBe(false);
+    expect(c.read().sessions.map((s) => s.summary.resource)).toEqual([
+      accepted ? staged.resource : summary.resource,
+    ]);
+    if (!accepted) {
+      expect(c.read().reasons).toContain("catalogue");
+      expect(c.counts()).toEqual(baseline);
+      const failed = c.read();
+      oldReply.done({ ok: true, value: { items: [] } });
+      expect(c.read()).toEqual(failed);
+      const pages = (): LimitRequest[] =>
+        connection.peer.requests.filter((r) => r.method === "listSessions");
+      const count = pages().length;
+      vi.advanceTimersByTime(29999);
+      expect(pages()).toHaveLength(count);
+      vi.advanceTimersByTime(1);
+      expect(pages()).toHaveLength(count + 1);
+      oldReply.done({ ok: true, value: { items: [] } });
+      expect(c.read().catalogueComplete).toBe(false);
+      limitReply(connection.peer, "listSessions", { items: [summary] });
+      expect(c.read().catalogueComplete).toBe(true);
+      expect(c.counts()).toEqual(baseline);
+      oldReply.done({ ok: true, value: { items: [] } });
+      expect(c.read().sessions.map((s) => s.summary.resource)).toEqual([summary.resource]);
+      expect(c.counts()).toEqual(baseline);
+    }
+    expect(other.read()).toEqual(unaffected);
+    expect(other.counts()).toEqual(unaffectedCounts);
+  } finally {
+    h.close();
+  }
+});
+
 test("discovers all pages and overlays patches that precede their page", () => {
   vi.useFakeTimers();
   const t = createAgentTunnels();
