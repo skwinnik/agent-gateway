@@ -4,15 +4,17 @@ skillsScope: project
 context: |
   Write all OpenSpec artifacts in English, regardless of the conversation language.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - >-
+      If users will notice the change, describe what changes for them in
+      the Impact section and identify the pages to add or update in public-docs/.
+  tasks:
+    - >-
+      For every user-visible change, include a checkbox task to add or update
+      the relevant pages in public-docs/ using the public-docs skill. Name the
+      target pages and the behavior, instructions, or examples to cover.
+      Omit this task for internal changes with no user-visible effect.
 
 # Per-operation guidance (optional)
 # Add advisory guidance for how apply and archive work should be conducted.
