@@ -1,4 +1,11 @@
-import { api, type Creation, type Daemon } from "./contract";
+import { agentApi, agentResults, needsRevision, api, type Creation, type Daemon } from "./contract";
+import {
+  agentCode,
+  AgentError,
+  type AgentMethod,
+  type AgentResult,
+  type AgentParams,
+} from "@agent-gateway/protocol";
 
 async function request<T>(
   route: { method: string; status: number; result: { parse(value: unknown): T } },
@@ -13,7 +20,48 @@ async function request<T>(
   return route.result.parse(await response.json());
 }
 
+async function agents<M extends AgentMethod>(
+  daemonId: string,
+  method: M,
+  params: AgentParams<M>,
+): Promise<AgentResult<M>> {
+  const route = agentApi[method];
+  let path = route.path.replace("{daemonId}", encodeURIComponent(daemonId));
+  if ("agentId" in params) path = path.replace("{agentId}", encodeURIComponent(params.agentId));
+  if (needsRevision(method) && "revision" in params)
+    path += "?revision=" + encodeURIComponent(params.revision);
+  const body =
+    "input" in route && "selection" in params
+      ? route.input.parse({
+          ...(method === "agents.add" && { agentId: params.agentId }),
+          selection: params.selection,
+        })
+      : undefined;
+  try {
+    const response = await fetch(path, {
+      method: route.method,
+      ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    const data = await response.json();
+    if (response.status !== route.status) {
+      const code = agentCode.safeParse(data?.error?.code);
+      throw new AgentError(
+        code.success
+          ? code.data
+          : route.method === "GET"
+            ? "daemon_unavailable"
+            : "outcome_unknown",
+      );
+    }
+    return agentResults[method].parse(data) as AgentResult<M>;
+  } catch (error) {
+    if (error instanceof AgentError) throw error;
+    throw new AgentError(route.method === "GET" ? "daemon_unavailable" : "outcome_unknown");
+  }
+}
+
 export const client = {
+  agents,
   watch(snapshot: (daemons: Daemon[]) => void, failed: () => void) {
     let source: EventSource;
     let retry: ReturnType<typeof setTimeout>;

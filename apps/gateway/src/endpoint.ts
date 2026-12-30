@@ -4,12 +4,17 @@ import { WebSocketServer, WebSocket } from "ws";
 import {
   codes,
   maxMessage,
+  maxAgentMessage,
+  agentProtocol,
+  AgentError,
+  type AgentMethod,
   request,
   subprotocol,
   type Request,
   type Response,
 } from "@agent-gateway/protocol";
 import type { Registration } from "./daemons";
+import { Remote } from "./remote";
 import { GatewayError, type Identity, type Store } from "./store";
 
 export function attach(
@@ -28,9 +33,10 @@ export function attach(
     changed?: () => void;
   } = {},
 ) {
-  const active = new Map<string, { ws: WebSocket; registration: Registration }>();
+  const active = new Map<string, { ws: WebSocket; registration: Registration; remote: Remote }>();
   const authenticated = new Map<WebSocket, Identity>();
   store.onInvalidate = (id) => {
+    active.get(id)?.remote.close();
     for (const [ws, identity] of authenticated) {
       if (identity.daemonId === id) ws.terminate();
     }
@@ -49,15 +55,16 @@ export function attach(
   const wss = new WebSocketServer({
     server,
     path,
-    maxPayload: maxMessage,
+    maxPayload: maxAgentMessage,
     perMessageDeflate: false,
     verifyClient: ({ req }: { req: IncomingMessage }) =>
       req.headers["sec-websocket-protocol"]
         ?.split(",")
-        .some((item) => item.trim() === subprotocol) ?? false,
-    handleProtocols: () => subprotocol,
+        .some((item) => [subprotocol, agentProtocol].includes(item.trim())) ?? false,
+    handleProtocols: (protocols) => (protocols.has(agentProtocol) ? agentProtocol : subprotocol),
   });
   wss.on("connection", (ws) => {
+    const remote = new Remote(ws);
     const deadline = setTimeout(() => ws.terminate(), timeout);
     let identity: Identity | undefined;
     let registered = false;
@@ -69,6 +76,7 @@ export function attach(
     ws.on("error", () => ws.terminate());
     ws.on("pong", () => waiting.delete(ws));
     ws.on("close", () => {
+      remote.close();
       waiting.delete(ws);
       authenticated.delete(ws);
       clearTimeout(deadline);
@@ -79,6 +87,11 @@ export function attach(
     });
     ws.on("message", (data, binary) => {
       if (ws.readyState !== WebSocket.OPEN) return;
+      if (registered && ws.protocol === agentProtocol) {
+        if (binary || !Buffer.isBuffer(data)) return ws.terminate();
+        return remote.receive(data);
+      }
+      if (Buffer.isBuffer(data) && data.length > maxMessage) return ws.terminate();
       if (Date.now() - since >= 10_000) {
         requests = 0;
         since = Date.now();
@@ -112,7 +125,8 @@ export function attach(
           registered = true;
           clearTimeout(deadline);
           const previous = active.get(identity.daemonId);
-          active.set(identity.daemonId, { ws, registration: rpc.params });
+          active.set(identity.daemonId, { ws, registration: rpc.params, remote });
+          previous?.remote.close();
           previous?.ws.terminate();
           changed?.();
         } else throw new GatewayError("protocol");
@@ -123,6 +137,12 @@ export function attach(
     });
   });
   return {
+    async call(this: void, id: string, method: AgentMethod, params: unknown) {
+      const current = active.get(id);
+      if (!current || current.ws.readyState !== WebSocket.OPEN)
+        throw new AgentError("daemon_unavailable");
+      return current.remote.call(method, params);
+    },
     registration(id: string) {
       const current = active.get(id);
       return current?.ws.readyState === WebSocket.OPEN ? current.registration : undefined;
@@ -130,6 +150,7 @@ export function attach(
     close() {
       clearInterval(timer);
       store.onInvalidate = undefined;
+      for (const { remote } of active.values()) remote.close();
       active.clear();
       for (const ws of wss.clients) ws.terminate();
       wss.close();

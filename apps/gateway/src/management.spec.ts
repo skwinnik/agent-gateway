@@ -1,3 +1,6 @@
+import { agentRequest, AgentError, agentFailures, type AgentCode } from "@agent-gateway/protocol";
+import type { RemoteCall } from "./remote";
+import { agentApi, agentMethods, needsRevision } from "./contract";
 import { once } from "node:events";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,6 +12,7 @@ import { Store } from "./store";
 
 const now = Date.parse("2026-01-01T10:00:00Z");
 const url = "wss://public.example/ws";
+const remote = vi.fn<RemoteCall>();
 let store: Store;
 let server: ReturnType<typeof management>;
 let base: string;
@@ -17,7 +21,8 @@ const input = { name: "Build Mac", mode: "run" };
 
 beforeEach(async () => {
   store = new Store(":memory:", () => now);
-  server = management(new Daemons(store, url, () => undefined));
+  remote.mockReset();
+  server = management(new Daemons(store, url, () => undefined), remote);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
@@ -159,4 +164,149 @@ test("the published operations match the typed client and HTTP response fields",
     document.paths[api.create.path].post.requestBody.content["application/json"].schema.properties
       .mode.enum,
   ).toEqual(["run", "setup"]);
+});
+const revision = "c".repeat(64),
+  agentId = "work";
+const selection = {
+  kind: "custom" as const,
+  command: "tool",
+  args: ["sensitive"],
+  env: { TOKEN: "secret" },
+};
+const checked = { agentId, revision, check: { protocolVersion: 1 as const, capabilities: [] } };
+const samples = {
+  "agents.list": { revision, agents: [{ agentId, command: "tool" }] },
+  "agents.discover": { candidates: [], hints: [] },
+  "agents.registry": { choices: [] },
+  "agents.check": checked,
+  "agents.add": checked,
+  "agents.replace": checked,
+  "agents.remove": { agentId, revision },
+};
+test("every agent path and documented client operation, including input variants", async () => {
+  const { client } = await import("./client");
+  const { daemonId } = store.create("Studio");
+  const original = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation((path, init) =>
+    original(typeof path === "string" && path.startsWith("/") ? base + path : path, init),
+  );
+  const spec = await (await fetch("/api/v1/openapi.json")).json();
+  for (const method of agentMethods) {
+    const route = agentApi[method];
+    const op = spec.paths[route.path][route.method.toLowerCase()];
+    expect(op.operationId).toBe(method);
+    expect(op.parameters.some((p: { name: string }) => p.name === "revision")).toBe(
+      needsRevision(method),
+    );
+    expect(op.responses[route.status]).toBeDefined();
+    expect(op.responses[504].description).toContain("outcome_unknown");
+    const path =
+      route.path.replace("{daemonId}", daemonId).replace("{agentId}", agentId) +
+      (needsRevision(method) ? "?revision=" + revision : "");
+    const data =
+      method === "agents.add"
+        ? { agentId, selection }
+        : method === "agents.replace"
+          ? { selection }
+          : undefined;
+    const params = agentRequest.parse({
+      jsonrpc: "2.0",
+      id: crypto.randomUUID(),
+      method,
+      params: {
+        ...(needsRevision(method) ? { revision } : {}),
+        ...(route.path.includes("{agentId}") ? { agentId } : {}),
+        ...data,
+      },
+    }).params;
+    remote.mockResolvedValue(samples[method]);
+    const res = await fetch(path, {
+      method: route.method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    expect(res.status).toBe(route.status);
+    expect(await res.json()).toEqual(samples[method]);
+    expect(remote).toHaveBeenLastCalledWith(daemonId, method, params);
+    expect(await client.agents(daemonId, method, params)).toEqual(samples[method]);
+    if ("input" in route) {
+      const examples = op.requestBody.content["application/json"].examples;
+      expect(Object.keys(examples)).toEqual(["detected", "registry", "custom"]);
+      for (const example of Object.values(examples) as { value: unknown }[]) {
+        const body = route.input.parse(example.value);
+        await client.agents(daemonId, method, { agentId, revision, selection: body.selection });
+      }
+    }
+  }
+});
+test("no launch overrides, missing revisions, ambiguous paths or excessive input", async () => {
+  const { daemonId } = store.create("Studio");
+  const path = list + "/" + daemonId + "/agents";
+  const add = JSON.stringify({ agentId, selection });
+  for (const [suffix, method, body] of [
+    ["", "POST", add],
+    ["?revision=x", "POST", add],
+    ["/work", "PUT", "{}"],
+    ["/work", "DELETE", ""],
+    ["/work/check", "POST", add],
+    ["/work/check?revision=" + revision, "POST", ""],
+    ["/work%2Fmore/check", "POST", ""],
+    [
+      "?revision=" + revision,
+      "POST",
+      JSON.stringify({ agentId, selection: { kind: "registry", archive: "https://bad.test" } }),
+    ],
+  ]) {
+    await failure(
+      await fetch(path + suffix, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body || undefined,
+      }),
+      400,
+      "invalid_request",
+    );
+  }
+  await failure(
+    await fetch(path + "?revision=" + revision, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: " ".repeat(33000) + add,
+    }),
+    400,
+    "too_large",
+  );
+  expect(remote).not.toHaveBeenCalled();
+  await failure(await fetch(list + "/" + crypto.randomUUID() + "/agents"), 404, "daemon_not_found");
+});
+test("safe failures, trusted proxy origin, no settings in logs, events or daemon records", async () => {
+  const { daemonId } = store.create("Studio");
+  const path = list + "/" + daemonId + "/agents";
+  const previous = store.records();
+  const logs = vi.spyOn(console, "log");
+  const post = () =>
+    fetch(path + "?revision=" + revision, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: base },
+      body: JSON.stringify({ agentId, selection }),
+    });
+  for (const code of Object.keys(agentFailures) as AgentCode[]) {
+    remote.mockRejectedValueOnce(new AgentError(code));
+    await failure(await post(), agentFailures[code][0], code);
+  }
+  remote.mockResolvedValueOnce(checked);
+  expect((await post()).status).toBe(201);
+  await failure(
+    await fetch(path, {
+      headers: { origin: "https://external.test", "x-forwarded-host": "external.test" },
+    }),
+    403,
+    "forbidden",
+  );
+  expect(store.records()).toEqual(previous);
+  const events = await fetch(base + "/api/v1/events");
+  const reader = events.body!.getReader();
+  const text = new TextDecoder().decode((await reader.read()).value);
+  await reader.cancel();
+  expect(text + JSON.stringify(logs.mock.calls)).not.toMatch(/sensitive|secret|TOKEN|work/);
 });

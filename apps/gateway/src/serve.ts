@@ -76,7 +76,7 @@ export async function serve(dir: string, config: ReturnType<typeof options>) {
   const connections = attach(wss, new URL(config.url).pathname, admin.store, {
     changed: () => admin.daemons.onChange?.(),
   });
-  const http = management(admin.daemons);
+  const http = management(admin.daemons, connections.call);
   let local: ReturnType<typeof shareCertificate>;
   function close() {
     http.endStreams();
@@ -107,7 +107,7 @@ export async function serve(dir: string, config: ReturnType<typeof options>) {
     const address = http.address();
     if (address && typeof address !== "string" && !loopback(address.address))
       console.warn(
-        "Warning: management is listening beyond loopback without a login. Anyone with access can provision daemons.",
+        "Warning: management is listening beyond loopback without a login. Anyone with access can provision daemons and execute software as connected daemon accounts.",
       );
     return { wss, http, close };
   } catch (error) {

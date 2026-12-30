@@ -21,7 +21,7 @@ try {
   } else if (action === "--version") console.log(version);
   else if (!action || action === "--help") {
     console.log(
-      "gateway serve --url <wss-url> --cert <pem> --key <pem> [--host 127.0.0.1] [--port 8443] [--management-host 127.0.0.1] [--management-port 8080] [--dev]\n  Management has no login. Only allow trusted clients.\n  --dev generates commands for the local daemon build in this checkout.\ngateway create <name> run|setup\ngateway reconnect <id> run|setup\ngateway status|revoke <id>",
+      "gateway serve --url <wss-url> --cert <pem> --key <pem> [--host 127.0.0.1] [--port 8443] [--management-host 127.0.0.1] [--management-port 8080] [--dev]\n  Management has no login. Access permits software execution as connected daemon accounts.\n  --dev generates commands for the local daemon build in this checkout.\ngateway create <name> run|setup\ngateway reconnect <id> run|setup\ngateway status|revoke <id>",
     );
   } else console.log(await command(dir, [action, ...args]));
 } catch (error) {

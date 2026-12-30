@@ -3,6 +3,7 @@ import { Monitor, Search } from "lucide-react";
 import type { Daemon } from "../contract";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { Input } from "./ui/input";
+import { Button } from "./ui/button";
 
 const badges = {
   pending: "bg-amber-50 text-amber-800 ring-amber-200/70 before:bg-amber-500",
@@ -10,7 +11,7 @@ const badges = {
   offline: "bg-slate-100 text-slate-600 ring-slate-200 before:bg-slate-400",
 };
 
-export function DataTable({ daemons }: { daemons: Daemon[] }) {
+export function DataTable({ daemons, open }: { daemons: Daemon[]; open: (id: string) => void }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const matches = daemons.filter(
@@ -49,10 +50,13 @@ export function DataTable({ daemons }: { daemons: Daemon[] }) {
         <Table aria-label="Daemons" className="table-fixed">
           <TableHeader className="bg-slate-50 [&_th]:px-4 [&_th]:text-xs [&_th]:text-muted-foreground">
             <TableRow>
-              <TableHead className="sm:w-[46%]">Daemon</TableHead>
-              <TableHead className="w-27 sm:w-[20%]">Status</TableHead>
+              <TableHead className="sm:w-[40%]">Daemon</TableHead>
+              <TableHead className="w-27 sm:w-[18%]">Status</TableHead>
               <TableHead className="hidden sm:table-cell">OS</TableHead>
               <TableHead className="hidden sm:table-cell">Version</TableHead>
+              <TableHead className="hidden w-26 sm:table-cell">
+                <span className="sr-only">Manage</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -73,6 +77,13 @@ export function DataTable({ daemons }: { daemons: Daemon[] }) {
                           {os} · {version}
                         </div>
                       )}
+                      <Button
+                        variant="link"
+                        className="px-0 sm:hidden"
+                        onClick={() => open(daemonId)}
+                      >
+                        Agents
+                      </Button>
                     </div>
                   </div>
                 </TableCell>
@@ -87,11 +98,16 @@ export function DataTable({ daemons }: { daemons: Daemon[] }) {
                 <TableCell className="hidden font-mono text-xs wrap-anywhere whitespace-normal sm:table-cell">
                   {version ?? "—"}
                 </TableCell>
+                <TableCell className="hidden sm:table-cell">
+                  <Button variant="outline" size="sm" onClick={() => open(daemonId)}>
+                    Agents
+                  </Button>
+                </TableCell>
               </TableRow>
             ))}
             {!matches.length && (
               <TableRow>
-                <TableCell className="h-36 text-center text-muted-foreground" colSpan={4}>
+                <TableCell className="h-36 text-center text-muted-foreground" colSpan={5}>
                   No matching daemons
                 </TableCell>
               </TableRow>

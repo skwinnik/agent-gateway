@@ -5,9 +5,19 @@ same API from a script. The [interactive reference](http://127.0.0.1:8080/docs)
 runs locally. Expand the list operation, choose **Try it out**, then **Execute**.
 
 **There is no management login.** Anyone who can reach the listener can
-view all daemons and issue enrollment commands. Keep it on loopback or
-isolate it on a trusted network. HTTP carries commands in cleartext.
+view all daemons, issue enrollment commands and run software as connected
+daemon accounts. Keep it on loopback or behind an authenticating proxy.
+HTTP carries commands and settings in cleartext.
 Keep the public WSS proxy separate.
+
+If you use a reverse proxy, authenticate every path including the API,
+events and reference. Terminate TLS and validate the public Host and browser
+Origin against your allowed external origin before forwarding. For a gateway
+on its default loopback listener, set the upstream Host to `127.0.0.1:8080`
+and rewrite a validated browser Origin to `http://127.0.0.1:8080`. Keep
+Origin absent for direct clients that omit it. Forwarded headers do not
+override gateway checks. Disable request body logging and allow time for
+agent operations and long-lived events.
 
 ## Reach the gateway
 
@@ -104,3 +114,46 @@ Replace the entire list with the JSON in each event. Match records by
 a colon. During a stream outage, treat the last view as stale. Reconnect
 with the same request after an interruption or gateway restart. The first
 snapshot includes changes you missed, with no cursor or replay required.
+
+## Manage agents on one connected host
+
+Use the daemon ID from the earlier example. Read the current revision, scan local programs and browse the stable Registry. These requests leave programs stopped.
+
+```sh
+host="$api/daemons/$id"
+profiles=$(curl -fsS "$host/agents")
+revision=$(printf '%s' "$profiles" | jq -r .revision)
+printf '%s' "$profiles" | jq .agents
+curl -fsS "$host/agent-candidates" | jq .
+curl -fsS "$host/agent-registry" | jq '.choices[] | {registryId, version, distribution, reference, reason}'
+```
+
+For a detected selection, copy its ID and fingerprint and set the kind to `detected`. For a Registry selection, copy the registryId, version, distribution and fingerprint and set the kind to `registry`. Review the source and any missing digest first. A reason indicates an unavailable distribution. The [interactive reference](http://127.0.0.1:8080/docs) shows each request shape.
+
+The following requests execute software on the selected host. Substitute the absolute path of a trusted ACP program on that host. Use an unused ID. Keep JSON bodies within 32 KiB. Arguments and environment values stay out of responses. Avoid putting secrets in shell history.
+
+```sh
+program=/opt/tools/my-agent
+body=$(jq -nc --arg cmd "$program" '{agentId:"demo",selection:{kind:"custom",command:$cmd}}')
+saved=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$host/agents?revision=$revision")
+printf '%s' "$saved" | jq .
+revision=$(printf '%s' "$saved" | jq -r .revision)
+curl -fsS -X POST "$host/agents/demo/check" | jq .
+```
+
+A successful check confirms ACP v1 initialization only. To change the profile, send its complete replacement. Omitted settings are cleared.
+
+```sh
+body=$(jq -nc --arg cmd "$program" '{selection:{kind:"custom",command:$cmd,env:{AGENT_PROFILE:"work"}}}')
+saved=$(curl -fsS -X PUT -H 'Content-Type: application/json' -d "$body" "$host/agents/demo?revision=$revision")
+printf '%s' "$saved" | jq .
+revision=$(printf '%s' "$saved" | jq -r .revision)
+```
+
+Remove the example profile while retaining installed software.
+
+```sh
+curl -fsS -X DELETE "$host/agents/demo?revision=$revision" | jq .
+```
+
+On HTTP 409, inspect `error.code`. For `duplicate_id`, choose a different ID or explicitly replace the existing one. For `stale_revision`, read the profiles again and review intervening edits. For `selection_changed`, repeat discovery before confirming. On `outcome_unknown` or a lost HTTP reply, refresh the list before taking further action. Never automatically repeat a launch or mutation. See [check results](agents.md#interpret-a-check) for recovery steps.

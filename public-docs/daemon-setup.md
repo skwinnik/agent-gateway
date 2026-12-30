@@ -12,14 +12,19 @@ If you already have a running gateway, skip this step. The examples use
 from your npm registry.
 
 Management uses a separate HTTP listener on loopback port 8080. It has
-no login. Anyone with access can create daemons. Keep this port private
+no login. Anyone with access can create daemons and run software as a connected daemon account. Keep this port private
 and check that it is available before starting or upgrading. See the
 [management guide](management-api.md) for a different port or an SSH tunnel.
 
 Start the HTTPS listener with a certificate and private key in
 PEM format. By default it listens on loopback port 8443. Forward WebSocket
 upgrades from the public endpoint to that listener over TLS, preserving
-the path and the `agent-gateway.v1` subprotocol.
+the path and the WebSocket subprotocol offers and response. Enrollment uses
+`agent-gateway.v1`. Runtime connections offer `agent-gateway.v1.agents`
+and `agent-gateway.v1`. Forward both through your proxy and allow replies
+up to 1 MiB. Upgrade the gateway first, then the daemon. If either peer
+only supports the original protocol, the daemon can still register and
+reconnect. Remote agent controls require both upgrades.
 
 ```sh
 npx -y @skwinnik/agent-gateway@0.1.0 serve --url 'wss://gateway.example.com/daemon/ws' \
@@ -350,3 +355,16 @@ An acknowledged connection is `online`. A previously registered daemon is
 - **Action required** means the gateway rejected the saved key. The process
   suspends retries. Stop it, request a replacement command on the gateway
   and run that command on the host.
+
+## Choose the agent execution environment
+
+The [agent commands](agents.md#use-the-daemon-cli) report the account, home and execution mode. With the daemon stopped, **direct** uses your current environment. A running foreground daemon reports **run** and a staged service reports **service**. Both accept local requests through the account's private agent socket even when disconnected. If an older daemon holds the runtime lock, stop it or upgrade it first.
+
+Install agents and configure provider access in the environment that will execute them. Shell profile settings may be absent from a service. Check again after installing or restarting a service. In a container, install the tools in the image and keep the volume mounted at `/home/node/.agent-gateway` across replacements. Executables saved outside the volume must also exist in the new image.
+
+For a running daemon container named `daemon`, check its profiles inside the container.
+
+```sh
+docker exec daemon agent-gateway-daemon agents list
+docker exec daemon agent-gateway-daemon agents check
+```

@@ -4,6 +4,7 @@ import { client } from "./client";
 import type { Daemon } from "./contract";
 import { AppSidebar } from "./components/app-sidebar";
 import { DataTable } from "./components/data-table";
+import { Agents } from "./components/agents";
 import { SiteHeader } from "./components/site-header";
 import { AddDaemon } from "./components/add-daemon";
 import { Button } from "./components/ui/button";
@@ -34,6 +35,8 @@ export function Dashboard() {
   const [live, setLive] = useState<boolean>();
   const [lastCreated, setLastCreated] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const [selected, setSelected] = useState<string>();
+  const host = daemons?.find((d) => d.daemonId === selected);
   function refresh() {
     setAttempt((n) => n + 1);
   }
@@ -56,54 +59,69 @@ export function Dashboard() {
           live={live}
         />
         <main className="mx-auto max-w-7xl px-4 py-7 sm:px-8 sm:py-10 lg:px-11">
-          <div className="mb-7 flex items-center justify-between gap-2">
-            <div>
-              <h1 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight sm:text-[30px]">
-                Daemons
-                {daemons && (
-                  <span className="rounded-md bg-muted px-2 py-0.5 text-sm font-medium tracking-normal text-muted-foreground">
-                    {daemons.length}
-                  </span>
-                )}
-              </h1>
-              <p className="mt-1.5 hidden text-sm text-muted-foreground sm:block">
-                Connect hosts and monitor their availability.
-              </p>
-            </div>
-            <AddDaemon
-              daemons={daemons ?? []}
-              live={live === true}
-              refresh={refresh}
-              onCreated={setLastCreated}
+          {host ? (
+            <Agents
+              key={[host.daemonId, host.state, live, host.version].join("-")}
+              host={host}
+              live={!!live}
+              back={() => setSelected(undefined)}
             />
-          </div>
-          {live === false && (
-            <div
-              role="alert"
-              className="mb-5 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
-            >
-              <CircleAlert className="size-4 shrink-0" />
-              {daemons
-                ? "Live updates interrupted. These records may be stale."
-                : "Could not load daemons. Reconnecting…"}
-              <Button className="ml-auto" variant="outline" size="sm" onClick={refresh}>
-                Retry
-              </Button>
-            </div>
-          )}
-          {daemons ? (
-            daemons.length ? (
-              <DataTable key={`${attempt}-${lastCreated ?? ""}`} daemons={daemons} />
-            ) : (
-              <Empty />
-            )
           ) : (
-            live === undefined && (
-              <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                <LoaderCircle className="size-4 animate-spin" />
-                Loading daemons…
-              </p>
-            )
+            <>
+              <div className="mb-7 flex items-center justify-between gap-2">
+                <div>
+                  <h1 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight sm:text-[30px]">
+                    Daemons
+                    {daemons && (
+                      <span className="rounded-md bg-muted px-2 py-0.5 text-sm font-medium tracking-normal text-muted-foreground">
+                        {daemons.length}
+                      </span>
+                    )}
+                  </h1>
+                  <p className="mt-1.5 hidden text-sm text-muted-foreground sm:block">
+                    Connect hosts and monitor their availability.
+                  </p>
+                </div>
+                <AddDaemon
+                  daemons={daemons ?? []}
+                  live={live === true}
+                  refresh={refresh}
+                  onCreated={setLastCreated}
+                />
+              </div>
+              {live === false && (
+                <div
+                  role="alert"
+                  className="mb-5 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+                >
+                  <CircleAlert className="size-4 shrink-0" />
+                  {daemons
+                    ? "Live updates interrupted. These records may be stale."
+                    : "Could not load daemons. Reconnecting…"}
+                  <Button className="ml-auto" variant="outline" size="sm" onClick={refresh}>
+                    Retry
+                  </Button>
+                </div>
+              )}
+              {daemons ? (
+                daemons.length ? (
+                  <DataTable
+                    key={`${attempt}-${lastCreated ?? ""}`}
+                    daemons={daemons}
+                    open={setSelected}
+                  />
+                ) : (
+                  <Empty />
+                )
+              ) : (
+                live === undefined && (
+                  <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <LoaderCircle className="size-4 animate-spin" />
+                    Loading daemons…
+                  </p>
+                )
+              )}
+            </>
           )}
         </main>
       </div>

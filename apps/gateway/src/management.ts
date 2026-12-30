@@ -4,7 +4,23 @@ import { ZodError } from "zod";
 import { asset } from "./assets";
 import { snapshots } from "./events";
 import { openapi } from "./openapi";
-import { api, failures, maxBodyBytes } from "./contract";
+import {
+  api,
+  failures,
+  maxBodyBytes,
+  agentApi,
+  agentMethods,
+  needsRevision,
+  agentResults,
+} from "./contract";
+import {
+  AgentError,
+  agentId,
+  agentFailures,
+  revision,
+  maxAgentBody,
+} from "@agent-gateway/protocol";
+import type { RemoteCall } from "./remote";
 import type { Daemons } from "./daemons";
 import { GatewayError } from "./store";
 
@@ -24,14 +40,17 @@ function trusted(req: IncomingMessage) {
 
 class InvalidBody extends Error {}
 
-async function readJson(req: IncomingMessage) {
+async function readJson(req: IncomingMessage, limit = maxBodyBytes) {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers["content-type"] ?? ""))
     throw new InvalidBody();
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > maxBodyBytes) throw new InvalidBody();
+    if (size > limit) {
+      if (limit === maxAgentBody) throw new AgentError("too_large");
+      throw new InvalidBody();
+    }
     chunks.push(chunk);
   }
   try {
@@ -47,7 +66,18 @@ function json(res: ServerResponse, status: number, value: unknown) {
   res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
 }
 
-export function management(daemons: Daemons) {
+const routes = agentMethods.map((method) => {
+  const route = agentApi[method];
+  return {
+    method,
+    route,
+    pattern: new RegExp(
+      "^" + route.path.replace("{daemonId}", "([^/]+)").replace("{agentId}", "([^/]+)") + "$",
+    ),
+  };
+});
+
+export function management(daemons: Daemons, remote?: RemoteCall) {
   const streams = snapshots(daemons);
   const server = createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -66,13 +96,44 @@ export function management(daemons: Daemons) {
       if (req.method === api.create.method && path === api.create.path)
         return json(res, api.create.status, daemons.create(await readJson(req)));
       const prefix = api.detail.path.split("{")[0];
+      for (const { method, route, pattern } of routes) {
+        if (req.method !== route.method) continue;
+        const match = pattern.exec(path);
+        if (!match) continue;
+        const { daemonId } = daemons.detail(match[1]);
+        const query = new URLSearchParams(req.url?.slice(path.length));
+        if (query.size !== (needsRevision(method) ? 1 : 0)) throw new AgentError("invalid_request");
+        const params = {
+          ...(match[2] && { agentId: agentId.parse(match[2]) }),
+          ...(needsRevision(method) && { revision: revision.parse(query.get("revision")) }),
+          ...("input" in route && route.input.parse(await readJson(req, maxAgentBody))),
+        };
+        if (
+          !("input" in route) &&
+          (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) > 0)
+        )
+          throw new AgentError("invalid_request");
+        if (!remote) throw new AgentError("daemon_unavailable");
+        const value = agentResults[method].parse(await remote(daemonId, method, params));
+        return json(res, route.status, value);
+      }
       if (req.method === api.detail.method && path.startsWith(prefix))
         return json(res, api.detail.status, daemons.detail(path.slice(prefix.length)));
       if (req.method === "GET" && path === "/api/v1/openapi.json") return json(res, 200, openapi);
       if (req.method === "GET" && (await asset(path, res))) return;
       json(res, 404, { error: { code: "not_found", message: "Unknown route." } });
     } catch (error) {
-      if (error instanceof InvalidBody || error instanceof ZodError) return fail(400);
+      if (error instanceof AgentError)
+        return json(res, agentFailures[error.code][0], {
+          error: { code: error.code, message: error.message },
+        });
+      if (error instanceof InvalidBody || error instanceof ZodError) {
+        if (req.url?.includes("/agent"))
+          return json(res, 400, {
+            error: { code: "invalid_request", message: agentFailures.invalid_request[1] },
+          });
+        return fail(400);
+      }
       if (error instanceof GatewayError && error.category === "identityMismatch") return fail(404);
       fail(500);
     }

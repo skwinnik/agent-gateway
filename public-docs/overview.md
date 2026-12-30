@@ -9,7 +9,14 @@ npm or Docker Hub.
 [Add your first daemon in the dashboard](daemon-setup.md#add-a-daemon-in-the-dashboard)
 or [manage daemons over HTTP](management-api.md). Both show live connection
 changes. Keep management access private. Anyone who can reach the dashboard
-or API can create daemons without a login.
+or API can create daemons and run software as connected daemon accounts
+without a login.
+
+[Configure agents on a host](agents.md) before enrollment or
+[use the dashboard](agents.md#use-the-dashboard) after the host connects.
+You can also [manage agents over HTTP](management-api.md#manage-agents-on-one-connected-host).
+A successful check confirms ACP v1 compatibility. You manage provider
+access on the host.
 
 [Set up a daemon](daemon-setup.md) to try it in a terminal, run it in a
 container or install a background service. The macOS LaunchAgent starts

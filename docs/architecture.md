@@ -57,6 +57,28 @@ reads and event snapshots. Only the private CLI offers replacement commands
 and revocation. The management listener defaults to loopback and has no
 login. The WSS listener authenticates daemon connections independently.
 
+### Agent management
+
+Management access permits executing software as a connected daemon's
+account. Protect the whole HTTP listener. The gateway forwards discovery,
+configuration and check requests over the current authenticated WSS
+registration. It keeps agent settings out of SQLite and daemon snapshots.
+
+Enrollment uses `agent-gateway.v1`. Runtime connections offer
+`agent-gateway.v1.agents` and `agent-gateway.v1`. Authentication and
+registration retain the original 4 KiB contract. Only after acknowledgment
+on the extension can the gateway issue agent JSON-RPC requests. Up to eight
+requests per socket use independent IDs, with a 1 MiB reply ceiling and a
+100-second gateway deadline. A lost reply leaves the outcome unknown.
+Replacement, revocation and shutdown discard outstanding calls without replay.
+
+The host runs the same operations through a private `agents.sock` or directly
+under its runtime lock when stopped. Profiles live in `agents.json`. A
+confirmed save requires successful ACP v1 initialization within a 90-second
+budget and an unchanged file revision. Each check releases its process
+group without starting a session or establishing provider access. Session
+workflows below describe the target architecture.
+
 ## Channels, routes, and bots
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
