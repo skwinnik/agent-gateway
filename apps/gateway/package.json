@@ -1,9 +1,20 @@
 {
-  "name": "@agent-gateway/gateway",
+  "name": "@skwinnik/agent-gateway",
   "version": "0.1.0",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skwinnik/agent-gateway.git",
+    "directory": "apps/gateway"
+  },
+  "bin": {
+    "gateway": "dist/index.mjs"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "scripts": {
+    "prepack": "pnpm run build",
     "build": "vp pack src/index.ts --deps.always-bundle @agent-gateway/protocol --deps.always-bundle ws --deps.always-bundle zod"
   },
   "devDependencies": {

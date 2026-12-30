@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prepare": "vp config --no-agent",
     "dev": "vp run -r --parallel --if-present dev",
     "build": "vp run -r --if-present build",
     "check": "vp check",
@@ -11,8 +12,15 @@
     "test": "vp test"
   },
   "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@commitlint/types": "^21.3.0",
     "@fission-ai/openspec": "2.4.2",
     "@types/node": "^24.0.0",
+    "@types/semver": "^7.8.0",
+    "npm": "11.21.3",
+    "release-please": "^17.13.1",
+    "semver": "^7.8.6",
     "vite-plus": "catalog:"
   },
   "packageManager": "pnpm@12.23.0"

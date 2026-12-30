@@ -2,6 +2,9 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { connect, exchange, Rejection } from "./connection";
 import { backoff, runtime, type Status } from "./runtime";
 
+const manifest = vi.hoisted(() => ({ version: "" }));
+vi.mock("../package.json", () => manifest);
+
 vi.mock("./connection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./connection")>()),
   connect: vi.fn(),
@@ -31,6 +34,9 @@ test("retry delay grows exponentially with jitter and a one-minute cap", () => {
 test.each(["run", "service"] as const)(
   "%s authenticates before registration and resets backoff when online",
   async (mode) => {
+    const pkg = await vi.importActual<typeof import("../package.json")>("../package.json");
+    const version = mode === "run" ? pkg.version : "0.2.4-canary.42";
+    manifest.version = version;
     vi.spyOn(Math, "random").mockReturnValue(0);
     const controller = new AbortController();
     const states: Status["state"][] = [];
@@ -51,6 +57,10 @@ test.each(["run", "service"] as const)(
       "daemon.register",
     ]);
     expect(connect).toHaveBeenLastCalledWith(config, controller.signal, undefined);
+    expect(vi.mocked(exchange).mock.calls[1][1]).toMatchObject({
+      method: "daemon.register",
+      params: { version },
+    });
     expect(waits).toEqual([500, 500]);
   },
 );

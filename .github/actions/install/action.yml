@@ -1,0 +1,14 @@
+name: Install workspace
+description: Use the repository's pnpm version and frozen lockfile
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - uses: pnpm/action-setup@v6
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+      env:
+        VP_GIT_HOOKS: "0"
