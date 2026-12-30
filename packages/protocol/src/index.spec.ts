@@ -17,6 +17,7 @@ test("v1 requests and responses round trip", () => {
   for (const sample of [
     auth,
     register,
+    { ...register, params: { ...register.params, version: "0.2.4-canary.42" } },
     enroll,
     { ...enroll, id: "renew", params: { token, expectedDaemonId: daemonId } },
   ]) {
@@ -40,6 +41,7 @@ test("rejects malformed or incompatible envelopes, identities and credentials", 
     { ...enroll, params: { token: key } },
     { ...enroll, params: { token, expectedDaemonId: "" } },
     { ...register, params: { ...register.params, daemonId } },
+    { ...register, params: { ...register.params, version: "1".repeat(65) } },
     { ...register, params: { os: 1 } },
   ])
     expect(request.safeParse(invalid).success).toBe(false);

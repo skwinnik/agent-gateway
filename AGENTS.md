@@ -12,8 +12,11 @@ as generated build output.
 
 ## Tooling
 
-Use pnpm from the repository root. Put applications in `apps/*` and shared
-packages in `packages/*`. Keep the 24-hour minimum release age in effect.
+Use pnpm from the repository root. Keep the 24-hour minimum release age in effect.
+
+Reserve `apps/*` for applications and `packages/*` for shared application code.
+Keep release and deployment scripts under `scripts/` outside the workspace
+package globs. Manage their dependencies in the root `devDependencies`.
 
 Use the local Vite+ CLI via `pnpm exec vp`. Run `pnpm check` for formatting,
 linting and type checks, and `pnpm test` for tests. Import test APIs from
