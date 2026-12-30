@@ -1,0 +1,136 @@
+# Agent Gateway architecture
+
+Agent Gateway connects messaging channels to agents running on remote hosts.
+One central gateway owns conversations, routing, and access to integrations.
+Each host runs a daemon that manages local agents and their workspaces.
+Telegram is the first channel.
+
+This document describes the target architecture for the first release.
+
+## Components and connections
+
+```text
+Telegram <--> gateway <========= WSS =========> daemon <--- ACP ---> Agent
+                 |                                |                    |
+             MCP clients                   Local MCP server <--- MCP --+
+                 |
+          External MCP servers
+```
+
+The diagram shows one host. Many daemons can connect to the same gateway.
+Each daemon opens an outbound secure WebSocket (WSS) connection, so the host
+needs no public listener. The connection carries requests in both directions.
+The gateway sends work to the daemon, and the daemon sends tool calls back to
+the gateway.
+
+| Workspace path      | Responsibility                                                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/gateway`      | Runs channel adapters, resolves routes, checks access, stores conversations, tracks connected daemons, and connects to external MCP servers. |
+| `apps/daemon`       | Runs as a CLI service, registers local agents and workspaces, manages agent processes and sessions, and exposes tools to agents.             |
+| `packages/protocol` | Defines the shared, versioned contract for messages between the gateway and daemon.                                                          |
+
+The gateway acts as the client from the user's perspective. The daemon is the
+[Agent Client Protocol (ACP) client](https://agentclientprotocol.com/protocol/v1/transports)
+that launches each local agent and communicates with it over stdio.
+
+## Channels, routes, and bots
+
+A **Channel** is a configured connection to a messaging service. Each Telegram
+bot account is a separate channel with its own credentials. A **Route** matches
+an incoming message on a channel to a **Bot**, the platform's logical assistant.
+The channel adapter handles service-specific identifiers and message formats.
+
+For example, one Telegram bot account can serve several assistants in the
+same chat. A second account can reach one of those assistants independently.
+
+| Channel           | Chat | Topic | Bot       |
+| ----------------- | ---- | ----- | --------- |
+| Personal Telegram | 100  | 10    | Developer |
+| Personal Telegram | 100  | 20    | DevOps    |
+| Work Telegram     | 200  | 30    | Developer |
+
+**Each bot uses exactly one agent.** Its configuration selects a daemon, an
+agent registered by that daemon, a workspace, instructions, and tool grants.
+Several bots can use the same agent with different configurations. The first
+release has no agent switching, load balancing, or automatic fallback.
+
+An **Agent** is a locally configured program that speaks ACP. A **Workspace**
+identifies an allowed working directory on that host. The daemon resolves
+registered identifiers to launch commands, environment settings, and paths.
+Agent and model provider credentials stay on the host.
+
+## Conversations and execution
+
+The gateway owns the **Conversation**, a durable thread with its own ID,
+message history, and execution records. For Telegram, the gateway looks up the
+active conversation by channel, chat, topic (if present), and bot. The two
+Developer routes above share bot configuration and keep separate histories.
+
+An **AgentSession** binds a conversation to the agent's execution context on
+a particular daemon and workspace. The gateway records the binding, the
+daemon manages the live session, and the agent maintains its internal context.
+A **Turn** tracks one user request through completion, failure, or cancellation.
+
+### From message to reply
+
+1. The channel adapter normalizes an incoming message and retains its origin
+   and sender. The gateway resolves the route and checks the sender's access.
+   An unmatched or unauthorized message never reaches an agent.
+2. The gateway finds or creates the conversation, records the message and
+   turn, and resolves the bot's agent, workspace, and allowed tools.
+3. The daemon creates or reuses the conversation's ACP session and sends the
+   prompt. It runs one turn at a time per session.
+4. The daemon streams agent updates and permission requests to the gateway.
+   The gateway records progress and sends replies through the originating
+   channel to the original chat and topic. Permission decisions and
+   cancellations travel back to the daemon.
+
+## Tools provided by the gateway
+
+The gateway connects to external servers using the
+[Model Context Protocol (MCP)](https://modelcontextprotocol.io/specification/latest/server/tools).
+It stores the credentials for each connection.
+A **ToolGrant** gives a bot access to all tools on one connection or an explicit
+subset. A bot can have grants for several servers.
+
+The daemon exposes one local MCP server with a separate tool catalog for each
+agent session. Connection aliases distinguish tools with the same name. For
+example, a bot with full access to GitHub and read access to Jira could use
+`github__get_issue`, `jira__get_issue`, and `github__create_issue`. Its catalog
+would omit `jira__create_issue`.
+
+1. The gateway sends the daemon the allowed tool names, descriptions, and
+   schemas for the session. External server credentials stay on the gateway.
+2. The daemon aggregates the tools and supplies its local server through
+   [ACP's `mcpServers` configuration](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
+   when creating or restoring the session. Each agent connection can list and
+   call only the tools assigned to that session.
+3. When the agent calls a tool, the daemon forwards the call over the existing
+   WSS connection. The gateway verifies the session's binding to the calling
+   daemon and checks the bot's current grant on every call.
+4. The gateway resolves the original server and tool, invokes it with the
+   stored credentials, and returns the result through the daemon to the agent.
+
+Revoking a grant blocks subsequent calls even if an agent still has an old
+catalog. These grants govern tools supplied by the gateway. The host controls
+the agent's native tools and operating system permissions.
+
+The local server can use a stdio adapter or a loopback HTTP endpoint when
+the agent advertises HTTP support. In either case, the daemon binds the local
+connection to the specific agent session.
+
+## Protocol and recovery
+
+The gateway and daemon need to exchange registration, session commands,
+streamed updates, permission decisions, and tool calls over the same connection.
+The proposed wire format is bidirectional JSON-RPC 2.0 with a versioned set of
+methods that reuse ACP content types and MCP tool schemas. Method names,
+authentication, and replay limits remain open protocol decisions.
+
+The initial recovery design distinguishes three failures.
+
+| Failure                                                      | Expected behavior                                                                                                                                                                                   |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WSS disconnects during a turn                                | The daemon keeps the turn alive and buffers unacknowledged events for replay. Gateway tools are unavailable until reconnection. The daemon uses stable turn IDs to detect duplicate requests.       |
+| The agent process exits                                      | The gateway retains the conversation. The daemon can restore agent context only when the agent supports [session loading or resumption](https://agentclientprotocol.com/protocol/v1/session-setup). |
+| A turn or tool call may have executed but its result is lost | Report an unknown outcome. Do not automatically repeat an operation that may have had side effects.                                                                                                 |
