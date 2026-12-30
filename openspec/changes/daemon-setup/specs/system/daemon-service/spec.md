@@ -2,19 +2,44 @@
 
 ## Purpose
 
-Define how an operator installs and manages one persistent daemon per OS account on a macOS or Linux host.
+Define how an operator runs a daemon in the foreground or as a system service with one shared configuration per OS account on macOS and Linux.
 
 ## ADDED Requirements
 
-### Requirement: Install from one command
+### Requirement: Choose how to start the daemon
 
-The host CLI SHALL support `setup --url <wss-url> --token <setup-token>` with zero or more `--header "Name: value"` options. One invocation SHALL enroll, install and start the service without a separate login, manual configuration or work directory selection.
+The host CLI SHALL accept `--url <wss-url> --token <setup-token>` and repeatable `--header "Name: value"` options with either `run` or `setup`. On a fresh host, either command SHALL enroll and start the daemon in one invocation without a separate login, manual configuration or work directory selection.
 
-#### Scenario: Fresh host over SSH
+#### Scenario: First launch without service installation
+
+- **WHEN** a user runs `run --url <wss-url> --token <setup-token>` on a fresh host without service administration privileges
+- **THEN** the CLI enrolls the host, saves its configuration and runs the daemon attached to the terminal
+- **AND** it reports the daemon ID and online state after registration without requesting elevation or requiring a service manager
+
+#### Scenario: First service installation over SSH
 
 - **WHEN** a user runs the gateway's setup command on a supported host and grants the required OS permissions
 - **THEN** setup reports success and the daemon ID only after the installed service receives registration confirmation from the gateway
 - **AND** no interactive setup choices are required
+
+#### Scenario: Missing configuration
+
+- **WHEN** no credentials are saved and the user invokes either command without providing both the URL and the token
+- **THEN** it exits unsuccessfully with instructions to provide the gateway URL and token before any service changes
+
+### Requirement: Keep foreground execution under terminal control
+
+`run` SHALL keep the runtime attached to the invoking terminal. It MUST NOT install, enable, start, stop or modify an OS service. The foreground process SHALL release its connection and instance lock on graceful shutdown and preserve the saved configuration.
+
+#### Scenario: Stop and run again
+
+- **WHEN** the user presses Ctrl+C after registration
+- **THEN** the foreground process closes its connection and exits without automatic restart
+- **AND** a later `run` with no arguments starts from the saved configuration
+
+### Requirement: Wait for service registration
+
+`setup` SHALL install and start the system service and wait for confirmation of its live registration within a bounded deadline.
 
 #### Scenario: Registration times out
 
@@ -22,23 +47,23 @@ The host CLI SHALL support `setup --url <wss-url> --token <setup-token>` with ze
 - **THEN** setup exits with a nonzero status, distinguishes installed from online and points to local diagnostics
 - **AND** the service can still recover from a temporary outage as specified in `system/daemon-connection`
 
-### Requirement: Check the host before enrollment
+### Requirement: Check prerequisites for the selected mode
 
-Setup MUST validate its inputs, account, persistent storage, system service support and access to required privileges before redeeming a token. A failed check MUST leave the current installation and the token unchanged.
+Both commands MUST validate inputs, account, persistent storage and the existing binding before redeeming a token. Only `setup` SHALL check system service support and service administration privileges. A failed check MUST leave the current configuration, any running daemon and the token unchanged.
 
 #### Scenario: Cannot install a system service
 
-- **WHEN** the host lacks a supported service manager, the invoking account is root or elevation is denied
+- **WHEN** a user invokes `setup` on a host without a supported service manager, as root or without permission to elevate
 - **THEN** the CLI identifies the failed prerequisite and exits unsuccessfully before enrollment
 
-#### Scenario: Existing installation targets a different gateway
+#### Scenario: Saved configuration targets a different gateway
 
 - **WHEN** the supplied endpoint differs from the one configured for this user
-- **THEN** setup refuses to overwrite the binding or send saved headers to that endpoint
+- **THEN** either command refuses to overwrite the binding or send saved headers to that endpoint
 
-### Requirement: Run independently of login sessions
+### Requirement: Run the installed service independently of login sessions
 
-The daemon SHALL run under the installing user's non-root account as a macOS system LaunchDaemon or a Linux systemd system service with `User=`. Elevated privileges MUST be limited to system service administration.
+The installed service SHALL run under the installing user's non-root account as a macOS system LaunchDaemon or a Linux systemd system service with `User=`. Elevated privileges MUST be limited to system service administration.
 
 #### Scenario: Last session closes
 
@@ -62,17 +87,23 @@ The CLI and service SHALL allow at most one running daemon for each OS user on a
 
 #### Scenario: Concurrent starts
 
-- **WHEN** the same user attempts a foreground `run` while the service is running
-- **THEN** the CLI reports the conflict without starting a second connection or disrupting the live process
+- **WHEN** the same user attempts `run` while the service is running or `setup` while a foreground daemon is running
+- **THEN** the CLI reports the conflict before consuming a token or changing the configuration or service
+- **AND** the existing process remains connected
 
 #### Scenario: Two users share a machine
 
 - **WHEN** a second user installs a daemon for a different record
 - **THEN** each service can start and stop independently and each reads only its own configuration
 
-### Requirement: Persist credentials and resume interrupted setup
+### Requirement: Share saved credentials across launches
 
-Setup SHALL save the gateway endpoint, daemon ID, permanent key and optional headers in owner-only storage after successful enrollment. It MUST NOT persist the setup token. A user with saved credentials SHALL be able to resume installation with `setup` alone.
+After successful enrollment, both commands SHALL save the gateway endpoint, daemon ID, permanent key and optional headers in the same owner-only configuration before starting the daemon. Both MUST discard the single-use token and support argument-free launches with saved credentials.
+
+#### Scenario: Install after a foreground trial
+
+- **WHEN** the user stops the first foreground run and invokes `setup` without arguments
+- **THEN** the CLI installs and starts the service from the saved configuration using the connection contract in `system/daemon-connection`
 
 #### Scenario: Service installation fails after credentials are saved
 
@@ -82,11 +113,11 @@ Setup SHALL save the gateway endpoint, daemon ID, permanent key and optional hea
 #### Scenario: Enrollment is rejected
 
 - **WHEN** the gateway rejects an attempted replacement
-- **THEN** the CLI reports the failure and preserves the previous configuration and service
+- **THEN** the CLI reports the failure and preserves the previous configuration and any installed service
 
 #### Scenario: No usable credentials after an uncertain exchange
 
-- **WHEN** setup cannot confirm the outcome of an exchange or cannot save the returned key
+- **WHEN** either command cannot confirm the outcome of an exchange or cannot save the returned key
 - **THEN** it reports that a fresh command for the same record is needed and does not automatically replay the token
 
 ### Requirement: Operate the local daemon
@@ -100,8 +131,8 @@ The CLI SHALL expose `status`, `logs`, `start`, `stop`, `restart`, `run` and `un
 
 #### Scenario: Control the installed service
 
-- **WHEN** the user stops the service, runs it in the foreground and exits the foreground process
-- **THEN** the service manager honors the explicit stop and `run` stays attached until exit
+- **WHEN** the user stops the service, invokes `run` without arguments and exits the foreground process
+- **THEN** `run` uses the saved configuration and leaves the service stopped
 - **AND** `start` starts the installed service and `restart` replaces its process using the saved configuration
 
 #### Scenario: Remove the service

@@ -8,7 +8,7 @@ Define how the gateway establishes a daemon's identity and tracks its live conne
 
 ### Requirement: Establish a versioned outbound connection
 
-The setup client and daemon MUST initiate outbound WSS connections to the configured endpoint with TLS certificate and hostname verification. Both peers SHALL agree on a supported protocol version before exchanging credentials. The host MUST require no public listener.
+Enrollment and runtime connections in both launch modes MUST use outbound WSS with TLS certificate and hostname verification. Both peers SHALL agree on a supported protocol version before exchanging credentials. The host MUST require no public listener.
 
 #### Scenario: An incompatible peer answers
 
@@ -22,7 +22,7 @@ The setup client and daemon MUST initiate outbound WSS connections to the config
 
 ### Requirement: Support host-supplied handshake headers
 
-Both clients SHALL apply the host's custom HTTP headers to every opening handshake, including enrollment and reconnect. The gateway MUST require no proxy header configuration. Clients MUST keep header values out of application messages and reserve the WebSocket framing and routing headers.
+The host SHALL apply its custom HTTP headers to every opening handshake in either mode, including enrollment and reconnect. The gateway MUST require no proxy header configuration. Clients MUST keep header values out of application messages and reserve the WebSocket framing and routing headers.
 
 #### Scenario: Proxy requires two credentials
 
@@ -33,7 +33,7 @@ Both clients SHALL apply the host's custom HTTP headers to every opening handsha
 #### Scenario: Invalid header input
 
 - **WHEN** a header is malformed, contains a line break, duplicates a name ignoring case or overrides `Host`, `Connection`, `Upgrade` or `Sec-WebSocket-*`
-- **THEN** setup fails before sending any request and identifies the problem without printing the value
+- **THEN** the invoking command fails before sending any request and identifies the problem without printing the value
 
 #### Scenario: Proxy rejects access
 
@@ -57,7 +57,7 @@ The gateway SHALL accept a setup token only for enrollment of its assigned recor
 
 #### Scenario: Replacement targets the wrong identity
 
-- **WHEN** an installed client presents its expected daemon ID with a token for another record
+- **WHEN** either command presents its saved daemon ID with a token for another record
 - **THEN** the gateway rejects the exchange without consuming the token or replacing either key
 
 ### Requirement: Invalidate obsolete credentials and connections
@@ -77,12 +77,18 @@ The gateway MUST invalidate the former key and end access through connections us
 
 ### Requirement: Authenticate before registration
 
-The service SHALL authenticate with its permanent key on each new connection and register only for the identity bound to that key. The gateway MUST base online status on a live, acknowledged registration. Neither enrollment nor authentication alone constitutes registration.
+The daemon SHALL authenticate with its permanent key on each runtime connection and register only for the identity bound to that key. The gateway MUST base online status on a live, acknowledged registration. Neither enrollment nor authentication alone constitutes registration.
 
-#### Scenario: Valid service connection
+#### Scenario: Valid runtime connection
 
-- **WHEN** the gateway accepts the key and the authenticated service registers
+- **WHEN** the gateway accepts the key and the authenticated daemon registers
 - **THEN** the gateway acknowledges registration for the bound daemon ID and tracks the live connection
+
+#### Scenario: Reuse the same key across launch modes
+
+- **WHEN** a daemon previously enrolled through `run` connects as a service or a configured service is stopped and the daemon connects through `run`
+- **THEN** the new process authenticates and registers using the saved key and daemon ID without another enrollment or key rotation
+- **AND** the handshake includes the saved proxy headers for that endpoint
 
 #### Scenario: Out-of-order or mismatched request
 
@@ -96,7 +102,7 @@ After transport loss, the daemon SHALL reconnect with bounded backoff using its 
 #### Scenario: Gateway temporarily unavailable
 
 - **WHEN** an established connection drops and the gateway later becomes available
-- **THEN** the service reconnects and registers under the same ID without a new setup token or an interactive login
+- **THEN** the running daemon reconnects and registers under the same ID without a new setup token or an interactive login
 
 #### Scenario: Stale disconnect arrives after reconnect
 

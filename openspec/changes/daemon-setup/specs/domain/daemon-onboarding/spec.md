@@ -8,13 +8,13 @@ Let an operator connect a host to a named daemon, see whether it is reachable an
 
 ### Requirement: Provision a named daemon
 
-The gateway SHALL let an authorized operator create a persistent daemon record before the host connects and obtain a single command for the setup interface in `system/daemon-service`.
+The gateway SHALL let an authorized operator create a persistent daemon record before the host connects and choose a copyable command for foreground execution (`run`) or service installation (`setup`) as defined in `system/daemon-service`.
 
 #### Scenario: Operator prepares a new host
 
-- **WHEN** an operator creates a daemon named "Build Mac"
+- **WHEN** an operator creates a daemon named "Build Mac" and selects a launch mode
 - **THEN** the gateway assigns a stable ID and shows the name and a pending state
-- **AND** it provides a copyable command with the public WSS URL and a setup token for this record
+- **AND** the command uses the selected mode, the public WSS URL and a setup token for this record
 - **AND** the command contains neither a permanent key nor proxy headers
 
 #### Scenario: Operator returns to the record
@@ -27,15 +27,21 @@ The gateway SHALL let an authorized operator create a persistent daemon record b
 
 The gateway SHALL distinguish pending, online and offline daemons using the registration defined by `system/daemon-connection`. Availability describes the connection to the daemon independently of agent readiness.
 
-#### Scenario: Installation in progress
+#### Scenario: Enrollment before registration
 
 - **WHEN** a new host has exchanged its setup token but has never registered
 - **THEN** the record remains pending
 
 #### Scenario: First registration without agents
 
-- **WHEN** the service registers successfully on a host with no configured agents or workspaces
+- **WHEN** the daemon registers in either mode on a host with no configured agents or workspaces
 - **THEN** the operator sees the daemon online
+
+#### Scenario: Move a foreground daemon to a service
+
+- **WHEN** the operator stops a registered foreground daemon and later starts it as a service
+- **THEN** the same record goes offline on disconnect and returns online when the service registers
+- **AND** the operator keeps the same ID and any bot bindings without requesting another command from the gateway
 
 #### Scenario: Previously connected host goes away
 
@@ -44,9 +50,9 @@ The gateway SHALL distinguish pending, online and offline daemons using the regi
 
 ### Requirement: Restore access to an existing daemon
 
-The gateway SHALL let an operator obtain a fresh setup command for an existing record while retaining its ID, name and any bot bindings.
+The gateway SHALL let an operator obtain a fresh `run` or `setup` command for an existing record while retaining its ID, name and any bot bindings.
 
-#### Scenario: Replace a lost setup command
+#### Scenario: Replace a lost command
 
 - **WHEN** an operator requests a replacement command for a pending daemon
 - **THEN** the new command targets the same record and supersedes the earlier unredeemed command
@@ -54,7 +60,7 @@ The gateway SHALL let an operator obtain a fresh setup command for an existing r
 #### Scenario: Reconnect an installed host
 
 - **WHEN** an operator requests a replacement command for an enrolled daemon
-- **THEN** the existing installation can continue operating until the replacement token is exchanged
+- **THEN** the existing daemon can continue operating until the replacement token is exchanged
 - **AND** after the replacement registers, the same record and bindings refer to the new connection
 
 #### Scenario: Withdraw access
