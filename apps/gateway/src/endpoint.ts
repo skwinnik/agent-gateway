@@ -35,12 +35,14 @@ export function attach(
 ) {
   const active = new Map<string, { ws: WebSocket; registration: Registration; remote: Remote }>();
   const authenticated = new Map<WebSocket, Identity>();
-  store.onInvalidate = (id) => {
+  store.onInvalidate = (id, reason) => {
     active.get(id)?.remote.close();
+    const wasActive = active.delete(id);
     for (const [ws, identity] of authenticated) {
       if (identity.daemonId === id) ws.terminate();
     }
-    if (active.delete(id)) changed?.();
+    // Deletion publishes its own snapshot even when no socket was registered.
+    if (wasActive && reason !== "deleted") changed?.();
   };
   const waiting = new Set<WebSocket>();
   const timer = setInterval(() => {

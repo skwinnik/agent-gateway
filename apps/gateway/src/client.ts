@@ -1,4 +1,12 @@
-import { agentApi, agentResults, needsRevision, api, type Creation, type Daemon } from "./contract";
+import {
+  agentApi,
+  agentResults,
+  needsRevision,
+  api,
+  failures,
+  type Creation,
+  type Daemon,
+} from "./contract";
 import {
   agentCode,
   AgentError,
@@ -6,6 +14,8 @@ import {
   type AgentResult,
   type AgentParams,
 } from "@agent-gateway/protocol";
+
+export class DaemonNotFound extends Error {}
 
 async function request<T>(
   route: { method: string; status: number; result: { parse(value: unknown): T } },
@@ -16,8 +26,10 @@ async function request<T>(
     method: route.method,
     ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
+  if (response.status === 404 && (await response.json()).error?.code === failures[404].code)
+    throw new DaemonNotFound(failures[404].message);
   if (response.status !== route.status) throw Error("Management request failed");
-  return route.result.parse(await response.json());
+  return route.result.parse(response.status === 204 ? undefined : await response.json());
 }
 
 async function agents<M extends AgentMethod>(
@@ -89,5 +101,7 @@ export const client = {
   list: () => request(api.list, api.list.path),
   detail: (daemonId: string) =>
     request(api.detail, api.detail.path.replace("{daemonId}", encodeURIComponent(daemonId))),
+  delete: (daemonId: string) =>
+    request(api.delete, api.delete.path.replace("{daemonId}", encodeURIComponent(daemonId))),
   create: (input: Creation) => request(api.create, api.create.path, api.create.input.parse(input)),
 };

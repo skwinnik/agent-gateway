@@ -107,7 +107,7 @@ export async function serve(dir: string, config: ReturnType<typeof options>) {
     const address = http.address();
     if (address && typeof address !== "string" && !loopback(address.address))
       console.warn(
-        "Warning: management is listening beyond loopback without a login. Anyone with access can provision daemons and execute software as connected daemon accounts.",
+        "Warning: management is listening beyond loopback without a login. Anyone with access can provision and permanently delete daemons and execute software as connected daemon accounts.",
       );
     return { wss, http, close };
   } catch (error) {

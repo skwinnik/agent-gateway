@@ -9,7 +9,8 @@ import {
 } from "@agent-gateway/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { attach } from "./endpoint";
-import type { Store } from "./store";
+import { Daemons } from "./daemons";
+import { Store } from "./store";
 
 const server = new EventEmitter();
 vi.mock("ws", () => ({
@@ -104,7 +105,7 @@ test("a delayed close from the previous session keeps the new one online", () =>
 test("invalidating a key disconnects registered and partially authenticated peers", () => {
   const registered = peer(auth, register);
   const pending = peer(auth);
-  store.onInvalidate?.(daemonId);
+  store.onInvalidate?.(daemonId, "credentials");
   expect(registered.terminate).toHaveBeenCalledOnce();
   expect(pending.terminate).toHaveBeenCalledOnce();
   expect(endpoint.registration(daemonId)).toBeUndefined();
@@ -164,7 +165,7 @@ test("large, reordered and late responses are scoped to the live registration", 
   await expect(pending).rejects.toMatchObject({ code: "outcome_unknown" });
   expect(next.send).toHaveBeenCalledTimes(2);
 });
-test.each(["revoke", "close", "timeout"])(
+test.each(["revoke", "delete", "close", "timeout"])(
   "release pending calls on %s and never replay",
   async (mode) => {
     const ws = openPeer(agentProtocol, auth, register);
@@ -174,7 +175,8 @@ test.each(["revoke", "close", "timeout"])(
     await expect(endpoint.call(daemonId, "agents.list", {})).rejects.toMatchObject({
       code: "busy",
     });
-    if (mode === "revoke") store.onInvalidate?.(daemonId);
+    if (mode === "revoke") store.onInvalidate?.(daemonId, "credentials");
+    else if (mode === "delete") store.onInvalidate?.(daemonId, "deleted");
     else if (mode === "close") endpoint.close();
     else vi.advanceTimersByTime(gatewayDeadline);
     for (const call of pending)
@@ -182,3 +184,39 @@ test.each(["revoke", "close", "timeout"])(
     expect(ws.send).toHaveBeenCalledTimes(2 + maxAgentCalls);
   },
 );
+
+test("committed deletion closes both peers and publishes once, even after late messages", ({
+  onTestFinished,
+}) => {
+  endpoint.close();
+  const db = new Store(":memory:");
+  onTestFinished(() => db.close());
+  const { token } = db.create("Build");
+  const params = db.redeem(token);
+  const changed = vi.fn();
+  endpoint = attach({} as Server, "/ws", db, { changed });
+  const daemons = new Daemons(db, "wss://example.org", (id) => endpoint.registration(id));
+  daemons.onChange = changed;
+  const registered = peer({ ...auth, params }, register);
+  const pending = peer({ ...auth, params });
+  expect(daemons.detail(params.daemonId).state).toBe("online");
+  changed.mockClear();
+  vi.spyOn(db, "delete").mockImplementationOnce(() => {
+    throw Error("failed");
+  });
+  expect(() => daemons.delete(params.daemonId)).toThrow("failed");
+  expect(changed).not.toHaveBeenCalled();
+  expect(registered.terminate).not.toHaveBeenCalled();
+  expect(pending.terminate).not.toHaveBeenCalled();
+
+  daemons.delete(params.daemonId);
+  expect(registered.terminate).toHaveBeenCalledOnce();
+  expect(pending.terminate).toHaveBeenCalledOnce();
+  expect(endpoint.registration(params.daemonId)).toBeUndefined();
+  pending.emit("message", Buffer.from(JSON.stringify(register)), false);
+  expect(JSON.parse(pending.send.mock.calls[1][0]).error.code).toBe(codes.rejectedKey);
+  registered.emit("close");
+  pending.emit("close");
+  expect(changed).toHaveBeenCalledOnce();
+  expect(daemons.list().daemons).toEqual([]);
+});

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Monitor, Search } from "lucide-react";
 import type { Daemon } from "../contract";
+import { DeleteDaemon } from "./delete-daemon";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
@@ -11,7 +12,17 @@ const badges = {
   offline: "bg-slate-100 text-slate-600 ring-slate-200 before:bg-slate-400",
 };
 
-export function DataTable({ daemons, open }: { daemons: Daemon[]; open: (id: string) => void }) {
+export function DataTable({
+  daemons,
+  open,
+  live,
+  refresh,
+}: {
+  daemons: Daemon[];
+  open: (id: string) => void;
+  live: boolean;
+  refresh: () => void;
+}) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const matches = daemons.filter(
@@ -46,16 +57,16 @@ export function DataTable({ daemons, open }: { daemons: Daemon[]; open: (id: str
           />
         </label>
       </div>
-      <div className="overflow-hidden rounded-xl border shadow-xs">
+      <div className="@container overflow-hidden rounded-xl border shadow-xs">
         <Table aria-label="Daemons" className="table-fixed">
           <TableHeader className="bg-slate-50 [&_th]:px-4 [&_th]:text-xs [&_th]:text-muted-foreground">
             <TableRow>
-              <TableHead className="sm:w-[40%]">Daemon</TableHead>
-              <TableHead className="w-27 sm:w-[18%]">Status</TableHead>
-              <TableHead className="hidden sm:table-cell">OS</TableHead>
-              <TableHead className="hidden sm:table-cell">Version</TableHead>
-              <TableHead className="hidden w-26 sm:table-cell">
-                <span className="sr-only">Manage</span>
+              <TableHead className="@xl:w-[34%] @2xl:w-[39%]">Daemon</TableHead>
+              <TableHead className="w-27 @2xl:w-30">Status</TableHead>
+              <TableHead className="hidden @xl:table-cell">OS</TableHead>
+              <TableHead className="hidden @xl:table-cell">Version</TableHead>
+              <TableHead className="w-15 @xl:w-36">
+                <span className="sr-only">Actions</span>
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -73,13 +84,13 @@ export function DataTable({ daemons, open }: { daemons: Daemon[]; open: (id: str
                         {daemonId}
                       </div>
                       {os && (
-                        <div className="mt-1 text-xs wrap-anywhere text-muted-foreground sm:hidden">
+                        <div className="mt-1 text-xs wrap-anywhere text-muted-foreground @xl:hidden">
                           {os} · {version}
                         </div>
                       )}
                       <Button
                         variant="link"
-                        className="px-0 sm:hidden"
+                        className="px-0 @xl:hidden"
                         onClick={() => open(daemonId)}
                       >
                         Agents
@@ -94,14 +105,22 @@ export function DataTable({ daemons, open }: { daemons: Daemon[]; open: (id: str
                     {state}
                   </span>
                 </TableCell>
-                <TableCell className="hidden sm:table-cell">{os ?? "—"}</TableCell>
-                <TableCell className="hidden font-mono text-xs wrap-anywhere whitespace-normal sm:table-cell">
+                <TableCell className="hidden @xl:table-cell">{os ?? "—"}</TableCell>
+                <TableCell className="hidden font-mono text-xs wrap-anywhere whitespace-normal @xl:table-cell">
                   {version ?? "—"}
                 </TableCell>
-                <TableCell className="hidden sm:table-cell">
-                  <Button variant="outline" size="sm" onClick={() => open(daemonId)}>
-                    Agents
-                  </Button>
+                <TableCell>
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="hidden @xl:inline-flex"
+                      onClick={() => open(daemonId)}
+                    >
+                      Agents
+                    </Button>
+                    <DeleteDaemon daemonId={daemonId} name={name} live={live} refresh={refresh} />
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

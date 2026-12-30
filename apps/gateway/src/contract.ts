@@ -40,6 +40,7 @@ export const failures = {
 } as const;
 
 const path = "/api/v1/daemons";
+const recordPath = path + "/{daemonId}";
 export const api = {
   events: {
     method: "GET",
@@ -52,10 +53,17 @@ export const api = {
   list: { method: "GET", path, status: 200, result: collection, summary: "List all daemons" },
   detail: {
     method: "GET",
-    path: path + "/{daemonId}",
+    path: recordPath,
     status: 200,
     result: daemon,
     summary: "Inspect one daemon",
+  },
+  delete: {
+    method: "DELETE",
+    path: recordPath,
+    status: 204,
+    result: z.void(),
+    summary: "Permanently delete a daemon and disconnect its host",
   },
   create: {
     method: "POST",

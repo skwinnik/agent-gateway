@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Dashboard } from "./dashboard";
 import { AgentError } from "@agent-gateway/protocol";
-import { client } from "./client";
+import { client, DaemonNotFound } from "./client";
 import type { Daemon } from "./contract";
 
 afterEach(() => {
@@ -70,6 +70,7 @@ test("filtering and searching by ID operate on the latest snapshot", () => {
 
 test("creating a daemon reveals the new row even when a filter was active", async () => {
   const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  vi.spyOn(client, "detail").mockResolvedValue(pending);
   vi.spyOn(client, "create").mockResolvedValue({
     daemonId: pending.daemonId,
     name: pending.name,
@@ -448,3 +449,70 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+function openDeletion() {
+  const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  const view = render(createElement(Dashboard));
+  const snapshot = watch.mock.calls[0][0];
+  act(() => snapshot([pending, online]));
+  const row = within(screen.getByText(online.daemonId).closest("tr")!);
+  const trigger = row.getByRole("button", { name: "Delete daemon" });
+  fireEvent.click(trigger);
+  const dialog = within(screen.getByRole("dialog"));
+  return { watch, view, trigger, dialog, snapshot };
+}
+
+test("deletion confirms the exact ID, supports cancellation and sends only once", async () => {
+  let finish!: () => void;
+  const request = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const remove = vi.spyOn(client, "delete").mockReturnValue(request);
+  const { trigger, dialog, snapshot, watch, view } = openDeletion();
+  expect(dialog.getByText(online.name)).toBeTruthy();
+  expect(dialog.getByText(online.daemonId)).toBeTruthy();
+  expect(dialog.queryByText(pending.daemonId)).toBeNull();
+  expect(dialog.getByText(/service and saved configuration/)).toBeTruthy();
+  fireEvent.click(dialog.getByText("Cancel"));
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Delete daemon" });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(online.daemonId);
+  const second = render(createElement(Dashboard));
+  const otherSnapshot = watch.mock.calls[1][0];
+  act(() => otherSnapshot([pending, online]));
+  act(() => {
+    snapshot([pending]);
+    otherSnapshot([pending]);
+  });
+  await act(async () => finish());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  for (const tab of [view, second]) {
+    const table = within(tab.container);
+    expect(table.queryByText(online.daemonId)).toBeNull();
+    expect(table.getByText(pending.daemonId)).toBeTruthy();
+  }
+});
+
+test("a failed deletion reports the problem and keeps the row while refreshing", async () => {
+  vi.spyOn(client, "delete").mockRejectedValue(Error());
+  const { dialog, watch, view } = openDeletion();
+  fireEvent.click(dialog.getByText("Delete daemon"));
+  expect((await dialog.findByRole("alert")).textContent).toContain("Could not confirm deletion");
+  expect(watch).toHaveBeenCalledTimes(2);
+  act(() => watch.mock.calls[1][0]([pending, online]));
+  expect(within(view.container).getByText(online.daemonId)).toBeTruthy();
+});
+
+test("an already deleted ID closes the dialog and reconciles stale data", async () => {
+  vi.spyOn(client, "delete").mockRejectedValue(new DaemonNotFound());
+  const { dialog, watch } = openDeletion();
+  await act(async () => {
+    fireEvent.click(dialog.getByText("Delete daemon"));
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  act(() => watch.mock.calls[1][0]([]));
+  expect(screen.getByText("No daemons yet")).toBeTruthy();
+});

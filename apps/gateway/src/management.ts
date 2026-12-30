@@ -117,8 +117,16 @@ export function management(daemons: Daemons, remote?: RemoteCall) {
         const value = agentResults[method].parse(await remote(daemonId, method, params));
         return json(res, route.status, value);
       }
-      if (req.method === api.detail.method && path.startsWith(prefix))
-        return json(res, api.detail.status, daemons.detail(path.slice(prefix.length)));
+      if (path.startsWith(prefix)) {
+        const id = path.slice(prefix.length);
+        if (req.method === api.detail.method)
+          return json(res, api.detail.status, daemons.detail(id));
+        if (req.method === api.delete.method) {
+          daemons.delete(id);
+          res.writeHead(api.delete.status).end();
+          return;
+        }
+      }
       if (req.method === "GET" && path === "/api/v1/openapi.json") return json(res, 200, openapi);
       if (req.method === "GET" && (await asset(path, res))) return;
       json(res, 404, { error: { code: "not_found", message: "Unknown route." } });

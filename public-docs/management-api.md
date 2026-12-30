@@ -5,9 +5,9 @@ same API from a script. The [interactive reference](http://127.0.0.1:8080/docs)
 runs locally. Expand the list operation, choose **Try it out**, then **Execute**.
 
 **There is no management login.** Anyone who can reach the listener can
-view all daemons, issue enrollment commands and run software as connected
-daemon accounts. Keep it on loopback or behind an authenticating proxy.
-HTTP carries commands and settings in cleartext.
+view all daemons, issue enrollment commands, permanently delete records
+and run software as connected daemon accounts. Keep the listener on loopback
+or behind an authenticating proxy. HTTP carries commands and settings in cleartext.
 Keep the public WSS proxy separate.
 
 If you use a reverse proxy, authenticate every path including the API,
@@ -92,10 +92,44 @@ creates a second ID. For a lost or expired command,
 [issue a replacement for the existing ID](daemon-setup.md#check-or-restore-access)
 through the private CLI. Reads never return the original command.
 
+## Delete a daemon by ID
+
+**Deletion is permanent.** The gateway disconnects the host and invalidates
+its key and any unused setup token. The service and saved configuration
+remain on the host. To keep the ID for recovery, use
+[revocation](daemon-setup.md#check-or-restore-access).
+
+Use the `api` and `id` variables from the creation example. Check the full
+ID and name first. Names can repeat.
+
+```sh
+curl -fsS "$api/daemons/$id" | jq '{daemonId, name, state}'
+```
+
+Send this request only when you are ready to remove that record. The API
+acts immediately without a confirmation prompt.
+
+```sh
+curl -fsS -X DELETE -o /dev/null -w '%{http_code}\n' "$api/daemons/$id"
+```
+
+Success returns HTTP 204 with an empty body. The command prints the status.
+
+```text
+204
+```
+
+A lookup or another deletion of that ID returns HTTP 404 with
+`daemon_not_found`. If the response was lost, check the ID again.
+See [how to reuse the host](daemon-setup.md#delete-a-daemon-from-the-gateway)
+to enroll it under a new ID.
+
 ## Watch connections
 
-Use Server-Sent Events (SSE) to watch registration and disconnection without
-polling. Run this in the same shell and press Ctrl+C to disconnect.
+Use Server-Sent Events (SSE) to watch registration, disconnection and
+deletion without polling. A deleted ID disappears from the next snapshot,
+even if the daemon was pending or offline. Run this in the same shell and
+press Ctrl+C to disconnect.
 
 ```sh
 curl -fsSN "$api/events"

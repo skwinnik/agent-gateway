@@ -66,9 +66,15 @@ The dashboard SHALL let the operator enter a daemon name, distinguish the two la
 
 #### Scenario: The operator misses the enrollment window
 
-- **WHEN** the displayed command expires before use
+- **WHEN** the displayed command expires before use and the record still exists
 - **THEN** the dashboard stops offering it for copying and explains how to obtain a replacement for the same ID with the gateway CLI
 - **AND** the pending record remains visible without creating a duplicate
+
+#### Scenario: Another client deletes the pending daemon
+
+- **WHEN** the dashboard learns that another client deleted the daemon whose connection command is open
+- **THEN** it discards the command and tells the operator that the record was deleted
+- **AND** it no longer offers to copy the command or suggests a replacement for that ID
 
 ### Requirement: Monitor all daemon connections in the dashboard
 
@@ -90,3 +96,30 @@ The dashboard SHALL show each known daemon's name, stable ID and availability, p
 - **WHEN** the browser loses the update stream
 - **THEN** the dashboard indicates that its data may be stale without declaring the daemons offline
 - **AND** after reconnecting it replaces stale data with the current records and clears the warning
+
+### Requirement: Delete a daemon from the gateway
+
+The gateway SHALL let an operator permanently delete a pending, online or offline daemon by ID through the dashboard or an external client using `system/gateway-management-api`. The dashboard MUST ask for confirmation, show the selected name and full ID, and explain that deletion ends access, cannot be undone and leaves the host's service and local configuration in place.
+
+#### Scenario: Cancel deletion
+
+- **WHEN** the operator selects **Delete daemon** and dismisses the confirmation
+- **THEN** the dashboard sends no deletion request and the daemon keeps its record and access
+
+#### Scenario: Delete one of two daemons with the same name
+
+- **WHEN** the operator confirms deletion of one of two daemons named "Build Mac"
+- **THEN** only the selected ID disappears from every connected dashboard without a manual refresh
+- **AND** the other daemon keeps its ID, credentials and connection
+
+#### Scenario: Retire a connected host
+
+- **WHEN** the operator deletes an online daemon
+- **THEN** the host loses access while its local service installation and saved configuration remain intact
+- **AND** the previous ID stays absent after a gateway restart and cannot receive a replacement command through `gateway reconnect`
+- **AND** creating another daemon with the same name assigns a new ID
+
+#### Scenario: The gateway cannot save the deletion
+
+- **WHEN** a storage failure prevents the gateway from deleting the record
+- **THEN** the dashboard reports the failure and keeps the record visible

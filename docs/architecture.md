@@ -69,9 +69,18 @@ Hosts --- WSS listener -------> Live registrations
 
 One gateway process owns the database and live registrations. It combines
 stored identities with current registration details for CLI status, HTTP
-reads and event snapshots. Only the private CLI offers replacement commands
-and revocation. The management listener defaults to loopback and has no
-login. The WSS listener authenticates daemon connections independently.
+reads and event snapshots. The management listener defaults to loopback
+and has no login. Anyone with access can create and permanently delete
+daemons and run software as connected daemon accounts. The WSS listener
+authenticates daemon connections independently.
+
+The dashboard deletes a daemon through `DELETE /api/v1/daemons/{daemonId}`.
+One SQLite statement removes the record, key digest and setup token digest.
+After it commits, the gateway closes all authenticated sockets for that ID
+and publishes one collection snapshot without it, even for a pending or
+offline daemon. The host retains its service and configuration. Only the
+private CLI offers revocation, which preserves the ID, and replacement
+commands for existing records.
 
 ### Agent management
 

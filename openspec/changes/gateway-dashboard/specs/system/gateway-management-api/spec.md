@@ -28,7 +28,7 @@ The management listener SHALL serve a machine-readable OpenAPI document at `/api
 #### Scenario: Discover operations on an installed gateway
 
 - **WHEN** a client fetches the OpenAPI document from a running gateway
-- **THEN** it describes daemon creation, listing, lookup and event streaming under `/api/v1`
+- **THEN** it describes daemon creation, listing, lookup, deletion and event streaming under `/api/v1`
 - **AND** an operator can use the interactive reference to inspect these operations and execute a list request against that gateway
 
 ### Requirement: Separate management access from daemon access
@@ -77,6 +77,28 @@ The gateway SHALL serve the dashboard, reference and public API together without
 - **THEN** both endpoints report the same ID, `online`, `linux` and `0.2.3`
 - **AND** after disconnection both report `offline` with null OS and version
 
+### Requirement: Delete a daemon by ID
+
+`DELETE /api/v1/daemons/{daemonId}` SHALL perform the deletion defined in `domain/daemon-onboarding` using only the path ID. Removal of the record and invalidation of its key and outstanding setup token MUST be atomic. The gateway MUST close all authenticated connections for that ID before returning HTTP 204 with no response body.
+
+#### Scenario: Delete a pending or offline daemon
+
+- **WHEN** a client deletes an existing record with no active registration
+- **THEN** the gateway returns HTTP 204, omits the ID from the collection and returns HTTP 404 with `daemon_not_found` on subsequent lookup
+- **AND** any previously issued setup token and daemon key remain unusable across gateway restarts
+
+#### Scenario: Delete a daemon during registration
+
+- **WHEN** a client deletes an online daemon with an outstanding replacement token and a second connection authenticated under the same ID
+- **THEN** the gateway closes both the registered connection and the connection awaiting registration
+- **AND** the old key cannot authenticate, the replacement token cannot enroll a host and a late registration cannot restore the record
+
+#### Scenario: Deletion cannot be committed
+
+- **WHEN** a storage error prevents deletion
+- **THEN** the gateway returns HTTP 500 with `internal_error` and leaves the record, credentials and connections unchanged
+- **AND** subscribers receive no deletion update
+
 ### Requirement: Report request failures consistently
 
 The API SHALL use JSON errors with a stable `error.code` and a human-readable `error.message`. Invalid input MUST fail before any mutation. The API MUST distinguish invalid requests, missing records and internal failures.
@@ -86,10 +108,16 @@ The API SHALL use JSON errors with a stable `error.code` and a human-readable `e
 - **WHEN** a request contains malformed JSON, a blank name, a name longer than 128 characters, a control character in the name, a missing or unsupported mode, or a malformed daemon ID
 - **THEN** the gateway returns HTTP 400 with `invalid_request` and leaves all records and credentials unchanged
 
+#### Scenario: A deletion request fails the management access checks
+
+- **WHEN** a DELETE request uses a disallowed Host or a foreign browser Origin
+- **THEN** the gateway returns HTTP 403 with `forbidden` and leaves the record, credentials and connections unchanged
+
 #### Scenario: A daemon ID is unknown
 
-- **WHEN** a lookup uses a valid daemon ID that has no record
+- **WHEN** a lookup or deletion uses a valid daemon ID that has no record, including a repeated deletion
 - **THEN** the gateway returns HTTP 404 with `daemon_not_found`
+- **AND** no other record changes and no change is announced
 
 #### Scenario: Storage fails
 
@@ -115,6 +143,12 @@ The API MUST expose the setup token only inside the command in the successful cr
 - **WHEN** a stream is open and records are created through the CLI and API
 - **THEN** both appear in the stream without polling
 - **AND** registration, disconnect, credential invalidation and re-registration update the affected record under its original ID
+
+#### Scenario: A client deletes a daemon in any connection state
+
+- **WHEN** the gateway commits a deletion while clients are subscribed
+- **THEN** each connected subscriber receives an updated `daemons` snapshot without the deleted ID, even if it had no live connection
+- **AND** deleting the last record produces an empty `daemons` array
 
 #### Scenario: Reconnect after missing events
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleCheck, Clock, Copy, Plus, Settings, Terminal } from "lucide-react";
-import { client } from "../client";
+import { client, DaemonNotFound } from "../client";
 import { creation, type Created, type Creation, type Daemon } from "../contract";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -25,7 +25,7 @@ type Step =
   | { kind: "form" }
   | { kind: "uncertain" }
   | { kind: "waiting"; created: Created }
-  | { kind: "expired" | "registered"; daemonId: string };
+  | { kind: "expired" | "registered" | "deleted"; daemonId: string };
 
 export function AddDaemon(props: Props) {
   const [open, setOpen] = useState(false);
@@ -68,6 +68,7 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
   const [invalid, setInvalid] = useState(false);
   const [sending, setSending] = useState(false);
   const submitted = useRef(false);
+  const observed = useRef(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,19 +91,37 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
   }
 
   useEffect(() => {
-    if (step.kind !== "waiting") return;
-    const { daemonId, expiresAt } = step.created;
+    if (step.kind !== "waiting" && step.kind !== "expired") return;
+    const daemonId = step.kind === "waiting" ? step.created.daemonId : step.daemonId;
     const record = daemons.find((item) => item.daemonId === daemonId);
-    if (record && record.state !== "pending") {
-      setStep({ kind: "registered", daemonId });
+    if (record) {
+      observed.current = true;
+      if (record.state !== "pending") setStep({ kind: "registered", daemonId });
       return;
     }
+    if (observed.current) {
+      setStep({ kind: "deleted", daemonId });
+      return;
+    }
+    // The creation response can arrive before the first snapshot containing this ID.
+    let current = true;
+    void client.detail(daemonId).catch((error) => {
+      if (current && error instanceof DaemonNotFound) setStep({ kind: "deleted", daemonId });
+    });
+    return () => {
+      current = false;
+    };
+  }, [step, daemons]);
+
+  useEffect(() => {
+    if (step.kind !== "waiting") return;
+    const { daemonId, expiresAt } = step.created;
     const timer = setTimeout(
       () => setStep({ kind: "expired", daemonId }),
       Math.max(0, Date.parse(expiresAt) - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [step, daemons]);
+  }, [step]);
 
   if (step.kind === "form")
     return (
@@ -178,6 +197,20 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
     );
 
   if (step.kind === "waiting") return <Command created={step.created} live={live} />;
+  if (step.kind === "deleted")
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle className="text-xl font-semibold">Daemon deleted</DialogTitle>
+          <DialogDescription>
+            {name} was deleted from this gateway. Its connection command is no longer valid.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogClose asChild>
+          <Button className="justify-self-end">Done</Button>
+        </DialogClose>
+      </>
+    );
   const registered = step.kind === "registered";
   const uncertain = step.kind === "uncertain";
   return (

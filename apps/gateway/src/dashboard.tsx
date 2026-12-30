@@ -106,9 +106,11 @@ export function Dashboard() {
               {daemons ? (
                 daemons.length ? (
                   <DataTable
-                    key={`${attempt}-${lastCreated ?? ""}`}
+                    key={lastCreated}
                     daemons={daemons}
                     open={setSelected}
+                    live={live === true}
+                    refresh={refresh}
                   />
                 ) : (
                   <Empty />

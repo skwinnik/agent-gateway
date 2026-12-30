@@ -13,7 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { get } from "node:https";
+import { get, request } from "node:https";
 import type { AddressInfo, Server } from "node:net";
 import { join } from "node:path";
 import { afterAll, expect, test, vi } from "vite-plus/test";
@@ -141,6 +141,28 @@ test("public WSS keeps management private and separate", async () => {
     expect(gateway.http.address()).toMatchObject({ address: "127.0.0.1" });
     const list = await fetch(`http://127.0.0.1:${port(gateway.http)}/api/v1/daemons`);
     expect(await list.json()).toEqual({ daemons: [] });
+    const { daemonId } = JSON.parse(
+      (await command(dir, ["create", "Build", "run"])).split("\n")[0],
+    );
+    const deletion = await new Promise((resolve, reject) => {
+      request(
+        {
+          host: "127.0.0.1",
+          port: port(gateway.wss),
+          path: api.list.path + "/" + daemonId,
+          method: "DELETE",
+          rejectUnauthorized: false,
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      )
+        .on("error", reject)
+        .end();
+    });
+    expect(deletion).toBe(404);
+    expect(JSON.parse(await command(dir, ["status", daemonId])).state).toBe("pending");
     for (const path of [
       "/",
       "/docs",
@@ -183,7 +205,9 @@ test("explicit management bind warns and a conflict releases both the lock and W
   const wssPort = port(gateway.wss);
   try {
     expect(gateway.http.address()).toMatchObject({ address: "0.0.0.0" });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("without a login"));
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/without a login.*permanently delete daemons/),
+    );
   } finally {
     gateway.close();
     warn.mockRestore();
@@ -284,5 +308,10 @@ test("SSE follows both adapters and live WSS sessions through replacement, recon
   gateway = await serve(storage, config);
   const restarted = await stream();
   expect((await restarted.next())[0]).toEqual({ ...record, state: "offline" });
+  const deleted = await fetch(base() + api.list.path + "/" + record.daemonId, { method: "DELETE" });
+  expect(deleted.status).toBe(204);
+  const remaining = await restarted.next();
+  expect(remaining).toHaveLength(1);
+  expect(remaining[0].daemonId).not.toBe(record.daemonId);
   await restarted.close();
 });

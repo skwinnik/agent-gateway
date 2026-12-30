@@ -89,6 +89,50 @@ test("invalid inputs and unknown IDs have distinct errors without mutation", asy
   expect(store.records()).toEqual([]);
 });
 
+test("DELETE removes one ID, returns no content and reports repeated deletion", async () => {
+  const { daemonId, token } = store.create(input.name);
+  const other = store.create(input.name);
+  const target = list + "/" + daemonId;
+  const response = await fetch(target, { method: "DELETE" });
+  expect(response.status).toBe(204);
+  expect(response.headers.has("content-type")).toBe(false);
+  expect(await response.text()).toBe("");
+  expect(() => store.redeem(token)).toThrow("invalidToken");
+  await failure(await fetch(target), 404, "daemon_not_found");
+  await failure(await fetch(target, { method: "DELETE" }), 404, "daemon_not_found");
+  expect((await (await fetch(list)).json()).daemons).toEqual([
+    expect.objectContaining({ daemonId: other.daemonId }),
+  ]);
+});
+
+test("invalid or forbidden DELETE requests and storage failures preserve access", async () => {
+  const { daemonId, token } = store.create(input.name);
+  const target = list + "/" + daemonId;
+  const method = "DELETE";
+  await failure(await fetch(list + "/bad", { method }), 400, "invalid_request");
+  await failure(await fetch(target + "/extra", { method }), 400, "invalid_request");
+  await failure(await fetch(list + "/" + crypto.randomUUID(), { method }), 404, "daemon_not_found");
+  await failure(
+    await fetch(target, { method, headers: { origin: "http://foreign.example" } }),
+    403,
+    "forbidden",
+  );
+  const status = await new Promise((resolve, reject) => {
+    request(target, { method, headers: { host: "foreign.example" } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    })
+      .on("error", reject)
+      .end();
+  });
+  expect(status).toBe(403);
+  vi.spyOn(store, "delete").mockImplementationOnce(() => {
+    throw Error("private details");
+  });
+  await failure(await fetch(target, { method, headers: { origin: base } }), 500, "internal_error");
+  expect(store.redeem(token).daemonId).toBe(daemonId);
+});
+
 test("unknown API routes cannot return dashboard HTML", async () => {
   const res = await fetch(base + "/api/v1/unknown", { headers: { Accept: "text/html" } });
   expect(res.headers.get("content-type")).toContain("application/json");
@@ -132,7 +176,7 @@ test("rejects foreign browser origins, rebinding hosts, non-JSON and oversized b
 });
 
 test("the published operations match the typed client and HTTP response fields", async () => {
-  const { client } = await import("./client");
+  const { client, DaemonNotFound } = await import("./client");
   const document = await (await fetch(base + "/api/v1/openapi.json")).json();
   const original = globalThis.fetch;
   vi.spyOn(globalThis, "fetch").mockImplementation((path, init) =>
@@ -164,6 +208,17 @@ test("the published operations match the typed client and HTTP response fields",
     document.paths[api.create.path].post.requestBody.content["application/json"].schema.properties
       .mode.enum,
   ).toEqual(["run", "setup"]);
+  const deletion = document.paths[api.detail.path].delete;
+  expect(deletion.parameters).toEqual(document.paths[api.detail.path].get.parameters);
+  expect(deletion.requestBody).toBeUndefined();
+  expect(deletion.responses[204].content).toBeUndefined();
+  for (const status of [400, 403, 404, 500])
+    expect(deletion.responses[status]).toEqual(
+      document.paths[api.detail.path].get.responses[status],
+    );
+  await expect(client.delete(created.daemonId)).resolves.toBeUndefined();
+  await expect(client.detail(created.daemonId)).rejects.toBeInstanceOf(DaemonNotFound);
+  await expect(client.delete(created.daemonId)).rejects.toBeInstanceOf(DaemonNotFound);
 });
 const revision = "c".repeat(64),
   agentId = "work";

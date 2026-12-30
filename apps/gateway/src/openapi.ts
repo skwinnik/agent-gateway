@@ -28,6 +28,7 @@ const common = { 403: failure(403), 500: failure(500) };
 const paths: Record<string, Record<string, unknown>> = {};
 for (const [operationId, route] of Object.entries(api)) {
   const { path, method, summary, status, result } = route;
+  const byId = path === api.detail.path;
   paths[path] ??= {};
   paths[path][method.toLowerCase()] = {
     operationId,
@@ -44,7 +45,7 @@ for (const [operationId, route] of Object.entries(api)) {
         },
       },
     }),
-    ...(route === api.detail && {
+    ...(byId && {
       parameters: [
         { name: "daemonId", in: "path", required: true, schema: z.toJSONSchema(daemonId) },
       ],
@@ -52,26 +53,28 @@ for (const [operationId, route] of Object.entries(api)) {
     responses: {
       [status]: {
         description: summary,
-        content:
-          "event" in route
-            ? {
-                "text/event-stream": {
-                  schema: {
-                    type: "string",
-                    description: `On connection and every change, event: ${route.event} carries the full list as JSON in data. Replace the previous snapshot, including after reconnect. No cursor is required.`,
+        ...(status !== 204 && {
+          content:
+            "event" in route
+              ? {
+                  "text/event-stream": {
+                    schema: {
+                      type: "string",
+                      description: `On connection and every change, event: ${route.event} carries the full list as JSON in data. Replace the previous snapshot, including after reconnect. No cursor is required.`,
+                    },
+                    example: `event: ${route.event}\ndata: {"daemons":[]}\n\n`,
+                    "x-event-data-schema": z.toJSONSchema(result),
                   },
-                  example: `event: ${route.event}\ndata: {"daemons":[]}\n\n`,
-                  "x-event-data-schema": z.toJSONSchema(result),
-                },
-              }
-            : json(result),
+                }
+              : json(result),
+        }),
         ...(route === api.create && {
           headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
         }),
       },
       ...common,
-      ...((route === api.detail || route === api.create) && { 400: failure(400) }),
-      ...(route === api.detail && { 404: failure(404) }),
+      ...((byId || route === api.create) && { 400: failure(400) }),
+      ...(byId && { 404: failure(404) }),
     },
   };
 }
@@ -169,7 +172,7 @@ export const openapi = {
     title: "Agent Gateway management API",
     version: "1.0.0",
     description:
-      "No login is required. Management access allows running software as connected daemon accounts. Protect all paths. Creating a daemon returns a private command once.",
+      "No login is required. Anyone with access can create and permanently delete daemons and run software as connected daemon accounts. Protect all paths. Creating a daemon returns a private command once.",
   },
   paths,
 };
