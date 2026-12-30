@@ -128,6 +128,8 @@ curl -fsS "$host/agent-candidates" | jq .
 curl -fsS "$host/agent-registry" | jq '.choices[] | {registryId, version, distribution, reference, reason}'
 ```
 
+Each profile can include `lastCheck` with a `status` of `passed` or `failed`. A failure includes a safe error `code`. An absent `lastCheck` means the daemon has no recorded result for that profile and its current settings. Checking a saved profile leaves the configuration revision unchanged.
+
 For a detected selection, copy its ID and fingerprint and set the kind to `detected`. For a Registry selection, copy the registryId, version, distribution and fingerprint and set the kind to `registry`. Review the source and any missing digest first. A reason indicates an unavailable distribution. The [interactive reference](http://127.0.0.1:8080/docs) shows each request shape.
 
 The following requests execute software on the selected host. Substitute the absolute path of a trusted ACP program on that host. Use an unused ID. Keep JSON bodies within 32 KiB. Arguments and environment values stay out of responses. Avoid putting secrets in shell history.

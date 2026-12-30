@@ -47,3 +47,17 @@ test("reject malformed fields, overrides, unrelated results and oversized messag
   ).toThrow("size");
   expect(() => readReply("agents.check", { ...base, result: removed })).toThrow();
 });
+
+test("list replies include only a completed check and safe failure code when available", () => {
+  const read = (lastCheck: unknown) =>
+    readReply("agents.list", {
+      ...base,
+      result: { revision, agents: [{ agentId, command: "tool", lastCheck }] },
+    });
+  const failed = { status: "failed", code: "auth_required" };
+  expect(read(failed).agents[0].lastCheck).toEqual(failed);
+  expect(read(undefined).agents[0].lastCheck).toBeUndefined();
+  expect(() => read({ ...failed, message: "raw output" })).toThrow();
+  expect(() => read({ status: "failed", code: "cancelled" })).toThrow();
+  expect(() => read({ status: "passed", args: ["sensitive"] })).toThrow();
+});

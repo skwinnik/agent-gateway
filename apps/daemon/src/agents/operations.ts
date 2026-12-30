@@ -1,5 +1,6 @@
 import {
   AgentError,
+  checkFailure,
   hostDeadline,
   encodeReply,
   failureReply,
@@ -14,7 +15,7 @@ import { check } from "./check";
 import { discover, resolveCommand, searchPath } from "./discovery";
 import { install } from "./install";
 import { catalog, selectRegistry } from "./registry";
-import { commit, readAgents, reviewed } from "./store";
+import { commit, listAgents, readAgents, recordCheck, reviewed } from "./store";
 
 async function prepare(
   host: Host,
@@ -62,14 +63,7 @@ export async function operate(
     const dirs = searchPath(host);
     switch (request.method) {
       case "agents.list":
-        return {
-          revision,
-          agents: Object.entries(agents).map(([agentId, { command, source }]) => ({
-            agentId,
-            command,
-            source,
-          })),
-        };
+        return { revision, agents: listAgents(host, agents) };
       case "agents.discover":
         return discover(dirs);
       case "agents.registry":
@@ -77,9 +71,19 @@ export async function operate(
       case "agents.check": {
         const { agentId } = request.params;
         if (!Object.hasOwn(agents, agentId)) throw new AgentError("agent_not_found");
-        const result = await check(host, resolveCommand(agents[agentId], dirs), signal);
-        signal.throwIfAborted();
-        if (readAgents(host).revision !== revision) throw new AgentError("stale_revision");
+        let result;
+        try {
+          result = await check(host, resolveCommand(agents[agentId], dirs), signal);
+          signal.throwIfAborted();
+        } catch (error) {
+          const code = checkFailure.safeParse(
+            signal.aborted ? "timeout" : error instanceof AgentError ? error.code : undefined,
+          );
+          if (!parent.aborted && code.success)
+            recordCheck(host, { agentId, revision }, { status: "failed", code: code.data });
+          throw error;
+        }
+        recordCheck(host, { agentId, revision }, { status: "passed" });
         return { agentId, revision, check: result };
       }
       case "agents.add":

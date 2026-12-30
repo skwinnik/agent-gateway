@@ -76,8 +76,11 @@ The host runs the same operations through a private `agents.sock` or directly
 under its runtime lock when stopped. Profiles live in `agents.json`. A
 confirmed save requires successful ACP v1 initialization within a 90-second
 budget and an unchanged file revision. Each check releases its process
-group without starting a session or establishing provider access. Session
-workflows below describe the target architecture.
+group without starting a session or establishing provider access. The daemon
+keeps the most recent result per profile in a private `agent-checks.json`
+file keyed by a fingerprint of the ID and launch definition. The dashboard
+and CLI read these results with the profile list. Session workflows below
+describe the target architecture.
 
 ## Channels, routes, and bots
 

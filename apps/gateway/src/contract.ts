@@ -74,7 +74,7 @@ export const agentApi = {
     method: "GET",
     path: profiles,
     status: 200,
-    summary: "List configured agents and revision",
+    summary: "List configured agents, last check results and configuration revision",
   },
   "agents.discover": {
     method: "GET",

@@ -175,7 +175,10 @@ const selection = {
 };
 const checked = { agentId, revision, check: { protocolVersion: 1 as const, capabilities: [] } };
 const samples = {
-  "agents.list": { revision, agents: [{ agentId, command: "tool" }] },
+  "agents.list": {
+    revision,
+    agents: [{ agentId, command: "tool", lastCheck: { status: "passed" as const } }],
+  },
   "agents.discover": { candidates: [], hints: [] },
   "agents.registry": { choices: [] },
   "agents.check": checked,

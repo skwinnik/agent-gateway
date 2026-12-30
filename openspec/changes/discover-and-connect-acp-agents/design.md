@@ -95,7 +95,7 @@ Preserve 4 KiB limits for legacy traffic and pre-registration messages. Allow bo
 Implement [the agent management contract](specs/system/agent-management-api/spec.md) on the existing management listener. Match nested agent paths before the generic daemon detail route. Extend the shared route definitions, typed client, error mapping and OpenAPI generator with per-operation inputs, examples and path parameters. Retain the existing daemon snapshot format.
 
 - Return `{ revision, agents }` from list. Require that collection revision as a `revision` query parameter for add, replace and remove. Expose a tagged selection (`detected`, `registry` or `custom`) and require a new ID only for creation.
-- Return a safe `{ agentId, revision, check }` for a successful check or save. Show results only for the corresponding host and revision. Refresh on view entry, mutation, reconnect or explicit reload. Invalidate outdated check results.
+- Return a safe `{ agentId, revision, check }` for a successful check or save. Keep only the last completed status and any safe failure code per account, ID and launch definition in the private `agent-checks.json` file. Return matching results as `lastCheck` on list without changing the configuration revision. Refresh on view entry, mutation, reconnect or explicit reload.
 - On a lost reply report `outcome_unknown` and offer a fresh read. Reissuing a write could execute third-party code twice. Keep cancellation of connection-bound work separate from local CLI activity.
 
 ## Risks / Trade-offs

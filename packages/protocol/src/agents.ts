@@ -83,7 +83,25 @@ export const selection = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("custom"), command, ...settings }),
 ]);
 export type Selection = z.infer<typeof selection>;
-const summary = z.strictObject({ agentId, command, source: source.optional() });
+export const checkFailure = z.enum([
+  "launch_failed",
+  "protocol_error",
+  "incompatible_version",
+  "auth_required",
+  "output_limit",
+  "timeout",
+]);
+export const lastCheck = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("passed") }),
+  z.strictObject({ status: z.literal("failed"), code: checkFailure }),
+]);
+export type LastCheck = z.infer<typeof lastCheck>;
+const summary = z.strictObject({
+  agentId,
+  command,
+  source: source.optional(),
+  lastCheck: lastCheck.optional(),
+});
 const list = z.strictObject({ revision, agents: z.array(summary) });
 const discovery = z.strictObject({
   candidates: z.array(detected.extend({ command: absolute, args: z.array(label) })),

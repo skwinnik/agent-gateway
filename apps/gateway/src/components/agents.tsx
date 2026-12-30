@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bot, Plus, RefreshCw, ShieldCheck } from "lucide-react";
-import { AgentError, type AgentList, type Check, type Selection } from "@agent-gateway/protocol";
+import { ArrowLeft, Bot, Plus, RefreshCw } from "lucide-react";
+import { AgentError, type AgentList, type Selection } from "@agent-gateway/protocol";
 import { client } from "../client";
 import type { Daemon } from "../contract";
 import { Button } from "./ui/button";
@@ -8,25 +8,27 @@ import { AgentWizard } from "./agent-wizard";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./ui/dialog";
 
 type Action = { kind: "add" } | { kind: "replace" | "remove"; id: string };
-type Outcome = Check | AgentError;
+type Outcome = "Checking" | "Passed" | AgentError;
 function failure(error: unknown) {
   return error instanceof AgentError ? error : new AgentError("outcome_unknown");
 }
 
-function Result({ value }: { value?: Outcome }) {
-  if (!value) return <span className="text-muted-foreground">Configured · Unchecked</span>;
-  if (value instanceof AgentError)
-    return (
-      <span className="text-destructive">
-        {value.code} · {value.message}
-      </span>
-    );
+const checkStyles = {
+  Unchecked: "bg-slate-100 text-slate-600 ring-slate-200 before:bg-slate-400",
+  Checking: "bg-blue-50 text-blue-800 ring-blue-200 before:bg-blue-500",
+  Passed: "bg-emerald-50 text-emerald-800 ring-emerald-200/70 before:bg-emerald-500",
+  Failed: "bg-red-50 text-red-800 ring-red-200 before:bg-red-500",
+};
+
+function CheckStatus({ agentId, value }: { agentId: string; value?: Outcome }) {
+  const status = value instanceof AgentError ? "Failed" : (value ?? "Unchecked");
   return (
-    <span className="inline-flex items-start gap-1 text-emerald-700">
-      <ShieldCheck className="size-4 shrink-0" />
-      {["ACP v1 compatible", value.name, value.version, ...value.capabilities]
-        .filter(Boolean)
-        .join(" · ")}
+    <span
+      role="status"
+      aria-label={`ACP v1 check for ${agentId}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset before:size-1.5 before:rounded-full ${checkStyles[status]}`}
+    >
+      {status}
     </span>
   );
 }
@@ -42,14 +44,23 @@ export function Agents({ host, live, back }: { host: Daemon; live: boolean; back
   const mounted = useRef(true);
   const available = live && state === "online";
 
-  async function refresh(saved?: { agentId: string; revision: string; check: Check }) {
+  async function refresh(saved?: { agentId: string; revision: string }) {
     setList(undefined);
     setError(undefined);
     setOutcomes(new Map());
     const current = await client.agents(daemonId, "agents.list", {});
+    const results = new Map<string, Outcome>();
+    // Older daemons only return the check in the save response.
+    if (saved && saved.revision === current.revision) results.set(saved.agentId, "Passed");
+    for (const { agentId, lastCheck } of current.agents) {
+      if (lastCheck)
+        results.set(
+          agentId,
+          lastCheck.status === "passed" ? "Passed" : new AgentError(lastCheck.code),
+        );
+    }
+    setOutcomes(results);
     setList(current);
-    if (saved && saved.revision === current.revision)
-      setOutcomes(new Map([[saved.agentId, saved.check]]));
   }
   async function run(label: string, work: () => Promise<void>) {
     if (locked.current) return;
@@ -62,7 +73,6 @@ export function Agents({ host, live, back }: { host: Daemon; live: boolean; back
       const issue = failure(problem);
       setAction(undefined);
       setError(issue);
-      setOutcomes(new Map());
       if (
         [
           "stale_revision",
@@ -92,17 +102,12 @@ export function Agents({ host, live, back }: { host: Daemon; live: boolean; back
     void run("Checking", async () => {
       for (const agentId of ids) {
         if (!mounted.current) return;
-        setBusy("Checking " + agentId);
-        setOutcomes((previous) => {
-          const next = new Map(previous);
-          next.delete(agentId);
-          return next;
-        });
+        setOutcomes((previous) => new Map(previous).set(agentId, "Checking"));
         let value: Outcome;
         try {
           const reply = await client.agents(daemonId, "agents.check", { agentId });
           if (reply.revision !== list.revision) throw new AgentError("stale_revision");
-          value = reply.check;
+          value = "Passed";
         } catch (problem) {
           const issue = failure(problem);
           if (
@@ -183,7 +188,7 @@ export function Agents({ host, live, back }: { host: Daemon; live: boolean; back
           Agent controls will refresh when it connects.
         </p>
       )}
-      {busy && <p role="status">{busy}…</p>}
+      {busy && busy !== "Checking" && <p role="status">{busy}…</p>}
       {error && (
         <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
           {error.code} · {error.message}
@@ -192,7 +197,12 @@ export function Agents({ host, live, back }: { host: Daemon; live: boolean; back
       {list && (
         <div className="divide-y rounded-xl border shadow-xs">
           <div className="flex items-center justify-between gap-2 bg-slate-50 px-4 py-3 rounded-t-xl">
-            <h2 className="font-medium">Configured agents ({list.agents.length})</h2>
+            <h2 className="flex items-center gap-2 font-medium">
+              Configured agents
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-slate-200/80 px-1.5 text-xs tabular-nums text-slate-700">
+                {list.agents.length}
+              </span>
+            </h2>
             <Button
               size="sm"
               variant="outline"
@@ -211,55 +221,57 @@ export function Agents({ host, live, back }: { host: Daemon; live: boolean; back
               </p>
             </div>
           )}
-          {list.agents.map(({ agentId, command, source }) => (
-            <div key={agentId} className="flex flex-wrap items-center justify-between gap-4 p-4">
-              <div className="min-w-0 flex-1 basis-60">
-                <h3 className="font-semibold">{agentId}</h3>
-                <p className="my-1.5 font-mono text-xs text-muted-foreground">
-                  {source &&
-                    [source.registryId, source.version, source.distribution, "· "].join(" ")}
-                  {command}
-                </p>
-                <div className="text-xs" aria-live="polite">
-                  <Result value={outcomes.get(agentId)} />
+          {list.agents.map(({ agentId, command, source }) => {
+            const outcome = outcomes.get(agentId);
+            return (
+              <div key={agentId} className="flex flex-wrap items-center justify-between gap-4 p-4">
+                <div className="min-w-0 flex-1 basis-60">
+                  <h3 className="font-semibold">{agentId}</h3>
+                  <p className="mt-1.5 font-mono text-xs text-muted-foreground">
+                    {source &&
+                      [source.registryId, source.version, source.distribution, "· "].join(" ")}
+                    {command}
+                  </p>
+                  {outcome instanceof AgentError && (
+                    <p role="alert" className="mt-1.5 text-xs text-destructive">
+                      {outcome.code} · {outcome.message}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1 max-[360px]:gap-0 max-[360px]:[&_button]:px-1.5">
+                  <div className="flex items-center gap-2">
+                    <CheckStatus agentId={agentId} value={outcome} />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!!busy}
+                      onClick={() => verify([agentId])}
+                    >
+                      Check
+                    </Button>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!!busy}
+                    onClick={() => setAction({ kind: "replace", id: agentId })}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive"
+                    disabled={!!busy}
+                    onClick={() => setAction({ kind: "remove", id: agentId })}
+                  >
+                    Remove
+                  </Button>
                 </div>
               </div>
-              <div className="flex gap-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={!!busy}
-                  onClick={() => verify([agentId])}
-                >
-                  Check
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!!busy}
-                  onClick={() => setAction({ kind: "replace", id: agentId })}
-                >
-                  Replace
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-destructive"
-                  disabled={!!busy}
-                  onClick={() => setAction({ kind: "remove", id: agentId })}
-                >
-                  Remove
-                </Button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
-      )}
-      {list && (
-        <p className="text-xs text-muted-foreground">
-          Checks run software on this host and verify ACP v1 compatibility only. Provider access is
-          unchecked.
-        </p>
       )}
       {action && list && (
         <Dialog

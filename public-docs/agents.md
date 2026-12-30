@@ -7,9 +7,9 @@ Save one profile per way you want to run a program. You can prepare a host befor
 1. On **Daemons**, choose **Agents** in the host's row. Check the ID under the host name, especially if names repeat. Wait for the host to come online. Older hosts may need an upgrade.
 2. Choose **Add agent** and enter an **Agent ID**. Use **Detected** to scan installed programs and **Rescan** to pick up changes. Use **ACP Registry** to search available distributions and see missing prerequisites. Use **Custom** for your own executable, literal arguments and environment variables.
 3. Choose **Review**. Check the host, profile ID, command or package and any download notice. **Cancel** leaves the host unchanged. **Add and check** executes the program under the daemon account and saves the profile if initialization succeeds.
-4. Choose **Check** for one saved program or **Check all** for a separate result per ID. **Refresh** reads the latest configuration and clears previous results.
+4. Choose **Check** for one saved program or **Check all** for a separate result per ID. **Refresh** reads the profiles and their last check results without launching any programs.
 
-Use **Replace** to supply all settings again for the same ID. Review the change before choosing **Replace and check**. Use **Remove**, then **Remove profile**, to delete just the selected profile.
+Use **Edit** to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds. Use **Remove**, then **Remove profile**, to delete just the selected profile.
 
 ## Edit profiles directly
 
@@ -55,6 +55,8 @@ The daemon checks a supplied SHA-256 digest before unpacking. Without a digest, 
 
 ## Interpret a check
 
+A profile shows **Unchecked** until the daemon has a result for its current settings. The daemon keeps the last **Passed** or **Failed** result across page reloads and restarts in the account's private `~/.agent-gateway/agent-checks.json`. Changes to other profiles leave that result intact. Run **Check** again after updating the program or its runtime environment.
+
 A saved profile is configured. A successful check means the program answered ACP v1 initialization over stdio. The daemon closes it immediately, without opening a session, prompting a model or starting sign-in. Advertised capabilities and login methods do not establish provider access.
 
 | Result                                     | What to do                                                                                                                                       |
@@ -76,9 +78,16 @@ With the daemon CLI on your PATH, open the interactive wizard from the account t
 agent-gateway-daemon agents configure
 ```
 
-1. Check the reported execution context and enter a profile ID.
-2. Choose **Detected**, **ACP Registry** or **Custom**. Use **r** to rescan installed programs. For a custom command, enter one argument at a time and any environment overrides.
-3. Review the ID and launch source. **Add and check** runs the selected software. Reusing an ID offers **Replace and check**, which replaces all its settings. Answer **y** to proceed. Any other answer at confirmation cancels without launching or saving.
+The wizard opens with the configured agents for this account. Use the arrow keys to move and **Enter** to select. Press **Esc** to go back or exit from the list.
+
+1. Select **Add agent** and enter a unique **Agent ID**. To replace a profile, select the existing agent and choose **Replace agent**. This keeps the ID and replaces all its settings if the check succeeds.
+2. Choose a source.
+   - **Detected** lists installed programs. Select **Rescan** to refresh the list or choose a program marked **ACP adapter missing** to find its adapter in the Registry.
+   - **ACP Registry** lets you filter the list by typing a name or distribution.
+   - **Custom** lets you enter an executable, add arguments and environment variables individually, then select **Review command**. Environment values stay hidden.
+3. Review the ID, launch source and any download notice. **Add and check** or **Replace and check** runs the software under the displayed account. Type **y** and press **Enter** to proceed. Press **Enter** alone to cancel without running or saving anything.
+
+To remove a profile, select the agent and choose **Remove agent**. Check the ID, type **y** and press **Enter**. Installed software stays on the host. The wizard refreshes the list after each change.
 
 List configured IDs, check one profile or check all profiles. These commands work without a terminal, including before enrollment. A failed check gives a nonzero exit status. Checking all profiles prints a separate result for each.
 

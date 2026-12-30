@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test, expect, vi } from "vite-plus/test";
 import { readReply, type AgentCall, type Selection } from "@agent-gateway/protocol";
@@ -68,10 +68,12 @@ test.each(["custom", "detected", "binary", "npx", "uvx"])(
     const change = { agentId, selection, revision: readAgents(host).revision };
     const saved = await call("agents.add", change);
     expect(saved.check.protocolVersion).toBe(1);
+    expect((await call("agents.list", {})).agents[0].lastCheck).toEqual({ status: "passed" });
     await expect(call("agents.add", { ...change, revision: saved.revision })).rejects.toMatchObject(
       { code: "duplicate_id" },
     );
     const replaced = await call("agents.replace", { ...change, revision: saved.revision });
+    expect((await call("agents.list", {})).agents[0].lastCheck).toEqual({ status: "passed" });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(Error()));
     expect(await call("agents.check", { agentId })).toEqual(replaced);
     expect(JSON.stringify([await call("agents.list", {}), replaced])).not.toContain("private-");
@@ -80,6 +82,78 @@ test.each(["custom", "detected", "binary", "npx", "uvx"])(
     expect(existsSync(command)).toBe(true);
   },
 );
+test("the last completed check follows the saved definition without changing its revision", async () => {
+  const host = testHost();
+  const call = commands(host);
+  const definition = {
+    command: process.execPath,
+    args: [fixture, "private-arg"],
+    env: { PROFILE: "private-env" },
+  };
+  const config = JSON.stringify({ agents: { work: definition, second: definition } });
+  writePrivate(host.agents, config);
+  const list = () => commands({ ...host })("agents.list", {});
+  const initial = await list();
+  expect(initial.agents.every((a) => !a.lastCheck)).toBe(true);
+  expect(existsSync(host.agentChecks)).toBe(false);
+  vi.stubEnv("MODE", "full");
+  await call("agents.check", { agentId });
+  const passed = await list();
+  expect(passed.agents[0].lastCheck).toEqual({ status: "passed" });
+  expect(passed.agents[1].lastCheck).toBeUndefined();
+  expect(statSync(host.agentChecks).mode & 0o777).toBe(0o600);
+  expect(readFileSync(host.agentChecks, "utf8")).not.toMatch(/private-|PROFILE|Tést|loadSession/);
+  vi.stubEnv("MODE", "auth");
+  await expect(call("agents.check", { agentId })).rejects.toMatchObject({ code: "auth_required" });
+  const failed = await list();
+  expect(failed.agents[0].lastCheck).toEqual({ status: "failed", code: "auth_required" });
+  expect(failed.revision).toBe(initial.revision);
+  expect(readFileSync(host.agents, "utf8")).toBe(config);
+  vi.stubEnv("MODE", "full");
+  await call("agents.check", { agentId });
+  expect(await list()).toEqual(passed);
+  await expect(
+    call("agents.replace", {
+      agentId,
+      revision: passed.revision,
+      selection: { kind: "custom", command: "/does-not-exist" },
+    }),
+  ).rejects.toMatchObject({ code: "launch_failed" });
+  expect(await list()).toEqual(passed);
+  await call("agents.check", { agentId: "second" });
+  writePrivate(
+    host.agents,
+    JSON.stringify({
+      agents: {
+        work: { ...definition, env: { PROFILE: "changed" } },
+        second: definition,
+      },
+    }),
+  );
+  const changed = await list();
+  expect(changed.agents[0].lastCheck).toBeUndefined();
+  expect(changed.agents[1].lastCheck).toEqual({ status: "passed" });
+  await call("agents.remove", { agentId: "second", revision: changed.revision });
+  writePrivate(host.agents, config);
+  expect(await list()).toEqual(initial);
+});
+test("cancelling a recheck preserves the last completed result", async () => {
+  const host = testHost();
+  const call = commands(host);
+  const controller = new AbortController();
+  const definition = { command: process.execPath, args: [fixture] };
+  writePrivate(host.agents, JSON.stringify({ agents: { work: definition } }));
+  vi.stubEnv("MODE", "full");
+  await call("agents.check", { agentId });
+  const trace = join(host.dir, "trace");
+  vi.stubEnv("TRACE", trace);
+  vi.stubEnv("MODE", "hang");
+  const pending = commands(host, controller.signal)("agents.check", { agentId });
+  await expect.poll(() => existsSync(trace)).toBe(true);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+  expect((await call("agents.list", {})).agents[0].lastCheck).toEqual({ status: "passed" });
+});
 test("failed binary install or check preserves the previous profile and removes new files", async () => {
   const host = testHost(),
     call = commands(host);

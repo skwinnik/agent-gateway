@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Plus, RefreshCw, X } from "lucide-react";
 import {
   AgentError,
@@ -173,6 +173,9 @@ type Props = {
 
 export function AgentWizard({ host, existing, replace, busy, save, cancel }: Props) {
   const [id, setId] = useState(replace ?? "");
+  const [validateId, setValidateId] = useState(false);
+  const idInput = useRef<HTMLInputElement>(null);
+  const idErrorId = useId();
   const [source, setSource] = useState<Source>("Detected");
   const [scan, setScan] = useState(0);
   const [choices, setChoices] = useState<Choice[]>();
@@ -217,13 +220,20 @@ export function AgentWizard({ host, existing, replace, busy, save, cancel }: Pro
       active = false;
     };
   }, [daemonId, scan, source]);
-  function next() {
+  function validateAgentId() {
+    if (!id) return "Enter an Agent ID.";
     if (!agentId.safeParse(id).success)
-      return setError(
-        "Use 1–64 lowercase letters, digits, hyphens or underscores. Start with a letter or digit.",
-      );
+      return "Use 1–64 lowercase letters, digits, hyphens or underscores. Start with a letter or digit.";
     if (!replace && existing.includes(id))
-      return setError("That ID exists. Select Replace on the configured profile.");
+      return "This Agent ID is already in use. Choose another or select Edit on the existing agent.";
+  }
+  const idError = validateAgentId();
+  function next() {
+    setValidateId(true);
+    if (idError) {
+      idInput.current?.focus();
+      return;
+    }
     if (!choice || choice.reason || !selection.safeParse(choice.input).success)
       return setError(choice?.reason ?? "Check the executable, arguments and environment names.");
     setError("");
@@ -236,7 +246,7 @@ export function AgentWizard({ host, existing, replace, busy, save, cancel }: Pro
     <>
       <div className="grid gap-2 pr-6">
         <DialogTitle className="text-xl font-semibold">
-          {review ? "Review agent" : replace ? "Replace agent" : "Add agent"}
+          {review ? "Review agent" : replace ? "Edit agent" : "Add agent"}
         </DialogTitle>
         <DialogDescription>
           {host.name} · {host.daemonId}
@@ -246,13 +256,21 @@ export function AgentWizard({ host, existing, replace, busy, save, cancel }: Pro
         <label className="grid gap-1.5 font-medium">
           Agent ID
           <Input
+            ref={idInput}
+            aria-invalid={validateId && !!idError}
+            aria-describedby={validateId && idError ? idErrorId : undefined}
             disabled={!!replace}
             value={id}
             onChange={(e) => setId(e.target.value)}
-            placeholder="work"
+            placeholder="e.g. work"
             autoComplete="off"
           />
         </label>
+        {validateId && idError && (
+          <p id={idErrorId} role="alert" className="mt-1.5 text-xs text-destructive">
+            {idError}
+          </p>
+        )}
         <div className="my-4 flex flex-wrap gap-1 rounded-lg bg-muted p-1">
           {sources.map((item) => (
             <button
@@ -367,7 +385,7 @@ export function AgentWizard({ host, existing, replace, busy, save, cancel }: Pro
           <p>
             {replace && "This replaces all settings for this ID. "}
             {source === "ACP Registry" && "The daemon may download software. "}This runs software as
-            the daemon account. Save only after a successful ACP v1 check.
+            the daemon account.
           </p>
         </>
       )}
@@ -386,7 +404,7 @@ export function AgentWizard({ host, existing, replace, busy, save, cancel }: Pro
               Back
             </Button>
             <Button disabled={busy} onClick={() => save(id, choice.input)}>
-              {busy ? "Checking…" : replace ? "Replace and check" : "Add and check"}
+              {busy ? "Checking…" : replace ? "Save and check" : "Add and check"}
             </Button>
           </>
         ) : (

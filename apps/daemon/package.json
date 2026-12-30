@@ -15,11 +15,12 @@
   "type": "module",
   "scripts": {
     "prepack": "pnpm run build",
-    "build": "vp pack src/index.ts --deps.always-bundle @agent-gateway/protocol --deps.always-bundle ws --deps.always-bundle zod --deps.always-bundle @agentclientprotocol/sdk --deps.always-bundle tar-stream --deps.always-bundle yauzl --deps.always-bundle unbzip2-stream"
+    "build": "vp pack src/index.ts --deps.always-bundle @agent-gateway/protocol --deps.always-bundle ws --deps.always-bundle zod --deps.always-bundle @agentclientprotocol/sdk --deps.always-bundle @inquirer/prompts --deps.always-bundle tar-stream --deps.always-bundle yauzl --deps.always-bundle unbzip2-stream"
   },
   "devDependencies": {
     "@agent-gateway/protocol": "workspace:*",
     "@agentclientprotocol/sdk": "^2.16.1",
+    "@inquirer/prompts": "8.8.2",
     "@types/unbzip2-stream": "^1.4.3",
     "@types/ws": "^8.18.1",
     "@types/yauzl": "^3.4.0",

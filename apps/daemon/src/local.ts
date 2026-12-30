@@ -40,6 +40,7 @@ export function account(user: Account = userInfo(), platform: string = process.p
     platform,
     config: join(dir, "config.json"),
     agents: join(dir, "agents.json"),
+    agentChecks: join(dir, "agent-checks.json"),
     agentSocket: join(dir, "agents.sock"),
     log: join(dir, "daemon.log"),
     socket: join(dir, "status.sock"),

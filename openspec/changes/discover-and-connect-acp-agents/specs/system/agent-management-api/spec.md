@@ -20,6 +20,13 @@ The dashboard SHALL use the documented management HTTP API under `/api/v1/daemon
 
 `GET /agents` SHALL return the selected account's configuration revision and configured agent summaries with stable IDs. `GET /agent-candidates` SHALL rescan that host. `GET /agent-registry` SHALL expose the stable catalog with distribution availability for that host. Results MUST keep discovery separate from saved configuration and exclude stored command arguments and environment values.
 
+#### Scenario: Reopen the agent list after a check
+
+- **WHEN** a client lists agents after a page reload or daemon restart
+- **THEN** each unchanged profile with a recorded check includes its last completed status and any safe failure code
+- **AND** checking another profile preserves that status and the configuration revision
+- **AND** the daemon omits stale results for edited definitions and never launches agents to populate the list
+
 #### Scenario: Discover on a remote host
 
 - **WHEN** an external client lists agents and requests both discovery sources for a Linux daemon from a macOS computer

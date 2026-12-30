@@ -126,6 +126,43 @@ test("switch between identically named hosts during loading, refresh on reconnec
   await screen.findByText("No agents configured");
   expect(api).toHaveBeenLastCalledWith(pending.daemonId, "agents.list", {});
 });
+test("refresh and reopening show the daemon's last checks without launching any agents", async () => {
+  const saved = {
+    revision,
+    agents: [
+      { ...profiles.agents[0], lastCheck: { status: "passed" as const } },
+      {
+        agentId: "second",
+        command: "tool",
+        lastCheck: { status: "failed" as const, code: "protocol_error" as const },
+      },
+      { agentId: "third", command: "other" },
+    ],
+  };
+  const api = vi
+    .spyOn(client, "agents")
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValue(profiles);
+  showAgents();
+  openAgent(online.daemonId);
+  await screen.findByText("Passed");
+  expect(screen.getByText("Failed")).toBeTruthy();
+  expect(screen.getByText(/protocol_error/)).toBeTruthy();
+  expect(screen.getByText("Unchecked")).toBeTruthy();
+  fireEvent.click(screen.getByText("Refresh"));
+  await screen.findByText("Passed");
+  expect(screen.getByText("Failed")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
+  openAgent(online.daemonId);
+  await screen.findByText("Unchecked");
+  expect(screen.queryByText("Passed")).toBeNull();
+  expect(api.mock.calls.map(([, method]) => method)).toEqual([
+    "agents.list",
+    "agents.list",
+    "agents.list",
+  ]);
+});
 test("check all keeps per-ID failures and clears old results after a revision change", async () => {
   const api = vi
     .spyOn(client, "agents")
@@ -137,7 +174,12 @@ test("check all keeps per-ID failures and clears old results after a revision ch
     .mockResolvedValueOnce({
       agentId: "second",
       revision,
-      check: { protocolVersion: 1, capabilities: [] },
+      check: {
+        protocolVersion: 1,
+        name: "Example adapter",
+        version: "2.0.0",
+        capabilities: ["loadSession"],
+      },
     })
     .mockResolvedValueOnce({
       agentId: "worker",
@@ -146,12 +188,24 @@ test("check all keeps per-ID failures and clears old results after a revision ch
     });
   showAgents();
   openAgent(online.daemonId);
-  fireEvent.click(await screen.findByText("Check all"));
-  await screen.findByText(/ACP v1 compatible/);
+  const checkAll = await screen.findByText("Check all");
+  expect(
+    within(screen.getByRole("heading", { name: "Configured agents 2" })).getByText("2"),
+  ).toBeTruthy();
+  const status = screen.getByRole("status", { name: "ACP v1 check for second" });
+  expect(status.textContent).toBe("Unchecked");
+  expect(status.nextElementSibling?.textContent).toBe("Check");
+  fireEvent.click(checkAll);
+  await screen.findByText("Passed");
+  expect(status.textContent).toBe("Passed");
+  expect(screen.getByRole("status", { name: "ACP v1 check for worker" }).textContent).toBe(
+    "Failed",
+  );
+  expect(screen.queryByText(/Example adapter|loadSession|Checks run software/)).toBeNull();
   expect(screen.getByText(/auth_required/)).toBeTruthy();
   fireEvent.click(screen.getAllByText("Check")[0]);
   await screen.findByText(/stale_revision/);
-  expect(screen.queryByText(/ACP v1 compatible/)).toBeNull();
+  expect(screen.queryByText("Passed")).toBeNull();
   expect(api).toHaveBeenCalledTimes(4);
 });
 test("a lost removal reply requires refresh without replay", async () => {
@@ -172,6 +226,40 @@ test("a lost removal reply requires refresh without replay", async () => {
   fireEvent.click(screen.getByText("Refresh"));
   await screen.findByText("No agents configured");
   expect(api).toHaveBeenCalledTimes(3);
+});
+test("review puts missing, invalid and duplicate ID errors under the Agent ID field", async () => {
+  vi.spyOn(client, "agents")
+    .mockResolvedValueOnce(profiles)
+    .mockResolvedValueOnce({
+      candidates: [
+        { id: "opencode", command: "/bin/opencode", args: ["acp"], fingerprint: revision },
+      ],
+      hints: [],
+    });
+  showAgents();
+  openAgent(online.daemonId);
+  await screen.findByText("worker");
+  fireEvent.click(screen.getByText("Add agent"));
+  fireEvent.click(await screen.findByRole("radio"));
+  const field = screen.getByLabelText("Agent ID");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByText("Review"));
+  const message = screen.getByRole("alert");
+  expect(message.textContent).toBe("Enter an Agent ID.");
+  expect(field.closest("label")?.nextElementSibling).toBe(message);
+  expect(field.getAttribute("aria-describedby")).toBe(message.id);
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "Invalid ID" } });
+  expect(message.textContent).toContain("lowercase");
+  fireEvent.change(field, { target: { value: "worker" } });
+  expect(message.textContent).toContain("already in use");
+  fireEvent.change(field, { target: { value: "another" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(field.getAttribute("aria-describedby")).toBeNull();
+  expect(field.getAttribute("aria-invalid")).toBe("false");
+  fireEvent.click(screen.getByText("Review"));
+  expect(screen.getByText("Add and check")).toBeTruthy();
 });
 test("detected CLIs without ACP appear as unavailable items and link to their adapters", async () => {
   const api = vi
@@ -328,7 +416,8 @@ test("custom replacement masks environment values and submits only the reviewed 
     .mockReturnValueOnce(reply.promise);
   showAgents();
   openAgent(online.daemonId);
-  fireEvent.click(await screen.findByText("Replace"));
+  fireEvent.click(await screen.findByText("Edit"));
+  expect(screen.getByRole("dialog", { name: "Edit agent" })).toBeTruthy();
   fireEvent.click(screen.getByText("Custom"));
   fireEvent.change(screen.getByLabelText("Executable"), { target: { value: "tool" } });
   fireEvent.click(screen.getByText("Environment variable"));
@@ -338,7 +427,8 @@ test("custom replacement masks environment values and submits only the reviewed 
   fireEvent.change(field, { target: { value: "hidden-value" } });
   fireEvent.click(screen.getByText("Review"));
   expect(screen.getByRole("dialog").textContent).not.toContain("hidden-value");
-  const confirm = screen.getByText("Replace and check");
+  expect(screen.getByText(/This replaces all settings/)).toBeTruthy();
+  const confirm = screen.getByText("Save and check");
   fireEvent.click(confirm);
   fireEvent.click(confirm);
   expect(api).toHaveBeenCalledTimes(3);
