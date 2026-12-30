@@ -156,6 +156,23 @@ test("a registry assigning latest to a first canary stops promotion", async () =
   expect(packages.gateway["dist-tags"].canary).toBeUndefined();
 });
 
+test.each(["0.1.1-canary.3", "0.1.0"])(
+  "accepts npm tag writes for %s before they are visible",
+  async (version) => {
+    const { client, images } = fixture();
+    const m = release(3, version);
+    const alias = m.channel === "stable" ? "latest" : "canary";
+    const r = client(m);
+    const tag = vi.fn();
+    r.tags = () => ({});
+    r.tag = tag;
+    await upload(m, r);
+    expect(await promote(m, r)).toBe(true);
+    expect(tag.mock.calls).toEqual(apps.map((app) => [app, alias, version]));
+    for (const app of apps) expect(images.get(app + ":" + alias)).toBe(m);
+  },
+);
+
 test("unrelated provenance and conflicts block promotion", async () => {
   const { client, images } = fixture();
   const older = release(1);
