@@ -102,6 +102,30 @@ test("stable recovery repairs interrupted promotion without moving canary", asyn
   }
 });
 
+test("the first stable release replaces a latest tag pointing to an earlier project canary", async () => {
+  const { client, packages, images } = fixture();
+  const partial = release(1, "0.1.1-canary.2");
+  client(partial).upload("daemon", stagingTag(partial));
+  packages.daemon["dist-tags"].latest = partial.version;
+  const canary = release(2, "0.1.1-canary.3");
+  await upload(canary, client(canary));
+  packages.gateway["dist-tags"].latest = canary.version;
+  await promote(canary, client(canary));
+
+  const stable = release(3, "0.1.0");
+  const r = client(stable);
+  await upload(stable, r);
+  await expect(promote(stable, r, () => false)).rejects.toThrow("Unknown canary source");
+  expect(packages.daemon["dist-tags"].latest).toBe(partial.version);
+  expect(images.has("daemon:latest")).toBe(false);
+  expect(await promote(stable, r, (a, b) => a < b)).toBe(true);
+  for (const app of apps) {
+    expect(packages[app]["dist-tags"].latest).toBe(stable.version);
+    expect(packages[app]["dist-tags"].canary).toBe(canary.version);
+    expect(images.get(app + ":latest")).toBe(stable);
+  }
+});
+
 test.each([
   ["0.1.1-canary.2", "canary"],
   ["0.1.0", "latest"],
