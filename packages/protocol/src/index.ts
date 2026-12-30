@@ -1,6 +1,15 @@
 import { z } from "zod";
 
 export const subprotocol = "agent-gateway.v1";
+
+// Only direct, same-account WSS connections can share a local certificate.
+export function loopbackCertificate(url: URL) {
+  if (url.protocol !== "wss:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+    return;
+  const host = url.hostname === "[::1]" ? "ipv6" : url.hostname;
+  return `loopback-${host}-${url.port || "443"}.pem`;
+}
+
 export const endpoint = z.string().refine((value) => {
   if (!/^wss:\/\/[^/]/i.test(value) || /[\s#\\]/.test(value) || !URL.canParse(value)) return false;
   const parsed = new URL(value);

@@ -2,46 +2,32 @@ import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { daemonId, endpoint } from "@agent-gateway/protocol";
-import { version } from "../package.json";
+import { endpoint } from "@agent-gateway/protocol";
+import { Daemons, type Lookup } from "./daemons";
 import { Store } from "./store";
 
-function quote(value: string) {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
-}
-
-export function operate(
-  store: Store,
-  url: string,
-  online: (id: string) => boolean,
-  args: string[],
-) {
+export function operate(daemons: Daemons, args: string[]) {
   const [action, target, mode] = args;
   const issue = action === "create" || action === "reconnect";
-  if (
-    !target ||
-    !["create", "reconnect", "status", "revoke"].includes(action) ||
-    args.length !== (issue ? 3 : 2) ||
-    (issue && mode !== "run" && mode !== "setup")
-  )
-    throw Error("Invalid operation");
-  if (action === "create" && (!target.trim() || target.length > 128 || /\p{Cc}/u.test(target)))
-    throw Error("Invalid name");
-  const id = action === "create" ? store.create(target) : daemonId.parse(target);
-  if (action === "revoke") store.revoke(id);
-  const { name, firstRegistration } = store.record(id);
-  const state = online(id) ? "online" : firstRegistration === null ? "pending" : "offline";
-  const info = JSON.stringify({ daemonId: id, name, state });
-  if (!issue) return info;
-  return (
-    info +
-    `\nnpx -y @skwinnik/agent-gateway-daemon@${version} ` +
-    mode +
-    " --url " +
-    quote(url) +
-    " --token " +
-    quote(store.issue(id))
-  );
+  if (!target || args.length !== (issue ? 3 : 2)) throw Error("Invalid operation");
+  function run() {
+    switch (action) {
+      case "create":
+        return daemons.create({ name: target, mode });
+      case "reconnect":
+        return daemons.reconnect(target, mode);
+      case "status":
+        return daemons.detail(target);
+      case "revoke":
+        return daemons.revoke(target);
+      default:
+        throw Error("Invalid operation");
+    }
+  }
+  const result = run();
+  const { daemonId, name, state } = result;
+  const info = JSON.stringify({ daemonId, name, state });
+  return "command" in result ? info + "\n" + result.command : info;
 }
 
 function socket(dir: string) {
@@ -51,15 +37,27 @@ function socket(dir: string) {
   return join(dir, "admin.sock");
 }
 
-export async function administer(dir: string, url: string, online: (id: string) => boolean) {
+export async function administer(
+  dir: string,
+  url: string,
+  registration: Lookup,
+  localDaemon?: string,
+) {
   endpoint.parse(url);
   mkdirSync(dir, { mode: 0o700, recursive: true });
   const path = socket(dir);
   // A separate exclusive lock survives for the process lifetime. Only its owner
   // may remove a stale admin socket after a crash.
   const lock = new DatabaseSync(join(dir, "owner.lock"));
-  lock.exec("BEGIN EXCLUSIVE");
-  const store = new Store(join(dir, "gateway.db"));
+  let store: Store;
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+    store = new Store(join(dir, "gateway.db"));
+  } catch (error) {
+    lock.close();
+    throw error;
+  }
+  const daemons = new Daemons(store, url, registration, localDaemon);
   const server = createServer(async (req, res) => {
     try {
       let body = "";
@@ -69,7 +67,7 @@ export async function administer(dir: string, url: string, online: (id: string) 
       }
       const args: unknown = JSON.parse(body);
       if (!Array.isArray(args) || !args.every((arg) => typeof arg === "string")) throw Error();
-      res.end(operate(store, url, online, args));
+      res.end(operate(daemons, args));
     } catch {
       res.writeHead(400).end("Invalid operation or unknown daemon.");
     }
@@ -88,8 +86,10 @@ export async function administer(dir: string, url: string, online: (id: string) 
   }
   return {
     store,
+    daemons,
     close() {
       server.close();
+      server.closeAllConnections();
       store.close();
       lock.close();
     },

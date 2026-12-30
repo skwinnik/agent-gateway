@@ -6,6 +6,9 @@ packages:
 minimumReleaseAge: 1440
 minimumReleaseAgeStrict: true
 
+allowBuilds:
+  "@scarf/scarf": false
+
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   vite-plus: 1.12.0

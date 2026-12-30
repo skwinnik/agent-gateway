@@ -11,6 +11,11 @@ If you already have a running gateway, skip this step. The examples use
 `0.1.0`. Substitute the version you chose once both packages are available
 from your npm registry.
 
+Management uses a separate HTTP listener on loopback port 8080. It has
+no login. Anyone with access can create daemons. Keep this port private
+and check that it is available before starting or upgrading. See the
+[management guide](management-api.md) for a different port or an SSH tunnel.
+
 Start the HTTPS listener with a certificate and private key in
 PEM format. By default it listens on loopback port 8443. Forward WebSocket
 upgrades from the public endpoint to that listener over TLS, preserving
@@ -23,6 +28,59 @@ npx -y @skwinnik/agent-gateway@0.1.0 serve --url 'wss://gateway.example.com/daem
 
 For a direct listener, set `--host` and `--port` to the desired interface and
 port. Preserve `~/.agent-gateway-server/gateway.db` across gateway restarts.
+
+### Use a development certificate on this computer
+
+Run the gateway and daemon under the same OS account. Bind WSS to loopback
+and use the same host and port in the URL. The certificate must be valid
+for that host. For example, use a certificate with the IP address
+`127.0.0.1` in its subject alternative names for this command.
+
+```sh
+gateway serve --host 127.0.0.1 --port 8444 --url 'wss://127.0.0.1:8444/ws' \
+  --cert ./cert.pem --key ./key.pem
+```
+
+Copy the entire command from the dashboard or CLI. For a self-signed
+certificate the npm command includes `NODE_EXTRA_CA_CERTS` for the daemon process.
+The gateway keeps a public copy of the server certificate in its private
+directory while running. The daemon checks the certificate and hostname
+on each connection, including after a gateway restart.
+
+Automatic discovery works with `localhost`, `127.0.0.1` and `[::1]`.
+Use matching builds with this feature for service startup and restarts
+without flags. The published 0.1.0 daemon needs the certificate environment
+variable on every launch. For other hosts, separate containers or a TLS
+proxy, use a certificate trusted by the daemon host.
+
+### Use the local daemon build
+
+Start the gateway with `--dev` to test the daemon from the same checkout.
+The dashboard, API and CLI include the absolute path to
+`apps/daemon/dist/index.mjs` in both `run` and `setup` commands. Run them
+from any directory on this computer. Omit `--dev` to use the published
+package when connecting other computers.
+
+From the repository root, build both apps and start the gateway with
+the [development certificate](#use-a-development-certificate-on-this-computer).
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+node apps/gateway/dist/index.mjs serve --dev --port 8444 \
+  --url 'wss://127.0.0.1:8444/ws' --cert ./cert.pem --key ./key.pem
+```
+
+Open the [dashboard](http://127.0.0.1:8080/). Rebuild after editing the
+daemon to pick up changes on its next launch. The gateway checks for the
+local build at startup and exits if it is missing.
+
+For dashboard hot reload, start Vite in another terminal. It proxies API
+requests to the running gateway, which chooses the daemon command.
+
+```sh
+pnpm dev
+```
 
 ### Start a gateway container
 
@@ -42,7 +100,11 @@ docker run -d --name gateway -p 127.0.0.1:8443:8443 \
   --url 'wss://gateway.example.com/daemon/ws' --cert /tls/cert.pem --key /tls/key.pem
 ```
 
-For administration, run the CLI inside the running container as its default
+This example publishes only WSS. To use the dashboard, follow the
+[management port mapping example](management-api.md#reach-the-gateway)
+when starting the container.
+
+For CLI administration, run the CLI inside the running container as its default
 user. Use this form for all gateway commands below. Protect the single-use
 token in the output.
 
@@ -59,7 +121,33 @@ docker stop gateway
 docker rm gateway
 ```
 
-## Create a daemon on the gateway
+## Add a daemon in the dashboard
+
+The command contains a private, single-use token. Use a private terminal
+on the host and keep the command out of logs and shared shell history.
+
+1. Open the [Daemons page](http://127.0.0.1:8080/) on the gateway host
+   or through your SSH tunnel. Choose **Add daemon** and enter a name.
+2. Choose **Run in foreground** (`run`) for a terminal or container, or
+   **Install as a service** (`setup`) for automatic startup. For a service,
+   [check the prerequisites](#install-a-background-service) first.
+3. Choose **Create daemon**. Save the ID shown under **Waiting for host**.
+   Names can repeat, so use the ID to identify the host.
+4. Choose **Copy** and run the complete command on the host before the
+   displayed expiry, 15 minutes after creation. If the browser blocks copying,
+   copy the selected text manually.
+5. Wait for **Daemon registered**. The command disappears. Choose **Done**
+   and confirm the same ID shows **Online** with the host OS and version.
+
+Closing the dialog or refreshing the page discards the command. If the
+request failed or the command expired, look for the pending ID first.
+[Get a replacement with the CLI](#check-or-restore-access) for that ID.
+Creating another daemon assigns a new ID.
+
+If live updates stop, the table keeps the last reported states. Wait for
+**Live updates** to return or choose **Retry** to obtain a fresh snapshot.
+
+## Create a daemon on the gateway with the CLI
 
 Run the gateway CLI on the same host and under the account running the
 gateway. It uses that account's private socket. Choose one launch mode.

@@ -42,7 +42,9 @@ Announce readiness after both listeners start. Close partially started listeners
 
 Extract typed operations from `admin.ts` inside `apps/gateway`. The existing Unix socket adapter keeps its owner checks and terminal output, including the exact two-line response for create and reconnect. The HTTP adapter maps explicit routes to operations. Forwarding arbitrary CLI arguments over HTTP would also expose revoke and reconnect beyond the agreed scope.
 
-Validate the name and launch mode once. Insert the daemon and issue its initial token atomically in SQLite. Return the actual stored expiry alongside the in-memory token to the command builder. Use the existing shell quoting, running gateway version and configured public WSS URL. A request's Host header never determines that URL. Keep the command in the creation result only. Build list, detail and event payloads from an explicit set of safe fields.
+Validate the name and launch mode once. Insert the daemon and issue its initial token atomically in SQLite. Return the actual stored expiry alongside the in-memory token to the command builder. Use the existing shell quoting and configured public WSS URL. A request's Host header never determines that URL. Keep the command in the creation result only. Build list, detail and event payloads from an explicit set of safe fields.
+
+Pin the npm package to the running gateway version by default. With `gateway serve --dev`, resolve and check the local daemon build relative to the gateway entry point at startup. Use its absolute path for both launch modes. Keep the choice on the server so that the CLI, API and dashboard share the same command, including when Vite proxies the request.
 
 For reads, join durable IDs, names and first registration times with the current in-memory socket, OS and version for each ID. Use the existing pending, online and offline rules for both CLI and HTTP. Store metadata with the acknowledged registration so a late close from an old socket cannot erase newer data. Persisting last-known metadata would require a migration and could make obsolete host details appear current.
 

@@ -1,5 +1,20 @@
 import { expect, test } from "vite-plus/test";
-import { codes, request, response, subprotocol } from "./index";
+import { codes, loopbackCertificate, request, response, subprotocol } from "./index";
+
+test("local certificate names are isolated by loopback host and WSS port", () => {
+  expect(loopbackCertificate(new URL("wss://localhost/ws"))).toBe("loopback-localhost-443.pem");
+  expect(loopbackCertificate(new URL("wss://[::1]:8443/ws"))).toBe("loopback-ipv6-8443.pem");
+  expect(loopbackCertificate(new URL("wss://127.0.0.1:8444/ws?x=1"))).toBe(
+    "loopback-127.0.0.1-8444.pem",
+  );
+  for (const url of [
+    "ws://localhost",
+    "wss://127.0.0.1.example.org",
+    "wss://localhost.example.org",
+    "wss://192.168.1.1",
+  ])
+    expect(loopbackCertificate(new URL(url))).toBeUndefined();
+});
 
 const daemonId = crypto.randomUUID();
 const key = "dk_" + "a".repeat(43);

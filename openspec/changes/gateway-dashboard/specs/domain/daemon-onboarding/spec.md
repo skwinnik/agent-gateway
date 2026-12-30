@@ -19,6 +19,33 @@ The gateway SHALL let an operator create a persistent daemon record before the h
 - **THEN** the same ID and name are available
 - **AND** the gateway does not reveal the previously issued token or a daemon key
 
+### Requirement: Pin the daemon version in onboarding commands
+
+For `create` and `reconnect`, the gateway SHALL default to `npx` with `@skwinnik/agent-gateway-daemon` pinned to the running server's exact version from `system/release-distribution`, including any canary suffix. With `gateway serve --dev`, both launch modes MUST use the same checkout's daemon build. Issuing a command MUST NOT update installed daemons or require matching versions for existing connections.
+
+#### Scenario: Provision against an older stable gateway
+
+- **WHEN** an operator uses a newer admin CLI to request `create` in `run` mode from a gateway serving version `0.2.3`
+- **THEN** the command starts with `npx -y @skwinnik/agent-gateway-daemon@0.2.3 run` even if `latest` points elsewhere
+- **AND** it preserves shell quoting for the public WSS URL and the single-use token
+
+#### Scenario: Replace credentials on a canary installation
+
+- **WHEN** a gateway serving `0.2.4-canary.42` issues a `reconnect` command for `setup` and the canary channel later advances
+- **THEN** the copied command still selects `@skwinnik/agent-gateway-daemon@0.2.4-canary.42` for the same daemon record
+- **AND** it contains neither a permanent key nor host-supplied headers
+
+#### Scenario: Test the daemon on the development machine
+
+- **WHEN** the gateway starts with `--dev` and issues a command through the dashboard, API or CLI
+- **THEN** the command runs Node.js with the shell-quoted absolute path to the checkout's daemon build, the selected mode, the configured WSS URL and the single-use token
+- **AND** the command works from any directory on that machine without contacting npm
+
+#### Scenario: The local daemon has not been built
+
+- **WHEN** the gateway starts with `--dev` and the checkout lacks the daemon build
+- **THEN** startup fails with instructions to build the project
+
 ## ADDED Requirements
 
 ### Requirement: Copy the connection command from the dashboard

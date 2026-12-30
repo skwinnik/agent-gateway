@@ -33,6 +33,30 @@ The gateway acts as the client from the user's perspective. The daemon is the
 [Agent Client Protocol (ACP) client](https://agentclientprotocol.com/protocol/v1/transports)
 that launches each local agent and communicates with it over stdio.
 
+## Gateway management
+
+Every dashboard operation and option must ship with a documented, versioned
+public API in the same release. The dashboard uses that API, so external clients
+can perform the same operations without a browser session or local CLI.
+
+```text
+Dashboard and external clients
+          |
+          v
+Management HTTP listener (/api/v1) ---+
+                                      v
+CLI --- private admin.sock ---> Daemon operations ---> SQLite
+                                      |
+                                      v
+Hosts --- WSS listener -------> Live registrations
+```
+
+One gateway process owns the database and live registrations. It combines
+stored identities with current registration details for CLI status, HTTP
+reads and event snapshots. Only the private CLI offers replacement commands
+and revocation. The management listener defaults to loopback and has no
+login. The WSS listener authenticates daemon connections independently.
+
 ## Channels, routes, and bots
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
@@ -131,6 +155,12 @@ The gateway provisions a stable daemon ID. Foreground `run` and service
 `setup` share one per-user configuration and the same JSON-RPC 2.0 protocol.
 Both negotiate `agent-gateway.v1` over outbound WSS. The host applies local
 proxy headers to each opening handshake, including reconnects.
+
+For direct loopback development, the gateway shares its public leaf certificate
+through its owner-only directory. The daemon under the same OS account reads
+the file for the specific WSS host and port on each connection. TLS still
+checks the hostname and validity period, and the peer must present the exact
+certificate. Remote endpoints use the normal trust store.
 
 Enrollment (`daemon.enroll`) exchanges a single-use token for the ID and a
 revocable key. The host saves them with the endpoint and optional headers.
