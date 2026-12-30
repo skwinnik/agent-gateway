@@ -8,7 +8,7 @@ Let an operator connect a host to a named daemon, see whether it is reachable an
 
 ### Requirement: Provision a named daemon
 
-The gateway SHALL let an authorized operator create a persistent daemon record before the host connects and choose a copyable command for foreground execution (`run`) or service installation (`setup`) as defined in `system/daemon-service`.
+The gateway SHALL let an operator create a persistent daemon record before the host connects and choose a copyable command for foreground execution (`run`) or service installation (`setup`) as defined in `system/daemon-service`. The operator MUST be able to do this through the local CLI, the dashboard or an external client using `system/gateway-management-api`.
 
 #### Scenario: Operator prepares a new host
 
@@ -70,7 +70,7 @@ The gateway SHALL let an operator obtain a fresh `run` or `setup` command for an
 
 ### Requirement: Pin the daemon version in onboarding commands
 
-For both `create` and `reconnect`, the gateway SHALL return a copyable `npx -y @skwinnik/agent-gateway-daemon@<version>` command for the requested `run` or `setup` mode. The exact version MUST be the running gateway server's product version from `system/release-distribution`, including any canary suffix. Issuing the command MUST NOT update an installed daemon or require equal versions for existing connections.
+For `create` and `reconnect`, the gateway SHALL default to `npx` with `@skwinnik/agent-gateway-daemon` pinned to the running server's exact version from `system/release-distribution`, including any canary suffix. With `gateway serve --dev`, both launch modes MUST use the same checkout's daemon build. Issuing a command MUST NOT update installed daemons or require matching versions for existing connections.
 
 #### Scenario: Provision against an older stable gateway
 
@@ -83,3 +83,90 @@ For both `create` and `reconnect`, the gateway SHALL return a copyable `npx -y @
 - **WHEN** a gateway serving `0.2.4-canary.42` issues a `reconnect` command for `setup` and the canary channel later advances
 - **THEN** the copied command still selects `@skwinnik/agent-gateway-daemon@0.2.4-canary.42` for the same daemon record
 - **AND** it contains neither a permanent key nor host-supplied headers
+
+#### Scenario: Test the daemon on the development machine
+
+- **WHEN** the gateway starts with `--dev` and issues a command through the dashboard, API or CLI
+- **THEN** the command runs Node.js with the shell-quoted absolute path to the checkout's daemon build, the selected mode, the configured WSS URL and the single-use token
+- **AND** the command works from any directory on that machine without contacting npm
+
+#### Scenario: The local daemon has not been built
+
+- **WHEN** the gateway starts with `--dev` and the checkout lacks the daemon build
+- **THEN** startup fails with instructions to build the project
+
+### Requirement: Copy the connection command from the dashboard
+
+The dashboard SHALL let the operator enter a daemon name, distinguish the two launch modes before submitting, and copy the complete issued command in one action. It MUST show when the token expires and track the new daemon while the operator runs the command on the host. Dismissing or refreshing the view MUST discard the displayed command.
+
+#### Scenario: Connect in the foreground
+
+- **WHEN** an operator selects `run`, creates a daemon and chooses Copy
+- **THEN** the clipboard receives the exact foreground command and the dashboard shows that it is waiting for the host
+- **AND** the dashboard reports success and removes the command when the same daemon registers
+
+#### Scenario: Install a service
+
+- **WHEN** the operator selects `setup` and creates a daemon
+- **THEN** the dashboard provides the service installation command for the new record
+- **AND** if the browser blocks clipboard access the operator can select the complete command manually without issuing a new token
+
+#### Scenario: The operator misses the enrollment window
+
+- **WHEN** the displayed command expires before use and the record still exists
+- **THEN** the dashboard stops offering it for copying and explains how to obtain a replacement for the same ID with the gateway CLI
+- **AND** the pending record remains visible without creating a duplicate
+
+#### Scenario: Another client deletes the pending daemon
+
+- **WHEN** the dashboard learns that another client deleted the daemon whose connection command is open
+- **THEN** it discards the command and tells the operator that the record was deleted
+- **AND** it no longer offers to copy the command or suggests a replacement for that ID
+
+### Requirement: Monitor all daemon connections in the dashboard
+
+The dashboard SHALL show each known daemon's name, stable ID and availability, plus the OS and software version of a live registration when available. It MUST reflect changes without a manual refresh and distinguish loss of dashboard updates from loss of a daemon connection.
+
+#### Scenario: Start with no records
+
+- **WHEN** the dashboard loads an empty list
+- **THEN** the operator sees an invitation to add the first daemon
+
+#### Scenario: Follow multiple hosts
+
+- **WHEN** a CLI-created daemon and a dashboard-created daemon have the same name and only one registers
+- **THEN** both records remain distinguishable by ID and only the registered one appears online
+- **AND** when that host disconnects and reconnects, its row follows the new state and registration details while the other stays pending
+
+#### Scenario: Live updates stop
+
+- **WHEN** the browser loses the update stream
+- **THEN** the dashboard indicates that its data may be stale without declaring the daemons offline
+- **AND** after reconnecting it replaces stale data with the current records and clears the warning
+
+### Requirement: Delete a daemon from the gateway
+
+The gateway SHALL let an operator permanently delete a pending, online or offline daemon by ID through the dashboard or an external client using `system/gateway-management-api`. The dashboard MUST ask for confirmation, show the selected name and full ID, and explain that deletion ends access, cannot be undone and leaves the host's service and local configuration in place.
+
+#### Scenario: Cancel deletion
+
+- **WHEN** the operator selects **Delete daemon** and dismisses the confirmation
+- **THEN** the dashboard sends no deletion request and the daemon keeps its record and access
+
+#### Scenario: Delete one of two daemons with the same name
+
+- **WHEN** the operator confirms deletion of one of two daemons named "Build Mac"
+- **THEN** only the selected ID disappears from every connected dashboard without a manual refresh
+- **AND** the other daemon keeps its ID, credentials and connection
+
+#### Scenario: Retire a connected host
+
+- **WHEN** the operator deletes an online daemon
+- **THEN** the host loses access while its local service installation and saved configuration remain intact
+- **AND** the previous ID stays absent after a gateway restart and cannot receive a replacement command through `gateway reconnect`
+- **AND** creating another daemon with the same name assigns a new ID
+
+#### Scenario: The gateway cannot save the deletion
+
+- **WHEN** a storage failure prevents the gateway from deleting the record
+- **THEN** the dashboard reports the failure and keeps the record visible
