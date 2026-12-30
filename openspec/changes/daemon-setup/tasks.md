@@ -3,11 +3,10 @@
 ## 1. Workspace and shared protocol
 
 - [ ] 1.1 Record the TypeScript policy in the root `AGENTS.md`. Verify it covers applications, CLIs, shared packages, tests, helper scripts and configuration written as code, and permits JavaScript only as generated build output.
-- [ ] 1.2 Add a shared TypeScript configuration with `strict: true` and include root tooling and tests. Verify `pnpm check` checks `vite.config.ts` under the shared settings.
-- [ ] 1.3 Migrate `tests/workspace.test.mjs` to `tests/workspace.test.ts` using `vite-plus/test`. Run `pnpm check` and `pnpm test` and confirm the release age and OpenSpec path checks each run once and pass.
-- [ ] 1.4 Add TypeScript entry points for `apps/gateway` and `apps/daemon` and a shared TypeScript library in `packages/protocol`. Apply the shared strict settings to all three packages and configure Vite+ builds. Verify `pnpm install --frozen-lockfile`, `pnpm check` and `pnpm build` from the root with the release age policy intact.
-- [ ] 1.5 Define the v1 subprotocol, JSON-RPC envelopes, enrollment, authentication, registration and error schemas. Add `vite-plus/test` fixtures that round-trip valid requests and reject malformed parameters, IDs and incompatible versions.
-- [ ] 1.6 Update `docs/architecture.md` to distinguish enrollment from registration, describe foreground and service launches with shared credentials and local headers, and assign workspace selection to the gateway. Check both modes use the same connection protocol and the session flow refers to an existing absolute `cwd` without daemon workspace registration.
+- [ ] 1.2 Add a shared TypeScript configuration with `strict: true` and verify that `pnpm check` covers `vite.config.ts` under the shared settings.
+- [ ] 1.3 Add TypeScript entry points for `apps/gateway` and `apps/daemon` and a shared TypeScript library in `packages/protocol`. Apply the shared strict settings to all three packages and configure Vite+ builds. Verify `pnpm install --frozen-lockfile`, `pnpm check` and `pnpm build` from the root with the release age policy intact.
+- [ ] 1.4 Define the v1 subprotocol, JSON-RPC envelopes, enrollment, authentication, registration and error schemas. Add `vite-plus/test` fixtures that round-trip valid requests and reject malformed parameters, IDs and incompatible versions.
+- [ ] 1.5 Update `docs/architecture.md` to distinguish enrollment from registration, describe foreground and service launches with shared credentials and local headers, and assign workspace selection to the gateway. Check both modes use the same connection protocol and the session flow refers to an existing absolute `cwd` without daemon workspace registration.
 
 ## 2. Gateway provisioning and credentials
 

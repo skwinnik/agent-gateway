@@ -2,7 +2,7 @@
 
 ## Context
 
-The repository has a workspace, architecture and tooling tests. The three components in [the architecture](../../../docs/architecture.md) have no implementation or existing wire contract. See [the proposal](proposal.md) for the operator workflow. This design assumes one gateway process owns the active connections and durable daemon records.
+The three components in [the architecture](../../../docs/architecture.md) have no implementation or existing wire contract. See [the proposal](proposal.md) for the operator workflow. This design assumes one gateway process owns the active connections and durable daemon records.
 
 ## Goals / Non-Goals
 
@@ -22,7 +22,7 @@ The repository has a workspace, architecture and tooling tests. The three compon
 
 Write all project code in TypeScript, including applications, CLIs, shared packages, tests, helper scripts and configuration written as code. JavaScript is allowed only as generated build output. Document this rule in the root `AGENTS.md`.
 
-Use a shared TypeScript configuration with `strict: true` so both applications and the protocol library check the same message types under the same rules. Include root tooling and tests in `pnpm check`. Migrate `tests/workspace.test.mjs` to `tests/workspace.test.ts` to bring the existing workspace checks under this policy.
+Use a shared TypeScript configuration with `strict: true` so both applications and the protocol library check the same message types under the same rules. Include root tooling in `pnpm check`.
 
 ### 1. Provision the identity on the gateway
 
