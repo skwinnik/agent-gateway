@@ -6,24 +6,16 @@ import { select, type Pull, type Source } from "./select.ts";
 
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).trimEnd();
 
-function source(ref: string): Source {
-  const paths = new Set(git("ls-tree", "-r", "--name-only", ref).split("\n"));
-  const read = (file: string) => git("show", ref + ":" + file);
-  const gateway = JSON.parse(read("apps/gateway/package.json")).version;
-  const record = ".release-please-manifest.json";
-  if (ref === process.env.GITHUB_SHA)
-    assert(paths.has(record) && paths.has("version.txt"), "Missing release metadata");
-  const manifest = paths.has(record) ? JSON.parse(read(record)) : {};
-  assert(
-    Object.keys(manifest).every((k) => k === "."),
-    "Unexpected release component",
-  );
+export function source(ref: string, run = git): Source {
+  const read = (file: string) => run("show", ref + ":" + file);
+  const manifest = JSON.parse(read(".release-please-manifest.json"));
+  assert.deepEqual(Object.keys(manifest), ["."], "Expected one root release record at " + ref);
   return {
-    gateway,
+    gateway: JSON.parse(read("apps/gateway/package.json")).version,
     daemon: JSON.parse(read("apps/daemon/package.json")).version,
     record: manifest["."],
-    version: paths.has("version.txt") ? read("version.txt") : gateway,
-    changelog: paths.has("CHANGELOG.md") ? read("CHANGELOG.md") : "",
+    version: read("version.txt"),
+    changelog: read("CHANGELOG.md"),
   };
 }
 

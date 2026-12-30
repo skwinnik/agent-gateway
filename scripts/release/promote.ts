@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { gt, valid } from "semver";
 import { apps, type Manifest } from "./artifacts.ts";
-import { stagingTag, type Registries } from "./registry.ts";
+import { confirmLatest, type Registries } from "./registry.ts";
 
 function ancestor(older: string, newer: string) {
   const result = spawnSync("git", ["merge-base", "--is-ancestor", older, newer]);
@@ -18,7 +18,6 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
   const alias = stable ? "latest" : "canary";
   const tags = stable ? [m.version.split(".").slice(0, 2).join("."), alias] : [alias];
   const moves: { label: string; write: () => void }[] = [];
-  const cleanup: (() => void)[] = [];
   let superseded = false;
 
   function compare(target: { sha: string; version: string }, label: string) {
@@ -45,11 +44,6 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
     const npmTags = r.tags(app);
     if (npmTags[stable ? "canary" : "latest"] === m.version)
       throw Error(`Unexpected cross-channel npm tag: ${app}@${m.version}`);
-    const temporary = stagingTag(m);
-    if (npmTags[temporary]) {
-      assert.equal(npmTags[temporary], m.version, "Unexpected temporary tag target");
-      cleanup.push(() => r.tag(app, temporary));
-    }
     const current = npmTags[alias];
     if (current !== m.version) {
       const label = `npm ${app}@${alias}`;
@@ -74,27 +68,26 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
       moves.push({ label, write: () => r.copy(app, tag) });
     }
   }
+  if (superseded) {
+    console.log("Newer publication already selected. Keeping fixed artifacts only.");
+    return false;
+  }
   const completed: string[] = [];
   try {
-    if (superseded)
-      console.log("Newer publication already selected. Keeping fixed artifacts only.");
-    else {
-      for (const move of moves) {
-        move.write();
-        completed.push(move.label);
-        console.log("Updated " + move.label);
-      }
-      for (const app of apps) {
-        for (const tag of tags)
-          assert.equal(r.digest(app, tag), m[app].digest, `Docker ${app}:${tag}`);
-      }
+    for (const move of moves) {
+      move.write();
+      completed.push(move.label);
+      console.log("Updated " + move.label);
     }
-    // npm may hide accepted tag changes until it finishes scanning the package.
-    for (const remove of cleanup) remove();
+    for (const app of apps) {
+      for (const tag of tags)
+        assert.equal(r.digest(app, tag), m[app].digest, `Docker ${app}:${tag}`);
+    }
+    if (stable) await confirmLatest(m, r);
+    return true;
   } catch (cause) {
-    throw Error("Incomplete promotion. Updated " + (completed.join(", ") || "no confirmed tags"), {
-      cause,
-    });
+    const updated = completed.join(", ") || "no confirmed tags";
+    const reason = cause instanceof Error ? cause.message : "unknown failure";
+    throw Error(`Incomplete promotion. Updated ${updated}. ${reason}`, { cause });
   }
-  return !superseded;
 }

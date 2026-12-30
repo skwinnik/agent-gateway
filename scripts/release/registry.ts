@@ -8,6 +8,8 @@ type Metadata = {
   "dist-tags": Record<string, string>;
 };
 
+export class TemporaryNpmError extends Error {}
+
 export function registries(
   dir: string,
   namespace: string,
@@ -18,14 +20,27 @@ export function registries(
   const image = (app: App, tag: string) => `docker://${docker}/${namespace}/${app}:${tag}`;
 
   return {
-    async metadata(app: App): Promise<Metadata> {
-      // Only reuse an existing version if its public metadata matches.
-      const res = await fetch(npm + "/" + npmPackages[app].replace("/", "%2f"), {
-        headers: { "cache-control": "no-cache" },
-      });
-      if (res.status === 404) return { versions: {}, "dist-tags": {} };
-      if (!res.ok) throw Error(`Cannot verify public npm ${app} (${res.status})`);
-      return (await res.json()) as Metadata;
+    async metadata(app: App, timeout = 10000): Promise<Metadata> {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeout);
+      const message = "Cannot verify public npm " + app;
+      try {
+        const res = await fetch(npm + "/" + npmPackages[app].replace("/", "%2f"), {
+          headers: { "cache-control": "no-cache" },
+          signal: controller.signal,
+        });
+        if (res.status === 404) return { versions: {}, "dist-tags": {} };
+        if (res.status === 408 || res.status === 429 || res.status >= 500)
+          throw new TemporaryNpmError(`${message} (${res.status})`);
+        if (!res.ok) throw Error(`${message} (${res.status})`);
+        return (await res.json()) as Metadata;
+      } catch (error) {
+        if (controller.signal.aborted) throw new TemporaryNpmError(message + " (timeout)");
+        if (error instanceof TypeError) throw new TemporaryNpmError(message + " (network error)");
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
     },
     digest(app: App, tag: string) {
       const raw = command("skopeo", ["inspect", "--raw", image(app, tag)], true);
@@ -45,19 +60,23 @@ export function registries(
       const lines = raw!.toString().trim().split(/\r?\n/);
       return Object.fromEntries(lines.map((line) => line.split(": ")));
     },
-    tag(app: App, alias: string, version?: string) {
-      const name = npmPackages[app];
-      const args = version ? ["add", name + "@" + version] : ["rm", name];
-      command("npm", ["dist-tag", ...args, alias, "--registry=" + npm]);
+    tag(app: App, alias: string, version: string) {
+      command("npm", [
+        "dist-tag",
+        "add",
+        npmPackages[app] + "@" + version,
+        alias,
+        "--registry=" + npm,
+      ]);
     },
-    upload(app: App, tag: string) {
+    upload(app: App, channel: Manifest["channel"]) {
       command("npm", [
         "publish",
         join(dir, app + ".tgz"),
         "--ignore-scripts",
         "--access=public",
         "--tag",
-        tag,
+        "staging-" + channel,
         "--registry=" + npm,
       ]);
     },
@@ -74,7 +93,6 @@ export function registries(
 }
 export type Registries = ReturnType<typeof registries>;
 export const fixedTag = (m: Manifest) => (m.channel === "stable" ? m.version : "sha-" + m.sha);
-export const stagingTag = (m: Manifest) => "staging-" + m.sha;
 
 function matches(actual: string | undefined, expected: string, description: string) {
   if (actual === undefined) return false;
@@ -82,28 +100,59 @@ function matches(actual: string | undefined, expected: string, description: stri
   return true;
 }
 
+function npmMatches(m: Manifest, app: App, meta: Metadata) {
+  const opposite = m.channel === "canary" ? "latest" : "canary";
+  if (meta["dist-tags"][opposite] === m.version)
+    throw Error(`Unexpected cross-channel npm tag: ${app}@${opposite}`);
+  const pkg = meta.versions[m.version];
+  if (!pkg) return false;
+  if (pkg.agentGatewayCommit !== m.sha)
+    throw Error(`Conflicting npm source for ${app}@${m.version}`);
+  if (pkg.dist?.integrity !== m[app].integrity)
+    throw Error(`Conflicting content for npm ${app}@${m.version}`);
+  return true;
+}
+
+// npm can accept writes before public clients can see the new version and tags.
+export async function confirmLatest(m: Manifest, r: Registries) {
+  const deadline = Date.now() + 300_000;
+  const interval = 10_000;
+  async function check(app: App) {
+    try {
+      const meta = await r.metadata(app, Math.min(interval, deadline - Date.now()));
+      const latest = meta["dist-tags"].latest;
+      const visible = npmMatches(m, app, meta);
+      if (visible && latest === m.version && Date.now() < deadline) return;
+      return `${app} (latest=${latest ?? "missing"}${visible ? "" : ", version missing"})`;
+    } catch (error) {
+      if (error instanceof TemporaryNpmError) return error.message;
+      throw error;
+    }
+  }
+
+  let pending;
+  do {
+    pending = (await Promise.all(apps.map(check))).filter(Boolean);
+    if (!pending.length) return;
+    const remaining = deadline - Date.now();
+    if (remaining > 0)
+      await new Promise((resolve) => setTimeout(resolve, Math.min(interval, remaining)));
+  } while (Date.now() < deadline);
+  throw Error(`Timed out confirming npm latest for ${m.version}: ${pending.join(", ")}`);
+}
+
 export async function upload(m: Manifest, r: Registries) {
   const fixed = fixedTag(m);
-  const npmMatches = async (app: App) => {
-    const meta = await r.metadata(app);
-    const opposite = m.channel === "canary" ? "latest" : "canary";
-    if (meta["dist-tags"][opposite] === m.version)
-      throw Error(`Unexpected cross-channel npm tag: ${app}@${opposite}`);
-    const pkg = meta.versions[m.version];
-    if (pkg && pkg.agentGatewayCommit !== m.sha)
-      throw Error(`Conflicting npm source for ${app}@${m.version}`);
-    return matches(pkg?.dist.integrity, m[app].integrity, `npm ${app}@${m.version}`);
-  };
   const imageMatches = (app: App) =>
     matches(r.digest(app, fixed), m[app].digest, `Docker ${app}:${fixed}`);
   // Preflight all four fixed identifiers before attempting a new write.
   const missing: App[] = [];
   for (const app of apps) {
-    if (!(await npmMatches(app))) missing.push(app);
+    if (!npmMatches(m, app, await r.metadata(app))) missing.push(app);
     imageMatches(app);
   }
   for (const app of missing) {
-    r.upload(app, stagingTag(m));
+    r.upload(app, m.channel);
     console.log(`Uploaded npm ${app}@${m.version}`);
   }
   for (const app of apps) {

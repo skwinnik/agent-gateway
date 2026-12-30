@@ -4,7 +4,7 @@ import { expect, test } from "vite-plus/test";
 import { refresh } from "./proposal.ts";
 import { approvedNotes } from "./select.ts";
 
-function repository(base?: string) {
+function repository(base: string) {
   const history: string[] = [];
   const files = new Map<string, string>();
   let open: PullRequest | undefined;
@@ -20,22 +20,17 @@ function repository(base?: string) {
     repository: { owner: "test", repo: "product", defaultBranch: "main" },
     getFileJson(path: string) {
       return path === ".release-please-manifest.json"
-        ? base
-          ? { ".": base }
-          : {}
+        ? { ".": base }
         : JSON.parse(readFileSync(path, "utf8"));
     },
     async *releaseIterator() {
-      if (base) yield { tagName: "v" + base, sha: "stable" };
-    },
-    async *tagIterator() {
-      yield* [];
+      yield { tagName: "v" + base, sha: "stable" };
     },
     async *mergeCommitIterator() {
       for (const [index, message] of history.entries()) {
         yield { message, sha: String(index + 1).repeat(40), files: ["apps/gateway/src/index.ts"] };
       }
-      if (base) yield { message: "chore(main): release " + base, sha: "stable", files: [] };
+      yield { message: "chore(main): release " + base, sha: "stable", files: [] };
     },
     async *pullRequestIterator(_: string, state: string) {
       if (open && state === "OPEN") yield open;
@@ -100,7 +95,7 @@ test("maintenance alone does not propose a release", async () => {
 });
 
 test.each([
-  [undefined, "feat: first release", "0.1.0", "first release"],
+  ["0.1.0", "fix: correct packaging", "0.1.1", "Bug fixes"],
   ["0.2.0", "fix: correct retry", "0.2.1", "Bug fixes"],
   ["0.2.0", "perf: reduce retries", "0.2.1", "Performance"],
   ["0.2.0", "revert: restore retries", "0.2.1", "Reverts"],

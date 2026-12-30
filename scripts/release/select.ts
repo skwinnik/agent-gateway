@@ -4,7 +4,7 @@ import { gt, inc, valid } from "semver";
 export type Source = {
   gateway: string;
   daemon: string;
-  record?: string;
+  record: string;
   version: string;
   changelog: string;
 };
@@ -37,9 +37,10 @@ function check(source: Source) {
   const { version, gateway, daemon, record } = source;
   assert(/^\d+\.\d+\.\d+$/.test(version) && valid(version) === version, "Invalid stable version");
   assert(
-    gateway === version && daemon === version && (record === undefined || record === version),
+    gateway === version && daemon === version && record === version,
     "Inconsistent product versions",
   );
+  return approvedNotes(source.changelog, version);
 }
 
 export function select(event: Merge) {
@@ -57,11 +58,11 @@ export function select(event: Merge) {
   if (/^BREAKING[ -]CHANGE:/m.test(pr.body ?? "") && !/!: /.test(subject))
     assert(/^BREAKING[ -]CHANGE:/m.test(message), "Missing breaking change footer");
   check(before);
-  check(after);
+  const notes = check(after);
   const identity = { sha, pr: pr.number };
   const releaseBranch = pr.head.ref === "release-please--branches--main";
   if (releaseBranch || /^chore(?:\(main\))?: release\s+v?\d/.test(pr.title)) {
-    const { version, record, changelog } = after;
+    const { version, changelog } = after;
     assert(
       bot &&
         pr.user.login === bot &&
@@ -74,14 +75,8 @@ export function select(event: Merge) {
       event.tree && event.tree === event.reviewedTree,
       "Release tree differs from reviewed PR",
     );
-    assert(
-      pr.title === "chore(main): release " + version && record === version,
-      "Unapproved release version",
-    );
-    assert(
-      before.record ? gt(version, before.version) : version === "0.1.0",
-      "Unexpected stable version",
-    );
+    assert.equal(pr.title, "chore(main): release " + version, "Unapproved release version");
+    assert(gt(version, before.version), "Unexpected stable version");
     const allowed = [
       "version.txt",
       ".release-please-manifest.json",
@@ -96,13 +91,10 @@ export function select(event: Merge) {
       "Unexpected release diff",
     );
     assert(changelog !== before.changelog, "Unchanged changelog");
-    const notes = approvedNotes(changelog, version);
     return { ...identity, channel: "stable" as const, version, notes };
   }
   assert(
-    before.version === after.version &&
-      before.record === after.record &&
-      before.changelog === after.changelog,
+    before.version === after.version && before.changelog === after.changelog,
     "Unexpected release metadata change",
   );
   const patch = inc(after.version, "patch");

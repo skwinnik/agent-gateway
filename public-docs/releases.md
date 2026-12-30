@@ -13,11 +13,19 @@ when you need the same gateway and daemon again.
 | Canary build                          | `0.1.1-canary.42`    | `sha-<full-commit>` |
 
 The versions above are examples. Substitute a published version.
-Before the first stable release, select a canary explicitly.
+
+During publication, npm can accept an upload before both packages are
+available. If the two `latest` versions differ, wait for the
+[GitHub Release](https://github.com/skwinnik/agent-gateway/releases).
+The announcement follows confirmation of both public npm versions and
+the matching Docker tags. You can also pin the previous stable pair.
 
 ## Check npm packages
 
 Use Node.js 24 and npm. Check the version before starting either CLI.
+Avoid installing from `staging-stable`, `staging-canary` or older
+`staging-<sha>` tags. These tags can point to an incomplete pair while
+the gateway and daemon are being published.
 
 ```sh
 npx -y @skwinnik/agent-gateway@latest --version

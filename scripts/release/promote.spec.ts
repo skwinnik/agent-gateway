@@ -1,7 +1,11 @@
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { apps, type App, type Manifest } from "./artifacts.ts";
 import { promote } from "./promote.ts";
-import { fixedTag, stagingTag, upload, type Registries } from "./registry.ts";
+import { fixedTag, TemporaryNpmError, upload, type Registries } from "./registry.ts";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 function release(n: number, version = "0.2.1-canary." + n): Manifest {
   const sha = String(n).repeat(40);
@@ -38,16 +42,15 @@ function fixture() {
       copy(app, tag) {
         images.set(app + ":" + tag, m);
       },
-      upload(app, tag) {
+      upload(app, channel) {
         packages[app].versions[m.version] = {
           agentGatewayCommit: m.sha,
           dist: { integrity: m[app].integrity },
         };
-        packages[app]["dist-tags"][tag] = m.version;
+        packages[app]["dist-tags"]["staging-" + channel] = m.version;
       },
       tag(app, tag, version) {
-        if (version) packages[app]["dist-tags"][tag] = version;
-        else delete packages[app]["dist-tags"][tag];
+        packages[app]["dist-tags"][tag] = version;
       },
     };
   }
@@ -60,7 +63,7 @@ test("first canary has no latest, retries skip fixed uploads and older completio
   const older = release(1);
   const r = client(newer);
   await upload(newer, r);
-  expect(packages.daemon["dist-tags"]).toEqual({ [stagingTag(newer)]: newer.version });
+  expect(packages.daemon["dist-tags"]).toEqual({ "staging-canary": newer.version });
   await promote(newer, r);
   const fail = vi.fn(() => {
     throw Error("unexpected write");
@@ -70,11 +73,33 @@ test("first canary has no latest, retries skip fixed uploads and older completio
   await upload(older, client(older));
   expect(await promote(older, client(older), (a, b) => a < b)).toBe(false);
   for (const app of apps) {
-    expect(packages[app]["dist-tags"]).toEqual({ canary: newer.version });
+    expect(packages[app]["dist-tags"]).toEqual({
+      canary: newer.version,
+      "staging-canary": older.version,
+    });
     expect(images.get(app + ":canary")).toBe(newer);
     expect(images.get(app + ":" + fixedTag(older))).toBe(older);
     expect(images.has(app + ":latest")).toBe(false);
   }
+});
+
+test("retries ignore missing, stale and legacy staging tags", async () => {
+  const { client, packages } = fixture();
+  const m = release(2);
+  const r = client(m);
+  await upload(m, r);
+  const legacy = "staging-" + m.sha;
+  packages.daemon["dist-tags"] = { [legacy]: "0.1.0" };
+  packages.gateway["dist-tags"]["staging-canary"] = "0.2.1-canary.3";
+  const write = vi.fn();
+  await upload(m, { ...r, upload: write, copy: write });
+  expect(write).not.toHaveBeenCalled();
+  expect(await promote(m, r)).toBe(true);
+  expect(packages.daemon["dist-tags"]).toEqual({ [legacy]: "0.1.0", canary: m.version });
+  expect(packages.gateway["dist-tags"]).toEqual({
+    "staging-canary": "0.2.1-canary.3",
+    canary: m.version,
+  });
 });
 
 test("stable recovery repairs interrupted promotion without moving canary", async () => {
@@ -95,29 +120,30 @@ test("stable recovery repairs interrupted promotion without moving canary", asyn
   ).rejects.toThrow("Incomplete promotion. Updated npm daemon@latest");
   expect(await promote(stable, r)).toBe(true);
   for (const app of apps) {
-    expect(packages[app]["dist-tags"]).toEqual({ latest: "0.2.3", canary: canary.version });
+    expect(packages[app]["dist-tags"]).toEqual({
+      latest: stable.version,
+      canary: canary.version,
+      "staging-stable": stable.version,
+      "staging-canary": canary.version,
+    });
     expect(images.get(app + ":canary")).toBe(canary);
     for (const tag of ["0.2.3", "0.2", "latest"]) expect(images.get(app + ":" + tag)).toBe(stable);
     expect(images.has(app + ":0")).toBe(false);
   }
 });
 
-test.each([
-  ["0.1.1-canary.2", "canary"],
-  ["0.1.0", "latest"],
-])("promotes %s while public npm metadata is unavailable", async (version, alias) => {
+test("canary accepts tag writes before public metadata is visible", async () => {
   const { client, packages, images } = fixture();
-  const m = release(2, version);
+  const m = release(2);
   const r = client(m);
-  r.metadata = async (app) => {
-    if (packages[app].versions[version]) throw Error("Read public metadata after upload");
-    return { versions: {}, "dist-tags": {} };
-  };
   await upload(m, r);
+  const read = vi.spyOn(r, "metadata");
+  r.tags = () => ({});
   expect(await promote(m, r)).toBe(true);
+  expect(read).not.toHaveBeenCalled();
   for (const app of apps) {
-    expect(packages[app]["dist-tags"]).toEqual({ [alias]: version });
-    expect(images.get(app + ":" + alias)).toBe(m);
+    expect(packages[app]["dist-tags"].canary).toBe(m.version);
+    expect(images.get(app + ":canary")).toBe(m);
   }
 });
 
@@ -132,22 +158,98 @@ test("a registry assigning latest to a first canary stops promotion", async () =
   expect(packages.gateway["dist-tags"].canary).toBeUndefined();
 });
 
-test.each(["0.1.1-canary.3", "0.1.0"])(
-  "accepts npm tag writes for %s before they are visible",
-  async (version) => {
-    const { client, images } = fixture();
-    const m = release(3, version);
-    const alias = m.channel === "stable" ? "latest" : "canary";
+test("both latest tags and matching packages must be visible in the same round", async () => {
+  vi.useFakeTimers();
+  const { client, packages } = fixture();
+  const m = release(3, "0.2.3");
+  const r = client(m);
+  await upload(m, r);
+  const read = vi
+    .spyOn(r, "metadata")
+    .mockResolvedValueOnce(packages.daemon)
+    .mockRejectedValueOnce(new TemporaryNpmError("gateway (503)"))
+    .mockResolvedValueOnce({ versions: {}, "dist-tags": { latest: m.version } })
+    .mockResolvedValueOnce(packages.gateway);
+  const result = promote(m, r);
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(read).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await result).toBe(true);
+  expect(read).toHaveBeenCalledTimes(6);
+});
+
+test.each(["source", "integrity", "cross-channel", "permanent error"])(
+  "stable confirmation fails immediately on %s",
+  async (problem) => {
+    vi.useFakeTimers();
+    const { client, packages } = fixture();
+    const m = release(2, "0.2.3");
     const r = client(m);
-    const tag = vi.fn();
-    r.tags = () => ({});
-    r.tag = tag;
     await upload(m, r);
-    expect(await promote(m, r)).toBe(true);
-    expect(tag.mock.calls).toEqual(apps.map((app) => [app, alias, version]));
-    for (const app of apps) expect(images.get(app + ":" + alias)).toBe(m);
+    const observed = structuredClone(packages.gateway);
+    const pkg = observed.versions[m.version];
+    observed["dist-tags"].latest = m.version;
+    if (problem === "source") pkg.agentGatewayCommit = "a".repeat(40);
+    if (problem === "integrity") pkg.dist.integrity = m.daemon.integrity;
+    if (problem === "cross-channel") observed["dist-tags"].canary = m.version;
+    r.metadata = async (app) => {
+      if (app === "daemon") return packages.daemon;
+      if (problem === "permanent error") throw Error("gateway (403)");
+      return observed;
+    };
+    await expect(promote(m, r)).rejects.toThrow(
+      /Incomplete promotion.*(Conflicting|cross-channel|403)/,
+    );
+    expect(vi.getTimerCount()).toBe(0);
   },
 );
+
+test("superseded stable builds skip confirmation and keep the newer release", async () => {
+  const { client } = fixture();
+  const newer = release(3, "0.2.3");
+  const older = release(2, "0.2.2");
+  await upload(newer, client(newer));
+  await promote(newer, client(newer));
+  const r = client(older);
+  await upload(older, r);
+  const read = vi.spyOn(r, "metadata");
+  const write = vi.fn();
+  expect(await promote(older, { ...r, copy: write, tag: write }, (a, b) => a < b)).toBe(false);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(write).not.toHaveBeenCalled();
+});
+
+test("one five-minute deadline covers both packages and retry only reads matching targets", async () => {
+  vi.useFakeTimers();
+  const { client, packages } = fixture();
+  const m = release(4, "0.2.4");
+  const r = client(m);
+  await upload(m, r);
+  const tag = vi.spyOn(r, "tag");
+  const copy = vi.spyOn(r, "copy");
+  const publish = vi.spyOn(r, "upload");
+  const stale = { ...packages.gateway, "dist-tags": { latest: "0.2.3" } };
+  const read = vi
+    .spyOn(r, "metadata")
+    .mockImplementation(async (app) => (app === "gateway" ? stale : packages.daemon));
+  const failure = expect(promote(m, r)).rejects.toThrow(
+    /Updated npm daemon@latest.*Docker gateway:latest.*Timed out confirming npm latest for 0\.2\.4: gateway \(latest=0\.2\.3\)/,
+  );
+  await vi.advanceTimersByTimeAsync(299_999);
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  await failure;
+  expect(read).toHaveBeenCalledTimes(60);
+  expect(vi.getTimerCount()).toBe(0);
+
+  read.mockReset();
+  await upload(m, r);
+  expect(await promote(m, r)).toBe(true);
+  expect(read.mock.calls.map(([app]) => app)).toEqual([...apps, ...apps]);
+  expect(publish).not.toHaveBeenCalled();
+  expect(tag).toHaveBeenCalledTimes(2);
+  expect(copy).toHaveBeenCalledTimes(4);
+});
 
 test("unrelated provenance and conflicts block promotion", async () => {
   const { client, images } = fixture();
