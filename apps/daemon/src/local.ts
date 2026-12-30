@@ -12,7 +12,6 @@ import {
 import { userInfo } from "node:os";
 import { dirname, join, isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { parseArgs } from "node:util";
 import { enrollment, setupToken } from "@agent-gateway/protocol";
 import { Diagnostic, options, type Connection } from "./connection";
 import type { Config } from "./runtime";
@@ -116,32 +115,14 @@ export function readConfig(host: Host): Config | undefined {
   }
 }
 
+export type LaunchOptions = { url?: string; token?: string; header?: string[] };
 export type Launch = Connection & { saved?: Config; token?: string };
 export function preflight(
   host: Host,
   mode: "setup" | "run",
-  args: string[],
+  { url, token, header }: LaunchOptions,
   checkService: () => void,
 ): Launch {
-  let values;
-  try {
-    values = parseArgs({
-      args,
-      options: {
-        url: { type: "string" },
-        token: { type: "string" },
-        header: { type: "string", multiple: true },
-      },
-      tokens: true,
-    });
-    for (const name of ["url", "token"]) {
-      if (values.tokens.filter((item) => item.kind === "option" && item.name === name).length > 1)
-        throw Error();
-    }
-  } catch {
-    throw new Diagnostic("Invalid arguments. See --help for launch options.");
-  }
-  const { url, token, header } = values.values;
   const saved = readConfig(host);
   if (
     (!saved && (!url || !token)) ||

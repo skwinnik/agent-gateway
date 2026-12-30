@@ -40,7 +40,7 @@ beforeEach(() => {
 });
 
 function install() {
-  return setup(host, [], "/bin/daemon.mjs", new AbortController().signal, {
+  return setup(host, {}, "/bin/daemon.mjs", new AbortController().signal, {
     service,
     check: vi.fn(),
   });

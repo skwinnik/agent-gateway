@@ -5,8 +5,7 @@ import { manager, type Manager } from "./service";
 import { inspect } from "./status";
 import { checkService } from "./system";
 
-export const controls = ["status", "logs", "start", "stop", "restart", "uninstall"] as const;
-export type Control = (typeof controls)[number];
+export type Control = "status" | "logs" | "start" | "stop" | "restart" | "uninstall";
 
 export async function control(
   host: Host,

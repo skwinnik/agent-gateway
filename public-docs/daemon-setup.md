@@ -5,11 +5,37 @@ startup at desktop login on macOS or at boot on Linux. Both modes use the
 same credentials for one non-root account. You need Node.js 24 or later and npm.
 Only one daemon can run per account on a host.
 
+The examples use `0.1.0`. Substitute your [chosen release](releases.md)
+of the gateway and daemon.
+
+## Check commands and version
+
+You can check the daemon CLI before connecting to a gateway. Help and
+version checks work without credentials or an installed service.
+
+List the available commands.
+
+```sh
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 --help
+```
+
+If the list includes `help [command]`, add `--help` after any command to
+inspect its options without running it.
+
+```sh
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 run --help
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 setup --help
+```
+
+Print the version of the CLI that npm runs.
+
+```sh
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 --version
+```
+
 ## Start the gateway
 
-If you already have a running gateway, skip this step. The examples use
-`0.1.0`. Substitute the version you chose once both packages are available
-from your npm registry.
+If you already have a running gateway, skip this step.
 
 Management uses a separate HTTP listener on loopback port 8080. It has
 no login. Anyone with access can create daemons. Keep this port private
@@ -167,6 +193,12 @@ npx -y @skwinnik/agent-gateway@0.1.0 create 'Build Mac' setup
 Save the ID from the first line. Copy the second line to the host. Keep
 the exact daemon version printed by the server, including any canary
 suffix. Even a newer admin CLI returns the running server's version.
+
+Use `--url` and `--token` at most once each with `run` or `setup`. If you
+repeat either flag, the CLI reports the duplicate and exits before it
+contacts the gateway. Remove the duplicate and retry with the same token
+if it is still valid.
+
 The examples below use a placeholder for the single-use token.
 
 ```sh
@@ -318,10 +350,12 @@ npx -y @skwinnik/agent-gateway@0.1.0 revoke '<id>'
 
 ## Connect through a proxy
 
-Add one `--header` per field to either launch command on the host. Header
-values can appear in shell history and process listings. Use a private
-terminal and protect the configuration directory. The proxy may forward
-the headers to the gateway.
+Header values can appear in shell history and process listings. Use a
+private terminal and protect the configuration directory. The proxy may
+forward the headers to the gateway.
+
+Repeat `--header` once per distinct field with `run` or `setup`. The daemon
+rejects duplicate header names even if the capitalization differs.
 
 ```sh
 npx -y @skwinnik/agent-gateway-daemon@0.1.0 run --url 'wss://gateway.example.com/daemon/ws' --token '<setup-token>' \

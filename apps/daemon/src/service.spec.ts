@@ -24,8 +24,11 @@ test("launchd writes escaped arguments to the user's LaunchAgent plist", () => {
   const [path, plist] = vi.mocked(writePrivate).mock.calls[0];
   expect(path).toBe(join(user.homedir, "Library/LaunchAgents/com.agent-gateway.daemon.plist"));
   expect(plist).not.toContain("UserName");
-  expect(plist).toContain("Builder &amp; &lt;User&gt;/.agent-gateway/bin/daemon.mjs");
-  expect(plist).toContain("/opt/Node &amp; Tools/bin/node");
+  expect(plist)
+    .toContain(`<key>ProgramArguments</key><array><string>/opt/Node &amp; Tools/bin/node</string>
+<string>/home/Builder &amp; &lt;User&gt;/.agent-gateway/bin/daemon.mjs</string>
+<string>service</string>
+<string>${installation}</string></array>`);
   for (const key of ["RunAtLoad", "KeepAlive"])
     expect(plist).toContain("<key>" + key + "</key><true/>");
 });
@@ -62,7 +65,9 @@ test("systemd runs at boot with a UID-scoped unit and restarts only after failur
   expect(definition).toContain("User=builder");
   expect(definition).toContain("WantedBy=multi-user.target");
   expect(definition).toContain("Restart=on-failure\nRestartSec=5s");
-  expect(definition).toContain('ExecStart="/opt/Node %%i $$HOME \\"bin\\"/node"');
+  expect(definition.split("\n")).toContain(
+    `ExecStart="/opt/Node %%i $$HOME \\"bin\\"/node" "/home/Builder & <User>/.agent-gateway/bin/daemon.mjs" "service" "${installation}"`,
+  );
   expect(run.mock.calls.map(([, args]) => args.slice(2))).toEqual([
     [path],
     ["root:root", path],
@@ -77,12 +82,31 @@ test("systemd runs at boot with a UID-scoped unit and restarts only after failur
   ]);
 });
 
-test.each([launchd, systemd])(
-  "service operations never copy secrets into arguments or definitions",
-  async (adapter) => {
+const adapters = [
+  { platform: "darwin", adapter: launchd },
+  { platform: "linux", adapter: systemd },
+];
+
+test.each(adapters)(
+  "$platform rejects a non-v4 installation ID before writing a service definition",
+  ({ platform, adapter }) => {
+    const run = vi.fn<Execute>(() => true);
+    const host = account(user, platform);
+    const service = adapter(host, run);
+    expect(() => service.install("123e4567-e89b-12d3-a456-426614174000")).toThrow(
+      "Invalid installation ID",
+    );
+    expect(writePrivate).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  },
+);
+
+test.each(adapters)(
+  "$platform service operations never copy secrets into arguments or definitions",
+  async ({ platform, adapter }) => {
     const run = vi.fn<Execute>((_, args) => args[0] !== "print");
     const host = {
-      ...account(user, adapter === launchd ? "darwin" : "linux"),
+      ...account(user, platform),
       token: "secretToken",
       key: "secretKey",
       headers: ["Authorization: secretHeader"],

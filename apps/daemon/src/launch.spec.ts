@@ -26,7 +26,7 @@ beforeEach(() => {
 });
 
 test("a service with no saved credentials releases its lock without enrolling", async () => {
-  await expect(launch(host, [], signal, installation)).rejects.toThrow("Run setup");
+  await expect(launch(host, {}, signal, installation)).rejects.toThrow("Run setup");
   expect(configure).not.toHaveBeenCalled();
   expect(publish).not.toHaveBeenCalled();
   expect(release).toHaveBeenCalledOnce();
@@ -43,8 +43,13 @@ test("a runtime failure closes status and releases the service lock", async () =
   vi.mocked(readConfig).mockReturnValue(config);
   vi.mocked(publish).mockResolvedValue(live);
   vi.mocked(runtime).mockRejectedValue(Error("runtime failed"));
-  await expect(launch(host, [], signal, installation)).rejects.toThrow("runtime failed");
+  await expect(launch(host, {}, signal, installation)).rejects.toThrow("runtime failed");
   expect(lock).toHaveBeenCalledWith(host, "runtime");
+  expect(readConfig).toHaveBeenCalledExactlyOnceWith(host);
+  expect(configure).not.toHaveBeenCalled();
+  expect(runtime).toHaveBeenCalledExactlyOnceWith(config, "service", signal, live.report, {
+    ca: undefined,
+  });
   expect(publish).toHaveBeenCalledWith(
     host,
     { mode: "service", daemonId: config.daemonId, state: "connecting" },
@@ -60,7 +65,7 @@ test("a foreground launch releases the command lock when another daemon is runni
     .mockImplementationOnce(() => {
       throw Error("already running");
     });
-  await expect(launch(host, [], signal)).rejects.toThrow("already running");
+  await expect(launch(host, {}, signal)).rejects.toThrow("already running");
   expect(configure).not.toHaveBeenCalled();
   expect(release).toHaveBeenCalledOnce();
 });
