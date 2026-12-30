@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { gt, valid } from "semver";
 import { apps, type Manifest } from "./artifacts.ts";
-import { initialCanary, stagingTag, type Registries } from "./registry.ts";
+import { stagingTag, type Registries } from "./registry.ts";
 
 function ancestor(older: string, newer: string) {
   const result = spawnSync("git", ["merge-base", "--is-ancestor", older, newer]);
@@ -43,7 +43,7 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
   // Decide across every alias before moving even the first one.
   for (const app of apps) {
     const npmTags = r.tags(app);
-    if (npmTags[stable ? "canary" : "latest"] === m.version && !initialCanary(m.version))
+    if (npmTags[stable ? "canary" : "latest"] === m.version)
       throw Error(`Unexpected cross-channel npm tag: ${app}@${m.version}`);
     const temporary = stagingTag(m);
     if (npmTags[temporary]) {
@@ -55,14 +55,7 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
       const label = `npm ${app}@${alias}`;
       if (current) {
         const { versions } = await r.metadata(app);
-        const sha = versions[current]?.agentGatewayCommit;
-        // npm assigned latest to the first canary before we had a stable version.
-        if (stable && m.version === "0.1.0" && initialCanary(current)) {
-          assert(
-            /^[a-f0-9]{40}$/.test(sha) && sha !== m.sha && isAncestor(sha, m.sha),
-            "Unknown canary source for " + label,
-          );
-        } else compare({ sha, version: current }, label);
+        compare({ sha: versions[current]?.agentGatewayCommit, version: current }, label);
       }
       moves.push({ label, write: () => r.tag(app, alias, m.version) });
     }
