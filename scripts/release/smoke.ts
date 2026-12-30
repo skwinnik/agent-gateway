@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { npmPackages } from "./artifacts.ts";
 
 const [arch, sha] = process.argv.slice(2);
 const engine = process.env.CONTAINER_ENGINE ?? "docker";
@@ -130,7 +131,7 @@ try {
   const version = run("exec", server, "gateway", "--version");
   const token = command.match(/--token '(st_[\w-]{43})'$/)?.[1];
   assert(
-    token && command.startsWith(`npx -y @agent-gateway/daemon@${version} run --url '${url}' `),
+    token && command.startsWith(`npx -y ${npmPackages.daemon}@${version} run --url '${url}' `),
   );
   const status = (state: string) => {
     const info = JSON.parse(admin("status", daemonId));

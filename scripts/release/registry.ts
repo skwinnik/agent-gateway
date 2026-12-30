@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { apps, type App, type Manifest } from "./artifacts.ts";
+import { apps, npmPackages, type App, type Manifest } from "./artifacts.ts";
 import type { Command } from "./credentials.ts";
 
 type Metadata = {
@@ -20,7 +20,7 @@ export function registries(
   return {
     async metadata(app: App): Promise<Metadata> {
       // Read without credentials so a private upload cannot pass verification.
-      const res = await fetch(npm + "/@agent-gateway%2f" + app, {
+      const res = await fetch(npm + "/" + npmPackages[app].replace("/", "%2f"), {
         headers: { "cache-control": "no-cache" },
       });
       if (res.status === 404) return { versions: {}, "dist-tags": {} };
@@ -40,7 +40,7 @@ export function registries(
       };
     },
     tag(app: App, alias: string, version?: string) {
-      const name = "@agent-gateway/" + app;
+      const name = npmPackages[app];
       const args = version ? ["add", name + "@" + version] : ["rm", name];
       command("npm", ["dist-tag", ...args, alias, "--registry=" + npm]);
     },

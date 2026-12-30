@@ -35,7 +35,7 @@ export function operate(
   if (!issue) return info;
   return (
     info +
-    `\nnpx -y @agent-gateway/daemon@${version} ` +
+    `\nnpx -y @skwinnik/agent-gateway-daemon@${version} ` +
     mode +
     " --url " +
     quote(url) +

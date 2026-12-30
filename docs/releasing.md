@@ -32,9 +32,9 @@ The largest applicable change since the preceding stable release wins for both a
 ## Configure GitHub
 
 Allow only squash merging and set the default squash message to the pull
-request title and description. Protect `main` against direct pushes, require
-review and an up-to-date branch, and require `title`, `verify / project` and
-both `verify / images` matrix checks for all PRs, including bot PRs. Check
+request title and description. Protect `main` against direct pushes. Require
+an up-to-date PR and set required approvals to zero. Require `title`,
+`verify / project` and both `verify / images` checks for all PRs, including bot PRs. Check
 these names against the checks shown on the first PR. Enable the Linux
 AMD64 and ARM64 hosted runners.
 
@@ -51,8 +51,8 @@ Set repository variables `RELEASE_APP_ID` and `RELEASE_BOT` (the exact bot
 login including `[bot]`). Store the app key as `RELEASE_APP_PRIVATE_KEY`
 in the `release-management` environment. Allow deployments only from `main`.
 Use the app to trigger normal PR checks on bot updates. Restrict writes to
-`release-please--branches--main` to this app and require review for workflow
-and release tooling changes. Keep the bot subject to the merge requirements.
+`release-please--branches--main` to this app. Review workflow and release
+tooling changes before merging. Keep the bot subject to the merge requirements.
 
 Before enabling publication, check the repository releases, Git tags,
 npm versions and both Docker Hub repositories for existing releases or
@@ -90,10 +90,10 @@ branch tip to recover a different merge.
 
 ## Set up the registries
 
-1. Reserve the npm scope `@agent-gateway` and grant the publisher permission
-   to create public packages and manage versions and dist-tags for `daemon`
-   and `gateway`. Use a granular automation token authorized for unattended
-   publishing under your organization's two-factor policy. Track its expiry.
+1. Use the npm account that owns the `@skwinnik` scope. The publisher needs
+   permission to create `@skwinnik/agent-gateway` and `@skwinnik/agent-gateway-daemon`
+   and manage their versions and dist-tags. Use a granular access token
+   authorized for unattended publishing. Track its expiry.
 2. Create public `daemon` and `gateway` repositories on Docker Hub. Set
    the repository variable `DOCKER_NAMESPACE` to the owning user or organization
    without a registry prefix. The previous-daemon check uses this public value.
@@ -117,12 +117,18 @@ and anonymous access to the preceding stable daemon image.
 Download the original run's `release-<run-id>` artifact. Retain it through
 the recovery window. Compare `manifest.json` with the event SHA, channel,
 version, both package integrity values and both multi-platform index
-digests. For each app, substitute the name, version and Docker namespace.
+digests. For each app, set `package` to its npm name and `app` to its image
+name. Substitute the version and Docker namespace.
 Use the exact Docker version for stable or `sha-<full-commit>` for canary.
 
+| `package`                        | `app`     |
+| -------------------------------- | --------- |
+| `@skwinnik/agent-gateway`        | `gateway` |
+| `@skwinnik/agent-gateway-daemon` | `daemon`  |
+
 ```sh
-npm view "@agent-gateway/$app@$version" dist.integrity agentGatewayCommit
-npm dist-tag ls "@agent-gateway/$app"
+npm view "$package@$version" dist.integrity agentGatewayCommit
+npm dist-tag ls "$package"
 skopeo inspect --raw "docker://docker.io/$namespace/$app:$tag" | sha256sum
 ```
 
@@ -153,7 +159,7 @@ Authenticate the CLIs with authorized maintainer credentials. Repeat for
 each app with `channel` set to `latest` or `canary`.
 
 ```sh
-npm dist-tag add "@agent-gateway/$app@$version" "$channel"
+npm dist-tag add "$package@$version" "$channel"
 skopeo copy --all --preserve-digests \
   "docker://docker.io/$namespace/$app@$digest" \
   "docker://docker.io/$namespace/$app:$channel"

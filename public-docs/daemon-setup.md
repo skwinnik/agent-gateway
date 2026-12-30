@@ -17,7 +17,7 @@ upgrades from the public endpoint to that listener over TLS, preserving
 the path and the `agent-gateway.v1` subprotocol.
 
 ```sh
-npx -y @agent-gateway/gateway@0.1.0 serve --url 'wss://gateway.example.com/daemon/ws' \
+npx -y @skwinnik/agent-gateway@0.1.0 serve --url 'wss://gateway.example.com/daemon/ws' \
   --cert '<certificate-path>' --key '<private-key-path>'
 ```
 
@@ -26,8 +26,7 @@ port. Preserve `~/.agent-gateway-server/gateway.db` across gateway restarts.
 
 ### Start a gateway container
 
-Replace `<namespace>` with the publisher's Docker Hub namespace and
-`0.1.0` with your chosen version. Both images run as the `node` user.
+Replace `0.1.0` with your chosen version. Both images run as the `node` user.
 Keep the named volumes across replacements. If you use existing directories,
 make them private (mode `0700`) and owned by the image user (UID 1000).
 
@@ -39,7 +38,7 @@ the port on loopback for a reverse proxy running on the host.
 ```sh
 docker run -d --name gateway -p 127.0.0.1:8443:8443 \
   -v "$PWD/tls:/tls:ro" -v gateway-data:/home/node/.agent-gateway-server \
-  '<namespace>/gateway:0.1.0' serve --host 0.0.0.0 \
+  'skwinnik/gateway:0.1.0' serve --host 0.0.0.0 \
   --url 'wss://gateway.example.com/daemon/ws' --cert /tls/cert.pem --key /tls/key.pem
 ```
 
@@ -68,13 +67,13 @@ The command contains a single-use token that expires in 15 minutes. Keep it
 private and out of shared terminal history.
 
 ```sh
-npx -y @agent-gateway/gateway@0.1.0 create 'Build Mac' run
+npx -y @skwinnik/agent-gateway@0.1.0 create 'Build Mac' run
 ```
 
 For direct service installation, select `setup` instead.
 
 ```sh
-npx -y @agent-gateway/gateway@0.1.0 create 'Build Mac' setup
+npx -y @skwinnik/agent-gateway@0.1.0 create 'Build Mac' setup
 ```
 
 Save the ID from the first line. Copy the second line to the host. Keep
@@ -83,11 +82,11 @@ suffix. Even a newer admin CLI returns the running server's version.
 The examples below use a placeholder for the single-use token.
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 run --url 'wss://gateway.example.com/daemon/ws' --token '<setup-token>'
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 run --url 'wss://gateway.example.com/daemon/ws' --token '<setup-token>'
 ```
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 setup --url 'wss://gateway.example.com/daemon/ws' --token '<setup-token>'
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 setup --url 'wss://gateway.example.com/daemon/ws' --token '<setup-token>'
 ```
 
 ## Run in a terminal
@@ -98,7 +97,7 @@ It keeps its key, endpoint and headers in `~/.agent-gateway/config.json`.
 Start it again without the consumed token.
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 run
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 run
 ```
 
 ## Run in a Linux container
@@ -111,7 +110,7 @@ containers against it at once.
 
 ```sh
 docker run --name build-daemon -d -v daemon-data:/home/node/.agent-gateway \
-  '<namespace>/daemon:0.1.0' run \
+  'skwinnik/daemon:0.1.0' run \
   --url 'wss://gateway.example.com/daemon/ws' --token '<setup-token>'
 ```
 
@@ -129,7 +128,7 @@ Start the replacement with the saved volume and no enrollment arguments.
 
 ```sh
 docker run --name build-daemon -d -v daemon-data:/home/node/.agent-gateway \
-  '<namespace>/daemon:0.1.0' run
+  'skwinnik/daemon:0.1.0' run
 ```
 
 ## Install a background service
@@ -155,7 +154,7 @@ tried `run`, stop it with Ctrl+C and install from the same account without
 requesting another token.
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 setup
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 setup
 ```
 
 On macOS, setup writes `~/Library/LaunchAgents/com.agent-gateway.daemon.plist`.
@@ -172,29 +171,29 @@ token. If registration timed out, the installed service may still reconnect.
 Inspect the service state, live process and local logs even during an outage.
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 status
-npx -y @agent-gateway/daemon@0.1.0 logs
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 status
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 logs
 ```
 
 To switch back to the terminal, stop the service first. The foreground
 process leaves the service stopped.
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 stop
-npx -y @agent-gateway/daemon@0.1.0 run
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 stop
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 run
 ```
 
 After Ctrl+C, start the installed service again.
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 start
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 start
 ```
 
 To replace a running service process with one using the saved settings,
 restart it.
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 restart
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 restart
 ```
 
 Uninstall stops the service and removes automatic startup and the staged
@@ -203,7 +202,7 @@ runtime. It retains `~/.agent-gateway/config.json` and
 Revoke access separately on the gateway if you are retiring the host.
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 uninstall
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 uninstall
 ```
 
 ## Check or restore access
@@ -211,7 +210,7 @@ npx -y @agent-gateway/daemon@0.1.0 uninstall
 On the gateway, replace `<id>` with the saved daemon ID.
 
 ```sh
-npx -y @agent-gateway/gateway@0.1.0 status '<id>'
+npx -y @skwinnik/agent-gateway@0.1.0 status '<id>'
 ```
 
 If you lose the command or need to replace a key, request a new command
@@ -219,14 +218,14 @@ for the same ID. Choose `run` or `setup`. This cancels the previous unused
 token. The existing key works until the host exchanges the new token.
 
 ```sh
-npx -y @agent-gateway/gateway@0.1.0 reconnect '<id>' run
+npx -y @skwinnik/agent-gateway@0.1.0 reconnect '<id>' run
 ```
 
 To disconnect the host immediately and invalidate its key and any outstanding
 token, revoke access. The gateway retains the ID and name for recovery.
 
 ```sh
-npx -y @agent-gateway/gateway@0.1.0 revoke '<id>'
+npx -y @skwinnik/agent-gateway@0.1.0 revoke '<id>'
 ```
 
 ## Connect through a proxy
@@ -237,7 +236,7 @@ terminal and protect the configuration directory. The proxy may forward
 the headers to the gateway.
 
 ```sh
-npx -y @agent-gateway/daemon@0.1.0 run --url 'wss://gateway.example.com/daemon/ws' --token '<setup-token>' \
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 run --url 'wss://gateway.example.com/daemon/ws' --token '<setup-token>' \
   --header 'Authorization: Bearer <proxy-token>' \
   --header 'X-Access: <account>:<secret>'
 ```

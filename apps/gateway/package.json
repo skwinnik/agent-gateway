@@ -1,5 +1,5 @@
 {
-  "name": "@agent-gateway/gateway",
+  "name": "@skwinnik/agent-gateway",
   "version": "0.1.0",
   "bin": {
     "gateway": "dist/index.mjs"

@@ -8,6 +8,10 @@ import type { Selection } from "./select.ts";
 
 export const apps = ["daemon", "gateway"] as const;
 export type App = (typeof apps)[number];
+export const npmPackages = {
+  daemon: "@skwinnik/agent-gateway-daemon",
+  gateway: "@skwinnik/agent-gateway",
+} as const satisfies Record<App, string>;
 export type Identity = Pick<Selection, "channel" | "version" | "sha">;
 export type Manifest = Identity & Record<App, { integrity: string; digest: string }>;
 const architectures = ["amd64", "arm64"];
@@ -90,7 +94,7 @@ function assemble(source: string, target: string, identity: Identity, app: App) 
 function inspect(dir: string, identity: Identity, app: App) {
   const file = join(dir, app + ".tgz");
   const pkg = JSON.parse(execFileSync("tar", ["-xOf", file, "package/package.json"]).toString());
-  assert.equal(pkg.name, "@agent-gateway/" + app);
+  assert.equal(pkg.name, npmPackages[app]);
   assert.equal(pkg.version, identity.version);
   assert.equal(pkg.agentGatewayCommit, identity.sha);
   const integrity = "sha512-" + createHash("sha512").update(readFileSync(file)).digest("base64");

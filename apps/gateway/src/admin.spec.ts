@@ -29,7 +29,7 @@ for (const version of ["0.2.3", "0.2.4-canary.42"]) {
         const output = operate(store, url, () => false, [action, create ? name : daemonId, mode]);
         expect(output.split("\n")).toEqual([
           JSON.stringify({ daemonId, name, state: create ? "pending" : "offline" }),
-          `npx -y @agent-gateway/daemon@${version} ${mode} --url 'wss://gateway.example.com/ws?quote='\\''&a=$HOME' --token 'one-time-token'`,
+          `npx -y @skwinnik/agent-gateway-daemon@${version} ${mode} --url 'wss://gateway.example.com/ws?quote='\\''&a=$HOME' --token 'one-time-token'`,
         ]);
         expect(output).not.toMatch(/dk_|--header|--key/);
         expect(store.create.mock.calls).toEqual(create ? [[name]] : []);

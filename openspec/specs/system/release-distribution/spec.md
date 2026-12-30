@@ -8,7 +8,7 @@ Let operators install either application from npm or Docker Hub and identify the
 
 ### Requirement: Distribute a matching pair of applications
 
-Each version selected by `system/release-policy` SHALL provide public npm packages `@agent-gateway/gateway` and `@agent-gateway/daemon` and public Docker Hub images `gateway` and `daemon` in the configured namespace. Both images MUST support `linux/amd64` and `linux/arm64`. Each image MUST run the same application bundle as its npm package. The workspace root and protocol package MUST stay private.
+Each version selected by `system/release-policy` SHALL provide public npm packages `@skwinnik/agent-gateway` and `@skwinnik/agent-gateway-daemon` and public Docker Hub images `gateway` and `daemon` in the configured namespace. Both images MUST support `linux/amd64` and `linux/arm64`. Each image MUST run the same application bundle as its npm package. The workspace root and protocol package MUST stay private.
 
 #### Scenario: Install from a clean environment
 

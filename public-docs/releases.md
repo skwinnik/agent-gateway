@@ -12,28 +12,27 @@ when you need the same gateway and daemon again.
 | Current preview                       | `canary`             | `canary`            |
 | Canary build                          | `0.1.1-canary.42`    | `sha-<full-commit>` |
 
-The versions above are examples. Substitute a published version and the
-publisher's Docker Hub namespace. Before the first stable release, select
-a canary explicitly. There is no stable `latest` yet.
+The versions above are examples. Substitute a published version.
+Before the first stable release, select a canary explicitly.
 
 ## Check npm packages
 
 Use Node.js 24 and npm. Check the version before starting either CLI.
 
 ```sh
-npx -y @agent-gateway/gateway@latest --version
-npx -y @agent-gateway/daemon@latest --version
-npx -y @agent-gateway/gateway@canary --version
-npx -y @agent-gateway/daemon@canary --version
+npx -y @skwinnik/agent-gateway@latest --version
+npx -y @skwinnik/agent-gateway-daemon@latest --version
+npx -y @skwinnik/agent-gateway@canary --version
+npx -y @skwinnik/agent-gateway-daemon@canary --version
 ```
 
 For repeatable runs, use the same exact version for both packages.
 
 ```sh
-npx -y @agent-gateway/gateway@0.1.0 --help
-npx -y @agent-gateway/daemon@0.1.0 --help
-npx -y @agent-gateway/gateway@0.1.1-canary.42 --help
-npx -y @agent-gateway/daemon@0.1.1-canary.42 --help
+npx -y @skwinnik/agent-gateway@0.1.0 --help
+npx -y @skwinnik/agent-gateway-daemon@0.1.0 --help
+npx -y @skwinnik/agent-gateway@0.1.1-canary.42 --help
+npx -y @skwinnik/agent-gateway-daemon@0.1.1-canary.42 --help
 ```
 
 ## Check Docker Hub images
@@ -42,10 +41,10 @@ Both images support Linux on AMD64 and ARM64. Pull a moving tag again to
 check its current version. A cached image can still point to an older build.
 
 ```sh
-docker run --pull=always --rm '<namespace>/gateway:latest' --version
-docker run --pull=always --rm '<namespace>/daemon:latest' --version
-docker run --pull=always --rm '<namespace>/gateway:canary' --version
-docker run --pull=always --rm '<namespace>/daemon:canary' --version
+docker run --pull=always --rm 'skwinnik/gateway:latest' --version
+docker run --pull=always --rm 'skwinnik/daemon:latest' --version
+docker run --pull=always --rm 'skwinnik/gateway:canary' --version
+docker run --pull=always --rm 'skwinnik/daemon:canary' --version
 ```
 
 Pin stable images by version. For a canary, replace `<full-commit>` with
@@ -53,11 +52,11 @@ the complete 40-character source SHA for that build. You can look it up
 from the exact npm package.
 
 ```sh
-npm view @agent-gateway/daemon@0.1.1-canary.42 agentGatewayCommit
-docker run --rm '<namespace>/gateway:0.1.0' --help
-docker run --rm '<namespace>/daemon:0.1.0' --help
-docker run --rm '<namespace>/gateway:sha-<full-commit>' --help
-docker run --rm '<namespace>/daemon:sha-<full-commit>' --help
+npm view @skwinnik/agent-gateway-daemon@0.1.1-canary.42 agentGatewayCommit
+docker run --rm 'skwinnik/gateway:0.1.0' --help
+docker run --rm 'skwinnik/daemon:0.1.0' --help
+docker run --rm 'skwinnik/gateway:sha-<full-commit>' --help
+docker run --rm 'skwinnik/daemon:sha-<full-commit>' --help
 ```
 
 ## Connect or replace a daemon
