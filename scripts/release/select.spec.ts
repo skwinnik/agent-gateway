@@ -9,7 +9,7 @@ const before = {
   gateway: "0.2.0",
   daemon: "0.2.0",
   record: "0.2.0",
-  changelog: "",
+  changelog: "# Changelog\n\n## 0.2.0\n\nEarlier notes",
 };
 const event: Merge = {
   sha,
@@ -80,6 +80,33 @@ test("only the approved PR produces a stable release even after relabeling", () 
       sha,
     });
   }
+});
+
+test.each(["before", "after"] as const)("validates the stable base in %s", (key) => {
+  for (const change of [
+    { daemon: "0.1.0" },
+    { gateway: "0.1.0" },
+    { record: "0.1.0" },
+    { version: "0.1.0" },
+    { changelog: "" },
+    { changelog: "## 0.2.0\n\n## 0.1.0\n\nOlder notes" },
+    { changelog: "## 0.1.0\n\nStale notes" },
+  ]) {
+    expect(() => select({ ...event, [key]: { ...before, ...change } })).toThrow(
+      /Inconsistent product versions|Missing approved changelog entry/,
+    );
+  }
+});
+
+test.each(["0.3.0", "0.3.1"])("rejects release 0.3.0 after %s", (version) => {
+  const parent = {
+    version,
+    gateway: version,
+    daemon: version,
+    record: version,
+    changelog: "## " + version + "\n\nEarlier notes",
+  };
+  expect(() => select({ ...release, before: parent })).toThrow("Unexpected stable version");
 });
 
 test("rejects spoofed, stale, or inconsistent inputs", () => {

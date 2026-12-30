@@ -45,19 +45,23 @@ export function registries(
       const lines = raw!.toString().trim().split(/\r?\n/);
       return Object.fromEntries(lines.map((line) => line.split(": ")));
     },
-    tag(app: App, alias: string, version?: string) {
-      const name = npmPackages[app];
-      const args = version ? ["add", name + "@" + version] : ["rm", name];
-      command("npm", ["dist-tag", ...args, alias, "--registry=" + npm]);
+    tag(app: App, alias: string, version: string) {
+      command("npm", [
+        "dist-tag",
+        "add",
+        npmPackages[app] + "@" + version,
+        alias,
+        "--registry=" + npm,
+      ]);
     },
-    upload(app: App, tag: string) {
+    upload(app: App, channel: Manifest["channel"]) {
       command("npm", [
         "publish",
         join(dir, app + ".tgz"),
         "--ignore-scripts",
         "--access=public",
         "--tag",
-        tag,
+        "staging-" + channel,
         "--registry=" + npm,
       ]);
     },
@@ -74,7 +78,6 @@ export function registries(
 }
 export type Registries = ReturnType<typeof registries>;
 export const fixedTag = (m: Manifest) => (m.channel === "stable" ? m.version : "sha-" + m.sha);
-export const stagingTag = (m: Manifest) => "staging-" + m.sha;
 
 function matches(actual: string | undefined, expected: string, description: string) {
   if (actual === undefined) return false;
@@ -82,28 +85,31 @@ function matches(actual: string | undefined, expected: string, description: stri
   return true;
 }
 
+function npmMatches(m: Manifest, app: App, meta: Metadata) {
+  const opposite = m.channel === "canary" ? "latest" : "canary";
+  if (meta["dist-tags"][opposite] === m.version)
+    throw Error(`Unexpected cross-channel npm tag: ${app}@${opposite}`);
+  const pkg = meta.versions[m.version];
+  if (!pkg) return false;
+  if (pkg.agentGatewayCommit !== m.sha)
+    throw Error(`Conflicting npm source for ${app}@${m.version}`);
+  if (pkg.dist?.integrity !== m[app].integrity)
+    throw Error(`Conflicting content for npm ${app}@${m.version}`);
+  return true;
+}
+
 export async function upload(m: Manifest, r: Registries) {
   const fixed = fixedTag(m);
-  const npmMatches = async (app: App) => {
-    const meta = await r.metadata(app);
-    const opposite = m.channel === "canary" ? "latest" : "canary";
-    if (meta["dist-tags"][opposite] === m.version)
-      throw Error(`Unexpected cross-channel npm tag: ${app}@${opposite}`);
-    const pkg = meta.versions[m.version];
-    if (pkg && pkg.agentGatewayCommit !== m.sha)
-      throw Error(`Conflicting npm source for ${app}@${m.version}`);
-    return matches(pkg?.dist.integrity, m[app].integrity, `npm ${app}@${m.version}`);
-  };
   const imageMatches = (app: App) =>
     matches(r.digest(app, fixed), m[app].digest, `Docker ${app}:${fixed}`);
   // Preflight all four fixed identifiers before attempting a new write.
   const missing: App[] = [];
   for (const app of apps) {
-    if (!(await npmMatches(app))) missing.push(app);
+    if (!npmMatches(m, app, await r.metadata(app))) missing.push(app);
     imageMatches(app);
   }
   for (const app of missing) {
-    r.upload(app, stagingTag(m));
+    r.upload(app, m.channel);
     console.log(`Uploaded npm ${app}@${m.version}`);
   }
   for (const app of apps) {

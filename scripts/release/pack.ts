@@ -28,7 +28,9 @@ for (const app of apps) {
       assert.equal(sha, execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim());
       writeFileSync(path, JSON.stringify({ ...pkg, agentGatewayCommit: sha }, null, 2) + "\n");
     }
-    execFileSync("pnpm", ["--filter", name, "pack", "--out", file], { stdio: "inherit" });
+    execFileSync("pnpm", ["--filter", name, "pack", "--ignore-scripts", "--out", file], {
+      stdio: "inherit",
+    });
   } finally {
     if (sha) writeFileSync(path, original);
   }
