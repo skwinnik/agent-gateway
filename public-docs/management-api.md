@@ -17,7 +17,7 @@ on its default loopback listener, set the upstream Host to `127.0.0.1:8080`
 and rewrite a validated browser Origin to `http://127.0.0.1:8080`. Keep
 Origin absent for direct clients that omit it. Forwarded headers do not
 override gateway checks. Disable request body logging and allow time for
-agent operations and long-lived events.
+runtime operations and long-lived events.
 
 ## Reach the gateway
 
@@ -149,20 +149,28 @@ a colon. During a stream outage, treat the last view as stale. Reconnect
 with the same request after an interruption or gateway restart. The first
 snapshot includes changes you missed, with no cursor or replay required.
 
-## Manage agents on one connected host
+## Manage runtimes on one connected host
+
+If you used the earlier canary, replace the daemon paths `/agents`,
+`/agent-candidates` and `/agent-registry` with `/runtimes`,
+`/runtime-candidates` and `/runtime-registry`. Use `runtimeId` for the
+saved ID and `runtimes` for the collection. Handle `runtime_not_found`
+in place of `agent_not_found`. The old routes have no aliases.
+[Transfer the saved settings](runtimes.md#transfer-settings-from-a-canary-build)
+and read a fresh revision before writing.
 
 Use the daemon ID from the earlier example. Read the current revision, scan local programs and browse the stable Registry. These requests leave programs stopped.
 
 ```sh
 host="$api/daemons/$id"
-profiles=$(curl -fsS "$host/agents")
-revision=$(printf '%s' "$profiles" | jq -r .revision)
-printf '%s' "$profiles" | jq .agents
-curl -fsS "$host/agent-candidates" | jq .
-curl -fsS "$host/agent-registry" | jq '.choices[] | {registryId, version, distribution, reference, reason}'
+runtimes=$(curl -fsS "$host/runtimes")
+revision=$(printf '%s' "$runtimes" | jq -r .revision)
+printf '%s' "$runtimes" | jq .runtimes
+curl -fsS "$host/runtime-candidates" | jq .
+curl -fsS "$host/runtime-registry" | jq '.choices[] | {registryId, version, distribution, reference, reason}'
 ```
 
-Each profile can include `lastCheck` with a `status` of `passed` or `failed`. A failure includes a safe error `code`. An absent `lastCheck` means the daemon has no recorded result for that profile and its current settings. Checking a saved profile leaves the configuration revision unchanged.
+Each runtime can include `lastCheck` with a `status` of `passed` or `failed`. A failure includes a safe error `code`. An absent `lastCheck` means the daemon has no recorded result for that runtime and its current settings. Checking a saved runtime leaves the configuration revision unchanged.
 
 For a detected selection, copy its ID and fingerprint and set the kind to `detected`. For a Registry selection, copy the registryId, version, distribution and fingerprint and set the kind to `registry`. Review the source and any missing digest first. A reason indicates an unavailable distribution. The [interactive reference](http://127.0.0.1:8080/docs) shows each request shape.
 
@@ -170,26 +178,31 @@ The following requests execute software on the selected host. Substitute the abs
 
 ```sh
 program=/opt/tools/my-agent
-body=$(jq -nc --arg cmd "$program" '{agentId:"demo",selection:{kind:"custom",command:$cmd}}')
-saved=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$host/agents?revision=$revision")
+body=$(jq -nc --arg cmd "$program" '{runtimeId:"demo",selection:{kind:"custom",command:$cmd}}')
+saved=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$host/runtimes?revision=$revision")
 printf '%s' "$saved" | jq .
 revision=$(printf '%s' "$saved" | jq -r .revision)
-curl -fsS -X POST "$host/agents/demo/check" | jq .
+curl -fsS -X POST "$host/runtimes/demo/check" | jq .
 ```
 
-A successful check confirms ACP v1 initialization only. To change the profile, send its complete replacement. Omitted settings are cleared.
+A successful check confirms ACP v1 initialization only. To change the runtime, send its complete replacement. Omitted settings are cleared.
 
 ```sh
 body=$(jq -nc --arg cmd "$program" '{selection:{kind:"custom",command:$cmd,env:{AGENT_PROFILE:"work"}}}')
-saved=$(curl -fsS -X PUT -H 'Content-Type: application/json' -d "$body" "$host/agents/demo?revision=$revision")
+saved=$(curl -fsS -X PUT -H 'Content-Type: application/json' -d "$body" "$host/runtimes/demo?revision=$revision")
 printf '%s' "$saved" | jq .
 revision=$(printf '%s' "$saved" | jq -r .revision)
 ```
 
-Remove the example profile while retaining installed software.
+Remove the example runtime while retaining installed software.
 
 ```sh
-curl -fsS -X DELETE "$host/agents/demo?revision=$revision" | jq .
+curl -fsS -X DELETE "$host/runtimes/demo?revision=$revision" | jq .
 ```
 
-On HTTP 409, inspect `error.code`. For `duplicate_id`, choose a different ID or explicitly replace the existing one. For `stale_revision`, read the profiles again and review intervening edits. For `selection_changed`, repeat discovery before confirming. On `outcome_unknown` or a lost HTTP reply, refresh the list before taking further action. Never automatically repeat a launch or mutation. See [check results](agents.md#interpret-a-check) for recovery steps.
+An HTTP 503 with `unsupported_daemon` means the runtime extension is unavailable.
+[Check the versions and proxy settings](daemon-setup.md#start-the-gateway).
+An HTTP 404 with `runtime_not_found` means the selected ID is missing on this
+daemon. Refresh the list and check the host and runtime IDs.
+
+On HTTP 409, inspect `error.code`. For `duplicate_id`, choose a different ID or explicitly replace the existing one. For `stale_revision`, read the runtimes again and review intervening edits. For `selection_changed`, repeat discovery before confirming. On `outcome_unknown` or a lost HTTP reply, refresh the list before taking further action. Never automatically repeat a launch or mutation. See [check results](runtimes.md#interpret-a-check) for recovery steps.

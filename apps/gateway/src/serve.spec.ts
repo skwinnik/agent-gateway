@@ -250,11 +250,12 @@ test("SSE follows both adapters and live WSS sessions through replacement, recon
       close: () => reader.cancel(),
     };
   }
-  async function connect() {
-    const socket = new WebSocket(`wss://127.0.0.1:${port(gateway.wss)}/ws`, subprotocol, {
+  async function connect(protocols: string | string[] = subprotocol) {
+    const socket = new WebSocket(`wss://127.0.0.1:${port(gateway.wss)}/ws`, protocols, {
       rejectUnauthorized: false,
     });
     await once(socket, "open");
+    expect(socket.protocol).toBe(subprotocol);
     return socket;
   }
   async function rpc(ws: WebSocket, method: string, params: unknown) {
@@ -281,7 +282,7 @@ test("SSE follows both adapters and live WSS sessions through replacement, recon
     await rpc(await connect(), "daemon.enroll", { token: output.split("'")[3] }),
   );
   async function register(version: string) {
-    const ws = await connect();
+    const ws = await connect(["agent-gateway.v1.agents", subprotocol]);
     await rpc(ws, "daemon.auth", credentials);
     await rpc(ws, "daemon.register", { os: "linux", version });
     return ws;
@@ -291,6 +292,9 @@ test("SSE follows both adapters and live WSS sessions through replacement, recon
   expect((await second.next())[0].version).toBe("1");
   await first.close();
   expect(original.readyState).toBe(WebSocket.OPEN);
+  const unavailable = await fetch(base() + api.list.path + "/" + record.daemonId + "/runtimes");
+  expect(unavailable.status).toBe(503);
+  expect(await unavailable.json()).toMatchObject({ error: { code: "unsupported_daemon" } });
   const replaced = once(original, "close");
   const current = await register("2");
   await replaced;

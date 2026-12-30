@@ -1,6 +1,11 @@
-import { agentRequest, AgentError, agentFailures, type AgentCode } from "@agent-gateway/protocol";
+import {
+  runtimeRequest,
+  RuntimeError,
+  runtimeFailures,
+  type RuntimeCode,
+} from "@agent-gateway/protocol";
 import type { RemoteCall } from "./remote";
-import { agentApi, agentMethods, needsRevision } from "./contract";
+import { runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import { once } from "node:events";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -221,27 +226,27 @@ test("the published operations match the typed client and HTTP response fields",
   await expect(client.delete(created.daemonId)).rejects.toBeInstanceOf(DaemonNotFound);
 });
 const revision = "c".repeat(64),
-  agentId = "work";
+  runtimeId = "work";
 const selection = {
   kind: "custom" as const,
   command: "tool",
   args: ["sensitive"],
   env: { TOKEN: "secret" },
 };
-const checked = { agentId, revision, check: { protocolVersion: 1 as const, capabilities: [] } };
+const checked = { runtimeId, revision, check: { protocolVersion: 1 as const, capabilities: [] } };
 const samples = {
-  "agents.list": {
+  "runtimes.list": {
     revision,
-    agents: [{ agentId, command: "tool", lastCheck: { status: "passed" as const } }],
+    runtimes: [{ runtimeId, command: "tool", lastCheck: { status: "passed" as const } }],
   },
-  "agents.discover": { candidates: [], hints: [] },
-  "agents.registry": { choices: [] },
-  "agents.check": checked,
-  "agents.add": checked,
-  "agents.replace": checked,
-  "agents.remove": { agentId, revision },
+  "runtimes.discover": { candidates: [], hints: [] },
+  "runtimes.registry": { choices: [] },
+  "runtimes.check": checked,
+  "runtimes.add": checked,
+  "runtimes.replace": checked,
+  "runtimes.remove": { runtimeId, revision },
 };
-test("every agent path and documented client operation, including input variants", async () => {
+test("every runtime path and documented client operation, including input variants", async () => {
   const { client } = await import("./client");
   const { daemonId } = store.create("Studio");
   const original = globalThis.fetch;
@@ -249,8 +254,24 @@ test("every agent path and documented client operation, including input variants
     original(typeof path === "string" && path.startsWith("/") ? base + path : path, init),
   );
   const spec = await (await fetch("/api/v1/openapi.json")).json();
-  for (const method of agentMethods) {
-    const route = agentApi[method];
+  const prefix = "/api/v1/daemons/{daemonId}/";
+  expect(
+    Object.keys(spec.paths)
+      .filter((path) => path.startsWith(prefix))
+      .sort(),
+  ).toEqual(
+    [
+      "runtime-candidates",
+      "runtime-registry",
+      "runtimes",
+      "runtimes/{runtimeId}",
+      "runtimes/{runtimeId}/check",
+    ].map((path) => prefix + path),
+  );
+  expect(JSON.stringify(spec)).not.toMatch(/agentId|agent_not_found|agents\./);
+  expect(runtimeMethods).toHaveLength(7);
+  for (const method of runtimeMethods) {
+    const route = runtimeApi[method];
     const op = spec.paths[route.path][route.method.toLowerCase()];
     expect(op.operationId).toBe(method);
     expect(op.parameters.some((p: { name: string }) => p.name === "revision")).toBe(
@@ -259,21 +280,21 @@ test("every agent path and documented client operation, including input variants
     expect(op.responses[route.status]).toBeDefined();
     expect(op.responses[504].description).toContain("outcome_unknown");
     const path =
-      route.path.replace("{daemonId}", daemonId).replace("{agentId}", agentId) +
+      route.path.replace("{daemonId}", daemonId).replace("{runtimeId}", runtimeId) +
       (needsRevision(method) ? "?revision=" + revision : "");
     const data =
-      method === "agents.add"
-        ? { agentId, selection }
-        : method === "agents.replace"
+      method === "runtimes.add"
+        ? { runtimeId, selection }
+        : method === "runtimes.replace"
           ? { selection }
           : undefined;
-    const params = agentRequest.parse({
+    const params = runtimeRequest.parse({
       jsonrpc: "2.0",
       id: crypto.randomUUID(),
       method,
       params: {
         ...(needsRevision(method) ? { revision } : {}),
-        ...(route.path.includes("{agentId}") ? { agentId } : {}),
+        ...(route.path.includes("{runtimeId}") ? { runtimeId } : {}),
         ...data,
       },
     }).params;
@@ -286,22 +307,24 @@ test("every agent path and documented client operation, including input variants
     expect(res.status).toBe(route.status);
     expect(await res.json()).toEqual(samples[method]);
     expect(remote).toHaveBeenLastCalledWith(daemonId, method, params);
-    expect(await client.agents(daemonId, method, params)).toEqual(samples[method]);
+    expect(await client.runtimes(daemonId, method, params)).toEqual(samples[method]);
     if ("input" in route) {
       const examples = op.requestBody.content["application/json"].examples;
       expect(Object.keys(examples)).toEqual(["detected", "registry", "custom"]);
       for (const example of Object.values(examples) as { value: unknown }[]) {
         const body = route.input.parse(example.value);
-        await client.agents(daemonId, method, { agentId, revision, selection: body.selection });
+        await client.runtimes(daemonId, method, { runtimeId, revision, selection: body.selection });
       }
     }
   }
 });
 test("no launch overrides, missing revisions, ambiguous paths or excessive input", async () => {
   const { daemonId } = store.create("Studio");
-  const path = list + "/" + daemonId + "/agents";
-  const add = JSON.stringify({ agentId, selection });
+  const path = list + "/" + daemonId + "/runtimes";
+  const add = JSON.stringify({ runtimeId, selection });
   for (const [suffix, method, body] of [
+    ["?revision=" + revision, "POST", JSON.stringify({ agentId: runtimeId, selection })],
+    ["?revision=" + revision, "POST", JSON.stringify({ agentId: runtimeId, runtimeId, selection })],
     ["", "POST", add],
     ["?revision=x", "POST", add],
     ["/work", "PUT", "{}"],
@@ -312,7 +335,7 @@ test("no launch overrides, missing revisions, ambiguous paths or excessive input
     [
       "?revision=" + revision,
       "POST",
-      JSON.stringify({ agentId, selection: { kind: "registry", archive: "https://bad.test" } }),
+      JSON.stringify({ runtimeId, selection: { kind: "registry", archive: "https://bad.test" } }),
     ],
   ]) {
     await failure(
@@ -335,22 +358,26 @@ test("no launch overrides, missing revisions, ambiguous paths or excessive input
     "too_large",
   );
   expect(remote).not.toHaveBeenCalled();
-  await failure(await fetch(list + "/" + crypto.randomUUID() + "/agents"), 404, "daemon_not_found");
+  await failure(
+    await fetch(list + "/" + crypto.randomUUID() + "/runtimes"),
+    404,
+    "daemon_not_found",
+  );
 });
 test("safe failures, trusted proxy origin, no settings in logs, events or daemon records", async () => {
   const { daemonId } = store.create("Studio");
-  const path = list + "/" + daemonId + "/agents";
+  const path = list + "/" + daemonId + "/runtimes";
   const previous = store.records();
   const logs = vi.spyOn(console, "log");
   const post = () =>
     fetch(path + "?revision=" + revision, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: base },
-      body: JSON.stringify({ agentId, selection }),
+      body: JSON.stringify({ runtimeId, selection }),
     });
-  for (const code of Object.keys(agentFailures) as AgentCode[]) {
-    remote.mockRejectedValueOnce(new AgentError(code));
-    await failure(await post(), agentFailures[code][0], code);
+  for (const code of Object.keys(runtimeFailures) as RuntimeCode[]) {
+    remote.mockRejectedValueOnce(new RuntimeError(code));
+    await failure(await post(), runtimeFailures[code][0], code);
   }
   remote.mockResolvedValueOnce(checked);
   expect((await post()).status).toBe(201);
@@ -367,4 +394,33 @@ test("safe failures, trusted proxy origin, no settings in logs, events or daemon
   const text = new TextDecoder().decode((await reader.read()).value);
   await reader.cancel();
   expect(text + JSON.stringify(logs.mock.calls)).not.toMatch(/sensitive|secret|TOKEN|work/);
+});
+
+test("retired canary routes never reach a daemon", async () => {
+  const { daemonId } = store.create("Studio");
+  const host = list + "/" + daemonId;
+  for (const [method, suffix] of [
+    ["GET", "agents"],
+    ["GET", "agent-candidates"],
+    ["GET", "agent-registry"],
+    ["POST", "agents?revision=" + revision],
+    ["PUT", "agents/work?revision=" + revision],
+    ["POST", "agents/work/check"],
+    ["DELETE", "agents/work?revision=" + revision],
+  ]) {
+    const response = await fetch(host + "/" + suffix, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body:
+        method === "PUT"
+          ? JSON.stringify({ selection })
+          : suffix.startsWith("agents?")
+            ? JSON.stringify({ agentId: runtimeId, selection })
+            : undefined,
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.status).toBeLessThan(500);
+  }
+  expect(remote).not.toHaveBeenCalled();
+  expect((await fetch(host)).status).toBe(200);
 });

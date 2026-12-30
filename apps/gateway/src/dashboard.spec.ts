@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Dashboard } from "./dashboard";
-import { AgentError } from "@agent-gateway/protocol";
+import { RuntimeError } from "@agent-gateway/protocol";
 import { client, DaemonNotFound } from "./client";
 import type { Daemon } from "./contract";
 
@@ -91,12 +91,12 @@ test("creating a daemon reveals the new row even when a filter was active", asyn
   expect(screen.getByText(pending.daemonId)).toBeTruthy();
 });
 const revision = "a".repeat(64);
-const profiles = { revision, agents: [{ agentId: "worker", command: "/bin/agent" }] };
-function openAgent(id: string) {
+const runtimes = { revision, runtimes: [{ runtimeId: "worker", command: "/bin/agent" }] };
+function openRuntime(id: string) {
   const row = within(screen.getByText(id).closest("tr")!);
-  fireEvent.click(row.getAllByText("Agents")[0]);
+  fireEvent.click(row.getAllByText("Runtimes")[0]);
 }
-function showAgents() {
+function showRuntimes() {
   const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
   render(createElement(Dashboard));
   const snapshot = watch.mock.calls[0][0];
@@ -104,49 +104,52 @@ function showAgents() {
   return snapshot;
 }
 test("switch between identically named hosts during loading, refresh on reconnect and disable unavailable hosts", async () => {
-  const delayed = deferred<typeof profiles>();
+  const delayed = deferred<typeof runtimes>();
   const api = vi
-    .spyOn(client, "agents")
+    .spyOn(client, "runtimes")
     .mockReturnValueOnce(delayed.promise)
-    .mockRejectedValueOnce(new AgentError("unsupported_daemon"))
-    .mockResolvedValueOnce({ revision, agents: [] });
-  const snapshot = showAgents();
-  openAgent(online.daemonId);
-  expect(await screen.findByText(/Loading agents/)).toBeTruthy();
+    .mockRejectedValueOnce(new RuntimeError("unsupported_daemon"))
+    .mockResolvedValueOnce({ revision, runtimes: [] });
+  const snapshot = showRuntimes();
+  openRuntime(online.daemonId);
+  expect(await screen.findByText(/Loading runtimes/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Runtimes" })).toBeTruthy();
+  expect(screen.getByText(online.daemonId)).toBeTruthy();
+  expect(api).toHaveBeenCalledWith(online.daemonId, "runtimes.list", {});
   fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
-  openAgent(pending.daemonId);
+  openRuntime(pending.daemonId);
   expect(screen.getByText(/Waiting for this host/)).toBeTruthy();
-  await act(async () => delayed.resolve(profiles));
+  await act(async () => delayed.resolve(runtimes));
   expect(screen.queryByText("worker")).toBeNull();
   act(() => snapshot([{ ...pending, state: "online" }]));
   await screen.findByText(/unsupported_daemon/);
-  expect(screen.getByText("Add agent").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("Add runtime").hasAttribute("disabled")).toBe(true);
   act(() => snapshot([{ ...pending, state: "offline" }]));
   expect(screen.getByText(/host is offline/)).toBeTruthy();
   act(() => snapshot([{ ...pending, state: "online" }]));
-  await screen.findByText("No agents configured");
-  expect(api).toHaveBeenLastCalledWith(pending.daemonId, "agents.list", {});
+  await screen.findByText("No runtimes configured");
+  expect(api).toHaveBeenLastCalledWith(pending.daemonId, "runtimes.list", {});
 });
-test("refresh and reopening show the daemon's last checks without launching any agents", async () => {
+test("refresh and reopening show the daemon's last checks without launching any runtimes", async () => {
   const saved = {
     revision,
-    agents: [
-      { ...profiles.agents[0], lastCheck: { status: "passed" as const } },
+    runtimes: [
+      { ...runtimes.runtimes[0], lastCheck: { status: "passed" as const } },
       {
-        agentId: "second",
+        runtimeId: "second",
         command: "tool",
         lastCheck: { status: "failed" as const, code: "protocol_error" as const },
       },
-      { agentId: "third", command: "other" },
+      { runtimeId: "third", command: "other" },
     ],
   };
   const api = vi
-    .spyOn(client, "agents")
+    .spyOn(client, "runtimes")
     .mockResolvedValueOnce(saved)
     .mockResolvedValueOnce(saved)
-    .mockResolvedValue(profiles);
-  showAgents();
-  openAgent(online.daemonId);
+    .mockResolvedValue(runtimes);
+  showRuntimes();
+  openRuntime(online.daemonId);
   await screen.findByText("Passed");
   expect(screen.getByText("Failed")).toBeTruthy();
   expect(screen.getByText(/protocol_error/)).toBeTruthy();
@@ -155,25 +158,25 @@ test("refresh and reopening show the daemon's last checks without launching any 
   await screen.findByText("Passed");
   expect(screen.getByText("Failed")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
-  openAgent(online.daemonId);
+  openRuntime(online.daemonId);
   await screen.findByText("Unchecked");
   expect(screen.queryByText("Passed")).toBeNull();
   expect(api.mock.calls.map(([, method]) => method)).toEqual([
-    "agents.list",
-    "agents.list",
-    "agents.list",
+    "runtimes.list",
+    "runtimes.list",
+    "runtimes.list",
   ]);
 });
 test("check all keeps per-ID failures and clears old results after a revision change", async () => {
   const api = vi
-    .spyOn(client, "agents")
+    .spyOn(client, "runtimes")
     .mockResolvedValueOnce({
       revision,
-      agents: [...profiles.agents, { agentId: "second", command: "tool" }],
+      runtimes: [...runtimes.runtimes, { runtimeId: "second", command: "tool" }],
     })
-    .mockRejectedValueOnce(new AgentError("auth_required"))
+    .mockRejectedValueOnce(new RuntimeError("auth_required"))
     .mockResolvedValueOnce({
-      agentId: "second",
+      runtimeId: "second",
       revision,
       check: {
         protocolVersion: 1,
@@ -183,15 +186,15 @@ test("check all keeps per-ID failures and clears old results after a revision ch
       },
     })
     .mockResolvedValueOnce({
-      agentId: "worker",
+      runtimeId: "worker",
       revision: "b".repeat(64),
       check: { protocolVersion: 1, capabilities: [] },
     });
-  showAgents();
-  openAgent(online.daemonId);
+  showRuntimes();
+  openRuntime(online.daemonId);
   const checkAll = await screen.findByText("Check all");
   expect(
-    within(screen.getByRole("heading", { name: "Configured agents 2" })).getByText("2"),
+    within(screen.getByRole("heading", { name: "Configured runtimes 2" })).getByText("2"),
   ).toBeTruthy();
   const status = screen.getByRole("status", { name: "ACP v1 check for second" });
   expect(status.textContent).toBe("Unchecked");
@@ -211,42 +214,42 @@ test("check all keeps per-ID failures and clears old results after a revision ch
 });
 test("a lost removal reply requires refresh without replay", async () => {
   const api = vi
-    .spyOn(client, "agents")
-    .mockResolvedValueOnce(profiles)
-    .mockRejectedValueOnce(new AgentError("outcome_unknown"))
-    .mockResolvedValue({ revision, agents: [] });
-  showAgents();
-  openAgent(online.daemonId);
+    .spyOn(client, "runtimes")
+    .mockResolvedValueOnce(runtimes)
+    .mockRejectedValueOnce(new RuntimeError("outcome_unknown"))
+    .mockResolvedValue({ revision, runtimes: [] });
+  showRuntimes();
+  openRuntime(online.daemonId);
   fireEvent.click(await screen.findByText("Remove"));
-  fireEvent.click(screen.getByText("Remove profile"));
+  fireEvent.click(screen.getByText("Remove runtime"));
   await screen.findByText(/outcome_unknown/);
-  expect(api).toHaveBeenLastCalledWith(online.daemonId, "agents.remove", {
-    agentId: "worker",
+  expect(api).toHaveBeenLastCalledWith(online.daemonId, "runtimes.remove", {
+    runtimeId: "worker",
     revision,
   });
   fireEvent.click(screen.getByText("Refresh"));
-  await screen.findByText("No agents configured");
+  await screen.findByText("No runtimes configured");
   expect(api).toHaveBeenCalledTimes(3);
 });
-test("review puts missing, invalid and duplicate ID errors under the Agent ID field", async () => {
-  vi.spyOn(client, "agents")
-    .mockResolvedValueOnce(profiles)
+test("review puts missing, invalid and duplicate ID errors under the Runtime ID field", async () => {
+  vi.spyOn(client, "runtimes")
+    .mockResolvedValueOnce(runtimes)
     .mockResolvedValueOnce({
       candidates: [
         { id: "opencode", command: "/bin/opencode", args: ["acp"], fingerprint: revision },
       ],
       hints: [],
     });
-  showAgents();
-  openAgent(online.daemonId);
+  showRuntimes();
+  openRuntime(online.daemonId);
   await screen.findByText("worker");
-  fireEvent.click(screen.getByText("Add agent"));
+  fireEvent.click(screen.getByText("Add runtime"));
   fireEvent.click(await screen.findByRole("radio"));
-  const field = screen.getByLabelText("Agent ID");
+  const field = screen.getByLabelText("Runtime ID");
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(screen.getByText("Review"));
   const message = screen.getByRole("alert");
-  expect(message.textContent).toBe("Enter an Agent ID.");
+  expect(message.textContent).toBe("Enter a Runtime ID.");
   expect(field.closest("label")?.nextElementSibling).toBe(message);
   expect(field.getAttribute("aria-describedby")).toBe(message.id);
   expect(field.getAttribute("aria-invalid")).toBe("true");
@@ -264,8 +267,8 @@ test("review puts missing, invalid and duplicate ID errors under the Agent ID fi
 });
 test("detected CLIs without ACP appear as unavailable items and link to their adapters", async () => {
   const api = vi
-    .spyOn(client, "agents")
-    .mockResolvedValueOnce(profiles)
+    .spyOn(client, "runtimes")
+    .mockResolvedValueOnce(runtimes)
     .mockResolvedValueOnce({
       candidates: [],
       hints: [
@@ -283,10 +286,10 @@ test("detected CLIs without ACP appear as unavailable items and link to their ad
         fingerprint: revision,
       })),
     });
-  showAgents();
-  openAgent(online.daemonId);
+  showRuntimes();
+  openRuntime(online.daemonId);
   await screen.findByText("worker");
-  fireEvent.click(screen.getByText("Add agent"));
+  fireEvent.click(screen.getByText("Add runtime"));
   await screen.findByText("claude");
   expect(screen.queryByText(/Installed programs|No matching programs/)).toBeNull();
   expect(screen.getAllByText("ACP adapter missing")).toHaveLength(2);
@@ -302,12 +305,12 @@ test("detected CLIs without ACP appear as unavailable items and link to their ad
   );
   expect(screen.getAllByRole("radio")).toHaveLength(1);
   expect(screen.getByText("Review").hasAttribute("disabled")).toBe(true);
-  expect(api).toHaveBeenLastCalledWith(online.daemonId, "agents.registry", {});
+  expect(api).toHaveBeenLastCalledWith(online.daemonId, "runtimes.registry", {});
 });
 test("registry links use the pinned package version even when the runner is missing", async () => {
   const base = { registryId: "tool", name: "Tool", version: "1.0.0", fingerprint: revision };
-  vi.spyOn(client, "agents")
-    .mockResolvedValueOnce(profiles)
+  vi.spyOn(client, "runtimes")
+    .mockResolvedValueOnce(runtimes)
     .mockResolvedValueOnce({ candidates: [], hints: [] })
     .mockResolvedValueOnce({
       choices: [
@@ -322,10 +325,10 @@ test("registry links use the pinned package version even when the runner is miss
         },
       ],
     });
-  showAgents();
-  openAgent(online.daemonId);
+  showRuntimes();
+  openRuntime(online.daemonId);
   await screen.findByText("worker");
-  fireEvent.click(screen.getByText("Add agent"));
+  fireEvent.click(screen.getByText("Add runtime"));
   fireEvent.click(screen.getByText("ACP Registry"));
   const npm = await screen.findByRole("link", { name: /View on npm/ });
   const pypi = screen.getByRole("link", { name: /View on PyPI/ });
@@ -340,8 +343,8 @@ test("registry links use the pinned package version even when the runner is miss
 test("registry binaries link to the release and keep archive details for review", async () => {
   const reference = "https://github.com/example/tool/releases/download/v1.0.0/tool.zip";
   const sha256 = "a".repeat(64);
-  vi.spyOn(client, "agents")
-    .mockResolvedValueOnce(profiles)
+  vi.spyOn(client, "runtimes")
+    .mockResolvedValueOnce(runtimes)
     .mockResolvedValueOnce({ candidates: [], hints: [] })
     .mockResolvedValueOnce({
       choices: [
@@ -357,11 +360,11 @@ test("registry binaries link to the release and keep archive details for review"
         },
       ],
     });
-  showAgents();
-  openAgent(online.daemonId);
+  showRuntimes();
+  openRuntime(online.daemonId);
   await screen.findByText("worker");
-  fireEvent.click(screen.getByText("Add agent"));
-  fireEvent.change(screen.getByLabelText("Agent ID"), { target: { value: "another" } });
+  fireEvent.click(screen.getByText("Add runtime"));
+  fireEvent.change(screen.getByLabelText("Runtime ID"), { target: { value: "another" } });
   fireEvent.click(screen.getByText("ACP Registry"));
   const link = await screen.findByRole("link", { name: /View release for Tool/ });
   expect(link.getAttribute("href")).toBe("https://github.com/example/tool/releases/tag/v1.0.0");
@@ -375,8 +378,8 @@ test("registry binaries link to the release and keep archive details for review"
 test("rescan, unavailable tools and digest review do not execute software on cancel", async () => {
   const base = { registryId: "tool", name: "Tool", version: "1", fingerprint: revision };
   const api = vi
-    .spyOn(client, "agents")
-    .mockResolvedValueOnce(profiles)
+    .spyOn(client, "runtimes")
+    .mockResolvedValueOnce(runtimes)
     .mockResolvedValueOnce({ candidates: [], hints: [] })
     .mockResolvedValueOnce({
       candidates: [
@@ -390,11 +393,11 @@ test("rescan, unavailable tools and digest review do not execute software on can
         { ...base, distribution: "binary", reference: "https://example.test/agent" },
       ],
     });
-  showAgents();
-  openAgent(online.daemonId);
+  showRuntimes();
+  openRuntime(online.daemonId);
   await screen.findByText("worker");
-  fireEvent.click(screen.getByText("Add agent"));
-  fireEvent.change(screen.getByLabelText("Agent ID"), { target: { value: "another" } });
+  fireEvent.click(screen.getByText("Add runtime"));
+  fireEvent.change(screen.getByLabelText("Runtime ID"), { target: { value: "another" } });
   await screen.findByText(/No matching programs/);
   fireEvent.click(screen.getByText("Rescan"));
   await screen.findByText("/bin/opencode acp");
@@ -411,14 +414,14 @@ test("rescan, unavailable tools and digest review do not execute software on can
 test("custom replacement masks environment values and submits only the reviewed definition once", async () => {
   const reply = deferred<never>();
   const api = vi
-    .spyOn(client, "agents")
-    .mockResolvedValueOnce(profiles)
+    .spyOn(client, "runtimes")
+    .mockResolvedValueOnce(runtimes)
     .mockResolvedValueOnce({ candidates: [], hints: [] })
     .mockReturnValueOnce(reply.promise);
-  showAgents();
-  openAgent(online.daemonId);
+  showRuntimes();
+  openRuntime(online.daemonId);
   fireEvent.click(await screen.findByText("Edit"));
-  expect(screen.getByRole("dialog", { name: "Edit agent" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Edit runtime" })).toBeTruthy();
   fireEvent.click(screen.getByText("Custom"));
   fireEvent.change(screen.getByLabelText("Executable"), { target: { value: "tool" } });
   fireEvent.click(screen.getByText("Environment variable"));
@@ -433,12 +436,12 @@ test("custom replacement masks environment values and submits only the reviewed 
   fireEvent.click(confirm);
   fireEvent.click(confirm);
   expect(api).toHaveBeenCalledTimes(3);
-  expect(api).toHaveBeenLastCalledWith(online.daemonId, "agents.replace", {
+  expect(api).toHaveBeenLastCalledWith(online.daemonId, "runtimes.replace", {
     revision,
-    agentId: "worker",
+    runtimeId: "worker",
     selection: { kind: "custom", command: "tool", args: [], env: { PROFILE: "hidden-value" } },
   });
-  await act(async () => reply.reject(new AgentError("selection_changed")));
+  await act(async () => reply.reject(new RuntimeError("selection_changed")));
   await screen.findByText(/selection_changed/);
 });
 function deferred<T>() {

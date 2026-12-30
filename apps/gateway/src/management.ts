@@ -8,17 +8,17 @@ import {
   api,
   failures,
   maxBodyBytes,
-  agentApi,
-  agentMethods,
+  runtimeApi,
+  runtimeMethods,
   needsRevision,
-  agentResults,
+  runtimeResults,
 } from "./contract";
 import {
-  AgentError,
-  agentId,
-  agentFailures,
+  RuntimeError,
+  runtimeId,
+  runtimeFailures,
   revision,
-  maxAgentBody,
+  maxRuntimeBody,
 } from "@agent-gateway/protocol";
 import type { RemoteCall } from "./remote";
 import type { Daemons } from "./daemons";
@@ -48,7 +48,7 @@ async function readJson(req: IncomingMessage, limit = maxBodyBytes) {
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
     if (size > limit) {
-      if (limit === maxAgentBody) throw new AgentError("too_large");
+      if (limit === maxRuntimeBody) throw new RuntimeError("too_large");
       throw new InvalidBody();
     }
     chunks.push(chunk);
@@ -66,13 +66,13 @@ function json(res: ServerResponse, status: number, value: unknown) {
   res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
 }
 
-const routes = agentMethods.map((method) => {
-  const route = agentApi[method];
+const routes = runtimeMethods.map((method) => {
+  const route = runtimeApi[method];
   return {
     method,
     route,
     pattern: new RegExp(
-      "^" + route.path.replace("{daemonId}", "([^/]+)").replace("{agentId}", "([^/]+)") + "$",
+      "^" + route.path.replace("{daemonId}", "([^/]+)").replace("{runtimeId}", "([^/]+)") + "$",
     ),
   };
 });
@@ -102,19 +102,20 @@ export function management(daemons: Daemons, remote?: RemoteCall) {
         if (!match) continue;
         const { daemonId } = daemons.detail(match[1]);
         const query = new URLSearchParams(req.url?.slice(path.length));
-        if (query.size !== (needsRevision(method) ? 1 : 0)) throw new AgentError("invalid_request");
+        if (query.size !== (needsRevision(method) ? 1 : 0))
+          throw new RuntimeError("invalid_request");
         const params = {
-          ...(match[2] && { agentId: agentId.parse(match[2]) }),
+          ...(match[2] && { runtimeId: runtimeId.parse(match[2]) }),
           ...(needsRevision(method) && { revision: revision.parse(query.get("revision")) }),
-          ...("input" in route && route.input.parse(await readJson(req, maxAgentBody))),
+          ...("input" in route && route.input.parse(await readJson(req, maxRuntimeBody))),
         };
         if (
           !("input" in route) &&
           (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) > 0)
         )
-          throw new AgentError("invalid_request");
-        if (!remote) throw new AgentError("daemon_unavailable");
-        const value = agentResults[method].parse(await remote(daemonId, method, params));
+          throw new RuntimeError("invalid_request");
+        if (!remote) throw new RuntimeError("daemon_unavailable");
+        const value = runtimeResults[method].parse(await remote(daemonId, method, params));
         return json(res, route.status, value);
       }
       if (path.startsWith(prefix)) {
@@ -131,14 +132,14 @@ export function management(daemons: Daemons, remote?: RemoteCall) {
       if (req.method === "GET" && (await asset(path, res))) return;
       json(res, 404, { error: { code: "not_found", message: "Unknown route." } });
     } catch (error) {
-      if (error instanceof AgentError)
-        return json(res, agentFailures[error.code][0], {
+      if (error instanceof RuntimeError)
+        return json(res, runtimeFailures[error.code][0], {
           error: { code: error.code, message: error.message },
         });
       if (error instanceof InvalidBody || error instanceof ZodError) {
-        if (req.url?.includes("/agent"))
+        if (req.url?.includes("/runtime"))
           return json(res, 400, {
-            error: { code: "invalid_request", message: agentFailures.invalid_request[1] },
+            error: { code: "invalid_request", message: runtimeFailures.invalid_request[1] },
           });
         return fail(400);
       }

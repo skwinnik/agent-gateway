@@ -1,0 +1,117 @@
+# Configure runtimes on a host
+
+Save a runtime for each way you want to start an ACP program. Each daemon account owns its runtimes. You can configure them before enrollment. A saved runtime can exist while the program is stopped.
+
+## Transfer settings from a canary build
+
+If your daemon account has an `agents.json` file from an earlier canary, transfer it before adding runtimes. The new daemon reads only `runtimes.json`. An empty list can mean the transfer is still pending. For a fresh installation, skip to [the dashboard](#use-the-dashboard) or [the daemon CLI](#use-the-daemon-cli).
+
+1. Pause automation, [update the gateway and proxy](daemon-setup.md#start-the-gateway) and stop the old daemon. Work in the daemon account's `~/.agent-gateway/` directory or its persistent container volume. Make a private backup. Keep the directory at mode 0700 and the files at 0600, owned by that account.
+2. Copy the contents of `agents.json` into a new private `runtimes.json`. Change only the top-level key from `agents` to `runtimes`. Keep IDs, command paths, arguments, environment variables and source details. If the destination already exists, merge the entries by ID and review any conflicts before saving. Keep each ID once.
+3. To retain last check results, copy `agent-checks.json` to `runtime-checks.json` if the destination is absent. Only unchanged definitions with matching IDs keep their results. Leave `config.json`, the old files and any referenced programs under `agents/` in place.
+4. Upgrade the daemon and CLI. Change the command group in scripts from `agents` to `runtimes` and [update HTTP clients](management-api.md#manage-runtimes-on-one-connected-host). Restart the daemon and compare the IDs and check results in the dashboard and [CLI list](#use-the-daemon-cli) before resuming automation.
+
+To roll back, pause writes, stop the daemon and back up the new files. Restore both earlier builds, their proxy settings and clients. Use the original files or merge later edits back under the `agents` key. Keep every directory referenced by a saved command.
+
+## Use the dashboard
+
+1. On **Daemons**, choose **Runtimes** in the host's row. Check the ID under the host name, especially if names repeat. Wait for the host to come online. Older hosts may need an upgrade.
+2. Choose **Add runtime** and enter a **Runtime ID**. Use **Detected** to scan installed programs and **Rescan** to pick up changes. Use **ACP Registry** to search available distributions and see missing prerequisites. Use **Custom** for your own executable, literal arguments and environment variables.
+3. Choose **Review**. Check the host, runtime ID, command or package and any download notice. **Cancel** leaves the host unchanged. **Add and check** executes the program under the daemon account and saves the runtime if initialization succeeds.
+4. Choose **Check** for one saved program or **Check all** for a separate result per ID. **Refresh** reads the runtimes and their last check results without launching any programs.
+
+Use **Edit** to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds. Use **Remove**, then **Remove runtime**, to delete just the selected runtime.
+
+For the same actions from a script, see [Manage runtimes over HTTP](management-api.md#manage-runtimes-on-one-connected-host).
+
+## Edit runtimes directly
+
+Use the account's `~/.agent-gateway/runtimes.json`. Keep the directory private (0700) and the file owned by the account (0600), without links. Leave `config.json` for enrollment. A missing configuration file means an empty list.
+
+Replace the example executable with a program you trust.
+
+```json
+{
+  "runtimes": {
+    "work": {
+      "command": "/opt/tools/my-agent",
+      "args": ["acp"],
+      "env": { "AGENT_PROFILE": "work" }
+    }
+  }
+}
+```
+
+Choose a unique ID of 1–64 lowercase letters, digits, hyphens or underscores. Start with a letter or digit. Two IDs can use the same executable. Use an absolute path or a command name. Supply each argument separately. Environment names start with a letter or underscore and can also contain digits after the first character. Values are strings. Both settings are optional.
+
+The next operation reads your edits without a restart. Fix duplicate keys, invalid entries or permissions before continuing. Avoid editing during a save. The daemon checks for changes before committing, but an editor can race the final file rename.
+
+## Find installed programs
+
+A scan looks for Hermes ACP, OpenCode with its ACP subcommand, Codex ACP and Claude Agent ACP. A base Codex or Claude CLI gives you an adapter suggestion. Scans run offline and execute nothing.
+
+The daemon searches absolute PATH entries, `~/.local/bin`, its Node directory, Homebrew's `/opt/homebrew/bin` on macOS and system directories. It skips relative paths, project package bins and temporary npx paths. Use an absolute path for tools installed elsewhere.
+
+## Choose a Registry distribution
+
+Browsing the [stable ACP Registry](https://agentclientprotocol.com/registry) fetches metadata only. Before confirming, check the publisher, source, version and host requirements. Only run software you trust. It gets the daemon account's permissions. If a selection changes, refresh and review it again.
+
+| Distribution | What happens when you confirm                                                  |
+| ------------ | ------------------------------------------------------------------------------ |
+| npx          | Requires npx and Node. The runner can download an npm package into its cache.  |
+| uvx          | Requires uvx. The runner can fetch a Python package into its cache.            |
+| Binary       | Downloads the compatible macOS or Linux build for the host CPU and Linux libc. |
+
+An explicit package pin takes precedence. Otherwise the entry version supplies the pin. For example, the npm package `@owner/example` at entry version `1.2.3` becomes `@owner/example@1.2.3`. A Python pin of `example==1.0.0` becomes `example@1.0.0`. Runners manage their own caches and can need network access again. A new Registry release leaves your saved version alone.
+
+The daemon checks a supplied SHA-256 digest before unpacking. Without a digest, you rely on the download source. Each installation gets a private directory under `~/.agent-gateway/runtimes/`. Later checks use the saved executable. Removing a runtime keeps installed software and runner caches. Check for other runtimes using the same files before deleting them yourself.
+
+## Interpret a check
+
+Each runtime shows **Unchecked** until the daemon has a result for its current settings. The daemon keeps the last **Passed** or **Failed** result across page reloads and restarts in the account's private `~/.agent-gateway/runtime-checks.json`. Changes to other runtimes leave that result intact. Run **Check** again after updating the program or its execution environment.
+
+A successful check means the program answered ACP v1 initialization over stdio. The daemon closes it immediately, without opening a session, prompting a model or starting sign-in. Advertised capabilities and login methods do not establish provider access.
+
+| Result                                     | What to do                                                                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `launch_failed`                            | Check the executable, interpreter, permissions and service search path.                                                                          |
+| `incompatible_version` or `protocol_error` | Check that the selected adapter speaks ACP v1 and writes only protocol messages to stdout.                                                       |
+| `auth_required`                            | Configure provider access yourself in the account, service or container that runs the daemon.                                                    |
+| `output_limit` or `timeout`                | Check diagnostics locally, package availability and startup time. The daemon limits output to 1 MiB and allows 90 seconds including acquisition. |
+| `stale_revision` or `selection_changed`    | Refresh the list or source and review the current settings.                                                                                      |
+| `outcome_unknown`                          | Read the saved list again before retrying. The previous request may have finished.                                                               |
+
+A failed check leaves earlier settings in place. Failure of a runtime does not change the host's connection status.
+
+## Use the daemon CLI
+
+With the daemon CLI on your PATH, open the interactive wizard from the account that will run the program.
+
+```sh
+agent-gateway-daemon runtimes configure
+```
+
+The wizard opens with the configured runtimes for this account. Use the arrow keys to move and **Enter** to select. Press **Esc** to go back or exit from the list.
+
+1. Select **Add runtime** and enter a unique **Runtime ID**. To replace a runtime, select the existing runtime and choose **Replace runtime**. This keeps the ID and replaces all its settings if the check succeeds.
+2. Choose a source.
+   - **Detected** lists installed programs. Select **Rescan** to refresh the list or choose a program marked **ACP adapter missing** to find its adapter in the Registry.
+   - **ACP Registry** lets you filter the list by typing a name or distribution.
+   - **Custom** lets you enter an executable, add arguments and environment variables individually, then select **Review command**. Environment values stay hidden.
+3. Review the ID, launch source and any download notice. **Add and check** or **Replace and check** runs the software under the displayed account. Type **y** and press **Enter** to proceed. Press **Enter** alone to cancel without running or saving anything.
+
+To remove a runtime, select the runtime and choose **Remove runtime**. Check the ID, type **y** and press **Enter**. Installed software stays on the host. The wizard refreshes the list after each change.
+
+List configured IDs, check one runtime or check all runtimes. These commands work without a terminal, including before enrollment. A failed check gives a nonzero exit status. Checking all runtimes prints a separate result for each.
+
+```sh
+agent-gateway-daemon runtimes list
+agent-gateway-daemon runtimes check work
+agent-gateway-daemon runtimes check
+```
+
+Remove just the work runtime when you no longer need it.
+
+```sh
+agent-gateway-daemon runtimes remove work
+```

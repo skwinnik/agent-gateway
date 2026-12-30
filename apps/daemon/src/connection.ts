@@ -5,8 +5,8 @@ import {
   codes,
   endpoint,
   maxMessage,
-  agentProtocol,
-  maxAgentMessage,
+  runtimeProtocol,
+  maxRuntimeMessage,
   response,
   subprotocol,
   type Request,
@@ -68,16 +68,20 @@ export async function connect(
   settings: Connection,
   signal: AbortSignal,
   ca?: Buffer,
-  runtime = false,
+  registration = false,
 ) {
   const opts = options(settings);
   signal.throwIfAborted();
   const tls = ca ? { ca } : localTLS(settings.url);
-  const ws = new WebSocket(settings.url, runtime ? [agentProtocol, subprotocol] : subprotocol, {
-    ...opts,
-    ...tls,
-    maxPayload: runtime ? maxAgentMessage : maxMessage,
-  });
+  const ws = new WebSocket(
+    settings.url,
+    registration ? [runtimeProtocol, subprotocol] : subprotocol,
+    {
+      ...opts,
+      ...tls,
+      maxPayload: registration ? maxRuntimeMessage : maxMessage,
+    },
+  );
   const stop = () => ws.terminate();
   signal.addEventListener("abort", stop, { once: true });
   ws.once("close", () => signal.removeEventListener("abort", stop));
@@ -102,7 +106,8 @@ export async function connect(
       ws.terminate();
     });
     ws.once("open", () => {
-      if (ws.protocol === subprotocol || (runtime && ws.protocol === agentProtocol)) resolve();
+      if (ws.protocol === subprotocol || (registration && ws.protocol === runtimeProtocol))
+        resolve();
       else {
         reject(new Diagnostic("Incompatible gateway protocol."));
         ws.terminate();

@@ -1,21 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type WebSocket from "ws";
 import {
-  AgentError,
-  agentProtocol,
-  agentRequest,
+  RuntimeError,
+  runtimeProtocol,
+  runtimeRequest,
   gatewayDeadline,
-  maxAgentCalls,
+  maxRuntimeCalls,
   readReply,
-  type AgentResult,
-  type AgentMethod,
+  type RuntimeResult,
+  type RuntimeMethod,
 } from "@agent-gateway/protocol";
 
 export type RemoteCall = (
   daemon: string,
-  method: AgentMethod,
+  method: RuntimeMethod,
   params: unknown,
-) => Promise<AgentResult>;
+) => Promise<RuntimeResult>;
 
 // One instance per registration. A replacement has a fresh pending map.
 export class Remote {
@@ -24,22 +24,22 @@ export class Remote {
   constructor(ws: WebSocket) {
     this.ws = ws;
   }
-  async call(method: AgentMethod, params: unknown) {
-    if (this.ws.protocol !== agentProtocol) throw new AgentError("unsupported_daemon");
-    if (this.pending.size >= maxAgentCalls) throw new AgentError("busy");
+  async call(method: RuntimeMethod, params: unknown) {
+    if (this.ws.protocol !== runtimeProtocol) throw new RuntimeError("unsupported_daemon");
+    if (this.pending.size >= maxRuntimeCalls) throw new RuntimeError("busy");
     const id = randomUUID();
-    const request = agentRequest.parse({ jsonrpc: "2.0", method, id, params });
-    return new Promise<AgentResult>((resolve, reject) => {
+    const request = runtimeRequest.parse({ jsonrpc: "2.0", method, id, params });
+    return new Promise<RuntimeResult>((resolve, reject) => {
       const finish = (reply?: unknown) => {
         if (!this.pending.delete(id)) return;
         clearTimeout(timer);
         try {
           const result = readReply(method, reply);
           if (
-            "agentId" in request.params &&
-            (!("agentId" in result) || result.agentId !== request.params.agentId)
+            "runtimeId" in request.params &&
+            (!("runtimeId" in result) || result.runtimeId !== request.params.runtimeId)
           )
-            throw new AgentError("outcome_unknown");
+            throw new RuntimeError("outcome_unknown");
           resolve(result);
         } catch (error) {
           reject(error);

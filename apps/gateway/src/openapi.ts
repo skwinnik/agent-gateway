@@ -1,12 +1,18 @@
-import { daemonId, agentId, agentFailures, revision, maxAgentBody } from "@agent-gateway/protocol";
+import {
+  daemonId,
+  runtimeId,
+  runtimeFailures,
+  revision,
+  maxRuntimeBody,
+} from "@agent-gateway/protocol";
 import { z } from "zod";
 import {
   api,
   failures,
   maxBodyBytes,
-  agentMethods,
-  agentApi,
-  agentResults,
+  runtimeMethods,
+  runtimeApi,
+  runtimeResults,
   needsRevision,
 } from "./contract";
 
@@ -98,7 +104,7 @@ const examples = {
 };
 const errors = Object.fromEntries(
   [400, 404, 409, 422, 502, 503, 504].map((status) => {
-    const entries = Object.entries(agentFailures).filter(([, value]) => value[0] === status);
+    const entries = Object.entries(runtimeFailures).filter(([, value]) => value[0] === status);
     const codes = entries.map(([key]) => key);
     if (status === 404) codes.push("daemon_not_found");
     return [
@@ -114,17 +120,17 @@ const errors = Object.fromEntries(
     ];
   }),
 );
-for (const method of agentMethods) {
-  const route = agentApi[method];
+for (const method of runtimeMethods) {
+  const route = runtimeApi[method];
   const parameters: { name: string; in: string; required: boolean; schema: unknown }[] = [
     { name: "daemonId", in: "path", required: true, schema: z.toJSONSchema(daemonId) },
   ];
-  if (route.path.includes("{agentId}"))
+  if (route.path.includes("{runtimeId}"))
     parameters.push({
-      name: "agentId",
+      name: "runtimeId",
       in: "path",
       required: true,
-      schema: z.toJSONSchema(agentId),
+      schema: z.toJSONSchema(runtimeId),
     });
   if (needsRevision(method))
     parameters.push({
@@ -137,21 +143,21 @@ for (const method of agentMethods) {
   paths[route.path][route.method.toLowerCase()] = {
     operationId: method,
     summary: route.summary,
-    tags: ["Agents"],
+    tags: ["Runtimes"],
     parameters,
     description:
       "Use the current daemon ID. Settings are write-only. Checks verify initialization only. Refresh after conflicts or uncertain outcomes. Never automatically repeat a launch.",
     ...("input" in route && {
       requestBody: {
         required: true,
-        description: `Maximum ${maxAgentBody} bytes. Copy the fingerprint and selection fields from discovery. Confirming may download and run third-party software.`,
+        description: `Maximum ${maxRuntimeBody} bytes. Copy the fingerprint and selection fields from discovery. Confirming may download and run third-party software.`,
         content: {
           "application/json": {
             schema: z.toJSONSchema(route.input),
             examples: Object.fromEntries(
               Object.entries(examples).map(([key, selection]) => [
                 key,
-                { value: { ...(method === "agents.add" && { agentId: "work" }), selection } },
+                { value: { ...(method === "runtimes.add" && { runtimeId: "work" }), selection } },
               ]),
             ),
           },
@@ -159,7 +165,7 @@ for (const method of agentMethods) {
       },
     }),
     responses: {
-      [route.status]: { description: route.summary, content: json(agentResults[method]) },
+      [route.status]: { description: route.summary, content: json(runtimeResults[method]) },
       ...common,
       ...errors,
     },

@@ -47,11 +47,17 @@ Start the HTTPS listener with a certificate and private key in
 PEM format. By default it listens on loopback port 8443. Forward WebSocket
 upgrades from the public endpoint to that listener over TLS, preserving
 the path and the WebSocket subprotocol offers and response. Enrollment uses
-`agent-gateway.v1`. Runtime connections offer `agent-gateway.v1.agents`
-and `agent-gateway.v1`. Forward both through your proxy and allow replies
-up to 1 MiB. Upgrade the gateway first, then the daemon. If either peer
-only supports the original protocol, the daemon can still register and
-reconnect. Remote agent controls require both upgrades.
+`agent-gateway.v1`. For registration the daemon offers
+`agent-gateway.v1.runtimes` and `agent-gateway.v1`. Forward both through
+your proxy and allow replies up to 1 MiB.
+
+Upgrade the gateway first, then the daemon. A peer that supports only
+the original protocol or the earlier canary extension can still register
+and reconnect over the base protocol. The host can appear online while
+the dashboard reports `unsupported_daemon`. Remote runtime controls require
+both peers and the proxy to support `agent-gateway.v1.runtimes`.
+[Transfer canary settings](runtimes.md#transfer-settings-from-a-canary-build)
+before adding runtimes on a previously configured host.
 
 ```sh
 npx -y @skwinnik/agent-gateway@0.1.0 serve --url 'wss://gateway.example.com/daemon/ws' \
@@ -284,7 +290,7 @@ npx -y @skwinnik/agent-gateway-daemon@0.1.0 setup
 ```
 
 On macOS, setup writes `~/Library/LaunchAgents/com.agent-gateway.daemon.plist`.
-Both platforms use a local copy of the runtime in `~/.agent-gateway/bin`
+Both platforms use a local copy of the daemon in `~/.agent-gateway/bin`
 without loading shell profiles. Keep Node.js and the home directory available
 at startup. An online daemon does not guarantee access to keychain credentials.
 
@@ -323,7 +329,7 @@ npx -y @skwinnik/agent-gateway-daemon@0.1.0 restart
 ```
 
 Uninstall stops the service and removes automatic startup and the staged
-runtime. It retains `~/.agent-gateway/config.json` and
+daemon executable. It retains `~/.agent-gateway/config.json` and
 `~/.agent-gateway/daemon.log`. Protect the saved key and headers.
 To retire the host, also [delete its gateway record](#delete-a-daemon-from-the-gateway).
 
@@ -418,15 +424,15 @@ An acknowledged connection is `online`. A previously registered daemon is
   exists, run a replacement command for that ID. If it was deleted,
   [enroll the host under a new ID](#delete-a-daemon-from-the-gateway).
 
-## Choose the agent execution environment
+## Choose where runtimes execute
 
-The [agent commands](agents.md#use-the-daemon-cli) report the account, home and execution mode. With the daemon stopped, **direct** uses your current environment. A running foreground daemon reports **run** and a staged service reports **service**. Both accept local requests through the account's private agent socket even when disconnected. If an older daemon holds the runtime lock, stop it or upgrade it first.
+The [runtime commands](runtimes.md#use-the-daemon-cli) report the account, home and execution mode. With the daemon stopped, **direct** uses your current environment. A running foreground daemon reports **run** and a staged service reports **service**. Both accept local requests through the account's private `runtimes.sock` socket even when disconnected. If an older daemon holds the daemon process lock, stop it or upgrade it first.
 
-Install agents and configure provider access in the environment that will execute them. Shell profile settings may be absent from a service. Check again after installing or restarting a service. In a container, install the tools in the image and keep the volume mounted at `/home/node/.agent-gateway` across replacements. Executables saved outside the volume must also exist in the new image.
+Install ACP programs and configure provider access in the environment that will execute them. Shell profile settings may be absent from a service. Check again after installing or restarting a service. In a container, install the tools in the image and keep the volume mounted at `/home/node/.agent-gateway` across replacements. Executables saved outside the volume must also exist in the new image.
 
-For a running daemon container named `daemon`, check its profiles inside the container.
+For a running daemon container named `daemon`, check its runtimes inside the container.
 
 ```sh
-docker exec daemon agent-gateway-daemon agents list
-docker exec daemon agent-gateway-daemon agents check
+docker exec daemon agent-gateway-daemon runtimes list
+docker exec daemon agent-gateway-daemon runtimes check
 ```

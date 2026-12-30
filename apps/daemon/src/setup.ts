@@ -34,7 +34,7 @@ export async function setup(
   try {
     const previous = await inspect(host);
     if (previous?.mode === "run") throw new Diagnostic("Stop the foreground daemon before setup.");
-    if (!previous) release = lock(host, "runtime");
+    if (!previous) release = lock(host, "daemon");
     const launch = preflight(host, "setup", options, () => {
       accessSync(source, constants.R_OK);
       check();

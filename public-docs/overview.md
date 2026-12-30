@@ -12,11 +12,17 @@ changes. Keep management access private. Anyone who can reach the dashboard
 or API can create and permanently delete daemons and run software as connected daemon accounts
 without a login.
 
-[Configure agents on a host](agents.md) before enrollment or
-[use the dashboard](agents.md#use-the-dashboard) after the host connects.
-You can also [manage agents over HTTP](management-api.md#manage-agents-on-one-connected-host).
-A successful check confirms ACP v1 compatibility. You manage provider
-access on the host.
+[Transfer settings from an earlier canary](runtimes.md#transfer-settings-from-a-canary-build)
+before adding runtimes on a previously configured host.
+
+A **runtime** saves how a daemon starts an ACP program. You can save several
+runtimes for the same program with different arguments and environment settings.
+
+[Configure runtimes on a host](runtimes.md) before enrollment or
+[use the dashboard](runtimes.md#use-the-dashboard) after the host connects.
+You can also [manage runtimes over HTTP](management-api.md#manage-runtimes-on-one-connected-host).
+A successful check confirms ACP v1 compatibility. The daemon closes the
+program without opening a session or checking provider access.
 
 [Delete a daemon from the gateway](daemon-setup.md#delete-a-daemon-from-the-gateway)
 to retire a host or discard a pending registration. To keep the ID for

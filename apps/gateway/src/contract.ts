@@ -1,4 +1,4 @@
-import { daemonId, agentId, selection, agentResults } from "@agent-gateway/protocol";
+import { daemonId, runtimeId, selection, runtimeResults } from "@agent-gateway/protocol";
 import { z } from "zod";
 
 export const mode = z.enum(["run", "setup"]);
@@ -75,56 +75,56 @@ export const api = {
   },
 } as const;
 const host = api.detail.path;
-const profiles = host + "/agents";
-const profile = profiles + "/{agentId}";
-export const agentApi = {
-  "agents.list": {
+const runtimes = host + "/runtimes";
+const runtime = runtimes + "/{runtimeId}";
+export const runtimeApi = {
+  "runtimes.list": {
     method: "GET",
-    path: profiles,
+    path: runtimes,
     status: 200,
-    summary: "List configured agents, last check results and configuration revision",
+    summary: "List configured runtimes, last check results and configuration revision",
   },
-  "agents.discover": {
+  "runtimes.discover": {
     method: "GET",
-    path: host + "/agent-candidates",
+    path: host + "/runtime-candidates",
     status: 200,
     summary: "Scan installed programs without executing them",
   },
-  "agents.registry": {
+  "runtimes.registry": {
     method: "GET",
-    path: host + "/agent-registry",
+    path: host + "/runtime-registry",
     status: 200,
     summary: "Read the stable ACP Registry for this host",
   },
-  "agents.add": {
+  "runtimes.add": {
     method: "POST",
-    path: profiles,
+    path: runtimes,
     status: 201,
-    summary: "Run, check and save a new agent",
-    input: z.strictObject({ agentId, selection }),
+    summary: "Run, check and save a new runtime",
+    input: z.strictObject({ runtimeId, selection }),
   },
-  "agents.replace": {
+  "runtimes.replace": {
     method: "PUT",
-    path: profile,
+    path: runtime,
     status: 200,
-    summary: "Run, check and replace all settings for an agent",
+    summary: "Run, check and replace all settings for a runtime",
     input: z.strictObject({ selection }),
   },
-  "agents.check": {
+  "runtimes.check": {
     method: "POST",
-    path: profile + "/check",
+    path: runtime + "/check",
     status: 200,
-    summary: "Launch a configured agent to verify ACP v1",
+    summary: "Launch the configured program to verify ACP v1",
   },
-  "agents.remove": {
+  "runtimes.remove": {
     method: "DELETE",
-    path: profile,
+    path: runtime,
     status: 200,
-    summary: "Remove one profile and retain installed software",
+    summary: "Remove one runtime and retain installed software",
   },
 } as const;
-export const agentMethods = Object.keys(agentApi) as (keyof typeof agentApi)[];
-export function needsRevision(method: keyof typeof agentApi) {
-  return method === "agents.add" || method === "agents.replace" || method === "agents.remove";
+export const runtimeMethods = Object.keys(runtimeApi) as (keyof typeof runtimeApi)[];
+export function needsRevision(method: keyof typeof runtimeApi) {
+  return method === "runtimes.add" || method === "runtimes.replace" || method === "runtimes.remove";
 }
-export { agentResults };
+export { runtimeResults };

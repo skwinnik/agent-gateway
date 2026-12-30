@@ -1,4 +1,4 @@
-import { agentsCLI } from "./agents/cli";
+import { runtimesCLI } from "./runtimes/cli";
 import { control, type Control } from "./control";
 import { launch } from "./launch";
 import type { Host, LaunchOptions } from "./local";
@@ -23,8 +23,8 @@ export class DaemonService {
     return this.withSignal((signal) => launch(this.host, options, signal, installation));
   }
 
-  agents(args: string[]) {
-    return this.withSignal((signal) => agentsCLI(this.host, args, signal));
+  runtimes(args: string[]) {
+    return this.withSignal((signal) => runtimesCLI(this.host, args, signal));
   }
 
   private async withSignal(work: (signal: AbortSignal) => Promise<void>) {
