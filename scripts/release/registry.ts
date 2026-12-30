@@ -76,9 +76,6 @@ export type Registries = ReturnType<typeof registries>;
 export const fixedTag = (m: Manifest) => (m.channel === "stable" ? m.version : "sha-" + m.sha);
 export const stagingTag = (m: Manifest) => "staging-" + m.sha;
 
-// Remove after npm latest points at the first stable release.
-export const initialCanary = (version: string) => /^0\.1\.1-canary\.[1-9]\d*$/.test(version);
-
 function matches(actual: string | undefined, expected: string, description: string) {
   if (actual === undefined) return false;
   if (actual !== expected) throw Error("Conflicting content for " + description);
@@ -90,7 +87,7 @@ export async function upload(m: Manifest, r: Registries) {
   const npmMatches = async (app: App) => {
     const meta = await r.metadata(app);
     const opposite = m.channel === "canary" ? "latest" : "canary";
-    if (meta["dist-tags"][opposite] === m.version && !initialCanary(m.version))
+    if (meta["dist-tags"][opposite] === m.version)
       throw Error(`Unexpected cross-channel npm tag: ${app}@${opposite}`);
     const pkg = meta.versions[m.version];
     if (pkg && pkg.agentGatewayCommit !== m.sha)
