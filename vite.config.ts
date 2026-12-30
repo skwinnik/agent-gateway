@@ -6,7 +6,11 @@ export default defineConfig({
     "*.{json,jsonc,md,yaml,yml}": "vp fmt --check --no-error-on-unmatched-pattern",
   },
   test: {
-    include: ["apps/*/src/**/*.spec.ts", "packages/*/src/**/*.spec.ts"],
+    include: [
+      "apps/*/src/**/*.spec.ts",
+      "packages/*/src/**/*.spec.ts",
+      "scripts/release/**/*.spec.ts",
+    ],
   },
   fmt: {
     ignorePatterns: [".agents/skills/**", "CHANGELOG.md", ".release-please-manifest.json"],

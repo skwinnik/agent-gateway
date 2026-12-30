@@ -22,11 +22,11 @@ jobs:
       - run: pnpm check
       - run: pnpm test
       - if: inputs.channel == 'canary'
-        run: node packages/release/src/stamp.ts
+        run: node scripts/release/stamp.ts
         env:
           VERSION: ${{ inputs.version }}
       - run: pnpm build
-      - run: node packages/release/src/pack.ts "$RUNNER_TEMP/packages"
+      - run: node scripts/release/pack.ts "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@v7
         with:
           name: packages
@@ -59,8 +59,8 @@ jobs:
         with:
           name: packages
           path: ${{ runner.temp }}/packages
-      - run: node packages/release/src/images.ts "$RUNNER_TEMP/packages" "$ARCH" "$GITHUB_SHA"
-      - run: node packages/release/src/smoke.ts "$ARCH" "$GITHUB_SHA"
+      - run: node scripts/release/images.ts "$RUNNER_TEMP/packages" "$ARCH" "$GITHUB_SHA"
+      - run: node scripts/release/smoke.ts "$ARCH" "$GITHUB_SHA"
         env:
           DOCKER_NAMESPACE: ${{ vars.DOCKER_NAMESPACE }}
       - if: inputs.channel != ''
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/inputs
-      - run: node packages/release/src/artifacts.ts "$RUNNER_TEMP/release" "$RUNNER_TEMP/inputs"
+      - run: node scripts/release/artifacts.ts "$RUNNER_TEMP/release" "$RUNNER_TEMP/inputs"
         env:
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
