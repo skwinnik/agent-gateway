@@ -6,6 +6,10 @@ Use English for all repository content and commit messages, regardless of
 the conversation language. This includes documentation, OpenSpec artifacts,
 file names, identifiers, comments, test descriptions, and user-facing text.
 
+Write applications, CLIs, shared packages, tests, helper scripts, and
+configuration written as code in TypeScript. JavaScript is allowed only
+as generated build output.
+
 ## Tooling
 
 Use pnpm from the repository root. Put applications in `apps/*` and shared
@@ -16,6 +20,9 @@ linting and type checks, and `pnpm test` for tests. Import test APIs from
 `vite-plus/test`. Define package-level `build` scripts with `vp build` for
 Vite apps or `vp pack` for libraries. Run `pnpm build` from the root to
 build in dependency order.
+
+Keep unit tests beside the code they cover, using the same basename and
+the `.spec.ts` suffix (for example, `index.ts` and `index.spec.ts`).
 
 After `vp migrate`, check for automatic `minimumReleaseAgeExclude` entries
 and remove them before verifying the lockfile.

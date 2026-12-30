@@ -1,6 +1,9 @@
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  test: {
+    include: ["apps/*/src/**/*.spec.ts", "packages/*/src/**/*.spec.ts"],
+  },
   fmt: {
     ignorePatterns: [".agents/skills/**"],
   },

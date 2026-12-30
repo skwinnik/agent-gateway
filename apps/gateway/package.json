@@ -1,0 +1,18 @@
+{
+  "name": "@agent-gateway/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp pack src/index.ts --deps.always-bundle @agent-gateway/protocol --deps.always-bundle ws --deps.always-bundle zod"
+  },
+  "devDependencies": {
+    "@agent-gateway/protocol": "workspace:*",
+    "@types/ws": "^8.18.1",
+    "vite-plus": "catalog:",
+    "ws": "8.23.4"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
