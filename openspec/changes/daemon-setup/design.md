@@ -20,6 +20,10 @@ The repository has a workspace, architecture and tooling tests. The three compon
 
 ## Decisions
 
+Write all project code in TypeScript, including applications, CLIs, shared packages, tests, helper scripts and configuration written as code. JavaScript is allowed only as generated build output. Document this rule in the root `AGENTS.md`.
+
+Use a shared TypeScript configuration with `strict: true` so both applications and the protocol library check the same message types under the same rules. Include root tooling and tests in `pnpm check`. Migrate `tests/workspace.test.mjs` to `tests/workspace.test.ts` to bring the existing workspace checks under this policy.
+
 ### 1. Provision the identity on the gateway
 
 Expose create, status, reconnect and revoke operations to the gateway operator. With no existing administration surface, use a local gateway CLI backed by a private Unix socket owned by the gateway account. This keeps provisioning off the public daemon endpoint. A future UI can call the same operations.
