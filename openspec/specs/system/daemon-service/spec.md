@@ -1,14 +1,14 @@
-# Spec Delta
+# system/daemon-service Specification
 
 ## Purpose
 
-Define how an operator runs a daemon in the foreground or as a system service with one shared configuration per OS account on macOS and Linux.
+Define how an operator runs a daemon in the foreground or as a background service with one shared configuration per OS account on macOS and Linux.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Choose how to start the daemon
 
-The host CLI SHALL accept `--url <wss-url> --token <setup-token>` and repeatable `--header "Name: value"` options with either `run` or `setup`. On a fresh host, either command SHALL enroll and start the daemon in one invocation without a separate login, manual configuration or work directory selection.
+The host CLI SHALL accept `--url <wss-url> --token <setup-token>` and repeatable `--header "Name: value"` options with either `run` or `setup`. When the launch prerequisites are met, either command SHALL enroll and start the daemon in one invocation without a separate gateway login, manual configuration or work directory selection.
 
 #### Scenario: First launch without service installation
 
@@ -69,7 +69,7 @@ On `SIGINT` or `SIGTERM`, `run` SHALL cancel pending reconnect attempts, close a
 
 ### Requirement: Wait for service registration
 
-`setup` SHALL install and start the system service and wait for confirmation of its live registration within a bounded deadline.
+`setup` SHALL install and start the platform's service and wait for confirmation of its live registration within a bounded deadline.
 
 #### Scenario: Registration times out
 
@@ -79,21 +79,48 @@ On `SIGINT` or `SIGTERM`, `run` SHALL cancel pending reconnect attempts, close a
 
 ### Requirement: Check prerequisites for the selected mode
 
-Both commands MUST validate inputs, account, persistent storage and the existing binding before redeeming a token. Only `setup` SHALL check system service support and service administration privileges. A failed check MUST leave the current configuration, any running daemon and the token unchanged.
+Both commands MUST validate inputs, account, persistent storage and the existing binding before redeeming a token. Of the two launch modes, only `setup` SHALL check service support. It MUST check the user's graphical session on macOS and service administration privileges on Linux. A failed check MUST leave the current configuration, any running daemon and the token unchanged.
 
-#### Scenario: Cannot install a system service
+#### Scenario: Cannot install a service
 
-- **WHEN** a user invokes `setup` on a host without a supported service manager, as root or without permission to elevate
+- **WHEN** a user invokes `setup` on a host without a supported service manager, as root or on Linux without permission to elevate
 - **THEN** the CLI identifies the failed prerequisite and exits unsuccessfully before enrollment
+
+#### Scenario: SSH without a macOS desktop session
+
+- **WHEN** the invoking macOS account has no graphical session and runs `setup`
+- **THEN** the CLI explains how to sign in to the desktop or use `run` and exits before enrollment without requesting elevation
+- **AND** foreground execution remains available without a graphical session
 
 #### Scenario: Saved configuration targets a different gateway
 
 - **WHEN** the supplied endpoint differs from the one configured for this user
 - **THEN** either command refuses to overwrite the binding or send saved headers to that endpoint
 
-### Requirement: Run the installed service independently of login sessions
+### Requirement: Run a user LaunchAgent on macOS
 
-The installed service SHALL run under the installing user's non-root account as a macOS system LaunchDaemon or a Linux systemd system service with `User=`. Elevated privileges MUST be limited to system service administration.
+On macOS, `setup` SHALL install a LaunchAgent for the invoking non-root user. Installation, service controls and removal MUST work without sudo or administrator access. The agent SHALL run in that user's graphical session and start at graphical login using the staged runtime and saved configuration. Startup before login is unnecessary.
+
+#### Scenario: Install over SSH while signed in to macOS
+
+- **WHEN** a user with an active graphical session invokes `setup` over SSH and disconnects after registration
+- **THEN** the LaunchAgent remains online under that account while the graphical session stays active
+- **AND** no system service or privileged helper is installed
+
+#### Scenario: The macOS user signs out and signs back in
+
+- **WHEN** the user signs out of the desktop
+- **THEN** the LaunchAgent stops with the graphical session
+- **AND** at the next graphical login it starts and reconnects without another token, shell initialization, npm download or the original npx cache
+
+#### Scenario: The macOS agent crashes
+
+- **WHEN** an enabled LaunchAgent crashes during the user's graphical session
+- **THEN** launchd attempts to restart it under the same account
+
+### Requirement: Run the Linux system service independently of login sessions
+
+On Linux, the installed service SHALL run under the installing user's non-root account as a systemd system service with `User=`. Elevated privileges MUST be limited to system service administration.
 
 #### Scenario: Last session closes
 

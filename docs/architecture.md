@@ -2,7 +2,7 @@
 
 Agent Gateway connects messaging channels to agents running on remote hosts.
 One central gateway owns conversations, routing, and access to integrations.
-Each host runs a daemon that manages local agents and their workspaces.
+Each host runs a daemon that manages local agents and their sessions.
 Telegram is the first channel.
 
 This document describes the target architecture for the first release.
@@ -26,7 +26,7 @@ the gateway.
 | Workspace path      | Responsibility                                                                                                                               |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/gateway`      | Runs channel adapters, resolves routes, checks access, stores conversations, tracks connected daemons, and connects to external MCP servers. |
-| `apps/daemon`       | Runs as a CLI service, registers local agents and workspaces, manages agent processes and sessions, and exposes tools to agents.             |
+| `apps/daemon`       | Runs in the foreground or as a background service, manages agent processes and sessions, and exposes tools to agents.                        |
 | `packages/protocol` | Defines the shared, versioned contract for messages between the gateway and daemon.                                                          |
 
 The gateway acts as the client from the user's perspective. The daemon is the
@@ -55,8 +55,8 @@ Several bots can use the same agent with different configurations. The first
 release has no agent switching, load balancing, or automatic fallback.
 
 An **Agent** is a locally configured program that speaks ACP. A **Workspace**
-identifies an allowed working directory on that host. The daemon resolves
-registered identifiers to launch commands, environment settings, and paths.
+is an existing directory on that host selected by the gateway. The daemon
+resolves agent identifiers to launch commands and environment settings.
 Agent and model provider credentials stay on the host.
 
 ## Conversations and execution
@@ -78,8 +78,9 @@ A **Turn** tracks one user request through completion, failure, or cancellation.
    An unmatched or unauthorized message never reaches an agent.
 2. The gateway finds or creates the conversation, records the message and
    turn, and resolves the bot's agent, workspace, and allowed tools.
-3. The daemon creates or reuses the conversation's ACP session and sends the
-   prompt. It runs one turn at a time per session.
+3. To start a session, the gateway sends an absolute `cwd`. The daemon checks
+   that the directory exists and is accessible. It creates or reuses the
+   conversation's ACP session and runs one turn at a time.
 4. The daemon streams agent updates and permission requests to the gateway.
    The gateway records progress and sends replies through the originating
    channel to the original chat and topic. Permission decisions and
@@ -121,11 +122,25 @@ connection to the specific agent session.
 
 ## Protocol and recovery
 
-The gateway and daemon need to exchange registration, session commands,
-streamed updates, permission decisions, and tool calls over the same connection.
-The proposed wire format is bidirectional JSON-RPC 2.0 with a versioned set of
-methods that reuse ACP content types and MCP tool schemas. Method names,
-authentication, and replay limits remain open protocol decisions.
+On macOS, `setup` installs a per-user LaunchAgent without elevation. It
+runs in the user's graphical session, independently of the SSH connection,
+and starts at desktop login. On Linux, `setup` installs a systemd system
+service that starts at boot under the installing user's account.
+
+The gateway provisions a stable daemon ID. Foreground `run` and service
+`setup` share one per-user configuration and the same JSON-RPC 2.0 protocol.
+Both negotiate `agent-gateway.v1` over outbound WSS. The host applies local
+proxy headers to each opening handshake, including reconnects.
+
+Enrollment (`daemon.enroll`) exchanges a single-use token for the ID and a
+revocable key. The host saves them with the endpoint and optional headers.
+On a separate connection, each launch or reconnect authenticates with the
+key (`daemon.auth`) and registers the daemon version and OS (`daemon.register`).
+Only a live, acknowledged registration counts as online. Setup and registration
+require no agents or workspaces.
+
+Future session commands, streamed updates, permission decisions and tool calls
+will share the registered connection. Their methods and replay limits remain open.
 
 The initial recovery design distinguishes three failures.
 

@@ -9,7 +9,7 @@ The three components in [the architecture](../../../docs/architecture.md) have n
 **Goals**
 
 - Separate the authority to install a service, enroll a host and maintain a live connection. A failed step must give the operator a specific way to recover.
-- Use one runtime and one saved identity for foreground execution in a terminal or container and for a system service. Keep the installed process independent of the SSH session, interactive shell and npm cache.
+- Use one runtime and one saved identity for foreground execution in a terminal or container and for a background service. Keep the installed process independent of the SSH session, interactive shell and npm cache.
 - Make the first gateway and daemon testable together without Telegram, a model provider or an existing agent.
 
 **Non-goals**
@@ -75,7 +75,7 @@ The gateway does not collect proxy settings or put them in the generated command
 
 ### 4. Share enrollment across launch modes
 
-Serialize local launches for the invoking account. Both commands check the platform, non-root account, endpoint, flags, saved binding, private storage and conflicting processes. Reject a concurrent foreground run or a conflict between launch modes before redeeming a token. Only `setup` checks the service manager, installed runtime prerequisites and access to elevation at this point.
+Serialize local launches for the invoking account. Both commands check the platform, non-root account, endpoint, flags, saved binding, private storage and conflicting processes. Reject a concurrent foreground run or a conflict between launch modes before redeeming a token. Only `setup` checks the service manager and installed runtime prerequisites. Verify the GUI domain and writable LaunchAgents directory on macOS. Check elevation on Linux only.
 
 With an explicit token, exchange it once and atomically save the result as described below. Otherwise load the saved configuration, or explain how to obtain a command if it is missing. Starting a new process always requires authentication and registration. Changing modes never requires new enrollment.
 
@@ -94,14 +94,16 @@ Handle `SIGINT` and `SIGTERM` in the foreground process. Enter the stopping stat
 
 Ship one npm package from `apps/daemon` containing the CLI and bundled runtime. A separate supervisor and release store would introduce a second update lifecycle. Stage the runtime under `~/.agent-gateway/bin/` and use absolute paths to Node and the installed entry point. Resolve the real invoking UID, home and account from the OS. Set a predictable working directory, HOME and PATH. Never depend on a shell profile.
 
-Run npm, networking, config writes and the daemon as the installing user. Use elevation only for narrowly scoped service operations with fixed destinations, validated account data and correctly escaped service definitions. Keep credentials out of privileged arguments, environment and service files.
+Run npm, networking, config writes and the daemon as the installing user. Use elevation only for narrowly scoped Linux service operations with fixed destinations and validated account data. Escape both service definitions and keep credentials out of privileged arguments, environment and service files.
 
-| Platform | System service                                                                                          | Startup and recovery                                                                             |
-| -------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| macOS    | Root-owned `/Library/LaunchDaemons/com.agent-gateway.daemon.<uid>.plist`, `UserName` set to the account | Bootstrap in the system domain, run at load and use `KeepAlive`. Boot out for an explicit stop.  |
-| Linux    | Root-owned `/etc/systemd/system/agent-gateway-daemon@<uid>.service`, `User=` set to the account         | Reload systemd, enable for `multi-user.target` and start. Use `Restart=on-failure` with a delay. |
+| Platform | Service definition                                                                              | Startup and recovery                                                                             |
+| -------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| macOS    | User-owned `~/Library/LaunchAgents/com.agent-gateway.daemon.plist`                              | Bootstrap in `gui/<uid>`, use `RunAtLoad` and `KeepAlive`. Boot out for an explicit stop.        |
+| Linux    | Root-owned `/etc/systemd/system/agent-gateway-daemon@<uid>.service`, `User=` set to the account | Reload systemd, enable for `multi-user.target` and start. Use `Restart=on-failure` with a delay. |
 
-System services survive logout and start without a user login. The UID distinguishes users in the global service namespace. Use a single exclusive runtime lock per account shared by foreground and supervised execution. A private local status socket reports the live process, ID, connection state and last safe error. Check the manager separately to distinguish stopped from disconnected. Avoid treating a stale PID or an old connection as proof of readiness.
+The LaunchAgent inherits the user's identity from the GUI domain. Use the same domain over SSH and from a terminal. No macOS command invokes sudo or writes system files. Closing SSH leaves an active graphical session alone. Desktop logout ends the agent and the next graphical login loads the plist. Linux keeps UID-scoped system services that survive logout and start at boot.
+
+Use a single exclusive runtime lock per account shared by foreground and supervised execution. A private local status socket reports the live process, ID, connection state and last safe error. Check the manager separately to distinguish stopped from disconnected. Avoid treating a stale PID or an old connection as proof of readiness.
 
 References include [Apple's service lifecycle](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html), [systemd user identity](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#User/Group%20Identity) and [restart policy](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#Restart=).
 
@@ -121,7 +123,7 @@ Use an owner-only directory (`0700`). After enrollment, both commands atomically
 ## Risks / Trade-offs
 
 - **Command history and process visibility** → The setup token expires quickly. Operator-supplied headers may contain long-lived secrets. Document exposure in shell history and process listings and use placeholders in examples.
-- **Boot environment differs from an SSH login** → Check Node and the home directory at installation. Document that files must be available at boot and that [macOS data protection keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains) require a user login context. Online status measures connectivity only.
+- **Service environment differs from an SSH shell** → Check Node and the home directory at installation. Linux needs those files at boot. On macOS, explain that setup requires a graphical login and recommend foreground execution for SSH-only sessions. Online status measures connectivity only.
 - **Service installation can fail after rotation** → Preflight first and retain the saved replacement key for repair. Never reactivate an invalidated key.
 - **One gateway process owns availability** → Rebuild status from new registrations after restart. Distributed coordination is outside this release.
 

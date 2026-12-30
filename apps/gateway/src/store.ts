@@ -1,0 +1,117 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import type { Credentials, Failure } from "@agent-gateway/protocol";
+
+export class GatewayError extends Error {
+  constructor(readonly category: Failure) {
+    super(category);
+  }
+}
+
+function digest(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export type Identity = { daemonId: string; generation: number };
+export type RecordInfo = { daemonId: string; name: string; firstRegistration: number | null };
+
+export class Store {
+  private db: DatabaseSync;
+  onInvalidate?: (id: string) => void;
+
+  constructor(
+    path: string,
+    private now = Date.now,
+  ) {
+    this.db = new DatabaseSync(path);
+    this.db.exec(`
+      PRAGMA busy_timeout = 5000;
+      CREATE TABLE IF NOT EXISTS daemons (
+        daemonId TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        firstRegistration INTEGER,
+        generation INTEGER NOT NULL DEFAULT 0,
+        keyDigest TEXT,
+        tokenDigest TEXT UNIQUE,
+        expires INTEGER
+      ) STRICT;
+    `);
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  create(name: string) {
+    const daemonId = randomUUID();
+    this.db.prepare("INSERT INTO daemons (daemonId, name) VALUES (?, ?)").run(daemonId, name);
+    return daemonId;
+  }
+
+  record(id: string) {
+    const row = this.db
+      .prepare("SELECT daemonId, name, firstRegistration FROM daemons WHERE daemonId = ?")
+      .get(id);
+    if (!row) throw new GatewayError("identityMismatch");
+    return row as RecordInfo;
+  }
+
+  issue(id: string) {
+    const token = "st_" + randomBytes(32).toString("base64url");
+    const result = this.db
+      .prepare("UPDATE daemons SET tokenDigest = ?, expires = ? WHERE daemonId = ?")
+      .run(digest(token), this.now() + 15 * 60_000, id);
+    if (!result.changes) throw new GatewayError("identityMismatch");
+    return token;
+  }
+
+  redeem(token: string, expectedDaemonId?: string): Credentials {
+    const key = "dk_" + randomBytes(32).toString("base64url");
+    let daemonId: string;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db
+        .prepare("SELECT daemonId FROM daemons WHERE tokenDigest = ? AND expires > ?")
+        .get(digest(token), this.now());
+      if (!row) throw new GatewayError("invalidToken");
+      daemonId = String(row.daemonId);
+      if (expectedDaemonId !== undefined && expectedDaemonId !== daemonId)
+        throw new GatewayError("identityMismatch");
+      this.db
+        .prepare(`UPDATE daemons SET generation = generation + 1,
+        keyDigest = ?, tokenDigest = NULL, expires = NULL WHERE daemonId = ?`)
+        .run(digest(key), daemonId);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.onInvalidate?.(daemonId);
+    return { daemonId, key };
+  }
+
+  authenticate({ daemonId, key }: Credentials): Identity {
+    const row = this.db
+      .prepare("SELECT generation FROM daemons WHERE daemonId = ? AND keyDigest = ?")
+      .get(daemonId, digest(key));
+    if (!row) throw new GatewayError("rejectedKey");
+    return { daemonId, generation: Number(row.generation) };
+  }
+
+  register({ daemonId, generation }: Identity) {
+    const result = this.db
+      .prepare(`UPDATE daemons SET firstRegistration = coalesce(firstRegistration, ?)
+      WHERE daemonId = ? AND generation = ? AND keyDigest IS NOT NULL`)
+      .run(this.now(), daemonId, generation);
+    if (!result.changes) throw new GatewayError("rejectedKey");
+  }
+
+  revoke(id: string) {
+    const result = this.db
+      .prepare(`UPDATE daemons SET generation = generation + 1,
+      keyDigest = NULL, tokenDigest = NULL, expires = NULL WHERE daemonId = ?`)
+      .run(id);
+    if (!result.changes) throw new GatewayError("identityMismatch");
+    this.onInvalidate?.(id);
+  }
+}

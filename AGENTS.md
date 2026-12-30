@@ -6,6 +6,10 @@ Use English for all repository content and commit messages, regardless of
 the conversation language. This includes documentation, OpenSpec artifacts,
 file names, identifiers, comments, test descriptions, and user-facing text.
 
+Write applications, CLIs, shared packages, tests, helper scripts, and
+configuration written as code in TypeScript. JavaScript is allowed only
+as generated build output.
+
 ## Tooling
 
 Use pnpm from the repository root. Put applications in `apps/*` and shared
