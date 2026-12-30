@@ -1,6 +1,11 @@
 {
   "name": "@skwinnik/agent-gateway",
   "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skwinnik/agent-gateway.git",
+    "directory": "apps/gateway"
+  },
   "bin": {
     "gateway": "dist/index.mjs"
   },

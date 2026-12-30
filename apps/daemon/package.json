@@ -1,6 +1,11 @@
 {
   "name": "@skwinnik/agent-gateway-daemon",
   "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skwinnik/agent-gateway.git",
+    "directory": "apps/daemon"
+  },
   "bin": {
     "agent-gateway-daemon": "dist/index.mjs"
   },

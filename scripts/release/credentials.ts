@@ -1,13 +1,33 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { required } from "./github.ts";
 
+// npm exchanges the Actions identity and signs provenance for each package.
+const npmEnvironment = [
+  "ACTIONS_ID_TOKEN_REQUEST_URL",
+  "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+  "GITHUB_ACTIONS",
+  "GITHUB_EVENT_NAME",
+  "GITHUB_REF",
+  "GITHUB_REPOSITORY",
+  "GITHUB_REPOSITORY_ID",
+  "GITHUB_REPOSITORY_OWNER_ID",
+  "GITHUB_RUN_ATTEMPT",
+  "GITHUB_RUN_ID",
+  "GITHUB_SERVER_URL",
+  "GITHUB_SHA",
+  "GITHUB_WORKFLOW_REF",
+  "RUNNER_ENVIRONMENT",
+];
+
 export function settings() {
   assert(
-    process.env.GITHUB_EVENT_NAME === "push" && process.env.GITHUB_REF === "refs/heads/main",
+    process.env.GITHUB_ACTIONS === "true" &&
+      process.env.GITHUB_EVENT_NAME === "push" &&
+      process.env.GITHUB_REF === "refs/heads/main",
     "Expected main push",
   );
   const namespace = required("DOCKER_NAMESPACE");
@@ -16,7 +36,7 @@ export function settings() {
     namespace,
     username: required("DOCKER_USERNAME"),
     docker: required("DOCKER_TOKEN"),
-    npm: required("NPM_TOKEN"),
+    npm: Object.fromEntries(npmEnvironment.map((name) => [name, required(name)])),
   };
 }
 
@@ -32,19 +52,16 @@ export async function authenticated(
   const { namespace, username, docker, npm } = settings();
   const cwd = mkdtempSync(join(tmpdir(), "registries-"));
   try {
-    const npmrc = join(cwd, ".npmrc");
     const auth = join(cwd, "auth.json");
-    writeFileSync(npmrc, "//registry.npmjs.org/:_authToken=" + npm + "\n", { mode: 0o600 });
     const command: Command = (tool, args, allowMissing) => {
       const result = spawnSync(tool, args, {
         cwd,
         env: {
           PATH: process.env.PATH,
           HOME: cwd,
-          npm_config_userconfig: npmrc,
-          REGISTRY_AUTH_FILE: auth,
+          ...(tool === "npm" ? npm : { REGISTRY_AUTH_FILE: auth }),
         },
-        input: args[0] === "login" ? docker + "\n" : undefined,
+        input: tool === "skopeo" && args[0] === "login" ? docker + "\n" : undefined,
         timeout: 600000,
       });
       if (result.status === 0) return result.stdout;
@@ -52,7 +69,6 @@ export async function authenticated(
         return;
       throw Error(`${tool} ${args[0]} failed (exit ${result.status})`);
     };
-    command("npm", ["whoami", "--registry=https://registry.npmjs.org"]);
     command("skopeo", ["login", "--username", username, "--password-stdin", "docker.io"]);
     await publish(namespace, command);
   } finally {
