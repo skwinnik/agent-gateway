@@ -1,4 +1,12 @@
 import {
+  resources,
+  historyFailures,
+  type AgentInput,
+  type AgentEdit,
+  type Metadata,
+  type Filters,
+} from "./resources";
+import {
   runtimeApi,
   runtimeResults,
   needsRevision,
@@ -15,20 +23,35 @@ import {
   type RuntimeParams,
 } from "@agent-gateway/protocol";
 
+export class ManagementError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 export class DaemonNotFound extends Error {}
 
 async function request<T>(
   route: { method: string; status: number; result: { parse(value: unknown): T } },
   path: string,
-  body?: Creation,
+  body?: object,
 ) {
   const response = await fetch(path, {
     method: route.method,
     ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
-  if (response.status === 404 && (await response.json()).error?.code === failures[404].code)
-    throw new DaemonNotFound(failures[404].message);
-  if (response.status !== route.status) throw Error("Management request failed");
+  if (response.status !== route.status) {
+    const code = (await response.json()).error?.code;
+    if (response.status === 404 && code === failures[404].code)
+      throw new DaemonNotFound(failures[404].message);
+    if (typeof code === "string" && Object.hasOwn(historyFailures, code))
+      throw new ManagementError(code, historyFailures[code as keyof typeof historyFailures][1]);
+    const runtime = runtimeCode.safeParse(code);
+    if (runtime.success) throw new RuntimeError(runtime.data);
+    throw new ManagementError("internal_error", "Management request failed.");
+  }
   return route.result.parse(response.status === 204 ? undefined : await response.json());
 }
 
@@ -74,6 +97,57 @@ async function runtimes<M extends RuntimeMethod>(
 }
 
 export const client = {
+  sendMessage: (id: string, text: string) =>
+    request(
+      resources.sendMessage,
+      resources.sendMessage.path.replace("{conversationId}", encodeURIComponent(id)),
+      resources.sendMessage.input.parse({ text }),
+    ),
+  listConversations: (filters: Filters = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters))
+      if (value !== undefined) query.set(key, String(value));
+    return request(
+      resources.listConversations,
+      resources.listConversations.path + (query.size ? "?" + query : ""),
+    );
+  },
+  createConversation: (agentId: string) =>
+    request(resources.createConversation, resources.createConversation.path, { agentId }),
+  getConversation: (id: string) =>
+    request(
+      resources.getConversation,
+      resources.getConversation.path.replace("{conversationId}", encodeURIComponent(id)),
+    ),
+  updateConversation: (id: string, edit: Metadata) =>
+    request(
+      resources.updateConversation,
+      resources.updateConversation.path.replace("{conversationId}", encodeURIComponent(id)),
+      resources.updateConversation.input.parse(edit),
+    ),
+  listAgents: () => request(resources.listAgents, resources.listAgents.path),
+  getAgent: (id: string) =>
+    request(
+      resources.getAgent,
+      resources.getAgent.path.replace("{agentId}", encodeURIComponent(id)),
+    ),
+  createAgent: (input: AgentInput) =>
+    request(
+      resources.createAgent,
+      resources.createAgent.path,
+      resources.createAgent.input.parse(input),
+    ),
+  editAgent: (id: string, input: AgentEdit) =>
+    request(
+      resources.editAgent,
+      resources.editAgent.path.replace("{agentId}", encodeURIComponent(id)),
+      resources.editAgent.input.parse(input),
+    ),
+  deleteAgent: (id: string) =>
+    request(
+      resources.deleteAgent,
+      resources.deleteAgent.path.replace("{agentId}", encodeURIComponent(id)),
+    ),
   runtimes,
   watch(snapshot: (daemons: Daemon[]) => void, failed: () => void) {
     let source: EventSource;

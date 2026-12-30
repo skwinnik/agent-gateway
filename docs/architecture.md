@@ -2,11 +2,11 @@
 
 Agent Gateway connects to daemons on remote hosts. Each daemon manages
 **Runtimes**, saved definitions for launching ACP programs. Operators can
-configure runtimes and check ACP compatibility today.
+configure runtimes, check ACP compatibility, bind gateway **Agents** and
+test them in durable Web conversations with simulated replies.
 
-The target architecture adds **Agents**, logical assistants configured at
-the gateway. The gateway will own conversations, routing and access to
-integrations. Telegram is the first planned channel. The diagram and component
+The gateway will handle channel routing and access to integrations.
+Telegram is the first planned external channel. The diagram and component
 responsibilities below include these planned features.
 
 ## Components and connections
@@ -73,11 +73,12 @@ One gateway process owns the database and live registrations. It combines
 stored identities with current registration details for CLI status, HTTP
 reads and event snapshots. The management listener defaults to loopback
 and has no login. Anyone with access can create and permanently delete
-daemons and run software as connected daemon accounts. The WSS listener
+daemons, read transcripts and workspace paths, and run software as connected daemon accounts. The WSS listener
 authenticates daemon connections independently.
 
 The dashboard deletes a daemon through `DELETE /api/v1/daemons/{daemonId}`.
-One SQLite statement removes the record, key digest and setup token digest.
+One SQLite transaction removes the record, key digest and setup token digest,
+marks dependent agents unavailable and locks their conversations.
 After it commits, the gateway closes all authenticated sockets for that ID
 and publishes one collection snapshot without it, even for a pending or
 offline daemon. The host retains its service and configuration. Only the
@@ -111,7 +112,39 @@ file keyed by a fingerprint of the ID and launch definition. The dashboard
 and CLI read these results with the runtime list. Session workflows below
 describe the target architecture.
 
-## Planned channels, routes, and agents
+## Gateway agents and conversations
+
+Each agent selects one configured runtime by `(daemonId, runtimeId)` and
+an absolute POSIX workspace path. The gateway validates a new binding against
+the current registration's runtime list without inspecting files or launching
+a program. Several agents can use the same runtime.
+
+A **Conversation** stores its own ID, source, title and ordered messages in
+`gateway.db`. Its immutable snapshot records the original daemon ID and name,
+runtime ID, workspace and agent environment revision. The display name comes
+from the agent, whose last name survives deletion. A Web send requires an
+available, live agent at the original revision and no permanent lock. The
+gateway checks this in the transaction that appends the user message and
+simulated reply, assigns the initial title and updates activity. Demo mode
+runs entirely in the gateway. Other sources allow inspection only.
+
+| Event                                                        | Agent availability and revision | Existing conversations                     |
+| ------------------------------------------------------------ | ------------------------------- | ------------------------------------------ |
+| Rename agent                                                 | Unchanged                       | Show the current name and keep permissions |
+| Change daemon, runtime or path                               | Available at the next revision  | Lock with `environment_changed`            |
+| Delete agent                                                 | Retain a tombstone              | Lock with `agent_deleted`                  |
+| Delete daemon                                                | Unavailable                     | Lock with `daemon_deleted`                 |
+| Confirm runtime removal or observe absence in a current list | Unavailable                     | Lock with `runtime_deleted`                |
+| Explicitly repair a lost binding                             | Available at the next revision  | Only new chats can accept messages         |
+| Disconnect, rotate credentials or fail a check               | Unchanged                       | Keep permissions                           |
+| Archive, restore or rename a chat                            | Unchanged                       | Only organization metadata changes         |
+
+The first lock reason and snapshot survive all later changes, including a
+return to an earlier path. Archived chats follow the same rules and stay
+archived until manually restored. A local removal followed by recreation
+between successful lists is invisible to the gateway.
+
+## Planned channels and routes
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
 bot account is a separate channel with its own credentials. A **Route** matches
@@ -127,9 +160,8 @@ same chat. A second account can reach one of those assistants independently.
 | Personal Telegram | 100  | 20    | DevOps    |
 | Work Telegram     | 200  | 30    | Developer |
 
-**Each agent selects exactly one runtime** by the pair `(daemonId, runtimeId)`.
-It also specifies a **Workspace** (an existing directory on that host),
-instructions and tool grants. For example, Developer and DevOps can share
+Future agent settings include instructions and tool grants.
+For example, Developer and DevOps can share
 `codex-work` on the same daemon. Developer might work in the application
 repository with read-only tools while DevOps uses the infrastructure
 repository with deployment tools. The first release has no runtime switching,
@@ -139,10 +171,10 @@ The daemon resolves a runtime ID to a command, arguments and environment.
 Several IDs can launch the same program with different settings. Provider
 credentials stay on the host.
 
-## Planned conversations and execution
+## Planned session execution
 
-The gateway owns the **Conversation**, a durable thread with its own ID,
-message history, and execution records. For Telegram, the gateway looks up the
+Live execution will add execution records to a conversation.
+For Telegram, the gateway will look up the
 active conversation by channel, chat, topic (if present), and agent. The two
 Developer routes above share agent configuration and keep separate histories.
 

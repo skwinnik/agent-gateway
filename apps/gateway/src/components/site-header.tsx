@@ -14,9 +14,8 @@ export function SiteHeader({ toggle, live }: { toggle: () => void; live: boolean
       >
         <PanelLeft className="size-[18px]" />
       </Button>
-      <Separator orientation="vertical" className="h-4 w-px" />
+      <Separator orientation="vertical" className="h-4 w-px md:hidden" />
       <span className="font-medium md:hidden">Agent Gateway</span>
-      <span className="hidden font-medium md:inline">Management</span>
       <span
         role="status"
         className="ml-auto flex items-center gap-2 text-xs text-muted-foreground sm:text-sm"

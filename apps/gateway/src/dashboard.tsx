@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { Agents } from "./components/agents";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { CircleAlert, LoaderCircle, Server } from "lucide-react";
 import { client } from "./client";
 import type { Daemon } from "./contract";
@@ -9,7 +10,9 @@ import { SiteHeader } from "./components/site-header";
 import { AddDaemon } from "./components/add-daemon";
 import { Button } from "./components/ui/button";
 import { useIsMobile } from "./hooks/use-mobile";
+import { useNavigation } from "./navigation";
 
+const Chats = lazy(async () => ({ default: (await import("./components/chats")).Chats }));
 function Empty() {
   return (
     <div className="grid min-h-84 place-content-center justify-items-center gap-2 rounded-xl border px-5 text-center shadow-xs">
@@ -28,6 +31,7 @@ function Empty() {
 }
 
 export function Dashboard() {
+  const route = useNavigation();
   const mobile = useIsMobile();
   const [sidebar, setSidebar] = useState(true);
   const [drawer, setDrawer] = useState(false);
@@ -58,8 +62,18 @@ export function Dashboard() {
           toggle={() => (mobile ? setDrawer(!drawer) : setSidebar(!sidebar))}
           live={live}
         />
-        <main className="mx-auto max-w-7xl px-4 py-7 sm:px-8 sm:py-10 lg:px-11">
-          {host ? (
+        <main
+          className={
+            route.page === "chats" ? "" : "mx-auto max-w-7xl px-4 py-7 sm:px-8 sm:py-10 lg:px-11"
+          }
+        >
+          {route.page === "agents" ? (
+            <Agents daemons={daemons} />
+          ) : route.page === "chats" ? (
+            <Suspense fallback={<p className="p-5">Loading chats…</p>}>
+              <Chats />
+            </Suspense>
+          ) : host ? (
             <Runtimes
               key={[host.daemonId, host.state, live, host.version].join("-")}
               host={host}

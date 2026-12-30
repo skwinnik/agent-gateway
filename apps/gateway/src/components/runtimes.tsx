@@ -295,7 +295,8 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
                 <DialogTitle>Remove {action.id}?</DialogTitle>
                 <DialogDescription>
                   Remove this runtime from {host.name} ({daemonId}). Installed software and other
-                  runtimes stay on the host.
+                  runtimes stay on the host. Agents using this runtime will become unavailable and
+                  their chats will become permanently read-only.
                 </DialogDescription>
                 <div className="flex justify-end gap-2">
                   <Button variant="outline" disabled={!!busy} onClick={() => setAction(undefined)}>

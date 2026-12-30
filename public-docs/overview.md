@@ -9,7 +9,7 @@ npm or Docker Hub.
 [Add your first daemon in the dashboard](daemon-setup.md#add-a-daemon-in-the-dashboard)
 or [manage daemons over HTTP](management-api.md). Both show live connection
 changes. Keep management access private. Anyone who can reach the dashboard
-or API can create and permanently delete daemons and run software as connected daemon accounts
+or API can read chat history and workspace paths, create and permanently delete daemons and run software as connected daemon accounts
 without a login.
 
 [Transfer settings from an earlier canary](runtimes.md#transfer-settings-from-a-canary-build)
@@ -24,6 +24,10 @@ You can also [manage runtimes over HTTP](management-api.md#manage-runtimes-on-on
 A successful check confirms ACP v1 compatibility. The daemon closes the
 program without opening a session or checking provider access.
 
+[Configure an agent](agents.md) to use a runtime and workspace on that host.
+Open [Agents](http://127.0.0.1:8080/#/agents) to manage bindings and start
+independent Web chats. Replies are simulated at the gateway.
+
 [Delete a daemon from the gateway](daemon-setup.md#delete-a-daemon-from-the-gateway)
 to retire a host or discard a pending registration. To keep the ID for
 later use, [revoke access](daemon-setup.md#check-or-restore-access).
@@ -31,3 +35,6 @@ later use, [revoke access](daemon-setup.md#check-or-restore-access).
 [Set up a daemon](daemon-setup.md) to try it in a terminal, run it in a
 container or install a background service. The macOS LaunchAgent starts
 at desktop login without sudo. The Linux systemd service starts at boot.
+
+[Review chats](chats.md) to inspect original environments, find simulated
+exchanges or restore archived history.

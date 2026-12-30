@@ -25,6 +25,26 @@ afterEach(() => {
   rmSync(dir, { recursive: true });
 });
 
+test("upgrading a daemon-only database is repeatable and retains identity and history", () => {
+  const { daemonId, token } = store.create("Build");
+  const credentials = store.redeem(token);
+  store.register(store.authenticate(credentials));
+  const replacement = store.issue(daemonId);
+  store.close();
+  db.exec("DROP TABLE messages; DROP TABLE conversations; DROP TABLE agents;");
+  for (let i = 0; i < 2; i++) {
+    store = new Store(path, () => now);
+    expect(store.authenticate(credentials)).toEqual({ daemonId, generation: 1 });
+    expect(store.records()).toEqual([{ daemonId, name: "Build", firstRegistration: now }]);
+    expect(db.prepare("SELECT * FROM agents").all()).toEqual([]);
+    expect(db.prepare("SELECT * FROM conversations").all()).toEqual([]);
+    expect(db.prepare("SELECT * FROM messages").all()).toEqual([]);
+    store.close();
+  }
+  store = new Store(path, () => now);
+  expect(store.redeem(replacement).daemonId).toBe(daemonId);
+});
+
 test("a failed initial token write rolls back the entire insert", () => {
   db.exec(`CREATE TRIGGER reject_token AFTER INSERT ON daemons WHEN NEW.tokenDigest IS NOT NULL
     BEGIN SELECT RAISE(ABORT, 'rejected'); END`);
@@ -110,4 +130,124 @@ test("a failed delete preserves the record, key and replacement token", () => {
   expect(store.record(daemonId).name).toBe("Build");
   expect(store.authenticate(credentials).daemonId).toBe(daemonId);
   expect(store.redeem(replacement).daemonId).toBe(daemonId);
+});
+
+test("shared bindings, moves, repair and deletion preserve the first lock", () => {
+  const h = store.history;
+  const input = {
+    name: "One",
+    daemonId: store.create("Host").daemonId,
+    runtimeId: "work",
+    workspace: "/app",
+  };
+  const a = h.createAgent(input);
+  const b = h.createAgent(input);
+  expect(a.agentId).not.toBe(b.agentId);
+  const chat = h.createConversation(a.agentId);
+  h.updateConversation(chat.conversationId, { archived: true });
+  const renamed = h.editAgent(a, { name: "New" });
+  expect(renamed).toMatchObject({
+    name: "New",
+    environmentRevision: 1,
+    chatCount: 1,
+    writableChatCount: 1,
+  });
+  const moved = h.editAgent(renamed, {
+    daemonId: store.create("Host").daemonId,
+    runtimeId: "other",
+    workspace: "/new",
+  });
+  expect(moved).toMatchObject({ environmentRevision: 2, chatCount: 1, writableChatCount: 0 });
+  const back = h.editAgent(moved, input);
+  expect(h.editAgent(back, input).environmentRevision).toBe(3);
+  h.transaction(() => h.invalidate(a.agentId, "runtime_deleted"));
+  const lost = h.editAgent(h.agent(a.agentId), { name: "Offline" });
+  expect(lost).toMatchObject({ available: false, environmentRevision: 3 });
+  expect(h.editAgent(lost, input)).toMatchObject({
+    available: true,
+    environmentRevision: 4,
+    writableChatCount: 0,
+  });
+  h.deleteAgent(a.agentId);
+  expect(h.agents()).toEqual([b]);
+  expect(() => h.agent(a.agentId)).toThrow("No agent");
+  expect(h.conversation(chat.conversationId).readOnlyReason).toBe("environment_changed");
+});
+
+test("independent threads, archives and ordered exchanges survive moves and restarts", () => {
+  const h = store.history;
+  const agent = h.createAgent({
+    daemonId: store.create("Host").daemonId,
+    name: "A",
+    runtimeId: "work",
+    workspace: "/app",
+  });
+  const one = h.createConversation(agent.agentId);
+  const two = h.createConversation(agent.agentId);
+  const id = one.conversationId;
+  expect(h.conversations().map((c) => c.conversationId)).toEqual([id, two.conversationId].sort());
+  h.updateConversation(id, { title: "Manual", archived: true });
+  now++;
+  const first = h.send(id, "first", () => "demo");
+  const second = h.send(id, "second", () => "reply");
+  expect(h.conversation(two.conversationId)).toEqual(two);
+  h.send(two.conversationId, "  test\n  title ", () => "demo");
+  expect(h.conversations()[0].title).toBe("test title");
+  h.editAgent(agent, { ...agent, name: "Last", workspace: "/elsewhere" });
+  h.deleteAgent(agent.agentId);
+  store.close();
+  store = new Store(path, () => now);
+  expect(store.history.conversations({ archived: true })).toMatchObject([
+    { title: "Manual", preview: "reply", canSend: false },
+  ]);
+  expect(store.history.conversation(id)).toMatchObject({
+    agentName: "Last",
+    agentDeleted: true,
+    snapshot: one.snapshot,
+    readOnlyReason: "environment_changed",
+    messages: [...first.messages, ...second.messages],
+    messageCount: 4,
+    lastActivityAt: new Date(now).toISOString(),
+  });
+});
+
+test("a failed second insert rolls back both messages and metadata", () => {
+  const h = store.history;
+  const agent = h.createAgent({
+    daemonId: store.create("Host").daemonId,
+    name: "A",
+    runtimeId: "work",
+    workspace: "/app",
+  });
+  const chat = h.createConversation(agent.agentId);
+  db.exec(`CREATE TRIGGER reject_reply AFTER INSERT ON messages WHEN NEW.role='assistant'
+    BEGIN SELECT RAISE(ABORT,'failed'); END`);
+  now++;
+  expect(() => h.send(chat.conversationId, "first", () => "demo")).toThrow("failed");
+  expect(h.conversation(chat.conversationId)).toEqual(chat);
+});
+
+test("rotation and failed chat invalidation preserve the host binding and credentials", () => {
+  const { daemonId, token } = store.create("Host");
+  store.redeem(token);
+  const a = store.history.createAgent({
+    daemonId,
+    name: "A",
+    runtimeId: "work",
+    workspace: "/work",
+  });
+  const chat = store.history.createConversation(a.agentId);
+  store.revoke(daemonId);
+  const credentials = store.redeem(store.issue(daemonId));
+  const pending = store.issue(daemonId);
+  const invalidate = vi.fn();
+  store.onInvalidate = invalidate;
+  db.exec(
+    `CREATE TRIGGER reject_lock AFTER UPDATE ON conversations BEGIN SELECT RAISE(ABORT,'failed'); END`,
+  );
+  expect(() => store.delete(daemonId)).toThrow("failed");
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(store.history.conversation(chat.conversationId)).toEqual(chat);
+  expect(store.authenticate(credentials).daemonId).toBe(daemonId);
+  expect(store.redeem(pending).daemonId).toBe(daemonId);
 });

@@ -71,7 +71,9 @@ export function DeleteDaemon({ daemonId, name, live, refresh }: Props) {
           <DialogTitle className="text-xl font-semibold">Delete daemon?</DialogTitle>
           <DialogDescription className="leading-6">
             The daemon will lose access to this gateway and any active connection will close. The
-            service and saved configuration will remain on the host. This cannot be undone.
+            service and saved configuration will remain on the host. Agents on this daemon will
+            become unavailable and their chats will become permanently read-only. This cannot be
+            undone.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-1 rounded-lg border bg-muted/50 p-3">

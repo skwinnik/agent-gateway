@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { Credentials, Failure } from "@agent-gateway/protocol";
+import { History } from "./history";
 
 export class GatewayError extends Error {
   constructor(readonly category: Failure) {
@@ -17,6 +18,7 @@ export type RecordInfo = { daemonId: string; name: string; firstRegistration: nu
 
 export class Store {
   private db: DatabaseSync;
+  readonly history: History;
   onInvalidate?: (id: string, reason: "credentials" | "deleted") => void;
 
   constructor(
@@ -24,9 +26,11 @@ export class Store {
     private now = Date.now,
   ) {
     this.db = new DatabaseSync(path);
+    this.history = new History(this.db, now);
     try {
       this.db.exec(`
       PRAGMA busy_timeout = 5000;
+      BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS daemons (
         daemonId TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -36,6 +40,32 @@ export class Store {
         tokenDigest TEXT UNIQUE,
         expires INTEGER
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS agents (
+        agentId TEXT PRIMARY KEY, name TEXT NOT NULL,
+        daemonId TEXT NOT NULL, runtimeId TEXT NOT NULL, workspace TEXT NOT NULL,
+        environmentRevision INTEGER NOT NULL DEFAULT 1,
+        unavailableReason TEXT, deletedAt TEXT,
+        createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS agent_binding ON agents(daemonId, runtimeId);
+      CREATE TABLE IF NOT EXISTS conversations (
+        conversationId TEXT PRIMARY KEY, agentId TEXT NOT NULL REFERENCES agents(agentId),
+        source TEXT NOT NULL, title TEXT, createdAt TEXT NOT NULL, lastActivityAt TEXT NOT NULL,
+        archivedAt TEXT, readOnlyReason TEXT,
+        daemonId TEXT NOT NULL, daemonName TEXT NOT NULL, runtimeId TEXT NOT NULL,
+        workspace TEXT NOT NULL, environmentRevision INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS conversation_agent ON conversations(agentId);
+      CREATE INDEX IF NOT EXISTS conversation_activity
+        ON conversations((archivedAt IS NOT NULL), lastActivityAt DESC, conversationId);
+      CREATE TABLE IF NOT EXISTS messages (
+        messageId TEXT PRIMARY KEY,
+        conversationId TEXT NOT NULL REFERENCES conversations(conversationId),
+        sequence INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+        text TEXT NOT NULL, simulated INTEGER NOT NULL, createdAt TEXT NOT NULL,
+        UNIQUE(conversationId, sequence)
+      ) STRICT;
+      COMMIT;
     `);
     } catch (error) {
       this.db.close();
@@ -137,8 +167,12 @@ export class Store {
   }
 
   delete(id: string) {
-    const result = this.db.prepare("DELETE FROM daemons WHERE daemonId = ?").run(id);
-    if (!result.changes) throw new GatewayError("identityMismatch");
+    this.history.transaction(() => {
+      const result = this.db.prepare("DELETE FROM daemons WHERE daemonId = ?").run(id);
+      if (!result.changes) throw new GatewayError("identityMismatch");
+      for (const agent of this.history.bindings(id))
+        this.history.invalidate(agent.agentId, "daemon_deleted");
+    });
     this.onInvalidate?.(id, "deleted");
   }
 }

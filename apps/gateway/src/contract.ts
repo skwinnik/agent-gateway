@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export const mode = z.enum(["run", "setup"]);
 export const maxBodyBytes = 4096;
-const name = z
+export const name = z
   .string()
   .min(1)
   .max(128)

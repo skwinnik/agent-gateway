@@ -8,7 +8,13 @@ Give operators a Web interface for testing agents and reviewing durable conversa
 
 ### Requirement: Browse conversations alongside the selected thread
 
-Chats SHALL have its own list alongside the open conversation on wide screens, separate from global navigation. Each row MUST show title, agent, source, last activity, a last-message preview when present and any read-only state. Operators MUST be able to search by title, filter by agent and active or read-only status, and reopen a chat by its own URL.
+On wide screens, Chats SHALL show the list to the right of the open conversation, separate from global navigation. Each row MUST show title, agent, source, last activity, a last-message preview when present and any read-only state. Operators MUST be able to search by title, filter by agent and reopen a chat by its own URL. A single status filter MUST offer Current (the default, writable unarchived chats), Read-only (other unarchived chats) and Archived (all archived chats regardless of access).
+
+#### Scenario: Switch the status filter
+
+- **WHEN** an operator switches from Read-only to Archived
+- **THEN** the agent and title filters stay in place
+- **AND** matching archived chats appear whether or not the operator can send messages
 
 #### Scenario: Inspect recent chats
 
@@ -89,4 +95,4 @@ Operators SHALL be able to rename, archive and manually unarchive any Web chat f
 #### Scenario: Restore a locked chat
 
 - **WHEN** the operator renames and unarchives a read-only chat
-- **THEN** it returns to Chats under the chosen title with its original messages, snapshot and read-only reason
+- **THEN** it returns to Read-only under the chosen title with its original messages, snapshot and read-only reason

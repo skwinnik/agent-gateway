@@ -167,6 +167,8 @@ test("public WSS keeps management private and separate", async () => {
       "/",
       "/docs",
       "/api/v1/daemons",
+      "/api/v1/agents",
+      "/api/v1/conversations",
       "/api/v1/openapi.json",
       "/api/v1/events",
     ]) {

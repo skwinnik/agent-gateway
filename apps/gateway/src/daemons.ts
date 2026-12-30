@@ -17,7 +17,7 @@ export class Daemons {
   constructor(
     private store: Store,
     private url: string,
-    private registration: Lookup,
+    readonly registration: Lookup,
     private localDaemon?: string,
   ) {}
 

@@ -1,12 +1,13 @@
-# Manage daemons over HTTP
+# Manage the gateway over HTTP
 
 Open the [dashboard](http://127.0.0.1:8080/) on the gateway host or use the
 same API from a script. The [interactive reference](http://127.0.0.1:8080/docs)
 runs locally. Expand the list operation, choose **Try it out**, then **Execute**.
 
 **There is no management login.** Anyone who can reach the listener can
-view all daemons, issue enrollment commands, permanently delete records
-and run software as connected daemon accounts. Keep the listener on loopback
+read transcripts and workspace paths, change agents, issue enrollment commands,
+permanently delete daemons and run software as connected daemon accounts.
+Protect the gateway database and its backups. Keep the listener on loopback
 or behind an authenticating proxy. HTTP carries commands and settings in cleartext.
 Keep the public WSS proxy separate.
 
@@ -95,7 +96,8 @@ through the private CLI. Reads never return the original command.
 ## Delete a daemon by ID
 
 **Deletion is permanent.** The gateway disconnects the host and invalidates
-its key and any unused setup token. The service and saved configuration
+its key and any unused setup token. Its agents become unavailable immediately
+and their previous chats become permanently read-only. The service and saved configuration
 remain on the host. To keep the ID for recovery, use
 [revocation](daemon-setup.md#check-or-restore-access).
 
@@ -194,7 +196,9 @@ printf '%s' "$saved" | jq .
 revision=$(printf '%s' "$saved" | jq -r .revision)
 ```
 
-Remove the example runtime while retaining installed software.
+Removing the example runtime keeps installed software. Confirmed removal
+immediately disables dependent agents and permanently locks their existing
+chats. Review [recovery after removal](runtimes.md#recover-after-removal) first.
 
 ```sh
 curl -fsS -X DELETE "$host/runtimes/demo?revision=$revision" | jq .
@@ -206,3 +210,66 @@ An HTTP 404 with `runtime_not_found` means the selected ID is missing on this
 daemon. Refresh the list and check the host and runtime IDs.
 
 On HTTP 409, inspect `error.code`. For `duplicate_id`, choose a different ID or explicitly replace the existing one. For `stale_revision`, read the runtimes again and review intervening edits. For `selection_changed`, repeat discovery before confirming. On `outcome_unknown` or a lost HTTP reply, refresh the list before taking further action. Never automatically repeat a launch or mutation. See [check results](runtimes.md#interpret-a-check) for recovery steps.
+
+## Configure an agent
+
+Use the `api` variable above and the `id` of a connected daemon with
+a [configured runtime](runtimes.md) named `work`. Adjust the runtime ID and
+absolute workspace path to match your host. The gateway lists runtimes without
+launching a program or checking the directory. A successful creation returns
+HTTP 201 and a new `agentId`. Inspect the record and change only its name.
+
+```sh
+binding=$(jq -nc --arg host "$id" '{daemonId:$host,runtimeId:"work",workspace:"/srv/app"}')
+body=$(printf '%s' "$binding" | jq -c '. + {name:"Developer"}')
+agent=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$api/agents" | jq -r .agentId)
+curl -fsS "$api/agents/$agent" | jq .
+curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"name":"Reviewer"}' "$api/agents/$agent" | jq .
+```
+
+A rename works offline. Changing the environment permanently closes all
+previously writable chats, including archived ones. Check `writableChatCount`
+before saving. To move or repair the agent, send all three environment
+fields together. For example, after recreating the same runtime, explicitly
+save the original binding to enable new chats.
+
+```sh
+curl -fsS -X PATCH -H 'Content-Type: application/json' -d "$binding" "$api/agents/$agent" | jq .
+```
+
+If you receive HTTP 409 with `agent_changed`, read the agent again and review
+its current settings before editing. Deleting the agent by ID with
+`DELETE` returns HTTP 204 and permanently closes its chats to messages.
+The gateway retains the agent's last name and all history.
+
+## Start and inspect a Web chat
+
+Supply only the agent ID. Each request creates an independent conversation.
+If creation returns HTTP 409 with `agent_unavailable`, repair the binding first.
+Use sample text without secrets. The gateway saves the user message and a
+simulated reply together. It never sends the text to a daemon or provider.
+Send nonblank text up to 16,384 characters within 65,536 bytes of JSON.
+
+```sh
+body=$(jq -nc --arg agent "$agent" '{agentId:$agent}')
+chat=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$api/conversations" | jq -r .conversationId)
+thread="$api/conversations/$chat"
+curl -fsS -H 'Content-Type: application/json' -d '{"text":"Review the build"}' "$thread/messages" | jq .messages
+curl -fsS "$thread" | jq '{snapshot, source, canSend, readOnlyReason, messages}'
+```
+
+The HTTP 201 pair has `simulated` set to false for the user and true for
+the assistant. If a reply is lost, read the thread before deciding whether
+to send again. Never automatically repeat a send. HTTP 409 with
+`conversation_read_only` means you need a new chat. With `source_read_only`,
+the source allows inspection only through this API.
+
+Rename and archive the chat, find it by title and agent, then restore it.
+Use `status=read-only` for permanently locked history. Archiving changes
+neither access nor activity order. Omit `archived` to list unarchived chats.
+
+```sh
+curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"title":"Build review","archived":true}' "$thread" | jq .archivedAt
+curl -fsS "$api/conversations?agentId=$agent&archived=true&status=active&q=build" | jq .conversations
+curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"archived":false}' "$thread" | jq .archivedAt
+```

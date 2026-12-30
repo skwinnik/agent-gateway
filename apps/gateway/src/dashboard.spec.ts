@@ -9,7 +9,36 @@ import type { Daemon } from "./contract";
 
 afterEach(() => {
   cleanup();
+  history.replaceState(null, "", "/");
   vi.restoreAllMocks();
+});
+
+test("Daemons is home and chat deep links survive a dashboard reload", () => {
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
+  vi.spyOn(client, "listConversations").mockResolvedValue({ conversations: [] });
+  vi.spyOn(client, "getConversation").mockRejectedValue(Error());
+  vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  const view = render(createElement(Dashboard));
+  expect(screen.getByRole("heading", { name: "Daemons" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Agents" }).getAttribute("href")).toBe("#/agents");
+  const id = crypto.randomUUID();
+  act(() => {
+    location.hash = "#/chats/" + id;
+    window.dispatchEvent(new Event("hashchange"));
+  });
+  expect(
+    within(screen.getByRole("navigation"))
+      .getByRole("link", { name: "Chats" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+  view.unmount();
+  render(createElement(Dashboard));
+  expect(
+    within(screen.getByRole("navigation"))
+      .getByRole("link", { name: "Chats" })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+  expect(location.hash).toBe("#/chats/" + id);
 });
 
 const pending: Daemon = {

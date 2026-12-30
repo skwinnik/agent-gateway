@@ -364,7 +364,9 @@ npx -y @skwinnik/agent-gateway@0.1.0 revoke '<id>'
 
 **Deletion is permanent.** You can delete a pending, online or offline
 daemon. The gateway disconnects the host and invalidates its key and any
-unused setup token. To keep the ID for later recovery,
+unused setup token. All agents on this daemon immediately become unavailable.
+Their existing chats, including archived chats, become permanently read-only.
+To keep the ID and chat permissions for later recovery,
 [revoke access](#check-or-restore-access) instead.
 
 1. On the **Daemons** page, find the row by its full ID. Names can repeat.
@@ -384,7 +386,9 @@ The host still expects the old ID, even after uninstall. Move
 it because it can contain proxy credentials. For a container, start with
 a fresh configuration volume. [Add a new daemon](#add-a-daemon-in-the-dashboard)
 and run its new command with any required proxy headers. Reusing the name
-still creates a new ID.
+still creates a new ID. In **Agents**, edit each affected agent, choose
+the new daemon and a configured runtime, check the workspace and save the
+binding. Start a new chat. Existing chats keep their original host details.
 
 ## Connect through a proxy
 
