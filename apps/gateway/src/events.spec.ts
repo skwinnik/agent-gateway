@@ -18,8 +18,19 @@ test("two subscribers see one snapshot per delete, including the last pending re
   const offline = store.create("Build");
   store.register(store.authenticate(store.redeem(offline.token)));
   const pending = store.create("Build");
+  const agent = store.history.createAgent({
+    daemonId: offline.daemonId,
+    name: "A",
+    runtimeId: "work",
+    workspace: "/app",
+  });
+  const chat = store.history.createConversation(agent.agentId);
   const peers = [subscriber(streams), subscriber(streams)];
   const expected = [daemons.list()];
+  peers[0].write.mockImplementationOnce(() => {
+    expect(store.history.conversation(chat.conversationId).readOnlyReason).toBe("daemon_deleted");
+    return true;
+  });
   daemons.delete(offline.daemonId);
   expected.push({ daemons: [daemons.detail(pending.daemonId)] });
   expect(() => daemons.delete(offline.daemonId)).toThrow("identityMismatch");

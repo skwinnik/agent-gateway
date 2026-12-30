@@ -20,7 +20,15 @@ To roll back, pause writes, stop the daemon and back up the new files. Restore b
 3. Choose **Review**. Check the host, runtime ID, command or package and any download notice. **Cancel** leaves the host unchanged. **Add and check** executes the program under the daemon account and saves the runtime if initialization succeeds.
 4. Choose **Check** for one saved program or **Check all** for a separate result per ID. **Refresh** reads the runtimes and their last check results without launching any programs.
 
-Use **Edit** to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds. Use **Remove**, then **Remove runtime**, to delete just the selected runtime.
+Use **Edit** to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds.
+
+**Removing a runtime affects every agent using that ID on this daemon.** Once the gateway confirms removal, those agents become unavailable immediately and all their existing chats become permanently read-only, including archived chats. Choose **Remove**, then **Remove runtime**, to delete the selected runtime.
+
+### Recover after removal
+
+After a local edit or daemon CLI removal, the gateway records the loss on its next successful runtime list that omits the ID. Choose **Refresh** in the dashboard to request that list. A failed read or check leaves bindings intact. If a removal reply was lost, refresh before deciding what to do next.
+
+If you remove and recreate the ID locally between lists, the gateway cannot detect the gap. Once the gateway has seen the loss, recreating the ID alone cannot restore access. In **Agents**, edit each affected agent and explicitly save a valid daemon, runtime and workspace. Start a new chat to use the repaired binding. Earlier chats stay locked.
 
 For the same actions from a script, see [Manage runtimes over HTTP](management-api.md#manage-runtimes-on-one-connected-host).
 
@@ -100,7 +108,7 @@ The wizard opens with the configured runtimes for this account. Use the arrow ke
    - **Custom** lets you enter an executable, add arguments and environment variables individually, then select **Review command**. Environment values stay hidden.
 3. Review the ID, launch source and any download notice. **Add and check** or **Replace and check** runs the software under the displayed account. Type **y** and press **Enter** to proceed. Press **Enter** alone to cancel without running or saving anything.
 
-To remove a runtime, select the runtime and choose **Remove runtime**. Check the ID, type **y** and press **Enter**. Installed software stays on the host. The wizard refreshes the list after each change.
+Before removing a runtime, review [how removal affects agents and chats](#recover-after-removal). Select the runtime and choose **Remove runtime**. Check the ID, type **y** and press **Enter**. Installed software stays on the host. The wizard refreshes the list after each change.
 
 List configured IDs, check one runtime or check all runtimes. These commands work without a terminal, including before enrollment. A failed check gives a nonzero exit status. Checking all runtimes prints a separate result for each.
 

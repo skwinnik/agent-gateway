@@ -1,0 +1,111 @@
+import { useState } from "react";
+import { Copy, Info, LockKeyhole } from "lucide-react";
+import type { Conversation, Summary } from "../resources";
+import { Button } from "./ui/button";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./ui/sheet";
+
+const reasons = {
+  agent_deleted: "The agent was deleted.",
+  environment_changed: "The agent’s environment changed.",
+  daemon_deleted: "The original daemon was deleted.",
+  runtime_deleted: "The original runtime was removed.",
+};
+export function sourceLabel(source: string) {
+  return source === "web" ? "Web" : source;
+}
+
+export function isWritable(chat: Summary) {
+  return chat.source === "web" && chat.status === "active" && chat.canSend;
+}
+
+function reason(chat: Conversation) {
+  if (chat.readOnlyReason)
+    return reasons[chat.readOnlyReason] + " This chat is permanently read-only.";
+  if (chat.source !== "web")
+    return "You can only review messages from this source in the dashboard.";
+  return "This chat is read-only.";
+}
+
+export function Locked({ chat, start }: { chat: Conversation; start: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-3 border-t bg-muted p-5 text-muted-foreground">
+      <LockKeyhole className="size-4" />
+      <p>{reason(chat)}</p>
+      {chat.agentAvailable && chat.source === "web" && (
+        <Button variant="outline" onClick={start}>
+          New chat
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function Details({ chat }: { chat: Conversation }) {
+  const [copy, setCopy] = useState("Copy ID");
+  const env = chat.snapshot;
+  const writable = isWritable(chat);
+  return (
+    <Sheet onOpenChange={() => setCopy("Copy ID")}>
+      <SheetTrigger asChild>
+        <Button size="icon" variant="ghost" title="Chat details" aria-label="Chat details">
+          <Info className="size-5" />
+        </Button>
+      </SheetTrigger>
+      <SheetContent aria-describedby={undefined} className="overflow-y-auto p-5">
+        <SheetTitle className="mb-1 text-lg font-semibold">Chat details</SheetTitle>
+        <div className="rounded-lg border bg-muted/50 p-3">
+          <p className="mb-1 text-xs text-muted-foreground">Conversation ID</p>
+          <code className="block text-xs break-all select-all">{chat.conversationId}</code>
+          <Button
+            size="sm"
+            className="mt-2"
+            variant="outline"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(chat.conversationId);
+                setCopy("Copied");
+              } catch {
+                setCopy("Select the ID to copy");
+              }
+            }}
+          >
+            <Copy />
+            {copy}
+          </Button>
+        </div>
+        <dl className="grid gap-3">
+          {[
+            ["Agent", chat.agentName + (chat.agentDeleted ? " (deleted)" : "")],
+            ["Agent ID", chat.agentId],
+            ["Source", sourceLabel(chat.source)],
+            ["Access", writable ? "Writable" : "Read-only"],
+            ["Archived", chat.archivedAt ? "Yes" : "No"],
+            ["Created", new Date(chat.createdAt).toLocaleString()],
+            ["Messages", chat.messageCount],
+          ].map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-4">
+              <dt className="shrink-0 text-muted-foreground">{label}</dt>
+              <dd className="text-right wrap-anywhere">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {!writable && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">{reason(chat)}</p>}
+        <h3 className="border-t pt-4 font-semibold">Original environment</h3>
+        <dl className="grid gap-3">
+          {[
+            ["Daemon", env.daemonName],
+            ["Daemon ID", env.daemonId],
+            ["Runtime", env.runtimeId],
+            ["Workspace", env.workspace],
+            ["Revision", env.environmentRevision],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <dt className="mb-1 text-xs text-muted-foreground">{label}</dt>
+              <dd className="font-mono text-[13px] wrap-anywhere">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </SheetContent>
+    </Sheet>
+  );
+}

@@ -6,6 +6,7 @@ import {
   maxRuntimeBody,
 } from "@agent-gateway/protocol";
 import { z } from "zod";
+import { filters, historyFailures, resources, resourceId } from "./resources";
 import {
   api,
   failures,
@@ -172,13 +173,87 @@ for (const method of runtimeMethods) {
   };
 }
 
+for (const [operationId, route] of Object.entries(resources)) {
+  const { path, method, summary, status, result } = route;
+  const parameters: { name: string; in: string; required: boolean; schema: unknown }[] = [];
+  const key = path.match(/\{(\w+)\}/)?.[1];
+  if (key)
+    parameters.push({ name: key, in: "path", required: true, schema: z.toJSONSchema(resourceId) });
+  const saving = route === resources.createAgent || route === resources.editAgent;
+  if (route === resources.listConversations)
+    for (const [name, schema] of Object.entries(filters.shape))
+      parameters.push({
+        name,
+        in: "query",
+        required: false,
+        schema: z.toJSONSchema(schema.unwrap()),
+      });
+  const codes: Record<string, readonly [number, string]> = {
+    ...(saving && runtimeFailures),
+    invalid_request: [400, "Check the ID, query and JSON fields."],
+    ...(saving && { daemon_not_found: [404, failures[404].message] }),
+    ...(key === "agentId" && { agent_not_found: historyFailures.agent_not_found }),
+    ...(route === resources.editAgent && { agent_changed: historyFailures.agent_changed }),
+    ...(route === resources.createConversation && {
+      agent_not_found: historyFailures.agent_not_found,
+      agent_unavailable: historyFailures.agent_unavailable,
+    }),
+    ...(key === "conversationId" && {
+      conversation_not_found: historyFailures.conversation_not_found,
+    }),
+    ...(route === resources.sendMessage && {
+      conversation_read_only: historyFailures.conversation_read_only,
+      source_read_only: historyFailures.source_read_only,
+    }),
+  };
+  const responses: Record<number, unknown> = {
+    ...common,
+    [status]: {
+      description: summary,
+      ...(status !== 204 && { content: json(result) }),
+      headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
+    },
+  };
+  for (const errorStatus of new Set(Object.values(codes).map(([s]) => s))) {
+    const entries = Object.entries(codes).filter(([, [s]]) => s === errorStatus);
+    responses[errorStatus] = {
+      description: entries.map(([code, [, message]]) => code + " — " + message).join(" "),
+      content: json(
+        z.strictObject({
+          error: z.strictObject({
+            code: z.enum(entries.map(([code]) => code)),
+            message: z.string(),
+          }),
+        }),
+      ),
+    };
+  }
+  paths[path] ??= {};
+  paths[path][method.toLowerCase()] = {
+    operationId,
+    summary,
+    parameters,
+    tags: [path.startsWith(resources.listAgents.path) ? "Agents" : "Conversations"],
+    responses,
+    ...("input" in route && {
+      requestBody: {
+        required: true,
+        description: `Maximum ${"maxBytes" in route ? route.maxBytes : maxBodyBytes} bytes of JSON.`,
+        content: {
+          "application/json": { schema: z.toJSONSchema(route.input), example: route.example },
+        },
+      },
+    }),
+  };
+}
+
 export const openapi = {
   openapi: "3.1.0",
   info: {
     title: "Agent Gateway management API",
     version: "1.0.0",
     description:
-      "No login is required. Anyone with access can create and permanently delete daemons and run software as connected daemon accounts. Protect all paths. Creating a daemon returns a private command once.",
+      "No login is required. Anyone with access can read transcripts and workspace paths, manage agents, create and permanently delete daemons and run software as connected daemon accounts. Protect all paths. Creating a daemon returns a private command once.",
   },
   paths,
 };

@@ -1,0 +1,51 @@
+/* Keep the same placeholder while Swagger UI loads the OpenAPI document. */
+.reference-skeleton {
+  display: none;
+  margin: 3rem auto;
+  width: min(91rem, 100% - 2.5rem);
+  color: #e6ebf2;
+}
+
+#reference:empty + .reference-skeleton,
+#reference:has(.loading-container > .loading) + .reference-skeleton {
+  display: block;
+}
+
+#reference .swagger-ui > .loading-container:has(.loading) {
+  display: none;
+}
+
+.reference-skeleton::before,
+.reference-skeleton::after {
+  content: "";
+  display: block;
+  border-radius: 0.375rem;
+  background-color: currentColor;
+}
+
+.reference-skeleton::before {
+  width: min(24rem, 75%);
+  height: 2rem;
+  margin-bottom: 3rem;
+}
+
+.reference-skeleton::after {
+  height: 3rem;
+  box-shadow:
+    0 4rem,
+    0 8rem,
+    0 12rem,
+    0 16rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reference-skeleton {
+    animation: pulse-reference 2s ease-in-out infinite;
+  }
+}
+
+@keyframes pulse-reference {
+  50% {
+    opacity: 0.5;
+  }
+}

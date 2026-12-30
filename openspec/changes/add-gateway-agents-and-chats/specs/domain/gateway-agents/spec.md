@@ -1,0 +1,89 @@
+# Spec Delta
+
+## Purpose
+
+Let operators configure reusable gateway agents and change their environments without losing the audit history of previous conversations.
+
+## ADDED Requirements
+
+### Requirement: Manage agents from the dashboard
+
+The dashboard SHALL keep Daemons as its landing page and provide separate Agents and Chats navigation alongside the API reference. The Agents table MUST identify each agent, its daemon, runtime, workspace, availability and chat count. It MUST support search, status filtering and actions to edit, delete, start a chat and view that agent's chats.
+
+#### Scenario: Find a specific assistant
+
+- **WHEN** an operator filters Agents by availability and searches for a name
+- **THEN** matching rows distinguish agents by ID even when names repeat
+- **AND** choosing a chat count opens Chats filtered to the selected agent, with archived chats accessible under the same filter
+
+#### Scenario: Start a test from the table
+
+- **WHEN** the operator chooses New chat on an available agent
+- **THEN** the dashboard uses that agent for the new Web conversation defined in `domain/agent-chats`
+
+### Requirement: Choose an agent's environment
+
+Creation and editing SHALL use modal dialogs with name, daemon, runtime and workspace. The operator MUST choose a configured runtime on the selected daemon and enter an absolute path on that host. Creating or changing a binding MUST NOT run a check, access the workspace or start a program.
+
+#### Scenario: Share a runtime
+
+- **WHEN** the operator creates two agents on one daemon with the same runtime and different workspaces
+- **THEN** the agents have distinct persistent IDs and independent chat histories
+- **AND** both are available for simulated chats without instructions or provider credentials
+
+#### Scenario: Change hosts during selection
+
+- **WHEN** the operator switches daemons while the first runtime list is loading
+- **THEN** the dialog clears the old selection and ignores late results for the previous daemon
+- **AND** an offline host, an unsupported host or an empty list explains why a new binding cannot be saved
+
+### Requirement: Keep renames separate from environment changes
+
+A name change alone SHALL update the agent's name across its chats without affecting their permissions. Changing the daemon ID, runtime ID or workspace MUST permanently make all previously writable chats for this agent read-only, including archived ones. The edit dialog MUST warn how many chats would lose write access before saving a changed environment.
+
+#### Scenario: Rename without moving
+
+- **WHEN** the operator edits only the name
+- **THEN** the dialog shows no environment warning and the new name appears on both active and read-only chats
+- **AND** the chats retain their titles, snapshots and access state
+
+#### Scenario: Move away and back
+
+- **WHEN** the operator changes the workspace and later restores its original value
+- **THEN** every chat created before either move remains read-only
+- **AND** a new chat uses the current workspace and starts with its own empty history
+
+#### Scenario: Cancel a move
+
+- **WHEN** the operator dismisses the edit dialog after changing the selected runtime
+- **THEN** the original binding and chat permissions remain intact
+
+### Requirement: Recover from a lost daemon or runtime
+
+Confirmed deletion of the bound daemon or loss of the runtime as defined by `system/runtime-management-api` SHALL make every affected agent unavailable and permanently close its chats to messages. The operator MUST retain access to history and agent editing. Only an explicit save of a valid replacement binding can restore availability for new chats.
+
+#### Scenario: Repair a missing binding
+
+- **WHEN** the gateway observes a runtime removal and later a runtime appears under the same ID
+- **THEN** affected agents stay unavailable and cannot be selected for new chats until the operator explicitly rebinds them
+- **AND** rebinding allows new chats while every earlier chat stays read-only
+
+#### Scenario: Lose connectivity temporarily
+
+- **WHEN** a daemon disconnects, changes credentials, reconnects or reports a failed compatibility check
+- **THEN** this alone leaves its agents' bindings and all chat permissions intact
+
+### Requirement: Delete an agent and retain history
+
+The dashboard SHALL ask for confirmation with the selected agent and affected chat count. Deletion MUST remove the agent from management and new chat choices, retain its last name for audit and make all its chats permanently read-only. Other agents sharing the runtime MUST remain unaffected.
+
+#### Scenario: Retire an agent with archived chats
+
+- **WHEN** the operator confirms deletion and later opens one of the agent's archived chats
+- **THEN** the operator sees the deleted agent's last name, historical environment and intact messages
+- **AND** restoring the chat or creating a new agent with the same name cannot enable sending
+
+#### Scenario: Cancel deletion
+
+- **WHEN** the operator dismisses confirmation
+- **THEN** the agent and its chats remain unchanged

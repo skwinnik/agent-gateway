@@ -1,0 +1,326 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  historyFailures,
+  changedBinding,
+  type Agent,
+  type AgentInput,
+  type AgentEdit,
+  type Binding,
+  type Filters,
+  type Message,
+  type Summary,
+} from "./resources";
+
+type Loss = NonNullable<Agent["unavailableReason"]>;
+type Lock = Loss | "environment_changed" | "agent_deleted";
+export class HistoryError extends Error {
+  constructor(readonly code: keyof typeof historyFailures) {
+    super(historyFailures[code][1]);
+  }
+}
+
+const writable = `c.source = 'web' AND c.readOnlyReason IS NULL AND a.deletedAt IS NULL
+  AND a.unavailableReason IS NULL AND c.environmentRevision = a.environmentRevision`;
+
+type SummaryRow = Omit<Summary, "canSend"> & { canSend: number };
+type DetailRow = SummaryRow &
+  Binding & {
+    daemonName: string;
+    environmentRevision: number;
+    readOnlyReason: Lock | null;
+    agentDeleted: number;
+    agentAvailable: number;
+    createdAt: string;
+  };
+
+const summaryQuery = `SELECT c.conversationId,c.agentId,a.name AS agentName,c.source,c.title,
+  c.archivedAt,c.lastActivityAt,
+  CASE WHEN c.readOnlyReason IS NULL THEN 'active' ELSE 'read-only' END AS status,
+  (${writable}) AS canSend,
+  (SELECT substr(text,1,160) FROM messages WHERE conversationId=c.conversationId
+    ORDER BY sequence DESC LIMIT 1) AS preview`;
+const joinAgents = " FROM conversations c JOIN agents a ON a.agentId=c.agentId ";
+
+const agentQuery = `SELECT a.agentId, a.name, a.daemonId, a.runtimeId, a.workspace,
+  a.environmentRevision, a.createdAt, a.updatedAt, a.unavailableReason,
+  (SELECT count(*) FROM conversations c WHERE c.agentId = a.agentId) AS chatCount,
+  (SELECT count(*) FROM conversations c WHERE c.agentId = a.agentId AND ${writable}) AS writableChatCount
+  FROM agents a WHERE a.deletedAt IS NULL`;
+
+function agentView(row: Record<string, unknown>): Agent {
+  return { ...row, available: row.unavailableReason === null } as Agent;
+}
+
+export class History {
+  constructor(
+    private db: DatabaseSync,
+    private now: () => number,
+  ) {}
+
+  transaction<T>(write: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private timestamp() {
+    return new Date(this.now()).toISOString();
+  }
+
+  agents() {
+    return this.db
+      .prepare(agentQuery + " ORDER BY a.rowid")
+      .all()
+      .map(agentView);
+  }
+
+  bindings(daemonId: string) {
+    return this.db
+      .prepare(`SELECT agentId, runtimeId, environmentRevision, unavailableReason
+      FROM agents WHERE daemonId=? AND deletedAt IS NULL`)
+      .all(daemonId) as Pick<
+      Agent,
+      "agentId" | "runtimeId" | "environmentRevision" | "unavailableReason"
+    >[];
+  }
+
+  agent(id: string) {
+    const row = this.db.prepare(agentQuery + " AND a.agentId = ?").get(id);
+    if (!row) throw new HistoryError("agent_not_found");
+    return agentView(row);
+  }
+
+  createAgent(input: AgentInput) {
+    return this.transaction(() => {
+      const id = randomUUID();
+      const now = this.timestamp();
+      this.db
+        .prepare(`INSERT INTO agents (agentId,name,daemonId,runtimeId,workspace,createdAt,updatedAt)
+        VALUES (?,?,?,?,?,?,?)`)
+        .run(id, input.name, input.daemonId, input.runtimeId, input.workspace, now, now);
+      return this.agent(id);
+    });
+  }
+
+  private lock(id: string, reason: Lock) {
+    this.db
+      .prepare(
+        "UPDATE conversations SET readOnlyReason = ? WHERE agentId = ? AND readOnlyReason IS NULL",
+      )
+      .run(reason, id);
+  }
+
+  editAgent(expected: Agent, edit: AgentEdit) {
+    return this.transaction(() => {
+      const a = this.agent(expected.agentId);
+      if (
+        a.environmentRevision !== expected.environmentRevision ||
+        a.name !== expected.name ||
+        a.unavailableReason !== expected.unavailableReason ||
+        a.updatedAt !== expected.updatedAt
+      )
+        throw new HistoryError("agent_changed");
+      const binding = "daemonId" in edit ? edit : a;
+      const move = "daemonId" in edit && (!a.available || changedBinding(a, edit));
+      if (move) this.lock(a.agentId, "environment_changed");
+      this.db
+        .prepare(`UPDATE agents SET name=?, daemonId=?, runtimeId=?, workspace=?,
+        environmentRevision=?, unavailableReason=?, updatedAt=? WHERE agentId=?`)
+        .run(
+          edit.name ?? a.name,
+          binding.daemonId,
+          binding.runtimeId,
+          binding.workspace,
+          a.environmentRevision + Number(move),
+          move ? null : a.unavailableReason,
+          this.timestamp(),
+          a.agentId,
+        );
+      return this.agent(a.agentId);
+    });
+  }
+
+  deleteAgent(id: string) {
+    this.transaction(() => {
+      this.agent(id);
+      this.lock(id, "agent_deleted");
+      const now = this.timestamp();
+      this.db
+        .prepare("UPDATE agents SET deletedAt=?, updatedAt=? WHERE agentId=?")
+        .run(now, now, id);
+    });
+  }
+
+  // A list can only establish absence for bindings that still match its dispatch snapshot.
+  reconcile(daemonId: string, missing: ReturnType<History["bindings"]>) {
+    if (!missing.length) return;
+    this.transaction(() => {
+      const current = new Map(this.bindings(daemonId).map((a) => [a.agentId, a]));
+      for (const prior of missing) {
+        const agent = current.get(prior.agentId);
+        if (
+          agent &&
+          !agent.unavailableReason &&
+          agent.environmentRevision === prior.environmentRevision
+        )
+          this.invalidate(agent.agentId, "runtime_deleted");
+      }
+    });
+  }
+
+  // Called in the transaction recording the loss of the host or runtime.
+  invalidate(id: string, reason: Loss) {
+    this.db
+      .prepare(
+        `UPDATE agents SET unavailableReason=?, updatedAt=? WHERE agentId=? AND deletedAt IS NULL`,
+      )
+      .run(reason, this.timestamp(), id);
+    this.lock(id, reason);
+  }
+
+  createConversation(agentId: string) {
+    return this.transaction(() => {
+      const a = this.agent(agentId);
+      if (!a.available) throw new HistoryError("agent_unavailable");
+      const id = randomUUID();
+      const now = this.timestamp();
+      const inserted = this.db
+        .prepare(`INSERT INTO conversations
+        (conversationId,agentId,source,createdAt,lastActivityAt,daemonId,daemonName,runtimeId,workspace,environmentRevision)
+        SELECT ?,a.agentId,'web',?,?,a.daemonId,d.name,a.runtimeId,a.workspace,a.environmentRevision
+        FROM agents a JOIN daemons d ON d.daemonId=a.daemonId WHERE a.agentId=?`)
+        .run(id, now, now, agentId);
+      if (!inserted.changes) throw new HistoryError("agent_unavailable");
+      return this.conversation(id);
+    });
+  }
+
+  conversations(filters: Filters = {}) {
+    const { archived = false, agentId, status, q } = filters;
+    const search = q?.toLowerCase();
+    const rows = this.db
+      .prepare(
+        summaryQuery +
+          joinAgents +
+          `
+      WHERE (c.archivedAt IS NOT NULL)=? AND (? IS NULL OR c.agentId=?)
+        AND (? IS NULL OR status=?)
+      ORDER BY c.lastActivityAt DESC, c.conversationId`,
+      )
+      .all(
+        Number(archived),
+        agentId ?? null,
+        agentId ?? null,
+        status ?? null,
+        status ?? null,
+      ) as SummaryRow[];
+    return rows
+      .filter((row) => !search || (row.title ?? "New chat").toLowerCase().includes(search))
+      .map((row) => ({ ...row, canSend: Boolean(row.canSend) }));
+  }
+
+  conversation(id: string) {
+    const row = this.db
+      .prepare(
+        summaryQuery +
+          `, c.createdAt,c.readOnlyReason,c.daemonId,c.daemonName,
+      c.runtimeId,c.workspace,c.environmentRevision,a.deletedAt IS NOT NULL AS agentDeleted,
+      (a.deletedAt IS NULL AND a.unavailableReason IS NULL) AS agentAvailable` +
+          joinAgents +
+          "WHERE c.conversationId=?",
+      )
+      .get(id) as DetailRow | undefined;
+    if (!row) throw new HistoryError("conversation_not_found");
+    const {
+      daemonId,
+      daemonName,
+      runtimeId,
+      workspace,
+      environmentRevision,
+      agentDeleted,
+      agentAvailable,
+      ...summary
+    } = row;
+    const messages = this.db
+      .prepare(`SELECT messageId,role,text,simulated,createdAt FROM messages
+      WHERE conversationId=? ORDER BY sequence`)
+      .all(id) as (Omit<Message, "simulated"> & { simulated: number })[];
+    return {
+      ...summary,
+      canSend: Boolean(row.canSend),
+      agentDeleted: Boolean(agentDeleted),
+      agentAvailable: Boolean(agentAvailable),
+      snapshot: { daemonId, daemonName, runtimeId, workspace, environmentRevision },
+      messageCount: messages.length,
+      messages: messages.map((m) => ({ ...m, simulated: Boolean(m.simulated) })),
+    };
+  }
+
+  updateConversation(id: string, edit: { title?: string; archived?: boolean }) {
+    return this.transaction(() => {
+      this.db
+        .prepare(`UPDATE conversations SET title=coalesce(?,title),
+        archivedAt=CASE ? WHEN 1 THEN coalesce(archivedAt,?) WHEN 0 THEN NULL ELSE archivedAt END
+        WHERE conversationId=?`)
+        .run(
+          edit.title ?? null,
+          edit.archived === undefined ? null : Number(edit.archived),
+          this.timestamp(),
+          id,
+        );
+      return this.conversation(id);
+    });
+  }
+
+  send(id: string, text: string, respond: (text: string) => string) {
+    return this.transaction(() => {
+      const chat = this.db
+        .prepare(`SELECT c.source, (${writable}) AS canSend,
+        (SELECT coalesce(max(sequence),0) FROM messages WHERE conversationId=c.conversationId) AS last
+        ${joinAgents} WHERE c.conversationId=?`)
+        .get(id);
+      if (!chat) throw new HistoryError("conversation_not_found");
+      if (chat.source !== "web") throw new HistoryError("source_read_only");
+      if (!chat.canSend) throw new HistoryError("conversation_read_only");
+      const createdAt = this.timestamp();
+      const messages: [Message, Message] = [
+        { messageId: randomUUID(), role: "user", text, simulated: false, createdAt },
+        {
+          messageId: randomUUID(),
+          role: "assistant",
+          text: respond(text),
+          simulated: true,
+          createdAt,
+        },
+      ];
+      const insert = this.db.prepare(`INSERT INTO messages
+        (messageId,conversationId,sequence,role,text,simulated,createdAt) VALUES (?,?,?,?,?,?,?)`);
+      for (const [index, m] of messages.entries())
+        insert.run(
+          m.messageId,
+          id,
+          Number(chat.last) + index + 1,
+          m.role,
+          m.text,
+          Number(m.simulated),
+          createdAt,
+        );
+      const title = Array.from(text.replace(/[\s\p{Cc}]+/gu, " ").trim())
+        .slice(0, 64)
+        .join("");
+      this.db
+        .prepare(
+          "UPDATE conversations SET title=coalesce(title,?),lastActivityAt=? WHERE conversationId=?",
+        )
+        .run(title, createdAt, id);
+      return { messages };
+    });
+  }
+}

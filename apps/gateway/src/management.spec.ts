@@ -1,3 +1,6 @@
+import { resources } from "./resources";
+import { client } from "./client";
+import { z } from "zod";
 import {
   runtimeRequest,
   RuntimeError,
@@ -7,6 +10,10 @@ import {
 import type { RemoteCall } from "./remote";
 import { runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -19,15 +26,20 @@ const now = Date.parse("2026-01-01T10:00:00Z");
 const url = "wss://public.example/ws";
 const remote = vi.fn<RemoteCall>();
 let store: Store;
+let dir: string;
+let db: DatabaseSync;
 let server: ReturnType<typeof management>;
 let base: string;
 let list: string;
 const input = { name: "Build Mac", mode: "run" };
 
 beforeEach(async () => {
-  store = new Store(":memory:", () => now);
+  dir = mkdtempSync(join(tmpdir(), "management-"));
+  const file = join(dir, "gateway.db");
+  store = new Store(file, () => now);
+  db = new DatabaseSync(file);
   remote.mockReset();
-  server = management(new Daemons(store, url, () => undefined), remote);
+  server = management(new Daemons(store, url, () => undefined), store, remote);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
@@ -38,6 +50,8 @@ afterEach(() => {
   server.close();
   server.closeAllConnections();
   store.close();
+  db.close();
+  rmSync(dir, { recursive: true });
   vi.restoreAllMocks();
 });
 
@@ -97,9 +111,20 @@ test("invalid inputs and unknown IDs have distinct errors without mutation", asy
 test("DELETE removes one ID, returns no content and reports repeated deletion", async () => {
   const { daemonId, token } = store.create(input.name);
   const other = store.create(input.name);
+  const binding = { daemonId, name: "Agent", workspace: "/work", runtimeId: "work" };
+  const a = store.history.createAgent(binding);
+  const b = store.history.createAgent({ ...binding, daemonId: other.daemonId });
+  const first = store.history.createConversation(a.agentId);
+  const second = store.history.createConversation(b.agentId);
   const target = list + "/" + daemonId;
   const response = await fetch(target, { method: "DELETE" });
   expect(response.status).toBe(204);
+  expect(store.history.agent(a.agentId).available).toBe(false);
+  expect(store.history.conversation(first.conversationId)).toMatchObject({
+    snapshot: first.snapshot,
+    readOnlyReason: "daemon_deleted",
+  });
+  expect(store.history.conversation(second.conversationId)).toEqual(second);
   expect(response.headers.has("content-type")).toBe(false);
   expect(await response.text()).toBe("");
   expect(() => store.redeem(token)).toThrow("invalidToken");
@@ -268,7 +293,6 @@ test("every runtime path and documented client operation, including input varian
       "runtimes/{runtimeId}/check",
     ].map((path) => prefix + path),
   );
-  expect(JSON.stringify(spec)).not.toMatch(/agentId|agent_not_found|agents\./);
   expect(runtimeMethods).toHaveLength(7);
   for (const method of runtimeMethods) {
     const route = runtimeApi[method];
@@ -423,4 +447,368 @@ test("retired canary routes never reach a daemon", async () => {
   }
   expect(remote).not.toHaveBeenCalled();
   expect((await fetch(host)).status).toBe(200);
+});
+
+function connectClient() {
+  const original = globalThis.fetch;
+  return vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation((path, init) =>
+      original(typeof path === "string" && path.startsWith("/") ? base + path : path, init),
+    );
+}
+
+async function verifyPublished(routes: (keyof typeof resources)[]) {
+  const spec = await (await fetch("/api/v1/openapi.json")).json();
+  for (const key of routes) {
+    const route = resources[key];
+    const op = spec.paths[route.path][route.method.toLowerCase()];
+    expect(op.operationId).toBe(key);
+    if ("input" in route) {
+      const body = op.requestBody.content["application/json"];
+      expect(body.schema).toEqual(z.toJSONSchema(route.input));
+      route.input.parse(body.example);
+    }
+    const response = op.responses[route.status];
+    if (route.status === 204) expect(response.content).toBeUndefined();
+    else expect(response.content["application/json"].schema).toEqual(z.toJSONSchema(route.result));
+    for (const status of [400, 403, 500]) expect(op.responses[status]).toBeDefined();
+  }
+}
+
+function binding() {
+  return {
+    daemonId: store.create("Studio").daemonId,
+    runtimeId,
+    name: "Developer",
+    workspace: "/app",
+  };
+}
+
+test("all published top-level agent operations round-trip through the typed client", async () => {
+  connectClient();
+  await verifyPublished(["listAgents", "getAgent", "createAgent", "editAgent", "deleteAgent"]);
+  remote.mockResolvedValue(samples["runtimes.list"]);
+  const input = binding();
+  const a = await client.createAgent(input);
+  expect(a).toMatchObject({
+    ...input,
+    available: true,
+    environmentRevision: 1,
+    chatCount: 0,
+    writableChatCount: 0,
+  });
+  expect(await client.getAgent(a.agentId)).toEqual(a);
+  expect(await client.listAgents()).toEqual({ agents: [a] });
+  expect(await client.editAgent(a.agentId, { name: "New" })).toEqual({ ...a, name: "New" });
+  expect(remote).toHaveBeenCalledExactlyOnceWith(input.daemonId, "runtimes.list", {});
+  await client.deleteAgent(a.agentId);
+  expect(await client.listAgents()).toEqual({ agents: [] });
+  await expect(client.getAgent(a.agentId)).rejects.toMatchObject({ code: "agent_not_found" });
+});
+
+function write(path: string, body: unknown, method = "POST") {
+  return fetch(base + "/api/v1/" + path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+test("validate complete bindings and distinguish missing records, unavailable hosts and repair", async () => {
+  const input = binding();
+  for (const field of [
+    { name: " " },
+    { name: "A".repeat(129) },
+    { daemonId: "bad" },
+    { runtimeId: "Bad" },
+    { extra: true },
+    { workspace: "rel" },
+    { workspace: "C:\\work" },
+    { workspace: "/x\n" },
+    { workspace: "/x\u0080" },
+  ])
+    await failure(await write("agents", { ...input, ...field }), 400, "invalid_request");
+  await failure(
+    await write("agents", { ...input, daemonId: crypto.randomUUID() }),
+    404,
+    "daemon_not_found",
+  );
+  expect(remote).not.toHaveBeenCalled();
+  for (const code of ["unsupported_daemon", "daemon_unavailable"] as const) {
+    remote.mockRejectedValueOnce(new RuntimeError(code));
+    await failure(await write("agents", input), 503, code);
+  }
+  remote.mockResolvedValueOnce({ revision, runtimes: [] });
+  await failure(await write("agents", input), 404, "runtime_not_found");
+  expect(store.history.agents()).toEqual([]);
+  const a = store.history.createAgent(input);
+  const target = "agents/" + a.agentId;
+  for (const edit of [
+    {},
+    { workspace: "/new" },
+    { name: "New", runtimeId },
+    { available: true },
+    { environmentRevision: 3 },
+  ])
+    await failure(await write(target, edit, "PATCH"), 400, "invalid_request");
+  remote.mockResolvedValueOnce({ runtimeId, revision });
+  expect(
+    (
+      await fetch(list + "/" + input.daemonId + "/runtimes/work?revision=" + revision, {
+        method: "DELETE",
+      })
+    ).status,
+  ).toBe(200);
+  remote.mockClear();
+  expect(await (await write(target, { name: "B" }, "PATCH")).json()).toMatchObject({
+    available: false,
+    name: "B",
+    environmentRevision: 1,
+  });
+  expect(remote).not.toHaveBeenCalled();
+  remote.mockResolvedValue(samples["runtimes.list"]);
+  const repair = { ...input, workspace: "/remote/../path with spaces" };
+  for (let i = 0; i < 2; i++)
+    expect(await (await write(target, repair, "PATCH")).json()).toMatchObject({
+      ...repair,
+      available: true,
+      environmentRevision: 2,
+    });
+  store.history.deleteAgent(a.agentId);
+  for (const method of ["GET", "DELETE", "PATCH"])
+    await failure(
+      await write(target, method === "PATCH" ? { name: "New" } : undefined, method),
+      404,
+      "agent_not_found",
+    );
+});
+
+test("in-flight agent saves reject concurrent edits and roll back failed chat locks", async () => {
+  const a = store.history.createAgent(binding());
+  const chat = store.history.createConversation(a.agentId);
+  const target = "agents/" + a.agentId;
+  const move = { ...binding(), workspace: "/new", name: "Moved" };
+  let resume!: () => void;
+  remote.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resume = () => resolve(samples["runtimes.list"]);
+      }),
+  );
+  const pending = write(target, move, "PATCH");
+  await vi.waitFor(() => expect(remote).toHaveBeenCalledOnce());
+  const renamed = await (await write(target, { name: "Renamed" }, "PATCH")).json();
+  resume();
+  await failure(await pending, 409, "agent_changed");
+  remote.mockResolvedValue(samples["runtimes.list"]);
+  db.exec(
+    `CREATE TRIGGER reject_lock AFTER UPDATE ON conversations BEGIN SELECT RAISE(ABORT,'private'); END`,
+  );
+  await failure(await write(target, move, "PATCH"), 500, "internal_error");
+  await failure(await write(target, undefined, "DELETE"), 500, "internal_error");
+  expect(store.history.agent(a.agentId)).toEqual(renamed);
+  expect(store.history.conversation(chat.conversationId).canSend).toBe(true);
+});
+
+test("Web conversations preserve history, filters, activity order and manual archive state", async () => {
+  connectClient();
+  await verifyPublished([
+    "listConversations",
+    "createConversation",
+    "getConversation",
+    "updateConversation",
+  ]);
+  const a = store.history.createAgent(binding());
+  const { agentId } = a;
+  const first = await client.createConversation(agentId);
+  const second = await client.createConversation(agentId);
+  const id = first.conversationId;
+  expect(first).toMatchObject({
+    source: "web",
+    messages: [],
+    snapshot: { daemonId: a.daemonId, daemonName: "Studio", environmentRevision: 1 },
+  });
+  expect(await client.getConversation(id)).toEqual(first);
+  expect((await client.listConversations()).conversations.map((c) => c.conversationId)).toEqual(
+    [id, second.conversationId].sort(),
+  );
+  const saved = await client.updateConversation(id, { title: "Project", archived: true });
+  expect(await client.updateConversation(id, { archived: true })).toEqual(saved);
+  expect(saved).toMatchObject({ lastActivityAt: first.lastActivityAt, canSend: true });
+  store.history.deleteAgent(agentId);
+  const query = { archived: true, agentId, status: "read-only" as const, q: "OJEC" };
+  const result = await client.listConversations(query);
+  expect(result.conversations).toMatchObject([
+    { conversationId: id, agentName: a.name, canSend: false },
+  ]);
+  expect(result.conversations[0]).not.toHaveProperty("messages");
+  for (const field of [
+    { q: "abc" },
+    { status: "active" as const },
+    { agentId: crypto.randomUUID() },
+  ])
+    expect((await client.listConversations({ ...query, ...field })).conversations).toEqual([]);
+  expect((await client.listConversations()).conversations).toHaveLength(1);
+  expect(await client.updateConversation(id, { archived: false })).toMatchObject({
+    archivedAt: null,
+    snapshot: first.snapshot,
+    agentDeleted: true,
+    readOnlyReason: "agent_deleted",
+  });
+  await expect(client.createConversation(agentId)).rejects.toMatchObject({
+    code: "agent_not_found",
+  });
+});
+
+test("reject forged conversation fields, invalid queries, unavailable agents and deletion", async () => {
+  const { agentId, daemonId } = store.history.createAgent(binding());
+  for (const field of [
+    { source: "web" },
+    { snapshot: {} },
+    { messages: [] },
+    { workspace: "/app" },
+    { agentId: "bad" },
+  ])
+    await failure(await write("conversations", { agentId, ...field }), 400, "invalid_request");
+  expect(store.history.conversations()).toEqual([]);
+  const chat = store.history.createConversation(agentId);
+  const target = "conversations/" + chat.conversationId;
+  for (const edit of [
+    {},
+    { archived: 1 },
+    { title: " " },
+    { messages: [] },
+    { readOnlyReason: null },
+    { snapshot: {} },
+    { title: "Test", source: "web" },
+  ])
+    await failure(await write(target, edit, "PATCH"), 400, "invalid_request");
+  await failure(await write(target, undefined, "DELETE"), 404, "not_found");
+  for (const query of ["q=a&q=b", "archived=1", "source=web", "agentId=x", "status=bad"])
+    await failure(await fetch(base + "/api/v1/conversations?" + query), 400, "invalid_request");
+  expect(store.history.conversation(chat.conversationId)).toEqual(chat);
+  store.delete(daemonId);
+  await failure(await write("conversations", { agentId }), 409, "agent_unavailable");
+});
+
+test("an archived Web send commits once before a racing move, then rejects stale sends", async () => {
+  connectClient();
+  await verifyPublished(["sendMessage"]);
+  const a = store.history.createAgent(binding());
+  const { conversationId: id } = await client.createConversation(a.agentId);
+  const archived = await client.updateConversation(id, { archived: true });
+  let resume!: () => void;
+  remote.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resume = () => resolve(samples["runtimes.list"]);
+      }),
+  );
+  const move = client.editAgent(a.agentId, binding());
+  await vi.waitFor(() => expect(remote).toHaveBeenCalledOnce());
+  const { messages } = await client.sendMessage(id, "First\n  request");
+  expect(messages).toMatchObject([
+    { role: "user", text: "First\n  request", simulated: false },
+    { role: "assistant", simulated: true, text: expect.stringContaining("Simulated") },
+  ]);
+  expect((await client.listConversations({ archived: true })).conversations).toMatchObject([
+    { title: "First request", preview: messages[1].text, canSend: true },
+  ]);
+  resume();
+  await move;
+  const locked = await client.getConversation(id);
+  expect(locked).toMatchObject({
+    messages,
+    archivedAt: archived.archivedAt,
+    readOnlyReason: "environment_changed",
+  });
+  await expect(client.sendMessage(id, "late")).rejects.toMatchObject({
+    code: "conversation_read_only",
+  });
+  expect(await client.getConversation(id)).toEqual(locked);
+  expect(remote).toHaveBeenCalledOnce();
+});
+
+test("send validates text, rejects other sources, and rolls back an incomplete pair", async () => {
+  const a = store.history.createAgent(binding());
+  const chat = store.history.createConversation(a.agentId);
+  const target = "conversations/" + chat.conversationId + "/messages";
+  for (const body of [
+    { text: " \n" },
+    { text: "a".repeat(16385) },
+    { text: "\0test" },
+    { text: 42 },
+    { text: "hello", role: "user" },
+  ])
+    await failure(await write(target, body), 400, "invalid_request");
+  await failure(await write(target, { text: "x".repeat(66000) }), 400, "invalid_request");
+  db.exec(
+    `CREATE TRIGGER reject_reply AFTER INSERT ON messages WHEN NEW.role='assistant' BEGIN SELECT RAISE(ABORT,'secret'); END`,
+  );
+  await failure(await write(target, { text: "private" }), 500, "internal_error");
+  expect(store.history.conversation(chat.conversationId)).toEqual(chat);
+  db.exec("UPDATE conversations SET source='external'");
+  await failure(await write(target, { text: "private" }), 409, "source_read_only");
+  expect(store.history.conversation(chat.conversationId)).toMatchObject({
+    status: "active",
+    canSend: false,
+    messages: [],
+  });
+  expect(remote).not.toHaveBeenCalled();
+});
+
+test("every agent and chat operation enforces listener trust and no-store", async () => {
+  for (const route of Object.values(resources)) {
+    const target = base + route.path.replace(/\{\w+\}/, crypto.randomUUID());
+    const method = route.method;
+    const foreign = await fetch(target, { method, headers: { Origin: "https://foreign.example" } });
+    expect(foreign.headers.get("cache-control")).toBe("no-store");
+    await failure(foreign, 403, "forbidden");
+    const status = await new Promise((resolve, reject) => {
+      request(target, { method, headers: { host: "foreign.example" } }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      })
+        .on("error", reject)
+        .end();
+    });
+    expect(status).toBe(403);
+    const response = await fetch(target, { method });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    await response.body?.cancel();
+  }
+  expect(remote).not.toHaveBeenCalled();
+});
+
+test("errors, application logs and daemon events never include chat data", async () => {
+  const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "warn"), vi.spyOn(console, "error")];
+  const a = store.history.createAgent(binding());
+  const chat = store.history.createConversation(a.agentId);
+  const marker = "private transcript canary";
+  const path = "conversations/" + chat.conversationId + "/messages";
+  const saved = await write(path, { text: marker });
+  expect(saved.headers.get("cache-control")).toBe("no-store");
+  expect(saved.status).toBe(201);
+  const invalid = await write(path, { text: marker, role: marker });
+  expect(await invalid.text()).not.toContain(marker);
+  for (const id of ["bad", crypto.randomUUID()]) {
+    const malformed = id === "bad";
+    for (const suffix of ["", "/messages"])
+      await failure(
+        await write(
+          "conversations/" + id + suffix,
+          suffix ? { text: marker } : undefined,
+          suffix ? "POST" : "GET",
+        ),
+        malformed ? 400 : 404,
+        malformed ? "invalid_request" : "conversation_not_found",
+      );
+  }
+  const events = await fetch(base + "/api/v1/events");
+  const reader = events.body!.getReader();
+  const data = new TextDecoder().decode((await reader.read()).value);
+  await reader.cancel();
+  expect(data + JSON.stringify(logs.map((log) => log.mock.calls))).not.toContain(marker);
+  expect(data).not.toContain(chat.conversationId);
 });

@@ -4,15 +4,7 @@ import { ZodError } from "zod";
 import { asset } from "./assets";
 import { snapshots } from "./events";
 import { openapi } from "./openapi";
-import {
-  api,
-  failures,
-  maxBodyBytes,
-  runtimeApi,
-  runtimeMethods,
-  needsRevision,
-  runtimeResults,
-} from "./contract";
+import { api, failures, maxBodyBytes, runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import {
   RuntimeError,
   runtimeId,
@@ -22,7 +14,10 @@ import {
 } from "@agent-gateway/protocol";
 import type { RemoteCall } from "./remote";
 import type { Daemons } from "./daemons";
-import { GatewayError } from "./store";
+import { GatewayError, type Store } from "./store";
+import { Bindings } from "./bindings";
+import { HistoryError } from "./history";
+import { filters, historyFailures, resources, resourceId } from "./resources";
 
 export function loopback(address: string) {
   const ipv4 = address.replace(/^::ffff:/i, "");
@@ -77,7 +72,23 @@ const routes = runtimeMethods.map((method) => {
   };
 });
 
-export function management(daemons: Daemons, remote?: RemoteCall) {
+const resourceRoutes = (Object.keys(resources) as (keyof typeof resources)[]).map((operation) => {
+  const route = resources[operation];
+  return {
+    operation,
+    route,
+    pattern: new RegExp("^" + route.path.replace(/\{\w+\}/, "([^/]+)") + "$"),
+  };
+});
+
+function demoReply(text: string) {
+  const count = Array.from(text).length;
+  return `**Simulated reply**\n\nReceived ${count} character${count === 1 ? "" : "s"}. This demo saved your message without contacting the daemon or running a model.`;
+}
+
+export function management(daemons: Daemons, store: Store, remote: RemoteCall) {
+  const { history } = store;
+  const bindings = new Bindings(daemons, store.history, remote);
   const streams = snapshots(daemons);
   const server = createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -89,6 +100,72 @@ export function management(daemons: Daemons, remote?: RemoteCall) {
     try {
       if (!trusted(req)) return fail(403);
       const path = req.url?.split("?")[0] ?? "";
+      for (const { operation, route, pattern } of resourceRoutes) {
+        if (req.method !== route.method) continue;
+        const match = pattern.exec(path);
+        if (!match) continue;
+        const query = new URLSearchParams(req.url?.slice(path.length));
+        if (operation !== "listConversations" && query.size) throw new InvalidBody();
+        if (
+          !("input" in route) &&
+          (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) > 0)
+        )
+          throw new InvalidBody();
+        const id = match[1] ? resourceId.parse(match[1]) : "";
+        const body =
+          "input" in route
+            ? await readJson(req, "maxBytes" in route ? route.maxBytes : maxBodyBytes)
+            : undefined;
+        switch (operation) {
+          case "sendMessage":
+            return json(
+              res,
+              route.status,
+              history.send(id, resources.sendMessage.input.parse(body).text, demoReply),
+            );
+          case "listConversations": {
+            if (new Set(query.keys()).size !== query.size) throw new InvalidBody();
+            const { archived, ...rest } = filters.parse(Object.fromEntries(query));
+            return json(res, route.status, {
+              conversations: history.conversations({ ...rest, archived: archived === "true" }),
+            });
+          }
+          case "createConversation":
+            return json(
+              res,
+              route.status,
+              history.createConversation(resources.createConversation.input.parse(body).agentId),
+            );
+          case "getConversation":
+            return json(res, route.status, history.conversation(id));
+          case "updateConversation":
+            return json(
+              res,
+              route.status,
+              history.updateConversation(id, resources.updateConversation.input.parse(body)),
+            );
+          case "listAgents":
+            return json(res, route.status, { agents: history.agents() });
+          case "getAgent":
+            return json(res, route.status, history.agent(id));
+          case "createAgent":
+            return json(
+              res,
+              route.status,
+              await bindings.create(resources.createAgent.input.parse(body)),
+            );
+          case "editAgent":
+            return json(
+              res,
+              route.status,
+              await bindings.edit(id, resources.editAgent.input.parse(body)),
+            );
+          case "deleteAgent":
+            history.deleteAgent(id);
+            res.writeHead(route.status).end();
+            return;
+        }
+      }
       if (req.method === api.events.method && path === api.events.path)
         return streams.subscribe(res);
       if (req.method === api.list.method && path === api.list.path)
@@ -114,8 +191,7 @@ export function management(daemons: Daemons, remote?: RemoteCall) {
           (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) > 0)
         )
           throw new RuntimeError("invalid_request");
-        if (!remote) throw new RuntimeError("daemon_unavailable");
-        const value = runtimeResults[method].parse(await remote(daemonId, method, params));
+        const value = await bindings.runtime(daemonId, method, params);
         return json(res, route.status, value);
       }
       if (path.startsWith(prefix)) {
@@ -132,11 +208,19 @@ export function management(daemons: Daemons, remote?: RemoteCall) {
       if (req.method === "GET" && (await asset(path, res))) return;
       json(res, 404, { error: { code: "not_found", message: "Unknown route." } });
     } catch (error) {
+      if (error instanceof HistoryError)
+        return json(res, historyFailures[error.code][0], {
+          error: { code: error.code, message: error.message },
+        });
       if (error instanceof RuntimeError)
         return json(res, runtimeFailures[error.code][0], {
           error: { code: error.code, message: error.message },
         });
       if (error instanceof InvalidBody || error instanceof ZodError) {
+        if (/^\/api\/v1\/(agents|conversations)\b/.test(req.url ?? ""))
+          return json(res, 400, {
+            error: { code: "invalid_request", message: "Check the ID, query and JSON fields." },
+          });
         if (req.url?.includes("/runtime"))
           return json(res, 400, {
             error: { code: "invalid_request", message: runtimeFailures.invalid_request[1] },

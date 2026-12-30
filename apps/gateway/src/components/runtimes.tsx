@@ -4,6 +4,7 @@ import { RuntimeError, type RuntimeList, type Selection } from "@agent-gateway/p
 import { client } from "../client";
 import type { Daemon } from "../contract";
 import { Button } from "./ui/button";
+import { TableSkeleton } from "./loading";
 import { RuntimeWizard } from "./runtime-wizard";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./ui/dialog";
 
@@ -191,7 +192,10 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
           Runtime controls will refresh when it connects.
         </p>
       )}
-      {busy && busy !== "Checking" && <p role="status">{busy}…</p>}
+      {available && !list && !error && <TableSkeleton label="runtimes" />}
+      {list && busy && busy !== "Checking" && busy !== "Loading runtimes" && (
+        <p role="status">{busy}…</p>
+      )}
       {error && (
         <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
           {error.code} · {error.message}
@@ -295,7 +299,8 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
                 <DialogTitle>Remove {action.id}?</DialogTitle>
                 <DialogDescription>
                   Remove this runtime from {host.name} ({daemonId}). Installed software and other
-                  runtimes stay on the host.
+                  runtimes stay on the host. Agents using this runtime will become unavailable and
+                  their chats will become permanently read-only.
                 </DialogDescription>
                 <div className="flex justify-end gap-2">
                   <Button variant="outline" disabled={!!busy} onClick={() => setAction(undefined)}>
