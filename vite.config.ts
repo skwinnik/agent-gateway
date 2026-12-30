@@ -1,11 +1,15 @@
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  staged: {
+    "*.{ts,tsx,mts,cts}": ["vp fmt --check", "vp lint --deny-warnings"],
+    "*.{json,jsonc,md,yaml,yml}": "vp fmt --check --no-error-on-unmatched-pattern",
+  },
   test: {
     include: ["apps/*/src/**/*.spec.ts", "packages/*/src/**/*.spec.ts"],
   },
   fmt: {
-    ignorePatterns: [".agents/skills/**"],
+    ignorePatterns: [".agents/skills/**", "CHANGELOG.md", ".release-please-manifest.json"],
   },
   lint: {
     rules: {

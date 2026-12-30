@@ -1,0 +1,107 @@
+name: Verify
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+      version:
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  project:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - run: pnpm check
+      - run: pnpm test
+      - if: inputs.channel == 'canary'
+        run: node packages/release/src/stamp.ts
+        env:
+          VERSION: ${{ inputs.version }}
+      - run: pnpm build
+      - run: node packages/release/src/pack.ts "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+          overwrite: true
+
+  images:
+    needs: project
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      - run: node packages/release/src/images.ts "$RUNNER_TEMP/packages" "$ARCH" "$GITHUB_SHA"
+      - run: node packages/release/src/smoke.ts "$ARCH" "$GITHUB_SHA"
+        env:
+          DOCKER_NAMESPACE: ${{ vars.DOCKER_NAMESPACE }}
+      - if: inputs.channel != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          mkdir "$RUNNER_TEMP/oci"
+          for app in daemon gateway; do
+            skopeo copy --format oci "docker-daemon:localhost/$app:$GITHUB_SHA-$ARCH" "oci:$RUNNER_TEMP/oci/$app:tested"
+          done
+      - uses: actions/upload-artifact@v7
+        if: inputs.channel != ''
+        with:
+          name: ${{ matrix.arch }}
+          path: ${{ runner.temp }}/oci
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+
+  save:
+    needs: images
+    if: inputs.channel != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/inputs
+      - run: node packages/release/src/artifacts.ts "$RUNNER_TEMP/release" "$RUNNER_TEMP/inputs"
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ github.run_id }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          compression-level: 0

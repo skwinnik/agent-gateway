@@ -4,6 +4,7 @@ import { createServer } from "node:https";
 import { join } from "node:path";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
+import { version } from "../package.json";
 import { administer, command } from "./admin";
 import { attach } from "./endpoint";
 
@@ -45,7 +46,8 @@ try {
       close();
     });
     server.listen(port, values.host, () => console.log("Gateway ready."));
-  } else if (!action || action === "--help") {
+  } else if (action === "--version") console.log(version);
+  else if (!action || action === "--help") {
     console.log(
       "gateway serve --url <wss-url> --cert <pem> --key <pem> [--host 127.0.0.1] [--port 8443]\ngateway create <name> run|setup\ngateway reconnect <id> run|setup\ngateway status|revoke <id>",
     );

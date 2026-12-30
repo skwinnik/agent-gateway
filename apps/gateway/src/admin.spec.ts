@@ -3,6 +3,8 @@ import { operate } from "./admin";
 import { Store } from "./store";
 
 vi.mock("./store");
+const manifest = vi.hoisted(() => ({ version: "0.2.3" }));
+vi.mock("../package.json", () => manifest);
 
 const daemonId = crypto.randomUUID();
 const name = "Build Mac";
@@ -16,25 +18,26 @@ function registry(firstRegistration: number | null = null) {
   return store;
 }
 
-test("create quotes shell arguments and returns a pending daemon", () => {
-  const store = registry();
-  const output = operate(store, url, () => false, ["create", name, "run"]);
-  const [info, command] = output.split("\n");
-  expect(JSON.parse(info)).toEqual({ daemonId, name, state: "pending" });
-  expect(command).toBe(
-    "npx -y @agent-gateway/daemon run --url 'wss://gateway.example.com/ws?quote='\\''&a=$HOME' --token 'one-time-token'",
-  );
-  expect(store.create.mock.calls).toEqual([[name]]);
-  expect(store.issue.mock.calls).toEqual([[daemonId]]);
-});
-
-test("reconnect issues a setup command for the existing identity", () => {
-  const store = registry();
-  const output = operate(store, url, () => false, ["reconnect", daemonId, "setup"]);
-  expect(store.create.mock.calls).toHaveLength(0);
-  expect(store.issue.mock.calls).toEqual([[daemonId]]);
-  expect(output).toContain("@agent-gateway/daemon setup --url");
-});
+for (const version of ["0.2.3", "0.2.4-canary.42"]) {
+  for (const action of ["create", "reconnect"]) {
+    test.each(["run", "setup"])(
+      `${action} pins ${version} for %s and quotes only the URL and token`,
+      (mode) => {
+        manifest.version = version;
+        const create = action === "create";
+        const store = registry(create ? null : 123);
+        const output = operate(store, url, () => false, [action, create ? name : daemonId, mode]);
+        expect(output.split("\n")).toEqual([
+          JSON.stringify({ daemonId, name, state: create ? "pending" : "offline" }),
+          `npx -y @agent-gateway/daemon@${version} ${mode} --url 'wss://gateway.example.com/ws?quote='\\''&a=$HOME' --token 'one-time-token'`,
+        ]);
+        expect(output).not.toMatch(/dk_|--header|--key/);
+        expect(store.create.mock.calls).toEqual(create ? [[name]] : []);
+        expect(store.issue.mock.calls).toEqual([[daemonId]]);
+      },
+    );
+  }
+}
 
 test.each([
   { registered: null, online: false, state: "pending" },
