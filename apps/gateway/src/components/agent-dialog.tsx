@@ -6,6 +6,7 @@ import { name as nameRule } from "../contract";
 import { type Agent, changedBinding, workspace as pathRule } from "../resources";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { FieldSkeleton } from "./loading";
 import {
   Dialog,
   DialogContent,
@@ -180,45 +181,51 @@ export function AgentDialog({ action, daemons, refresh, close }: Props) {
                 <>
                   <label className={field}>
                     Daemon
-                    <select
-                      aria-label="Daemon"
-                      className={select}
-                      value={daemonId}
-                      onChange={(e) => {
-                        setHost(e.target.value);
-                        setRuntimes(undefined);
-                        setRuntime("");
-                      }}
-                    >
-                      <option value="">Select a daemon</option>
-                      {daemons?.map((d) => (
-                        <option value={d.daemonId} key={d.daemonId}>
-                          {d.name} · {d.daemonId} ({d.state})
-                        </option>
-                      ))}
-                    </select>
+                    {!daemons ? (
+                      <FieldSkeleton label="daemons" />
+                    ) : (
+                      <select
+                        aria-label="Daemon"
+                        className={select}
+                        value={daemonId}
+                        onChange={(e) => {
+                          setHost(e.target.value);
+                          setRuntimes(undefined);
+                          setRuntime("");
+                        }}
+                      >
+                        <option value="">Select a daemon</option>
+                        {daemons.map((d) => (
+                          <option value={d.daemonId} key={d.daemonId}>
+                            {d.name} · {d.daemonId} ({d.state})
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </label>
                   <label className={field}>
                     Runtime
-                    <select
-                      className={select}
-                      aria-label="Runtime"
-                      disabled={!runtimes?.length}
-                      value={runtimeId}
-                      onChange={(e) => setRuntime(e.target.value)}
-                    >
-                      <option value="">Select a runtime</option>
-                      {runtimes?.map((id) => (
-                        <option key={id}>{id}</option>
-                      ))}
-                    </select>
+                    {host?.state === "online" && !runtimes && !loadError ? (
+                      <FieldSkeleton label="runtimes" />
+                    ) : (
+                      <select
+                        className={select}
+                        aria-label="Runtime"
+                        disabled={!runtimes?.length}
+                        value={runtimeId}
+                        onChange={(e) => setRuntime(e.target.value)}
+                      >
+                        <option value="">Select a runtime</option>
+                        {runtimes?.map((id) => (
+                          <option key={id}>{id}</option>
+                        ))}
+                      </select>
+                    )}
                   </label>
                   <div className="empty:hidden text-sm text-muted-foreground">
-                    {!daemons ? (
-                      "Waiting for daemon information…"
-                    ) : !daemons.length ? (
+                    {daemons?.length === 0 ? (
                       "Add a daemon first."
-                    ) : !daemonId ? null : host?.state !== "online" ? (
+                    ) : !daemons || !daemonId ? null : host?.state !== "online" ? (
                       "This host is offline or unavailable. Choose a connected daemon."
                     ) : loadError ? (
                       <>
@@ -232,9 +239,7 @@ export function AgentDialog({ action, daemons, refresh, close }: Props) {
                           Retry
                         </Button>
                       </>
-                    ) : !runtimes ? (
-                      "Loading runtimes…"
-                    ) : !runtimes.length ? (
+                    ) : runtimes?.length === 0 ? (
                       "No runtimes configured. Add one under Daemons."
                     ) : null}
                   </div>

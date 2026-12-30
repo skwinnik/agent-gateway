@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, LockKeyhole, MessagesSquare, Plus, Search } from "lucide-react";
+import { ArrowLeft, LockKeyhole, Plus, Search } from "lucide-react";
 import { client } from "../client";
 import { chatLink, useNavigation } from "../navigation";
 import { useResource } from "../hooks/use-resource";
 import type { Agent, Filters, Summary, Conversation } from "../resources";
 import { ChatFilter } from "./chat-filter";
+import { ChatLayout } from "./chat-layout";
+import { Transcript } from "./transcript";
 import { ChatMenu } from "./chat-menu";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Transcript } from "./transcript";
+import { ChatListSkeleton, FieldSkeleton, HistorySkeleton, Skeleton } from "./loading";
 import { Details, isWritable, Locked, sourceLabel } from "./chat-details";
 import {
   Dialog,
@@ -94,7 +96,10 @@ function NewChat({
             </Button>
           </p>
         ) : !choices ? (
-          <p>Loading agents…</p>
+          <div className="grid gap-2 font-medium">
+            Agent
+            <FieldSkeleton label="agents" />
+          </div>
         ) : !choices.length ? (
           <p>
             No available agents.{" "}
@@ -222,6 +227,12 @@ function Thread({
             <ArrowLeft />
           </a>
         </Button>
+        {!chat && !failed && (
+          <div className="grid flex-1 gap-2">
+            <Skeleton className="h-4 w-2/5 max-w-48" />
+            <Skeleton className="h-3 w-1/4 max-w-28" />
+          </div>
+        )}
         {chat && (
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-base font-semibold">{chat.title ?? "New chat"}</h2>
@@ -242,7 +253,7 @@ function Thread({
           </Button>
         </p>
       ) : !chat ? (
-        <p className="p-5">Loading history…</p>
+        <HistorySkeleton />
       ) : (
         <>
           <Transcript chat={chat} reload={reload} refresh={refresh} />
@@ -294,32 +305,22 @@ export function Chats() {
     void agents.reload();
   }
   return (
-    <div className="flex h-[calc(100dvh-4rem)] min-w-0 text-sm">
-      {id ? (
-        <Thread
-          key={id}
-          chat={thread.data?.conversationId === id ? thread.data : undefined}
-          failed={thread.failed}
-          reload={thread.reload}
-          changed={changed}
-          filters={filters}
-          refresh={refresh}
-          start={start}
-        />
-      ) : (
-        <div className="hidden min-w-0 flex-1 place-content-center justify-items-center gap-2 p-6 text-center md:grid">
-          <span className="mb-3 grid size-14 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-md shadow-blue-100">
-            <MessagesSquare className="size-6" />
-          </span>
-          <h2 className="text-lg font-semibold">Select a chat</h2>
-          <p className="max-w-72 leading-6 text-muted-foreground">
-            Review a conversation or start a new Web chat with simulated replies.
-          </p>
-        </div>
-      )}
-      <section
-        aria-label="Chat list"
-        className={`${id ? "hidden md:flex" : "flex"} min-w-0 w-full flex-col md:w-72 md:border-l lg:w-84`}
+    <>
+      <ChatLayout
+        thread={
+          id && (
+            <Thread
+              key={id}
+              chat={thread.data?.conversationId === id ? thread.data : undefined}
+              failed={thread.failed}
+              reload={thread.reload}
+              changed={changed}
+              filters={filters}
+              refresh={refresh}
+              start={start}
+            />
+          )
+        }
       >
         <div className="grid gap-4 border-b p-4">
           <div className="flex items-center justify-between gap-2">
@@ -384,7 +385,7 @@ export function Chats() {
             </Button>
           </p>
         ) : !matches ? (
-          <p className="p-4">Loading chats…</p>
+          <ChatListSkeleton />
         ) : !matches.length ? (
           <p className="p-6 text-center text-muted-foreground">
             {query || agentId ? "No matching chats" : emptyList[view]}
@@ -402,7 +403,7 @@ export function Chats() {
             ))}
           </ul>
         )}
-      </section>
+      </ChatLayout>
       {creating && (
         <NewChat
           agents={agents.data?.agents}
@@ -412,6 +413,6 @@ export function Chats() {
           initial={initial}
         />
       )}
-    </div>
+    </>
   );
 }

@@ -66,8 +66,10 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
 test("retry failed reads independently from daemon updates", async () => {
   vi.spyOn(client, "listAgents").mockRejectedValueOnce(Error()).mockResolvedValue({ agents: [] });
   render(createElement(Agents, { daemons: undefined }));
+  expect(screen.getByRole("status").querySelector('[data-slot="skeleton"]')).toBeTruthy();
   fireEvent.click(await screen.findByText("Retry"));
   expect(await screen.findByText("No agents yet")).toBeTruthy();
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 test("selection ignores late lists and blocks invalid paths, empty and offline hosts", async () => {
@@ -95,8 +97,11 @@ test("selection ignores late lists and blocks invalid paths, empty and offline h
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
   change("Agent name", "A");
   change("Daemon", host.daemonId);
+  expect(screen.getByText(/Loading runtimes/)).toBeTruthy();
+  expect(screen.queryByLabelText("Runtime")).toBeNull();
   change("Daemon", second.daemonId);
   await screen.findByText(/No runtimes configured/);
+  expect(screen.queryByText(/Loading runtimes/)).toBeNull();
   finish(list("stale"));
   change("Daemon", offline.daemonId);
   await screen.findByText(/host is offline/);

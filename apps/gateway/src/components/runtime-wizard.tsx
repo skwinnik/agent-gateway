@@ -12,6 +12,7 @@ import { client } from "../client";
 import type { Daemon } from "../contract";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { ChoicesSkeleton } from "./loading";
 import { DialogTitle, DialogDescription } from "./ui/dialog";
 
 type Choice = {
@@ -306,11 +307,11 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
                 {source === "Detected" ? "Rescan" : "Reload"}
               </Button>
             </div>
-            {!choices && !error && <p role="status">Loading choices…</p>}
             {visible?.length === 0 && !hints.length && (
               <p className="text-muted-foreground">No matching programs. Try another source.</p>
             )}
             <div className="grid max-h-[34svh] gap-2 overflow-y-auto p-1">
+              {!choices && !error && <ChoicesSkeleton />}
               {visible?.map((c) => (
                 <div
                   key={JSON.stringify(c.input)}

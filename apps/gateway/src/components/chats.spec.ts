@@ -79,6 +79,28 @@ async function chooseFilter(label: string, name: string | RegExp) {
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 }
 
+test("the list and history show independent skeletons until each request settles", async () => {
+  let finish!: (chat: Conversation) => void;
+  vi.mocked(client.getConversation).mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  open(chat.conversationId);
+  const list = within(screen.getByLabelText("Chat list"));
+  const thread = within(screen.getByLabelText("Conversation"));
+  expect(list.getByRole("status").querySelector('[data-slot="skeleton"]')).toBeTruthy();
+  const loading = thread.getByRole("status");
+  expect(loading.querySelector('[data-slot="skeleton"]')).toBeTruthy();
+  await list.findByText("Review");
+  expect(list.queryByRole("status")).toBeNull();
+  expect(thread.getByRole("status")).toBe(loading);
+  expect(thread.queryByLabelText("Message")).toBeNull();
+  await act(async () => finish(chat));
+  await thread.findByLabelText("Message");
+  expect(thread.queryByRole("status")).toBeNull();
+});
+
 test("the agent dropdown distinguishes duplicate names and clears only the agent filter", async () => {
   const second = { ...agent, agentId: crypto.randomUUID() };
   vi.mocked(client.listAgents).mockResolvedValue({ agents: [agent, second] });

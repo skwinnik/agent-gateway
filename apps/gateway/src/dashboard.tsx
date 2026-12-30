@@ -1,6 +1,8 @@
-import { Agents } from "./components/agents";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { CircleAlert, LoaderCircle, Server } from "lucide-react";
+import { CircleAlert, Server } from "lucide-react";
+import { Agents } from "./components/agents";
+import { ChatsSkeleton } from "./components/chat-layout";
+import { TableSkeleton } from "./components/loading";
 import { client } from "./client";
 import type { Daemon } from "./contract";
 import { AppSidebar } from "./components/app-sidebar";
@@ -13,6 +15,7 @@ import { useIsMobile } from "./hooks/use-mobile";
 import { useNavigation } from "./navigation";
 
 const Chats = lazy(async () => ({ default: (await import("./components/chats")).Chats }));
+
 function Empty() {
   return (
     <div className="grid min-h-84 place-content-center justify-items-center gap-2 rounded-xl border px-5 text-center shadow-xs">
@@ -70,7 +73,7 @@ export function Dashboard() {
           {route.page === "agents" ? (
             <Agents daemons={daemons} />
           ) : route.page === "chats" ? (
-            <Suspense fallback={<p className="p-5">Loading chats…</p>}>
+            <Suspense fallback={<ChatsSkeleton hasThread={!!route.id} />}>
               <Chats />
             </Suspense>
           ) : host ? (
@@ -130,12 +133,7 @@ export function Dashboard() {
                   <Empty />
                 )
               ) : (
-                live === undefined && (
-                  <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <LoaderCircle className="size-4 animate-spin" />
-                    Loading daemons…
-                  </p>
-                )
+                live === undefined && <TableSkeleton label="daemons" />
               )}
             </>
           )}

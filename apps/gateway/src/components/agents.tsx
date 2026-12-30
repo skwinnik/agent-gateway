@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, MessageSquarePlus, Search, Plus, Pencil, Trash2 } from "lucide-react";
 import { AgentDialog, type AgentAction } from "./agent-dialog";
+import { TableSkeleton } from "./loading";
 import { client } from "../client";
 import { chatLink } from "../navigation";
 import type { Daemon } from "../contract";
@@ -99,7 +100,7 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
           </Button>
         </p>
       ) : !data ? (
-        <p>Loading agents…</p>
+        <TableSkeleton label="agents" />
       ) : !data.agents.length ? (
         <div className="grid min-h-80 place-content-center justify-items-center gap-2 rounded-xl border p-5 text-center shadow-xs">
           <span className="mb-3 grid size-14 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-md shadow-blue-100">

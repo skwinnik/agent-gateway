@@ -4,6 +4,7 @@ import { RuntimeError, type RuntimeList, type Selection } from "@agent-gateway/p
 import { client } from "../client";
 import type { Daemon } from "../contract";
 import { Button } from "./ui/button";
+import { TableSkeleton } from "./loading";
 import { RuntimeWizard } from "./runtime-wizard";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./ui/dialog";
 
@@ -191,7 +192,10 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
           Runtime controls will refresh when it connects.
         </p>
       )}
-      {busy && busy !== "Checking" && <p role="status">{busy}…</p>}
+      {available && !list && !error && <TableSkeleton label="runtimes" />}
+      {list && busy && busy !== "Checking" && busy !== "Loading runtimes" && (
+        <p role="status">{busy}…</p>
+      )}
       {error && (
         <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
           {error.code} · {error.message}

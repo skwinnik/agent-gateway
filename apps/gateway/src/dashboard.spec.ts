@@ -60,9 +60,11 @@ test("renders loading, failure, empty, live, stale and restored snapshots by ID"
   const close = vi.fn();
   const watch = vi.spyOn(client, "watch").mockReturnValue(close);
   const view = render(createElement(Dashboard));
-  expect(screen.getByText(/Loading daemons/)).toBeTruthy();
+  const loading = screen.getByText(/Loading daemons/).closest('[role="status"]')!;
+  expect(loading.querySelector('[data-slot="skeleton"]')).toBeTruthy();
   const [snapshot, fail] = watch.mock.calls[0];
   act(fail);
+  expect(document.body.contains(loading)).toBe(false);
   expect(screen.getByRole("alert").textContent).toContain("Could not load");
   act(() => snapshot([]));
   expect(screen.getByText(/Add your first daemon/)).toBeTruthy();
@@ -141,12 +143,14 @@ test("switch between identically named hosts during loading, refresh on reconnec
     .mockResolvedValueOnce({ revision, runtimes: [] });
   const snapshot = showRuntimes();
   openRuntime(online.daemonId);
-  expect(await screen.findByText(/Loading runtimes/)).toBeTruthy();
+  const loading = (await screen.findByText(/Loading runtimes/)).closest('[role="status"]')!;
+  expect(loading.querySelector('[data-slot="skeleton"]')).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Runtimes" })).toBeTruthy();
   expect(screen.getByText(online.daemonId)).toBeTruthy();
   expect(api).toHaveBeenCalledWith(online.daemonId, "runtimes.list", {});
   fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
   openRuntime(pending.daemonId);
+  expect(document.body.contains(loading)).toBe(false);
   expect(screen.getByText(/Waiting for this host/)).toBeTruthy();
   await act(async () => delayed.resolve(runtimes));
   expect(screen.queryByText("worker")).toBeNull();
@@ -273,7 +277,11 @@ test("review puts missing, invalid and duplicate ID errors under the Runtime ID 
   openRuntime(online.daemonId);
   await screen.findByText("worker");
   fireEvent.click(screen.getByText("Add runtime"));
+  expect(
+    screen.getByText(/Loading choices/).parentElement?.querySelector('[data-slot="skeleton"]'),
+  ).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio"));
+  expect(screen.queryByText(/Loading choices/)).toBeNull();
   const field = screen.getByLabelText("Runtime ID");
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(screen.getByText("Review"));
