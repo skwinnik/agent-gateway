@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { gt, valid } from "semver";
 import { apps, type Manifest } from "./artifacts.ts";
-import { stagingTag, type Registries } from "./registry.ts";
+import { initialCanary, stagingTag, type Registries } from "./registry.ts";
 
 function ancestor(older: string, newer: string) {
   const result = spawnSync("git", ["merge-base", "--is-ancestor", older, newer]);
@@ -41,12 +41,23 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
 
   // Decide across every alias before moving even the first one.
   for (const app of apps) {
-    const meta = await r.metadata(app);
-    const current = meta["dist-tags"][alias];
+    const npmTags = r.tags(app);
+    if (npmTags[stable ? "canary" : "latest"] === m.version && !initialCanary(m.version))
+      throw Error(`Unexpected cross-channel npm tag: ${app}@${m.version}`);
+    const current = npmTags[alias];
     if (current !== m.version) {
       const label = `npm ${app}@${alias}`;
-      if (current)
-        compare({ sha: meta.versions[current]?.agentGatewayCommit, version: current }, label);
+      if (current) {
+        const { versions } = await r.metadata(app);
+        const sha = versions[current]?.agentGatewayCommit;
+        // npm assigned latest to the first canary before we had a stable version.
+        if (stable && m.version === "0.1.0" && initialCanary(current)) {
+          assert(
+            /^[a-f0-9]{40}$/.test(sha) && sha !== m.sha && isAncestor(sha, m.sha),
+            "Unknown canary source for " + label,
+          );
+        } else compare({ sha, version: current }, label);
+      }
       moves.push({ label, write: () => r.tag(app, alias, m.version) });
     }
     for (const tag of tags) {
@@ -75,18 +86,19 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
         console.log("Updated " + move.label);
       }
       for (const app of apps) {
-        assert.equal((await r.metadata(app))["dist-tags"][alias], m.version, `npm ${app}@${alias}`);
         for (const tag of tags)
           assert.equal(r.digest(app, tag), m[app].digest, `Docker ${app}:${tag}`);
       }
     }
     for (const app of apps) {
       const tag = stagingTag(m);
-      const value = (await r.metadata(app))["dist-tags"][tag];
+      const npmTags = r.tags(app);
+      if (!superseded) assert.equal(npmTags[alias], m.version, `npm ${app}@${alias}`);
+      const value = npmTags[tag];
       if (value) {
         assert.equal(value, m.version, "Unexpected temporary tag target");
         r.tag(app, tag);
-        assert(!(await r.metadata(app))["dist-tags"][tag], "Temporary tag remains on " + app);
+        assert(!r.tags(app)[tag], "Temporary tag remains on " + app);
       }
     }
   } catch (cause) {

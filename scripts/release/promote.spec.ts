@@ -26,6 +26,9 @@ function fixture() {
       async metadata(app) {
         return packages[app];
       },
+      tags(app) {
+        return packages[app]["dist-tags"];
+      },
       digest(app, tag) {
         return images.get(app + ":" + tag)?.[app].digest;
       },
@@ -99,21 +102,58 @@ test("stable recovery repairs interrupted promotion without moving canary", asyn
   }
 });
 
-test("a registry assigning latest to a first canary stops publication", async () => {
+test("the first stable release replaces a latest tag pointing to an earlier project canary", async () => {
+  const { client, packages, images } = fixture();
+  const partial = release(1, "0.1.1-canary.2");
+  client(partial).upload("daemon", stagingTag(partial));
+  packages.daemon["dist-tags"].latest = partial.version;
+  const canary = release(2, "0.1.1-canary.3");
+  await upload(canary, client(canary));
+  packages.gateway["dist-tags"].latest = canary.version;
+  await promote(canary, client(canary));
+
+  const stable = release(3, "0.1.0");
+  const r = client(stable);
+  await upload(stable, r);
+  await expect(promote(stable, r, () => false)).rejects.toThrow("Unknown canary source");
+  expect(packages.daemon["dist-tags"].latest).toBe(partial.version);
+  expect(images.has("daemon:latest")).toBe(false);
+  expect(await promote(stable, r, (a, b) => a < b)).toBe(true);
+  for (const app of apps) {
+    expect(packages[app]["dist-tags"].latest).toBe(stable.version);
+    expect(packages[app]["dist-tags"].canary).toBe(canary.version);
+    expect(images.get(app + ":latest")).toBe(stable);
+  }
+});
+
+test.each([
+  ["0.1.1-canary.2", "canary"],
+  ["0.1.0", "latest"],
+])("promotes %s while public npm metadata is unavailable", async (version, alias) => {
+  const { client, packages, images } = fixture();
+  const m = release(2, version);
+  const r = client(m);
+  r.metadata = async (app) => {
+    if (packages[app].versions[version]) throw Error("Read public metadata after upload");
+    return { versions: {}, "dist-tags": {} };
+  };
+  await upload(m, r);
+  expect(await promote(m, r)).toBe(true);
+  for (const app of apps) {
+    expect(packages[app]["dist-tags"]).toEqual({ [alias]: version });
+    expect(images.get(app + ":" + alias)).toBe(m);
+  }
+});
+
+test("a registry assigning latest to a first canary stops promotion", async () => {
   const { client, packages, images } = fixture();
   const m = release(1);
   const r = client(m);
-  await expect(
-    upload(m, {
-      ...r,
-      upload(app, tag) {
-        r.upload(app, tag);
-        packages[app]["dist-tags"].latest = m.version;
-      },
-    }),
-  ).rejects.toThrow("Unexpected cross-channel npm tag");
-  expect(images.size).toBe(0);
-  expect(packages.gateway.versions).toEqual({});
+  await upload(m, r);
+  packages.daemon["dist-tags"].latest = m.version;
+  await expect(promote(m, r)).rejects.toThrow("Unexpected cross-channel npm tag");
+  expect(images.has("daemon:canary")).toBe(false);
+  expect(packages.gateway["dist-tags"].canary).toBeUndefined();
 });
 
 test("unrelated provenance and conflicts block promotion", async () => {

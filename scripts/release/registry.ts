@@ -19,7 +19,7 @@ export function registries(
 
   return {
     async metadata(app: App): Promise<Metadata> {
-      // Read without credentials so a private upload cannot pass verification.
+      // Only reuse an existing version if its public metadata matches.
       const res = await fetch(npm + "/" + npmPackages[app].replace("/", "%2f"), {
         headers: { "cache-control": "no-cache" },
       });
@@ -38,6 +38,12 @@ export function registries(
         sha: labels["org.opencontainers.image.revision"] as string,
         version: labels["org.opencontainers.image.version"] as string,
       };
+    },
+    tags(app: App): Record<string, string> {
+      // npm dist-tag works while npm is still scanning the new version.
+      const raw = command("npm", ["dist-tag", "ls", npmPackages[app], "--registry=" + npm]);
+      const lines = raw!.toString().trim().split(/\r?\n/);
+      return Object.fromEntries(lines.map((line) => line.split(": ")));
     },
     tag(app: App, alias: string, version?: string) {
       const name = npmPackages[app];
@@ -70,6 +76,9 @@ export type Registries = ReturnType<typeof registries>;
 export const fixedTag = (m: Manifest) => (m.channel === "stable" ? m.version : "sha-" + m.sha);
 export const stagingTag = (m: Manifest) => "staging-" + m.sha;
 
+// Remove after npm latest points at the first stable release.
+export const initialCanary = (version: string) => /^0\.1\.1-canary\.[1-9]\d*$/.test(version);
+
 function matches(actual: string | undefined, expected: string, description: string) {
   if (actual === undefined) return false;
   if (actual !== expected) throw Error("Conflicting content for " + description);
@@ -81,7 +90,7 @@ export async function upload(m: Manifest, r: Registries) {
   const npmMatches = async (app: App) => {
     const meta = await r.metadata(app);
     const opposite = m.channel === "canary" ? "latest" : "canary";
-    if (meta["dist-tags"][opposite] === m.version)
+    if (meta["dist-tags"][opposite] === m.version && !initialCanary(m.version))
       throw Error(`Unexpected cross-channel npm tag: ${app}@${opposite}`);
     const pkg = meta.versions[m.version];
     if (pkg && pkg.agentGatewayCommit !== m.sha)
@@ -91,16 +100,14 @@ export async function upload(m: Manifest, r: Registries) {
   const imageMatches = (app: App) =>
     matches(r.digest(app, fixed), m[app].digest, `Docker ${app}:${fixed}`);
   // Preflight all four fixed identifiers before attempting a new write.
+  const missing: App[] = [];
   for (const app of apps) {
-    await npmMatches(app);
+    if (!(await npmMatches(app))) missing.push(app);
     imageMatches(app);
   }
-  for (const app of apps) {
-    if (!(await npmMatches(app))) {
-      r.upload(app, stagingTag(m));
-      console.log(`Uploaded npm ${app}@${m.version}`);
-    }
-    if (!(await npmMatches(app))) throw Error(`Missing public npm ${app}@${m.version}`);
+  for (const app of missing) {
+    r.upload(app, stagingTag(m));
+    console.log(`Uploaded npm ${app}@${m.version}`);
   }
   for (const app of apps) {
     if (!imageMatches(app)) {

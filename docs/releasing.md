@@ -114,6 +114,10 @@ with disposable TLS and volumes. The first run reports a bootstrap skip
 for previous-version compatibility. Subsequent runs need full Git history
 and anonymous access to the preceding stable daemon image.
 
+A successful `npm publish` completes the upload. npm can take time to
+make the version public. The workflow manages channel and staging tags
+with `npm dist-tag` and continues without waiting for public availability.
+
 Download the original run's `release-<run-id>` artifact. Retain it through
 the recovery window. Compare `manifest.json` with the event SHA, channel,
 version, both package integrity values and both multi-platform index
