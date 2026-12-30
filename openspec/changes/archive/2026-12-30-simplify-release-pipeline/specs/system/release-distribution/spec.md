@@ -18,17 +18,11 @@ New uploads of either npm package MUST reuse `staging-stable` for stable version
 - **THEN** the retry reuses that version without republishing it
 - **AND** a superseded build leaves the newer release channel in place
 
-#### Scenario: Canary metadata is delayed
-
-- **WHEN** npm accepts a canary upload and channel update but its new public metadata is delayed
-- **THEN** the publisher can complete the verified canary without waiting for the new npm metadata
-- **AND** it leaves stable tags and GitHub Releases untouched
-
 ## MODIFIED Requirements
 
 ### Requirement: Recover partial publications safely
 
-A retry SHALL verify existing artifact identities against the original build and resume missing work. The publisher MUST reject conflicting content for an existing version or commit tag. It MUST report incomplete promotion and MUST NOT announce a stable GitHub Release until it verifies the stable Docker tags and confirms both public npm `latest` targets against the approved build within a bounded wait. A delayed build or retry MUST NOT move a channel back to an older publication.
+A retry SHALL verify existing artifacts against the original build and resume missing work. The publisher MUST reject conflicting content for an existing version or commit tag. Both channels MUST accept successful npm writes without waiting for public metadata. The publisher MUST report incomplete promotion and withhold the stable GitHub Release until npm tag updates succeed and Docker tags are verified. Delayed runs MUST NOT move a channel back to an older publication.
 
 #### Scenario: Docker Hub fails after npm accepts a package
 
@@ -51,19 +45,19 @@ A retry SHALL verify existing artifact identities against the original build and
 - **WHEN** a more recent merge has already advanced `canary` and an earlier merge completes
 - **THEN** the earlier build remains addressable by its fixed identifiers and the newer channel selection is preserved
 
-#### Scenario: npm accepts both updates before they are visible
+#### Scenario: Stable metadata is delayed
 
-- **WHEN** only one package publicly resolves `latest` to the approved version
-- **THEN** the stable announcement remains pending
-- **AND** it can proceed once both packages report the approved version, source commit and respective archive integrity and the Docker tags have been verified
+- **WHEN** npm accepts both uploads and `latest` updates but still shows an older version for one package
+- **THEN** the workflow proceeds with the Git tag and GitHub Release once it verifies the stable Docker tags
+- **AND** it does not poll npm or repeat the writes
 
-#### Scenario: The confirmation deadline expires
+#### Scenario: Canary metadata is delayed
 
-- **WHEN** the publisher cannot confirm both public npm targets before the deadline
-- **THEN** it reports the unconfirmed packages and fails without creating the Git tag or GitHub Release
-- **AND** a retry can confirm the saved build and finish once even after intermediate build artifacts expire
+- **WHEN** npm accepts a canary upload and channel update but its new public metadata is delayed
+- **THEN** the publisher can complete the verified canary without waiting for the new npm metadata
+- **AND** it leaves stable tags and GitHub Releases untouched
 
-#### Scenario: A visible package conflicts with the approved build
+#### Scenario: An existing npm package conflicts with the approved build
 
-- **WHEN** public npm metadata for the approved version identifies a different source commit or archive integrity
-- **THEN** the publisher immediately reports a conflict and withholds stable finalization
+- **WHEN** a retry finds the approved version with a different source commit or archive integrity
+- **THEN** the publisher reports a conflict before making any registry changes

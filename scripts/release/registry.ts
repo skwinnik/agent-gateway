@@ -8,8 +8,6 @@ type Metadata = {
   "dist-tags": Record<string, string>;
 };
 
-export class TemporaryNpmError extends Error {}
-
 export function registries(
   dir: string,
   namespace: string,
@@ -20,27 +18,14 @@ export function registries(
   const image = (app: App, tag: string) => `docker://${docker}/${namespace}/${app}:${tag}`;
 
   return {
-    async metadata(app: App, timeout = 10000): Promise<Metadata> {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeout);
-      const message = "Cannot verify public npm " + app;
-      try {
-        const res = await fetch(npm + "/" + npmPackages[app].replace("/", "%2f"), {
-          headers: { "cache-control": "no-cache" },
-          signal: controller.signal,
-        });
-        if (res.status === 404) return { versions: {}, "dist-tags": {} };
-        if (res.status === 408 || res.status === 429 || res.status >= 500)
-          throw new TemporaryNpmError(`${message} (${res.status})`);
-        if (!res.ok) throw Error(`${message} (${res.status})`);
-        return (await res.json()) as Metadata;
-      } catch (error) {
-        if (controller.signal.aborted) throw new TemporaryNpmError(message + " (timeout)");
-        if (error instanceof TypeError) throw new TemporaryNpmError(message + " (network error)");
-        throw error;
-      } finally {
-        clearTimeout(timer);
-      }
+    async metadata(app: App): Promise<Metadata> {
+      // Only reuse an existing version if its public metadata matches.
+      const res = await fetch(npm + "/" + npmPackages[app].replace("/", "%2f"), {
+        headers: { "cache-control": "no-cache" },
+      });
+      if (res.status === 404) return { versions: {}, "dist-tags": {} };
+      if (!res.ok) throw Error(`Cannot verify public npm ${app} (${res.status})`);
+      return (await res.json()) as Metadata;
     },
     digest(app: App, tag: string) {
       const raw = command("skopeo", ["inspect", "--raw", image(app, tag)], true);
@@ -111,34 +96,6 @@ function npmMatches(m: Manifest, app: App, meta: Metadata) {
   if (pkg.dist?.integrity !== m[app].integrity)
     throw Error(`Conflicting content for npm ${app}@${m.version}`);
   return true;
-}
-
-// npm can accept writes before public clients can see the new version and tags.
-export async function confirmLatest(m: Manifest, r: Registries) {
-  const deadline = Date.now() + 300_000;
-  const interval = 10_000;
-  async function check(app: App) {
-    try {
-      const meta = await r.metadata(app, Math.min(interval, deadline - Date.now()));
-      const latest = meta["dist-tags"].latest;
-      const visible = npmMatches(m, app, meta);
-      if (visible && latest === m.version && Date.now() < deadline) return;
-      return `${app} (latest=${latest ?? "missing"}${visible ? "" : ", version missing"})`;
-    } catch (error) {
-      if (error instanceof TemporaryNpmError) return error.message;
-      throw error;
-    }
-  }
-
-  let pending;
-  do {
-    pending = (await Promise.all(apps.map(check))).filter(Boolean);
-    if (!pending.length) return;
-    const remaining = deadline - Date.now();
-    if (remaining > 0)
-      await new Promise((resolve) => setTimeout(resolve, Math.min(interval, remaining)));
-  } while (Date.now() < deadline);
-  throw Error(`Timed out confirming npm latest for ${m.version}: ${pending.join(", ")}`);
 }
 
 export async function upload(m: Manifest, r: Registries) {

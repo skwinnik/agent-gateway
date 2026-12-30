@@ -145,20 +145,14 @@ persist across runs and can point to an older or incomplete pair.
 Recover by exact version, source commit and artifact digests. Ignore the
 staging tags when deciding whether to reuse an upload or advance a channel.
 
-An accepted npm upload or tag update can take time to appear publicly.
-Canaries can finish while npm is scanning. For a stable release, after
-checking the Docker tags, the publisher reads both public npm packages
-immediately and retries reads at ten-second intervals for up to five
-minutes total. Both `latest` tags must select the approved version in the
-same round. Each version must match the saved commit and archive integrity.
-Only then can the workflow create the Git tag and announce the GitHub Release.
+For both channels, the workflow uses the exit status of `npm publish`
+and `npm dist-tag add`. A failed command stops the run. After successful
+updates, the publisher verifies the Docker tags and a stable run can
+create the Git tag and GitHub Release.
 
-If confirmation times out, check the incomplete promotion report for the
-completed tag updates, unconfirmed packages and their last targets or
-errors. Check the public metadata below. Once npm catches up, rerun the
-original workflow run with its saved inputs. It rechecks even matching
-tags. A conflicting source or integrity fails immediately and requires
-investigation before retrying.
+npm may still be scanning either package when the run finishes. Check
+the public versions and tags separately after scanning. A delay alone
+does not require a rerun.
 
 Download the original run's `release-<run-id>` artifact. Retain it through
 the recovery window. Compare `manifest.json` with the event SHA, channel,

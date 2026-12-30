@@ -4,7 +4,7 @@
 
 See [the proposal](proposal.md) for the review findings. The repository records `0.1.0` in both apps, the release manifest, `version.txt` and the changelog. The release workflow checks out the merge SHA and serializes publication by channel. The separate `finalize` job runs only after a successful stable promotion.
 
-The [distribution contract](specs/system/release-distribution/spec.md) requires verified stable tags. Today `promote.ts` reads Docker aliases back, but the npm tests and maintainer guide accept successful tag writes even when npm still hides the results. Only stable finalization needs the extra wait.
+npm can accept a package or tag update while public clients still see the previous version. The [distribution contract](specs/system/release-distribution/spec.md) distinguishes successful npm writes from public availability.
 
 ## Goals / Non-Goals
 
@@ -12,7 +12,7 @@ The [distribution contract](specs/system/release-distribution/spec.md) requires 
 
 - Keep release selection deterministic from the original merge and its parent.
 - Keep the existing split between unprivileged verification, publication and release management. Reuse the current entry points and test fixtures.
-- Make stable confirmation a bounded, read-only operation that can succeed on a retry with no new writes.
+- Preserve the existing publication flow for both channels during npm scans.
 
 **Non-Goals**
 
@@ -35,17 +35,11 @@ Remove the staging cleanup queue, its target assertions and the publisher's unus
 
 Staging can point to an older or partially uploaded pair. A delayed upload can move it even when the subsequent promotion is skipped. Only supported aliases and fixed artifacts participate in release decisions. Ignore legacy `staging-<sha>` entries.
 
-### 3. Confirm stable npm results inside the publication job
+### 3. Accept successful npm writes on both channels
 
-Keep the distinction between an accepted upload and public visibility. Preserve tarball validation, successful upload checks and the Docker digest checks before moving supported tags. After alias updates and Docker readback, confirm both packages through the existing public npm metadata client before returning a successful stable promotion. Run this check even when every alias already matched on entry. Skip it for canaries and superseded releases.
+Keep the checks on existing versions and current tag targets before updating either channel. Use the exit status of `npm publish` and `npm dist-tag add` for new writes. Reading the new versions or tags back during scanning can make a successful publication look like a failure.
 
-For each package, read `dist-tags.latest` and `versions[version]` from the same public response. Compare the selected version, `agentGatewayCommit` and `dist.integrity` with the saved manifest. Require both packages to pass in the same round. The authenticated CLI can acknowledge a write while public clients still see an older version.
-
-- Use a shared five-minute deadline, an immediate first read and ten-second polling intervals. Cap each request and sleep by the remaining budget. Use a clock and timers controllable in tests.
-- Retry missing versions, an absent or stale alias, temporary network errors, rate limits and server errors. Fail immediately on conflicting visible content, cross-channel assignment or permanent request errors.
-- Repeat only reads. On failure, include the affected packages, expected version, last observed targets or errors and completed tag updates in the existing incomplete-promotion report. Do not log credentials.
-
-Keep `promoted=true` behind this confirmation and retain the existing `finalize` condition. An error leaves accepted writes in place. Retrying the original run rechecks the saved build, skips matching uploads and completes missing work. A separate polling workflow would duplicate the release identity and retry logic.
+Verify the Docker digests after the updates. A successful stable promotion allows `finalize` to create the Git tag and GitHub Release even if public npm metadata is stale. If a command fails, keep the completed updates in the error report and retry the original run with its saved artifacts.
 
 ### 4. Pack the CI build once
 
@@ -61,14 +55,13 @@ If verification stopped before saving a release and inputs expired, rerun all ve
 
 ## Risks / Trade-offs
 
-- [npm scanning exceeds five minutes] → Fail visibly and retry the original run after the registry catches up. The deadline is a proposed operational default.
 - [A user installs a staging tag] → Explain its transient contents in `public-docs/releases.md` and keep installation examples on supported selectors.
-- [Public aliases change at different times] → Preserve completed-write diagnostics and verify both targets before announcement. Confirmation cannot make independent registry writes atomic.
+- [npm shows different versions for the two packages] → Advise users to retry later or pin a known pair. Maintainers can check the public tags separately after scanning.
 - [Old runs use the previous publisher] → Retain historical inputs and account for any new legacy tags during a separately authorized cleanup.
 
 ## Migration Plan
 
 1. Validate both channels and failure recovery with simulated registries and local packaging. Confirm the committed stable base is complete.
-2. Roll out through the usual PR checks. Observe the next ordinary merge and the next approved stable release. Check public tags, artifact retention and the order of stable confirmation and finalization.
+2. Roll out through the usual PR checks. Observe the next ordinary merge and the next approved stable release. Check artifact retention and stable finalization. Inspect public npm tags after scanning.
 3. Leave existing per-commit tags in place. Document a separate optional cleanup after outstanding runs finish, limited to reviewed legacy tags with matching source commits.
-4. If the rollout fails, pause further promotions and preserve the original artifacts. Revert the affected workflow or scripts through a reviewed change. Verify both public npm targets before any stable announcement during recovery. Keep existing versions and release history intact.
+4. If the rollout fails, pause further promotions and preserve the original artifacts. Revert the affected workflow or scripts through a reviewed change. Keep existing versions and release history intact.

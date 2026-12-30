@@ -14,11 +14,10 @@ when you need the same gateway and daemon again.
 
 The versions above are examples. Substitute a published version.
 
-During publication, npm can accept an upload before both packages are
-available. If the two `latest` versions differ, wait for the
-[GitHub Release](https://github.com/skwinnik/agent-gateway/releases).
-The announcement follows confirmation of both public npm versions and
-the matching Docker tags. You can also pin the previous stable pair.
+The [GitHub Release](https://github.com/skwinnik/agent-gateway/releases)
+can appear before npm shows both packages. If the gateway and daemon
+resolve to different versions on the same channel, try again later or
+pin both packages to the same previous version.
 
 ## Check npm packages
 

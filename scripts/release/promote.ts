@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { gt, valid } from "semver";
 import { apps, type Manifest } from "./artifacts.ts";
-import { confirmLatest, type Registries } from "./registry.ts";
+import type { Registries } from "./registry.ts";
 
 function ancestor(older: string, newer: string) {
   const result = spawnSync("git", ["merge-base", "--is-ancestor", older, newer]);
@@ -79,11 +79,11 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
       completed.push(move.label);
       console.log("Updated " + move.label);
     }
+    // npm may hide accepted tag changes until it finishes scanning the package.
     for (const app of apps) {
       for (const tag of tags)
         assert.equal(r.digest(app, tag), m[app].digest, `Docker ${app}:${tag}`);
     }
-    if (stable) await confirmLatest(m, r);
     return true;
   } catch (cause) {
     const updated = completed.join(", ") || "no confirmed tags";

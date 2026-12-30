@@ -13,13 +13,11 @@
 - [x] 2.3 Update `docs/releasing.md` with retry and optional legacy cleanup guidance. Verify that recovery uses exact versions, sources and digests and that cleanup excludes reusable tags, unrelated tags and active runs.
 - [x] 2.4 Use the `public-docs` skill to update `public-docs/releases.md`. Explain that staging tags can refer to an incomplete pair. Check that install examples use only supported channels or pinned builds.
 
-## 3. Confirm stable visibility before finalization
+## 3. Preserve publication during npm scans
 
-- [x] 3.1 Add bounded public npm reads in `registry.ts`. Test success, missing metadata, transient HTTP and network errors, permanent failures and a stalled request with mocked fetch and timers in `registry.spec.ts`.
-- [x] 3.2 Gate successful stable promotion in `promote.ts` on both public targets matching the saved version, commit and per-package integrity in the same round. Replace stable write-only success expectations in `promote.spec.ts` with delayed visibility and conflict cases. Verify that canaries and superseded releases skip this wait.
-- [x] 3.3 Test the shared five-minute deadline with a controllable clock. Confirm that pending reads never repeat writes, failures identify unconfirmed packages and completed updates, and a retry with matching aliases rechecks both packages without reuploading.
-- [x] 3.4 Verify the boundary between `publish.ts`, `release.yml` and `finalize.ts` using simulated registry and GitHub responses. Confirm that timeout produces no successful promotion, Git tag, GitHub Release or label changes and that recovery finalizes exactly once.
-- [x] 3.5 Update `docs/releasing.md` with the confirmation deadline, failure diagnostics and original-run recovery. Use the `public-docs` skill to explain stable announcement timing in `public-docs/releases.md`. Check that both guides distinguish accepted uploads from publicly confirmed stable releases.
+- [x] 3.1 Keep both channels independent of public npm visibility after successful writes. Test delayed package metadata and stale tags for stable and canary in `promote.spec.ts`.
+- [x] 3.2 Verify that a failed npm tag command stops promotion, retries reject conflicting source commits or integrity values, and superseded releases leave newer tags in place.
+- [x] 3.3 Check that `release.yml` requires successful stable promotion for finalization. Document the timing of GitHub Releases and public npm availability in `docs/releasing.md` and `public-docs/releases.md`.
 
 ## 4. Remove duplicate builds and shorten intermediate retention
 
