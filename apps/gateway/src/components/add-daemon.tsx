@@ -235,8 +235,7 @@ function Command({ created, live }: { created: Created; live: boolean }) {
       <DialogHeader>
         <DialogTitle className="text-xl font-semibold">Connect {created.name}</DialogTitle>
         <DialogDescription>
-          Run this single-use command on the host. Keep it private. Closing this dialog discards the
-          command.
+          Copy this single-use command before closing. The dashboard won’t show it again.
         </DialogDescription>
       </DialogHeader>
       <div className="grid min-w-0 gap-3">
