@@ -18,6 +18,7 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
   const alias = stable ? "latest" : "canary";
   const tags = stable ? [m.version.split(".").slice(0, 2).join("."), alias] : [alias];
   const moves: { label: string; write: () => void }[] = [];
+  const cleanup: (() => void)[] = [];
   let superseded = false;
 
   function compare(target: { sha: string; version: string }, label: string) {
@@ -44,6 +45,11 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
     const npmTags = r.tags(app);
     if (npmTags[stable ? "canary" : "latest"] === m.version && !initialCanary(m.version))
       throw Error(`Unexpected cross-channel npm tag: ${app}@${m.version}`);
+    const temporary = stagingTag(m);
+    if (npmTags[temporary]) {
+      assert.equal(npmTags[temporary], m.version, "Unexpected temporary tag target");
+      cleanup.push(() => r.tag(app, temporary));
+    }
     const current = npmTags[alias];
     if (current !== m.version) {
       const label = `npm ${app}@${alias}`;
@@ -90,17 +96,8 @@ export async function promote(m: Manifest, r: Registries, isAncestor = ancestor)
           assert.equal(r.digest(app, tag), m[app].digest, `Docker ${app}:${tag}`);
       }
     }
-    for (const app of apps) {
-      const tag = stagingTag(m);
-      const npmTags = r.tags(app);
-      if (!superseded) assert.equal(npmTags[alias], m.version, `npm ${app}@${alias}`);
-      const value = npmTags[tag];
-      if (value) {
-        assert.equal(value, m.version, "Unexpected temporary tag target");
-        r.tag(app, tag);
-        assert(!r.tags(app)[tag], "Temporary tag remains on " + app);
-      }
-    }
+    // npm may hide accepted tag changes until it finishes scanning the package.
+    for (const remove of cleanup) remove();
   } catch (cause) {
     throw Error("Incomplete promotion. Updated " + (completed.join(", ") || "no confirmed tags"), {
       cause,

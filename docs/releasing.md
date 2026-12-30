@@ -115,8 +115,9 @@ for previous-version compatibility. Subsequent runs need full Git history
 and anonymous access to the preceding stable daemon image.
 
 A successful `npm publish` completes the upload. npm can take time to
-make the version public. The workflow manages channel and staging tags
-with `npm dist-tag` and continues without waiting for public availability.
+make the version and tag changes public. The workflow uses the exit
+status of `npm dist-tag` and removes staging tags visible during promotion.
+Check the public tags separately once npm finishes scanning the packages.
 
 Download the original run's `release-<run-id>` artifact. Retain it through
 the recovery window. Compare `manifest.json` with the event SHA, channel,
