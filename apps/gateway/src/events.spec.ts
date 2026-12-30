@@ -5,6 +5,45 @@ import { Daemons } from "./daemons";
 import { snapshots } from "./events";
 import { Store } from "./store";
 
+test("two subscribers see one snapshot per delete, including the last pending record", ({
+  onTestFinished,
+}) => {
+  const store = new Store(":memory:");
+  const daemons = new Daemons(store, "wss://example.org", () => undefined);
+  const streams = snapshots(daemons);
+  onTestFinished(() => {
+    streams.close();
+    store.close();
+  });
+  const offline = store.create("Build");
+  store.register(store.authenticate(store.redeem(offline.token)));
+  const pending = store.create("Build");
+  const peers = [subscriber(streams), subscriber(streams)];
+  const expected = [daemons.list()];
+  daemons.delete(offline.daemonId);
+  expected.push({ daemons: [daemons.detail(pending.daemonId)] });
+  expect(() => daemons.delete(offline.daemonId)).toThrow("identityMismatch");
+  daemons.delete(pending.daemonId);
+  expected.push({ daemons: [] });
+  for (const peer of peers) {
+    expect(peer.write.mock.calls).toEqual(
+      expected.map((list) => [`event: daemons\ndata: ${JSON.stringify(list)}\n\n`]),
+    );
+  }
+});
+
+function subscriber(streams: ReturnType<typeof snapshots>) {
+  const peer = Object.assign(new EventEmitter(), {
+    writeHead: vi.fn(),
+    write: vi.fn(),
+    destroy: vi.fn(),
+    end: vi.fn(),
+    writableNeedDrain: false,
+  });
+  streams.subscribe(peer as unknown as ServerResponse);
+  return peer;
+}
+
 test("slow consumers are dropped independently and shutdown clears keepalives", ({
   onTestFinished,
 }) => {
@@ -16,19 +55,8 @@ test("slow consumers are dropped independently and shutdown clears keepalives", 
   });
   const daemons = new Daemons(store, "wss://example.org", () => undefined);
   const streams = snapshots(daemons);
-  function subscriber() {
-    const peer = Object.assign(new EventEmitter(), {
-      writeHead: vi.fn(),
-      write: vi.fn(),
-      destroy: vi.fn(),
-      end: vi.fn(),
-      writableNeedDrain: false,
-    });
-    streams.subscribe(peer as unknown as ServerResponse);
-    return peer;
-  }
-  const slow = subscriber();
-  const fast = subscriber();
+  const slow = subscriber(streams);
+  const fast = subscriber(streams);
   slow.writableNeedDrain = true;
   const list = vi.spyOn(daemons, "list");
   daemons.create({ name: "Build", mode: "run" });
@@ -40,7 +68,7 @@ test("slow consumers are dropped independently and shutdown clears keepalives", 
   expect(fast.write).toHaveBeenLastCalledWith(": keepalive\n\n");
   fast.emit("close");
   expect(vi.getTimerCount()).toBe(0);
-  const last = subscriber();
+  const last = subscriber(streams);
   streams.close();
   expect(last.end).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);

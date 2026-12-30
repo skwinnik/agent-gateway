@@ -1,6 +1,14 @@
-import { daemonId } from "@agent-gateway/protocol";
+import { daemonId, agentId, agentFailures, revision, maxAgentBody } from "@agent-gateway/protocol";
 import { z } from "zod";
-import { api, failures, maxBodyBytes } from "./contract";
+import {
+  api,
+  failures,
+  maxBodyBytes,
+  agentMethods,
+  agentApi,
+  agentResults,
+  needsRevision,
+} from "./contract";
 
 function json(schema: z.ZodType) {
   return { "application/json": { schema: z.toJSONSchema(schema) } };
@@ -20,6 +28,7 @@ const common = { 403: failure(403), 500: failure(500) };
 const paths: Record<string, Record<string, unknown>> = {};
 for (const [operationId, route] of Object.entries(api)) {
   const { path, method, summary, status, result } = route;
+  const byId = path === api.detail.path;
   paths[path] ??= {};
   paths[path][method.toLowerCase()] = {
     operationId,
@@ -36,7 +45,7 @@ for (const [operationId, route] of Object.entries(api)) {
         },
       },
     }),
-    ...(route === api.detail && {
+    ...(byId && {
       parameters: [
         { name: "daemonId", in: "path", required: true, schema: z.toJSONSchema(daemonId) },
       ],
@@ -44,26 +53,115 @@ for (const [operationId, route] of Object.entries(api)) {
     responses: {
       [status]: {
         description: summary,
-        content:
-          "event" in route
-            ? {
-                "text/event-stream": {
-                  schema: {
-                    type: "string",
-                    description: `On connection and every change, event: ${route.event} carries the full list as JSON in data. Replace the previous snapshot, including after reconnect. No cursor is required.`,
+        ...(status !== 204 && {
+          content:
+            "event" in route
+              ? {
+                  "text/event-stream": {
+                    schema: {
+                      type: "string",
+                      description: `On connection and every change, event: ${route.event} carries the full list as JSON in data. Replace the previous snapshot, including after reconnect. No cursor is required.`,
+                    },
+                    example: `event: ${route.event}\ndata: {"daemons":[]}\n\n`,
+                    "x-event-data-schema": z.toJSONSchema(result),
                   },
-                  example: `event: ${route.event}\ndata: {"daemons":[]}\n\n`,
-                  "x-event-data-schema": z.toJSONSchema(result),
-                },
-              }
-            : json(result),
+                }
+              : json(result),
+        }),
         ...(route === api.create && {
           headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
         }),
       },
       ...common,
-      ...((route === api.detail || route === api.create) && { 400: failure(400) }),
-      ...(route === api.detail && { 404: failure(404) }),
+      ...((byId || route === api.create) && { 400: failure(400) }),
+      ...(byId && { 404: failure(404) }),
+    },
+  };
+}
+
+const fingerprint = "a".repeat(64);
+const examples = {
+  detected: { kind: "detected", id: "opencode", fingerprint },
+  registry: {
+    kind: "registry",
+    registryId: "example",
+    version: "1.0.0",
+    distribution: "npx",
+    fingerprint,
+  },
+  custom: {
+    kind: "custom",
+    command: "/opt/tools/my-agent",
+    args: ["acp"],
+    env: { AGENT_PROFILE: "work" },
+  },
+};
+const errors = Object.fromEntries(
+  [400, 404, 409, 422, 502, 503, 504].map((status) => {
+    const entries = Object.entries(agentFailures).filter(([, value]) => value[0] === status);
+    const codes = entries.map(([key]) => key);
+    if (status === 404) codes.push("daemon_not_found");
+    return [
+      status,
+      {
+        description:
+          entries.map(([code, [, message]]) => code + " — " + message).join(" ") +
+          (status === 404 ? " The daemon ID may also be unknown." : ""),
+        content: json(
+          z.strictObject({ error: z.strictObject({ code: z.enum(codes), message: z.string() }) }),
+        ),
+      },
+    ];
+  }),
+);
+for (const method of agentMethods) {
+  const route = agentApi[method];
+  const parameters: { name: string; in: string; required: boolean; schema: unknown }[] = [
+    { name: "daemonId", in: "path", required: true, schema: z.toJSONSchema(daemonId) },
+  ];
+  if (route.path.includes("{agentId}"))
+    parameters.push({
+      name: "agentId",
+      in: "path",
+      required: true,
+      schema: z.toJSONSchema(agentId),
+    });
+  if (needsRevision(method))
+    parameters.push({
+      name: "revision",
+      in: "query",
+      required: true,
+      schema: z.toJSONSchema(revision),
+    });
+  paths[route.path] ??= {};
+  paths[route.path][route.method.toLowerCase()] = {
+    operationId: method,
+    summary: route.summary,
+    tags: ["Agents"],
+    parameters,
+    description:
+      "Use the current daemon ID. Settings are write-only. Checks verify initialization only. Refresh after conflicts or uncertain outcomes. Never automatically repeat a launch.",
+    ...("input" in route && {
+      requestBody: {
+        required: true,
+        description: `Maximum ${maxAgentBody} bytes. Copy the fingerprint and selection fields from discovery. Confirming may download and run third-party software.`,
+        content: {
+          "application/json": {
+            schema: z.toJSONSchema(route.input),
+            examples: Object.fromEntries(
+              Object.entries(examples).map(([key, selection]) => [
+                key,
+                { value: { ...(method === "agents.add" && { agentId: "work" }), selection } },
+              ]),
+            ),
+          },
+        },
+      },
+    }),
+    responses: {
+      [route.status]: { description: route.summary, content: json(agentResults[method]) },
+      ...common,
+      ...errors,
     },
   };
 }
@@ -74,7 +172,7 @@ export const openapi = {
     title: "Agent Gateway management API",
     version: "1.0.0",
     description:
-      "No login is required. Only allow trusted clients. Creating a daemon returns a private command once.",
+      "No login is required. Anyone with access can create and permanently delete daemons and run software as connected daemon accounts. Protect all paths. Creating a daemon returns a private command once.",
   },
   paths,
 };

@@ -9,10 +9,12 @@ import { registerStop } from "./stop";
 import { registerRestart } from "./restart";
 import { registerUninstall } from "./uninstall";
 import { registerService } from "./service";
+import { registerAgents } from "./agents";
 
 export function registerCommands(program: Command, services: CliServices) {
   registerRun(program, services);
   registerSetup(program, services);
+  registerAgents(program, services);
   registerStatus(program, services);
   registerLogs(program, services);
   registerStart(program, services);

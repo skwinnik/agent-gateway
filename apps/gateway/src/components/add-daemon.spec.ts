@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { AddDaemon } from "./add-daemon";
-import { client } from "../client";
+import { client, DaemonNotFound } from "../client";
 import type { Created, Daemon } from "../contract";
 
 const name = "Build Mac";
@@ -15,6 +15,11 @@ const run: Created = {
   command: "npx -y example run --token '<token>'",
   expiresAt: new Date(Date.now() + 900_000).toISOString(),
 };
+
+const pending: Daemon = { daemonId, name, state: "pending", os: null, version: null };
+beforeEach(() => {
+  vi.spyOn(client, "detail").mockResolvedValue(pending);
+});
 
 afterEach(() => {
   cleanup();
@@ -91,10 +96,11 @@ test("expired commands are discarded and replaced by CLI guidance", async () => 
     ...run,
     expiresAt: new Date(Date.now() + 1000).toISOString(),
   });
-  open();
+  const { snapshot } = open();
   await act(async () => {
     fireEvent.click(screen.getByText("Create daemon"));
   });
+  snapshot([pending]);
   expect(screen.getByText("Copy")).toBeTruthy();
   act(() => {
     vi.advanceTimersByTime(1000);
@@ -102,6 +108,9 @@ test("expired commands are discarded and replaced by CLI guidance", async () => 
   expect(screen.queryByText("Copy")).toBeNull();
   expect(screen.queryByDisplayValue(run.command)).toBeNull();
   expect(screen.getByText("gateway reconnect " + daemonId + " run")).toBeTruthy();
+  snapshot([]);
+  expect(screen.getByText("Daemon deleted")).toBeTruthy();
+  expect(screen.queryByText(/gateway reconnect/)).toBeNull();
 });
 
 test("an uncertain POST refreshes records without automatic resubmission", async () => {
@@ -112,4 +121,29 @@ test("an uncertain POST refreshes records without automatic resubmission", async
   expect(screen.getByText("gateway reconnect <id> run")).toBeTruthy();
   expect(refresh).toHaveBeenCalledOnce();
   expect(post).toHaveBeenCalledOnce();
+});
+
+test("a delayed snapshot keeps the command until deletion is observed by ID", async () => {
+  vi.spyOn(client, "create").mockResolvedValue(run);
+  const { snapshot } = open();
+  fireEvent.click(screen.getByText("Create daemon"));
+  await screen.findByText("Waiting for host");
+  expect(client.detail).toHaveBeenCalledWith(daemonId);
+  expect(screen.getByDisplayValue(run.command)).toBeTruthy();
+  snapshot([pending]);
+  expect(screen.getByText("Copy")).toBeTruthy();
+  snapshot([{ ...pending, daemonId: crypto.randomUUID() }]);
+  expect(screen.getByText("Daemon deleted")).toBeTruthy();
+  expect(screen.queryByDisplayValue(run.command)).toBeNull();
+  expect(screen.queryByText("Copy")).toBeNull();
+  expect(screen.queryByText(/gateway reconnect/)).toBeNull();
+});
+
+test("a missing record is confirmed even when both creation and deletion events were missed", async () => {
+  vi.spyOn(client, "create").mockResolvedValue(run);
+  vi.mocked(client.detail).mockRejectedValue(new DaemonNotFound());
+  open();
+  fireEvent.click(screen.getByText("Create daemon"));
+  expect(await screen.findByText("Daemon deleted")).toBeTruthy();
+  expect(screen.queryByDisplayValue(run.command)).toBeNull();
 });

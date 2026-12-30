@@ -1,4 +1,4 @@
-import { daemonId } from "@agent-gateway/protocol";
+import { daemonId, agentId, selection, agentResults } from "@agent-gateway/protocol";
 import { z } from "zod";
 
 export const mode = z.enum(["run", "setup"]);
@@ -40,6 +40,7 @@ export const failures = {
 } as const;
 
 const path = "/api/v1/daemons";
+const recordPath = path + "/{daemonId}";
 export const api = {
   events: {
     method: "GET",
@@ -52,10 +53,17 @@ export const api = {
   list: { method: "GET", path, status: 200, result: collection, summary: "List all daemons" },
   detail: {
     method: "GET",
-    path: path + "/{daemonId}",
+    path: recordPath,
     status: 200,
     result: daemon,
     summary: "Inspect one daemon",
+  },
+  delete: {
+    method: "DELETE",
+    path: recordPath,
+    status: 204,
+    result: z.void(),
+    summary: "Permanently delete a daemon and disconnect its host",
   },
   create: {
     method: "POST",
@@ -66,3 +74,57 @@ export const api = {
     summary: "Create a daemon and issue its command once",
   },
 } as const;
+const host = api.detail.path;
+const profiles = host + "/agents";
+const profile = profiles + "/{agentId}";
+export const agentApi = {
+  "agents.list": {
+    method: "GET",
+    path: profiles,
+    status: 200,
+    summary: "List configured agents, last check results and configuration revision",
+  },
+  "agents.discover": {
+    method: "GET",
+    path: host + "/agent-candidates",
+    status: 200,
+    summary: "Scan installed programs without executing them",
+  },
+  "agents.registry": {
+    method: "GET",
+    path: host + "/agent-registry",
+    status: 200,
+    summary: "Read the stable ACP Registry for this host",
+  },
+  "agents.add": {
+    method: "POST",
+    path: profiles,
+    status: 201,
+    summary: "Run, check and save a new agent",
+    input: z.strictObject({ agentId, selection }),
+  },
+  "agents.replace": {
+    method: "PUT",
+    path: profile,
+    status: 200,
+    summary: "Run, check and replace all settings for an agent",
+    input: z.strictObject({ selection }),
+  },
+  "agents.check": {
+    method: "POST",
+    path: profile + "/check",
+    status: 200,
+    summary: "Launch a configured agent to verify ACP v1",
+  },
+  "agents.remove": {
+    method: "DELETE",
+    path: profile,
+    status: 200,
+    summary: "Remove one profile and retain installed software",
+  },
+} as const;
+export const agentMethods = Object.keys(agentApi) as (keyof typeof agentApi)[];
+export function needsRevision(method: keyof typeof agentApi) {
+  return method === "agents.add" || method === "agents.replace" || method === "agents.remove";
+}
+export { agentResults };

@@ -38,14 +38,20 @@ npx -y @skwinnik/agent-gateway-daemon@0.1.0 --version
 If you already have a running gateway, skip this step.
 
 Management uses a separate HTTP listener on loopback port 8080. It has
-no login. Anyone with access can create daemons. Keep this port private
+no login. Anyone with access can create and permanently delete daemons
+and run software as a connected daemon account. Keep this port private
 and check that it is available before starting or upgrading. See the
 [management guide](management-api.md) for a different port or an SSH tunnel.
 
 Start the HTTPS listener with a certificate and private key in
 PEM format. By default it listens on loopback port 8443. Forward WebSocket
 upgrades from the public endpoint to that listener over TLS, preserving
-the path and the `agent-gateway.v1` subprotocol.
+the path and the WebSocket subprotocol offers and response. Enrollment uses
+`agent-gateway.v1`. Runtime connections offer `agent-gateway.v1.agents`
+and `agent-gateway.v1`. Forward both through your proxy and allow replies
+up to 1 MiB. Upgrade the gateway first, then the daemon. If either peer
+only supports the original protocol, the daemon can still register and
+reconnect. Remote agent controls require both upgrades.
 
 ```sh
 npx -y @skwinnik/agent-gateway@0.1.0 serve --url 'wss://gateway.example.com/daemon/ws' \
@@ -319,7 +325,7 @@ npx -y @skwinnik/agent-gateway-daemon@0.1.0 restart
 Uninstall stops the service and removes automatic startup and the staged
 runtime. It retains `~/.agent-gateway/config.json` and
 `~/.agent-gateway/daemon.log`. Protect the saved key and headers.
-Revoke access separately on the gateway if you are retiring the host.
+To retire the host, also [delete its gateway record](#delete-a-daemon-from-the-gateway).
 
 ```sh
 npx -y @skwinnik/agent-gateway-daemon@0.1.0 uninstall
@@ -347,6 +353,32 @@ token, revoke access. The gateway retains the ID and name for recovery.
 ```sh
 npx -y @skwinnik/agent-gateway@0.1.0 revoke '<id>'
 ```
+
+## Delete a daemon from the gateway
+
+**Deletion is permanent.** You can delete a pending, online or offline
+daemon. The gateway disconnects the host and invalidates its key and any
+unused setup token. To keep the ID for later recovery,
+[revoke access](#check-or-restore-access) instead.
+
+1. On the **Daemons** page, find the row by its full ID. Names can repeat.
+2. Choose **Delete daemon** (the trash icon). Check the name and ID in
+   the confirmation dialog.
+3. Choose **Cancel** to keep the record or **Delete daemon** to remove it.
+   The row disappears from all connected dashboards. Any open connection
+   command for that ID disappears too.
+
+You can also [delete by ID over HTTP](management-api.md#delete-a-daemon-by-id).
+Deletion leaves the service and local files on the host. To remove the
+service, [uninstall it locally](#manage-the-local-service).
+
+To reuse the host, stop the foreground process or installed service first.
+The host still expects the old ID, even after uninstall. Move
+`~/.agent-gateway/config.json` to a private backup location and protect
+it because it can contain proxy credentials. For a container, start with
+a fresh configuration volume. [Add a new daemon](#add-a-daemon-in-the-dashboard)
+and run its new command with any required proxy headers. Reusing the name
+still creates a new ID.
 
 ## Connect through a proxy
 
@@ -377,10 +409,24 @@ An acknowledged connection is `online`. A previously registered daemon is
 - **HTTP 401 or 403 during the handshake** means the proxy refused access.
   Check the proxy credentials. The daemon has yet to send its token or key.
 - **Invalid or expired token** means the gateway rejected enrollment.
-  Obtain a fresh command for the same ID. Do the same if the exchange result
-  was lost or the key could not be saved.
+  If the ID still exists, obtain a fresh command for it. Do the same if
+  the exchange result was lost or the key could not be saved.
 - **Disconnected** means the daemon will retry with its saved key. The delay
   between attempts grows to at most 60 seconds.
 - **Action required** means the gateway rejected the saved key. The process
-  suspends retries. Stop it, request a replacement command on the gateway
-  and run that command on the host.
+  suspends retries. Stop it and check the ID on the gateway. If the record
+  exists, run a replacement command for that ID. If it was deleted,
+  [enroll the host under a new ID](#delete-a-daemon-from-the-gateway).
+
+## Choose the agent execution environment
+
+The [agent commands](agents.md#use-the-daemon-cli) report the account, home and execution mode. With the daemon stopped, **direct** uses your current environment. A running foreground daemon reports **run** and a staged service reports **service**. Both accept local requests through the account's private agent socket even when disconnected. If an older daemon holds the runtime lock, stop it or upgrade it first.
+
+Install agents and configure provider access in the environment that will execute them. Shell profile settings may be absent from a service. Check again after installing or restarting a service. In a container, install the tools in the image and keep the volume mounted at `/home/node/.agent-gateway` across replacements. Executables saved outside the volume must also exist in the new image.
+
+For a running daemon container named `daemon`, check its profiles inside the container.
+
+```sh
+docker exec daemon agent-gateway-daemon agents list
+docker exec daemon agent-gateway-daemon agents check
+```

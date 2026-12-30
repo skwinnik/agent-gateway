@@ -5,6 +5,8 @@ import {
   codes,
   endpoint,
   maxMessage,
+  agentProtocol,
+  maxAgentMessage,
   response,
   subprotocol,
   type Request,
@@ -62,11 +64,20 @@ export function options({ url, headers }: Connection) {
   };
 }
 
-export async function connect(settings: Connection, signal: AbortSignal, ca?: Buffer) {
+export async function connect(
+  settings: Connection,
+  signal: AbortSignal,
+  ca?: Buffer,
+  runtime = false,
+) {
   const opts = options(settings);
   signal.throwIfAborted();
   const tls = ca ? { ca } : localTLS(settings.url);
-  const ws = new WebSocket(settings.url, subprotocol, { ...opts, ...tls });
+  const ws = new WebSocket(settings.url, runtime ? [agentProtocol, subprotocol] : subprotocol, {
+    ...opts,
+    ...tls,
+    maxPayload: runtime ? maxAgentMessage : maxMessage,
+  });
   const stop = () => ws.terminate();
   signal.addEventListener("abort", stop, { once: true });
   ws.once("close", () => signal.removeEventListener("abort", stop));
@@ -91,7 +102,7 @@ export async function connect(settings: Connection, signal: AbortSignal, ca?: Bu
       ws.terminate();
     });
     ws.once("open", () => {
-      if (ws.protocol === subprotocol) resolve();
+      if (ws.protocol === subprotocol || (runtime && ws.protocol === agentProtocol)) resolve();
       else {
         reject(new Diagnostic("Incompatible gateway protocol."));
         ws.terminate();
@@ -101,7 +112,7 @@ export async function connect(settings: Connection, signal: AbortSignal, ca?: Bu
   return ws;
 }
 
-export function exchange(ws: WebSocket, rpc: Request) {
+export function exchange(ws: WebSocket, rpc: Request, accepted?: (id: string) => void) {
   return new Promise<{ daemonId: string; key?: string }>((resolve, reject) => {
     const timer = setTimeout(lost, 10_000);
     function finish() {
@@ -115,7 +126,7 @@ export function exchange(ws: WebSocket, rpc: Request) {
     }
     function receive(data: WebSocket.RawData, binary: boolean) {
       try {
-        if (binary || !Buffer.isBuffer(data)) throw Error();
+        if (binary || !Buffer.isBuffer(data) || data.length > maxMessage) throw Error();
         const reply = response.parse(JSON.parse(data.toString()));
         if (reply.id !== rpc.id) throw Error();
         if ("error" in reply) {
@@ -125,6 +136,7 @@ export function exchange(ws: WebSocket, rpc: Request) {
           reject(new Rejection(category ?? "protocol"));
         } else {
           if ("key" in reply.result !== (rpc.method === "daemon.enroll")) throw Error();
+          accepted?.(reply.result.daemonId);
           resolve(reply.result);
         }
         finish();

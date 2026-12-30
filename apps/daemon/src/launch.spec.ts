@@ -14,6 +14,7 @@ vi.mock("./local", async (importOriginal) => ({
 vi.mock("./enroll");
 vi.mock("./runtime");
 vi.mock("./status");
+vi.mock("./agents/socket", () => ({ publishAgents: vi.fn() }));
 
 const host = account({ username: "builder", uid: 501, homedir: "/Users/builder" }, "darwin");
 const { signal } = new AbortController();
@@ -49,6 +50,7 @@ test("a runtime failure closes status and releases the service lock", async () =
   expect(configure).not.toHaveBeenCalled();
   expect(runtime).toHaveBeenCalledExactlyOnceWith(config, "service", signal, live.report, {
     ca: undefined,
+    host,
   });
   expect(publish).toHaveBeenCalledWith(
     host,

@@ -8,6 +8,7 @@ import {
   renameSync,
   rmSync,
   writeFileSync,
+  type Stats,
 } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join, isAbsolute } from "node:path";
@@ -37,6 +38,9 @@ export function account(user: Account = userInfo(), platform: string = process.p
     dir,
     platform,
     config: join(dir, "config.json"),
+    agents: join(dir, "agents.json"),
+    agentChecks: join(dir, "agent-checks.json"),
+    agentSocket: join(dir, "agents.sock"),
     log: join(dir, "daemon.log"),
     socket: join(dir, "status.sock"),
     entry: join(dir, "bin", "daemon.mjs"),
@@ -58,13 +62,17 @@ export function writePrivate(path: string, contents: string) {
 export function privatePath(host: Host, path: string, directory = false) {
   const info = lstatSync(path, { throwIfNoEntry: false });
   if (!info) return false;
+  assertPrivate(host, info, directory);
+  return true;
+}
+
+export function assertPrivate(host: Host, info: Stats, directory = false) {
   if (
     info.uid !== host.uid ||
     info.mode & 0o077 ||
     (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1)
   )
     throw new Diagnostic("Expected owner-only daemon storage. Check file permissions.");
-  return true;
 }
 
 export function storage(host: Host) {
@@ -86,7 +94,7 @@ function checkWritable(dir: string) {
 }
 
 // SQLite releases this exclusive OS lock on process death, even after SIGKILL.
-export function lock(host: Host, kind: "command" | "runtime") {
+export function lock(host: Host, kind: "command" | "runtime" | "agents") {
   const path = join(host.dir, kind + ".lock");
   const db = new DatabaseSync(path);
   try {

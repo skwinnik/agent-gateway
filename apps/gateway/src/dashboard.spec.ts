@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Dashboard } from "./dashboard";
-import { client } from "./client";
+import { AgentError } from "@agent-gateway/protocol";
+import { client, DaemonNotFound } from "./client";
 import type { Daemon } from "./contract";
 
 afterEach(() => {
@@ -69,6 +70,7 @@ test("filtering and searching by ID operate on the latest snapshot", () => {
 
 test("creating a daemon reveals the new row even when a filter was active", async () => {
   const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  vi.spyOn(client, "detail").mockResolvedValue(pending);
   vi.spyOn(client, "create").mockResolvedValue({
     daemonId: pending.daemonId,
     name: pending.name,
@@ -87,4 +89,430 @@ test("creating a daemon reveals the new row even when a filter was active", asyn
   act(() => snapshot([online, pending]));
   fireEvent.click(screen.getByText("Close"));
   expect(screen.getByText(pending.daemonId)).toBeTruthy();
+});
+const revision = "a".repeat(64);
+const profiles = { revision, agents: [{ agentId: "worker", command: "/bin/agent" }] };
+function openAgent(id: string) {
+  const row = within(screen.getByText(id).closest("tr")!);
+  fireEvent.click(row.getAllByText("Agents")[0]);
+}
+function showAgents() {
+  const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  render(createElement(Dashboard));
+  const snapshot = watch.mock.calls[0][0];
+  act(() => snapshot([pending, online]));
+  return snapshot;
+}
+test("switch between identically named hosts during loading, refresh on reconnect and disable unavailable hosts", async () => {
+  const delayed = deferred<typeof profiles>();
+  const api = vi
+    .spyOn(client, "agents")
+    .mockReturnValueOnce(delayed.promise)
+    .mockRejectedValueOnce(new AgentError("unsupported_daemon"))
+    .mockResolvedValueOnce({ revision, agents: [] });
+  const snapshot = showAgents();
+  openAgent(online.daemonId);
+  expect(await screen.findByText(/Loading agents/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
+  openAgent(pending.daemonId);
+  expect(screen.getByText(/Waiting for this host/)).toBeTruthy();
+  await act(async () => delayed.resolve(profiles));
+  expect(screen.queryByText("worker")).toBeNull();
+  act(() => snapshot([{ ...pending, state: "online" }]));
+  await screen.findByText(/unsupported_daemon/);
+  expect(screen.getByText("Add agent").hasAttribute("disabled")).toBe(true);
+  act(() => snapshot([{ ...pending, state: "offline" }]));
+  expect(screen.getByText(/host is offline/)).toBeTruthy();
+  act(() => snapshot([{ ...pending, state: "online" }]));
+  await screen.findByText("No agents configured");
+  expect(api).toHaveBeenLastCalledWith(pending.daemonId, "agents.list", {});
+});
+test("refresh and reopening show the daemon's last checks without launching any agents", async () => {
+  const saved = {
+    revision,
+    agents: [
+      { ...profiles.agents[0], lastCheck: { status: "passed" as const } },
+      {
+        agentId: "second",
+        command: "tool",
+        lastCheck: { status: "failed" as const, code: "protocol_error" as const },
+      },
+      { agentId: "third", command: "other" },
+    ],
+  };
+  const api = vi
+    .spyOn(client, "agents")
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValue(profiles);
+  showAgents();
+  openAgent(online.daemonId);
+  await screen.findByText("Passed");
+  expect(screen.getByText("Failed")).toBeTruthy();
+  expect(screen.getByText(/protocol_error/)).toBeTruthy();
+  expect(screen.getByText("Unchecked")).toBeTruthy();
+  fireEvent.click(screen.getByText("Refresh"));
+  await screen.findByText("Passed");
+  expect(screen.getByText("Failed")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
+  openAgent(online.daemonId);
+  await screen.findByText("Unchecked");
+  expect(screen.queryByText("Passed")).toBeNull();
+  expect(api.mock.calls.map(([, method]) => method)).toEqual([
+    "agents.list",
+    "agents.list",
+    "agents.list",
+  ]);
+});
+test("check all keeps per-ID failures and clears old results after a revision change", async () => {
+  const api = vi
+    .spyOn(client, "agents")
+    .mockResolvedValueOnce({
+      revision,
+      agents: [...profiles.agents, { agentId: "second", command: "tool" }],
+    })
+    .mockRejectedValueOnce(new AgentError("auth_required"))
+    .mockResolvedValueOnce({
+      agentId: "second",
+      revision,
+      check: {
+        protocolVersion: 1,
+        name: "Example adapter",
+        version: "2.0.0",
+        capabilities: ["loadSession"],
+      },
+    })
+    .mockResolvedValueOnce({
+      agentId: "worker",
+      revision: "b".repeat(64),
+      check: { protocolVersion: 1, capabilities: [] },
+    });
+  showAgents();
+  openAgent(online.daemonId);
+  const checkAll = await screen.findByText("Check all");
+  expect(
+    within(screen.getByRole("heading", { name: "Configured agents 2" })).getByText("2"),
+  ).toBeTruthy();
+  const status = screen.getByRole("status", { name: "ACP v1 check for second" });
+  expect(status.textContent).toBe("Unchecked");
+  expect(status.nextElementSibling?.textContent).toBe("Check");
+  fireEvent.click(checkAll);
+  await screen.findByText("Passed");
+  expect(status.textContent).toBe("Passed");
+  expect(screen.getByRole("status", { name: "ACP v1 check for worker" }).textContent).toBe(
+    "Failed",
+  );
+  expect(screen.queryByText(/Example adapter|loadSession|Checks run software/)).toBeNull();
+  expect(screen.getByText(/auth_required/)).toBeTruthy();
+  fireEvent.click(screen.getAllByText("Check")[0]);
+  await screen.findByText(/stale_revision/);
+  expect(screen.queryByText("Passed")).toBeNull();
+  expect(api).toHaveBeenCalledTimes(4);
+});
+test("a lost removal reply requires refresh without replay", async () => {
+  const api = vi
+    .spyOn(client, "agents")
+    .mockResolvedValueOnce(profiles)
+    .mockRejectedValueOnce(new AgentError("outcome_unknown"))
+    .mockResolvedValue({ revision, agents: [] });
+  showAgents();
+  openAgent(online.daemonId);
+  fireEvent.click(await screen.findByText("Remove"));
+  fireEvent.click(screen.getByText("Remove profile"));
+  await screen.findByText(/outcome_unknown/);
+  expect(api).toHaveBeenLastCalledWith(online.daemonId, "agents.remove", {
+    agentId: "worker",
+    revision,
+  });
+  fireEvent.click(screen.getByText("Refresh"));
+  await screen.findByText("No agents configured");
+  expect(api).toHaveBeenCalledTimes(3);
+});
+test("review puts missing, invalid and duplicate ID errors under the Agent ID field", async () => {
+  vi.spyOn(client, "agents")
+    .mockResolvedValueOnce(profiles)
+    .mockResolvedValueOnce({
+      candidates: [
+        { id: "opencode", command: "/bin/opencode", args: ["acp"], fingerprint: revision },
+      ],
+      hints: [],
+    });
+  showAgents();
+  openAgent(online.daemonId);
+  await screen.findByText("worker");
+  fireEvent.click(screen.getByText("Add agent"));
+  fireEvent.click(await screen.findByRole("radio"));
+  const field = screen.getByLabelText("Agent ID");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByText("Review"));
+  const message = screen.getByRole("alert");
+  expect(message.textContent).toBe("Enter an Agent ID.");
+  expect(field.closest("label")?.nextElementSibling).toBe(message);
+  expect(field.getAttribute("aria-describedby")).toBe(message.id);
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "Invalid ID" } });
+  expect(message.textContent).toContain("lowercase");
+  fireEvent.change(field, { target: { value: "worker" } });
+  expect(message.textContent).toContain("already in use");
+  fireEvent.change(field, { target: { value: "another" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(field.getAttribute("aria-describedby")).toBeNull();
+  expect(field.getAttribute("aria-invalid")).toBe("false");
+  fireEvent.click(screen.getByText("Review"));
+  expect(screen.getByText("Add and check")).toBeTruthy();
+});
+test("detected CLIs without ACP appear as unavailable items and link to their adapters", async () => {
+  const api = vi
+    .spyOn(client, "agents")
+    .mockResolvedValueOnce(profiles)
+    .mockResolvedValueOnce({
+      candidates: [],
+      hints: [
+        { base: "claude", registryId: "claude-acp" },
+        { base: "codex", registryId: "codex-acp" },
+      ],
+    })
+    .mockResolvedValueOnce({
+      choices: ["claude", "codex"].map((name) => ({
+        name,
+        registryId: name + "-acp",
+        version: "1.0.0",
+        distribution: "npx" as const,
+        reference: name + "-acp@1.0.0",
+        fingerprint: revision,
+      })),
+    });
+  showAgents();
+  openAgent(online.daemonId);
+  await screen.findByText("worker");
+  fireEvent.click(screen.getByText("Add agent"));
+  await screen.findByText("claude");
+  expect(screen.queryByText(/Installed programs|No matching programs/)).toBeNull();
+  expect(screen.getAllByText("ACP adapter missing")).toHaveLength(2);
+  for (const name of ["claude", "codex"])
+    expect(screen.getByRole("radio", { name }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("Review").hasAttribute("disabled")).toBe(true);
+  expect(api).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "View claude-acp in ACP Registry" }));
+  await screen.findByText("claude · 1.0.0 · npx");
+  expect(screen.queryByText(/claude-acp@1.0.0/)).toBeNull();
+  expect(screen.getByRole("link", { name: /View on npm/ }).getAttribute("href")).toBe(
+    "https://www.npmjs.com/package/claude-acp/v/1.0.0",
+  );
+  expect(screen.getAllByRole("radio")).toHaveLength(1);
+  expect(screen.getByText("Review").hasAttribute("disabled")).toBe(true);
+  expect(api).toHaveBeenLastCalledWith(online.daemonId, "agents.registry", {});
+});
+test("registry links use the pinned package version even when the runner is missing", async () => {
+  const base = { registryId: "tool", name: "Tool", version: "1.0.0", fingerprint: revision };
+  vi.spyOn(client, "agents")
+    .mockResolvedValueOnce(profiles)
+    .mockResolvedValueOnce({ candidates: [], hints: [] })
+    .mockResolvedValueOnce({
+      choices: [
+        { ...base, distribution: "npx", reference: "@owner/tool-acp@2.0.0-beta.1" },
+        { ...base, distribution: "uvx", reference: "tool-acp@3.0.1", reason: "Requires uvx" },
+        {
+          ...base,
+          registryId: "other",
+          distribution: "uvx",
+          reference: "https://example.test/other@1.0.0",
+          reason: "Unsupported package reference",
+        },
+      ],
+    });
+  showAgents();
+  openAgent(online.daemonId);
+  await screen.findByText("worker");
+  fireEvent.click(screen.getByText("Add agent"));
+  fireEvent.click(screen.getByText("ACP Registry"));
+  const npm = await screen.findByRole("link", { name: /View on npm/ });
+  const pypi = screen.getByRole("link", { name: /View on PyPI/ });
+  expect(npm.getAttribute("href")).toBe(
+    "https://www.npmjs.com/package/@owner/tool-acp/v/2.0.0-beta.1",
+  );
+  expect(pypi.getAttribute("href")).toBe("https://pypi.org/project/tool-acp/3.0.1/");
+  for (const link of [npm, pypi]) expect(link.getAttribute("target")).toBe("_blank");
+  expect(screen.getByRole("radio", { name: /Requires uvx/ }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("Review").hasAttribute("disabled")).toBe(true);
+});
+test("registry binaries link to the release and keep archive details for review", async () => {
+  const reference = "https://github.com/example/tool/releases/download/v1.0.0/tool.zip";
+  const sha256 = "a".repeat(64);
+  vi.spyOn(client, "agents")
+    .mockResolvedValueOnce(profiles)
+    .mockResolvedValueOnce({ candidates: [], hints: [] })
+    .mockResolvedValueOnce({
+      choices: [
+        {
+          registryId: "tool-acp",
+          name: "Tool",
+          version: "1.0.0",
+          distribution: "binary",
+          fingerprint: revision,
+          target: "darwin-aarch64",
+          reference,
+          sha256,
+        },
+      ],
+    });
+  showAgents();
+  openAgent(online.daemonId);
+  await screen.findByText("worker");
+  fireEvent.click(screen.getByText("Add agent"));
+  fireEvent.change(screen.getByLabelText("Agent ID"), { target: { value: "another" } });
+  fireEvent.click(screen.getByText("ACP Registry"));
+  const link = await screen.findByRole("link", { name: /View release for Tool/ });
+  expect(link.getAttribute("href")).toBe("https://github.com/example/tool/releases/tag/v1.0.0");
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(screen.queryByText(/darwin-aarch64|tool\.zip|SHA-256/)).toBeNull();
+  expect(screen.getByText("Review").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(screen.getByRole("radio", { name: "Tool · 1.0.0 · binary" }));
+  fireEvent.click(screen.getByText("Review"));
+  expect(screen.getByText(/SHA-256/).textContent).toContain(`${reference} · SHA-256 ${sha256}`);
+});
+test("rescan, unavailable tools and digest review do not execute software on cancel", async () => {
+  const base = { registryId: "tool", name: "Tool", version: "1", fingerprint: revision };
+  const api = vi
+    .spyOn(client, "agents")
+    .mockResolvedValueOnce(profiles)
+    .mockResolvedValueOnce({ candidates: [], hints: [] })
+    .mockResolvedValueOnce({
+      candidates: [
+        { id: "opencode", command: "/bin/opencode", args: ["acp"], fingerprint: revision },
+      ],
+      hints: [],
+    })
+    .mockResolvedValueOnce({
+      choices: [
+        { ...base, distribution: "npx", reference: "pkg", reason: "Requires npx" },
+        { ...base, distribution: "binary", reference: "https://example.test/agent" },
+      ],
+    });
+  showAgents();
+  openAgent(online.daemonId);
+  await screen.findByText("worker");
+  fireEvent.click(screen.getByText("Add agent"));
+  fireEvent.change(screen.getByLabelText("Agent ID"), { target: { value: "another" } });
+  await screen.findByText(/No matching programs/);
+  fireEvent.click(screen.getByText("Rescan"));
+  await screen.findByText("/bin/opencode acp");
+  fireEvent.click(screen.getByText("ACP Registry"));
+  await screen.findByText("Requires npx");
+  expect(screen.queryByRole("link", { name: /View release/ })).toBeNull();
+  expect(screen.getAllByRole("radio")[0].hasAttribute("disabled")).toBe(true);
+  fireEvent.click(screen.getAllByRole("radio")[1]);
+  fireEvent.click(screen.getByText("Review"));
+  expect(screen.getByRole("dialog").textContent).toContain("No SHA-256");
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(api).toHaveBeenCalledTimes(4);
+});
+test("custom replacement masks environment values and submits only the reviewed definition once", async () => {
+  const reply = deferred<never>();
+  const api = vi
+    .spyOn(client, "agents")
+    .mockResolvedValueOnce(profiles)
+    .mockResolvedValueOnce({ candidates: [], hints: [] })
+    .mockReturnValueOnce(reply.promise);
+  showAgents();
+  openAgent(online.daemonId);
+  fireEvent.click(await screen.findByText("Edit"));
+  expect(screen.getByRole("dialog", { name: "Edit agent" })).toBeTruthy();
+  fireEvent.click(screen.getByText("Custom"));
+  fireEvent.change(screen.getByLabelText("Executable"), { target: { value: "tool" } });
+  fireEvent.click(screen.getByText("Environment variable"));
+  fireEvent.change(screen.getByLabelText("Environment name 1"), { target: { value: "PROFILE" } });
+  const field = screen.getByLabelText("Environment value 1");
+  expect(field.getAttribute("type")).toBe("password");
+  fireEvent.change(field, { target: { value: "hidden-value" } });
+  fireEvent.click(screen.getByText("Review"));
+  expect(screen.getByRole("dialog").textContent).not.toContain("hidden-value");
+  expect(screen.getByText(/This replaces all settings/)).toBeTruthy();
+  const confirm = screen.getByText("Save and check");
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(api).toHaveBeenCalledTimes(3);
+  expect(api).toHaveBeenLastCalledWith(online.daemonId, "agents.replace", {
+    revision,
+    agentId: "worker",
+    selection: { kind: "custom", command: "tool", args: [], env: { PROFILE: "hidden-value" } },
+  });
+  await act(async () => reply.reject(new AgentError("selection_changed")));
+  await screen.findByText(/selection_changed/);
+});
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (error: Error) => void;
+  const promise = new Promise<T>((success, failure) => {
+    resolve = success;
+    reject = failure;
+  });
+  return { promise, resolve, reject };
+}
+
+function openDeletion() {
+  const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  const view = render(createElement(Dashboard));
+  const snapshot = watch.mock.calls[0][0];
+  act(() => snapshot([pending, online]));
+  const row = within(screen.getByText(online.daemonId).closest("tr")!);
+  const trigger = row.getByRole("button", { name: "Delete daemon" });
+  fireEvent.click(trigger);
+  const dialog = within(screen.getByRole("dialog"));
+  return { watch, view, trigger, dialog, snapshot };
+}
+
+test("deletion confirms the exact ID, supports cancellation and sends only once", async () => {
+  let finish!: () => void;
+  const request = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const remove = vi.spyOn(client, "delete").mockReturnValue(request);
+  const { trigger, dialog, snapshot, watch, view } = openDeletion();
+  expect(dialog.getByText(online.name)).toBeTruthy();
+  expect(dialog.getByText(online.daemonId)).toBeTruthy();
+  expect(dialog.queryByText(pending.daemonId)).toBeNull();
+  expect(dialog.getByText(/service and saved configuration/)).toBeTruthy();
+  fireEvent.click(dialog.getByText("Cancel"));
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Delete daemon" });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(online.daemonId);
+  const second = render(createElement(Dashboard));
+  const otherSnapshot = watch.mock.calls[1][0];
+  act(() => otherSnapshot([pending, online]));
+  act(() => {
+    snapshot([pending]);
+    otherSnapshot([pending]);
+  });
+  await act(async () => finish());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  for (const tab of [view, second]) {
+    const table = within(tab.container);
+    expect(table.queryByText(online.daemonId)).toBeNull();
+    expect(table.getByText(pending.daemonId)).toBeTruthy();
+  }
+});
+
+test("a failed deletion reports the problem and keeps the row while refreshing", async () => {
+  vi.spyOn(client, "delete").mockRejectedValue(Error());
+  const { dialog, watch, view } = openDeletion();
+  fireEvent.click(dialog.getByText("Delete daemon"));
+  expect((await dialog.findByRole("alert")).textContent).toContain("Could not confirm deletion");
+  expect(watch).toHaveBeenCalledTimes(2);
+  act(() => watch.mock.calls[1][0]([pending, online]));
+  expect(within(view.container).getByText(online.daemonId)).toBeTruthy();
+});
+
+test("an already deleted ID closes the dialog and reconciles stale data", async () => {
+  vi.spyOn(client, "delete").mockRejectedValue(new DaemonNotFound());
+  const { dialog, watch } = openDeletion();
+  await act(async () => {
+    fireEvent.click(dialog.getByText("Delete daemon"));
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  act(() => watch.mock.calls[1][0]([]));
+  expect(screen.getByText("No daemons yet")).toBeTruthy();
 });

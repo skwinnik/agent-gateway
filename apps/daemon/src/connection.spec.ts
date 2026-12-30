@@ -1,8 +1,14 @@
-import { EventEmitter } from "node:events";
-import WebSocket from "ws";
-import { codes, type Request } from "@agent-gateway/protocol";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:https";
+import { once, EventEmitter } from "node:events";
+import { join } from "node:path";
+import WebSocket, { WebSocketServer } from "ws";
+import { agentProtocol, subprotocol, codes, type Request } from "@agent-gateway/protocol";
+import { testHost } from "./agents/test-host";
+import { listenForAgents, register } from "./runtime";
 import { expect, test, vi } from "vite-plus/test";
-import { diagnostic, exchange, options, Rejection } from "./connection";
+import { connect, diagnostic, exchange, options, Rejection } from "./connection";
 
 const headers = ["Authorization: Bearer private", "X-Access: second:a:b"];
 const url = "wss://gateway.example.com/ws";
@@ -79,3 +85,89 @@ test("diagnostics use only local messages for gateway and unexpected errors", as
   await expect(reply({ error })).rejects.toEqual(new Rejection("invalidToken"));
   expect(diagnostic(new Error("private token"))).not.toContain("private");
 });
+test.each(["early", "legacy", "extended"])(
+  "real WSS %s peer, including requests adjacent to the acknowledgment",
+  async (scenario) => {
+    const host = testHost();
+    const cert = join(host.home, "cert"),
+      key = join(host.home, "key");
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        key,
+        "-out",
+        cert,
+        "-subj",
+        "/CN=localhost",
+        "-days",
+        "1",
+      ],
+      { stdio: "ignore" },
+    );
+    const ca = readFileSync(cert);
+    const server = createServer({ cert: ca, key: readFileSync(key) });
+    const wss = new WebSocketServer({
+      server,
+      handleProtocols: (offers) =>
+        offers.has(agentProtocol) && scenario !== "legacy" ? agentProtocol : subprotocol,
+    });
+    const credentials = { daemonId: crypto.randomUUID(), key: "dk_" + "x".repeat(43) };
+    const agent = { jsonrpc: "2.0", id: crypto.randomUUID(), method: "agents.list", params: {} };
+    const observed: unknown[] = [];
+    wss.on("connection", (ws) =>
+      ws.on("message", (data) => {
+        if (!Buffer.isBuffer(data)) throw Error();
+        const rpc = JSON.parse(data.toString());
+        if (!rpc.method) {
+          observed.push(rpc);
+          return;
+        }
+        const ack = JSON.stringify({
+          jsonrpc: "2.0",
+          id: rpc.id,
+          result: { daemonId: credentials.daemonId },
+        });
+        if (rpc.method === "daemon.auth") return ws.send(ack);
+        if (scenario !== "early") ws.send(ack);
+        if (scenario !== "legacy") ws.send(JSON.stringify(agent));
+      }),
+    );
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error();
+    const signal = AbortSignal.timeout(3500);
+    const ws = await connect(
+      { url: "wss://localhost:" + address.port, headers: [] },
+      signal,
+      ca,
+      true,
+    );
+    try {
+      expect(ws.protocol).toBe(scenario === "legacy" ? subprotocol : agentProtocol);
+      writeFileSync(host.agents, "invalid", { mode: 0o600 });
+      const ready = vi.fn(() => {
+        if (ws.protocol === agentProtocol) listenForAgents(ws, host, signal);
+      });
+      if (scenario === "early") {
+        await expect(register(ws, credentials, ready)).rejects.toThrow("lost");
+        expect(ready).not.toHaveBeenCalled();
+      } else await register(ws, credentials, ready);
+      if (scenario === "extended")
+        await expect
+          .poll(() => observed[0])
+          .toMatchObject({ id: agent.id, error: { data: "invalid_config" } });
+      else expect(observed).toEqual([]);
+    } finally {
+      ws.terminate();
+      wss.close();
+      server.close();
+    }
+  },
+);

@@ -1,5 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { Credentials } from "@agent-gateway/protocol";
+import {
+  agentProtocol,
+  maxAgentCalls,
+  maxMessage,
+  type Credentials,
+} from "@agent-gateway/protocol";
+import { dispatch } from "./agents/operations";
+import type { Host } from "./local";
 import type WebSocket from "ws";
 import {
   connect,
@@ -20,7 +27,7 @@ export function backoff(attempt: number) {
   return Math.floor(Math.min(60_000, 1000 * 2 ** attempt) * (0.5 + Math.random() / 2));
 }
 
-async function register(ws: WebSocket, { daemonId, key }: Credentials) {
+export async function register(ws: WebSocket, { daemonId, key }: Credentials, ready: () => void) {
   const auth = await exchange(ws, {
     jsonrpc: "2.0",
     id: 1,
@@ -28,13 +35,45 @@ async function register(ws: WebSocket, { daemonId, key }: Credentials) {
     params: { daemonId, key },
   });
   if (auth.daemonId !== daemonId) throw new Rejection("identityMismatch");
-  const reply = await exchange(ws, {
-    jsonrpc: "2.0",
-    id: 2,
-    method: "daemon.register",
-    params: { version, os: process.platform === "darwin" ? "darwin" : "linux" },
-  });
+  const reply = await exchange(
+    ws,
+    {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "daemon.register",
+      params: { version, os: process.platform === "darwin" ? "darwin" : "linux" },
+    },
+    (id) => {
+      if (id === daemonId) ready();
+    },
+  );
   if (reply.daemonId !== daemonId) throw new Rejection("identityMismatch");
+}
+
+// Install synchronously in the acknowledgment handler. The first request
+// can arrive in the same TCP read, before the register promise resumes.
+export function listenForAgents(ws: WebSocket, host: Host, signal: AbortSignal) {
+  const disconnected = new AbortController();
+  const active = AbortSignal.any([signal, disconnected.signal]);
+  const pending = new Set<Promise<void>>();
+  ws.once("close", () => disconnected.abort());
+  ws.on("message", (data, binary) => {
+    if (active.aborted) return;
+    if (binary || !Buffer.isBuffer(data)) {
+      ws.terminate();
+      return;
+    }
+    const work = dispatch(host, data.toString(), active, pending.size >= maxAgentCalls)
+      .then((reply) => {
+        if (reply && !active.aborted && ws.readyState === ws.OPEN) ws.send(reply);
+      })
+      .finally(() => pending.delete(work));
+    pending.add(work);
+  });
+  return async () => {
+    disconnected.abort();
+    await Promise.allSettled(pending);
+  };
 }
 
 async function monitor(ws: WebSocket) {
@@ -50,6 +89,7 @@ async function monitor(ws: WebSocket) {
 }
 
 type RuntimeOptions = {
+  host?: Host;
   ca?: Buffer;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
@@ -59,23 +99,32 @@ export async function runtime(
   mode: Mode,
   signal: AbortSignal,
   report: (status: Status) => void,
-  { ca, sleep = (ms, signal) => delay(ms, undefined, { signal }) }: RuntimeOptions = {},
+  { ca, host, sleep = (ms, signal) => delay(ms, undefined, { signal }) }: RuntimeOptions = {},
 ) {
   const { daemonId } = config;
   let attempt = 0;
   while (!signal.aborted) {
     report({ mode, daemonId, state: "connecting" });
     let ws: WebSocket | undefined;
+    let drain: (() => Promise<void>) | undefined;
     try {
-      ws = await connect(config, signal, ca);
-      await register(ws, config);
-      if (signal.aborted) return;
+      ws = await connect(config, signal, ca, !!host);
+      const peer = ws;
+      await register(peer, config, () => {
+        if (host && peer.protocol === agentProtocol) drain = listenForAgents(peer, host, signal);
+        else if (host)
+          peer.on("message", (data) => {
+            if (!Buffer.isBuffer(data) || data.length > maxMessage) peer.terminate();
+          });
+      });
+      signal.throwIfAborted();
       attempt = 0;
       report({ mode, daemonId, state: "online" });
       await monitor(ws);
       throw new Diagnostic("Gateway connection lost.");
     } catch (error) {
       ws?.terminate();
+      await drain?.();
       if (signal.aborted) return;
       if (error instanceof Rejection && error.category === "rejectedKey") {
         report({ mode, daemonId, state: "action-required", error: diagnostic(error) });

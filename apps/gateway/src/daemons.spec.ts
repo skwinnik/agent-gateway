@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, onTestFinished, test } from "vite-plus/test";
 import { operate } from "./admin";
 import { Daemons, type Registration } from "./daemons";
 import { Store } from "./store";
@@ -50,4 +50,23 @@ test("CLI and management reads follow registration, invalidation and restart", (
   };
   daemons.revoke(daemonId);
   check("offline");
+});
+
+test.each(["pending", "online", "offline"])("delete only the selected %s daemon by ID", (state) => {
+  const store = new Store(":memory:");
+  onTestFinished(() => store.close());
+  const { daemonId, token } = store.create("Build");
+  const other = store.create("Build");
+  const daemons = new Daemons(store, "wss://example.org", (id) =>
+    id === daemonId && state === "online" ? { os: "linux", version: "1" } : undefined,
+  );
+  if (state !== "pending") store.register(store.authenticate(store.redeem(token)));
+  expect(daemons.detail(daemonId).state).toBe(state);
+  expect(() => daemons.delete("Build")).toThrow();
+  daemons.delete(daemonId);
+  expect(() => daemons.delete(daemonId)).toThrow("identityMismatch");
+  expect(() => daemons.reconnect(daemonId, "run")).toThrow("identityMismatch");
+  expect(daemons.list().daemons).toEqual([daemons.detail(other.daemonId)]);
+  expect(() => store.redeem(token)).toThrow("invalidToken");
+  expect(store.redeem(other.token).daemonId).toBe(other.daemonId);
 });

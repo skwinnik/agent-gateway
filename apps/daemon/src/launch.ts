@@ -1,3 +1,4 @@
+import { publishAgents } from "./agents/socket";
 import { configure } from "./enroll";
 import { lock, preflight, readConfig, storage, type Host, type LaunchOptions } from "./local";
 import { Diagnostic } from "./connection";
@@ -16,6 +17,7 @@ export async function launch(
   let releaseCommand = installation ? undefined : lock(host, "command");
   let releaseRuntime: (() => void) | undefined;
   let live: Awaited<ReturnType<typeof publish>> | undefined;
+  let closeAgents: Awaited<ReturnType<typeof publishAgents>> | undefined;
   try {
     releaseRuntime = lock(host, "runtime");
     let config: Config | undefined;
@@ -33,10 +35,12 @@ export async function launch(
       { mode, daemonId: config.daemonId, state: "connecting" },
       installation,
     );
+    closeAgents = await publishAgents(host, mode, signal);
     releaseCommand?.();
     releaseCommand = undefined;
-    await runtime(config, mode, signal, live.report, { ca });
+    await runtime(config, mode, signal, live.report, { ca, host });
   } finally {
+    await closeAgents?.();
     live?.close();
     releaseRuntime?.();
     releaseCommand?.();

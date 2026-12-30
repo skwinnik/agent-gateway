@@ -69,9 +69,43 @@ Hosts --- WSS listener -------> Live registrations
 
 One gateway process owns the database and live registrations. It combines
 stored identities with current registration details for CLI status, HTTP
-reads and event snapshots. Only the private CLI offers replacement commands
-and revocation. The management listener defaults to loopback and has no
-login. The WSS listener authenticates daemon connections independently.
+reads and event snapshots. The management listener defaults to loopback
+and has no login. Anyone with access can create and permanently delete
+daemons and run software as connected daemon accounts. The WSS listener
+authenticates daemon connections independently.
+
+The dashboard deletes a daemon through `DELETE /api/v1/daemons/{daemonId}`.
+One SQLite statement removes the record, key digest and setup token digest.
+After it commits, the gateway closes all authenticated sockets for that ID
+and publishes one collection snapshot without it, even for a pending or
+offline daemon. The host retains its service and configuration. Only the
+private CLI offers revocation, which preserves the ID, and replacement
+commands for existing records.
+
+### Agent management
+
+Management access permits executing software as a connected daemon's
+account. Protect the whole HTTP listener. The gateway forwards discovery,
+configuration and check requests over the current authenticated WSS
+registration. It keeps agent settings out of SQLite and daemon snapshots.
+
+Enrollment uses `agent-gateway.v1`. Runtime connections offer
+`agent-gateway.v1.agents` and `agent-gateway.v1`. Authentication and
+registration retain the original 4 KiB contract. Only after acknowledgment
+on the extension can the gateway issue agent JSON-RPC requests. Up to eight
+requests per socket use independent IDs, with a 1 MiB reply ceiling and a
+100-second gateway deadline. A lost reply leaves the outcome unknown.
+Replacement, revocation and shutdown discard outstanding calls without replay.
+
+The host runs the same operations through a private `agents.sock` or directly
+under its runtime lock when stopped. Profiles live in `agents.json`. A
+confirmed save requires successful ACP v1 initialization within a 90-second
+budget and an unchanged file revision. Each check releases its process
+group without starting a session or establishing provider access. The daemon
+keeps the most recent result per profile in a private `agent-checks.json`
+file keyed by a fingerprint of the ID and launch definition. The dashboard
+and CLI read these results with the profile list. Session workflows below
+describe the target architecture.
 
 ## Channels, routes, and bots
 

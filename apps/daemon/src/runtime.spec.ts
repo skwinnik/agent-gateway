@@ -1,6 +1,13 @@
+import { EventEmitter } from "node:events";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import type WebSocket from "ws";
+import { testHost } from "./agents/test-host";
+import { writePrivate } from "./local";
+import { operate } from "./agents/operations";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { connect, exchange, Rejection } from "./connection";
-import { backoff, runtime, type Status } from "./runtime";
+import { backoff, runtime, listenForAgents, type Status } from "./runtime";
 
 const manifest = vi.hoisted(() => ({ version: "" }));
 vi.mock("../package.json", () => manifest);
@@ -56,7 +63,7 @@ test.each(["run", "service"] as const)(
       "daemon.auth",
       "daemon.register",
     ]);
-    expect(connect).toHaveBeenLastCalledWith(config, controller.signal, undefined);
+    expect(connect).toHaveBeenLastCalledWith(config, controller.signal, undefined, false);
     expect(vi.mocked(exchange).mock.calls[1][1]).toMatchObject({
       method: "daemon.register",
       params: { version },
@@ -87,4 +94,44 @@ test("a rejected key suspends retries until the operator stops the daemon", asyn
   });
   expect(exchange).toHaveBeenCalledOnce();
   expect(sleep).not.toHaveBeenCalled();
+});
+test("losing a registration aborts only its remote checks and drains child processes", async () => {
+  const host = testHost();
+  const TRACE = join(host.home, "remote");
+  const localTrace = join(host.home, "local");
+  const args = [join(import.meta.dirname, "agents/fixture.ts")];
+  writePrivate(
+    host.agents,
+    JSON.stringify({
+      agents: {
+        remote: { command: process.execPath, args, env: { MODE: "hang", TRACE } },
+        local: { command: process.execPath, args, env: { MODE: "hang", TRACE: localTrace } },
+      },
+    }),
+  );
+  const root = new AbortController();
+  const peer = Object.assign(new EventEmitter() as WebSocket, { send: vi.fn() });
+  const drain = listenForAgents(peer, host, root.signal);
+  const request = {
+    jsonrpc: "2.0",
+    id: crypto.randomUUID(),
+    method: "agents.check",
+    params: { agentId: "remote" },
+  } as const;
+  peer.emit("message", Buffer.from(JSON.stringify(request)), false);
+  const local = operate(host, { ...request, params: { agentId: "local" } }, root.signal);
+  try {
+    await expect
+      .poll(() => existsSync(TRACE + ".pid") && existsSync(localTrace + ".pid"))
+      .toBe(true);
+    peer.emit("close");
+    await drain();
+    expect(peer.send).not.toHaveBeenCalled();
+    expect(readdirSync(host.dir).filter((file) => file.startsWith("check-"))).toHaveLength(1);
+  } finally {
+    root.abort();
+    await expect(local).rejects.toMatchObject({ code: "cancelled" });
+    await drain();
+  }
+  expect(readdirSync(host.dir).filter((file) => file.startsWith("check-"))).toHaveLength(0);
 });

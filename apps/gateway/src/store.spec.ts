@@ -71,8 +71,43 @@ test("replacement invalidates stale generations after commit and revoke rejects 
   const credentials = store.redeem(replacement);
   expect(() => store.register(identity)).toThrow("rejectedKey");
   expect(() => store.revoke(crypto.randomUUID())).toThrow("identityMismatch");
-  expect(invalidate).toHaveBeenCalledExactlyOnceWith(daemonId);
+  expect(invalidate).toHaveBeenCalledExactlyOnceWith(daemonId, "credentials");
   store.revoke(daemonId);
   expect(invalidate).toHaveBeenCalledTimes(2);
   expect(() => store.authenticate(credentials)).toThrow("rejectedKey");
+});
+
+test("deletion permanently removes the identity, key and outstanding token", () => {
+  const { daemonId, token } = store.create("Build");
+  const credentials = store.redeem(token);
+  const identity = store.authenticate(credentials);
+  store.register(identity);
+  const replacement = store.issue(daemonId);
+  const retained = store.create("Build");
+  store.revoke(retained.daemonId);
+  store.delete(daemonId);
+  expect(() => store.register(identity)).toThrow("rejectedKey");
+  store.close();
+  store = new Store(path, () => now);
+  expect(() => store.record(daemonId)).toThrow("identityMismatch");
+  expect(() => store.issue(daemonId)).toThrow("identityMismatch");
+  expect(() => store.authenticate(credentials)).toThrow("rejectedKey");
+  expect(() => store.redeem(replacement)).toThrow("invalidToken");
+  expect(store.redeem(store.issue(retained.daemonId)).daemonId).toBe(retained.daemonId);
+  expect(store.create("Build").daemonId).not.toBe(daemonId);
+});
+
+test("a failed delete preserves the record, key and replacement token", () => {
+  const { daemonId, token } = store.create("Build");
+  const credentials = store.redeem(token);
+  const replacement = store.issue(daemonId);
+  const invalidate = vi.fn();
+  store.onInvalidate = invalidate;
+  db.exec(`CREATE TRIGGER reject_delete AFTER DELETE ON daemons
+    BEGIN SELECT RAISE(ABORT, 'delete failed'); END`);
+  expect(() => store.delete(daemonId)).toThrow("delete failed");
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(store.record(daemonId).name).toBe("Build");
+  expect(store.authenticate(credentials).daemonId).toBe(daemonId);
+  expect(store.redeem(replacement).daemonId).toBe(daemonId);
 });

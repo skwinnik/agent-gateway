@@ -76,4 +76,9 @@ export class Daemons {
     this.store.revoke(daemonId.parse(target));
     return this.detail(target);
   }
+
+  delete(target: string) {
+    this.store.delete(daemonId.parse(target));
+    this.onChange?.();
+  }
 }

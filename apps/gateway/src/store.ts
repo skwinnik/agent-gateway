@@ -17,7 +17,7 @@ export type RecordInfo = { daemonId: string; name: string; firstRegistration: nu
 
 export class Store {
   private db: DatabaseSync;
-  onInvalidate?: (id: string) => void;
+  onInvalidate?: (id: string, reason: "credentials" | "deleted") => void;
 
   constructor(
     path: string,
@@ -107,7 +107,7 @@ export class Store {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    this.onInvalidate?.(daemonId);
+    this.onInvalidate?.(daemonId, "credentials");
     return { daemonId, key };
   }
 
@@ -133,6 +133,12 @@ export class Store {
       keyDigest = NULL, tokenDigest = NULL, expires = NULL WHERE daemonId = ?`)
       .run(id);
     if (!result.changes) throw new GatewayError("identityMismatch");
-    this.onInvalidate?.(id);
+    this.onInvalidate?.(id, "credentials");
+  }
+
+  delete(id: string) {
+    const result = this.db.prepare("DELETE FROM daemons WHERE daemonId = ?").run(id);
+    if (!result.changes) throw new GatewayError("identityMismatch");
+    this.onInvalidate?.(id, "deleted");
   }
 }

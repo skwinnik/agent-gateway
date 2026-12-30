@@ -1,6 +1,7 @@
 import { asFunction } from "awilix/browser";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { version } from "../package.json";
+import { agentsCLI } from "./agents/cli";
 import { runCli } from "./cli";
 import { Diagnostic } from "./connection";
 import { createCliContainer } from "./container";
@@ -10,6 +11,7 @@ import { account } from "./local";
 import { setup } from "./setup";
 
 vi.mock("./control");
+vi.mock("./agents/cli");
 vi.mock("./launch");
 vi.mock("./setup");
 
@@ -78,6 +80,7 @@ test("service forwards only the installation ID and uses saved credentials", asy
 });
 
 function expectNoAction() {
+  expect(agentsCLI).not.toHaveBeenCalled();
   expect(control).not.toHaveBeenCalled();
   expect(launch).not.toHaveBeenCalled();
   expect(setup).not.toHaveBeenCalled();
@@ -110,6 +113,10 @@ test.each([
   ["unknown"],
   ["status", "extra"],
   ["uninstall", "--unknown=private"],
+  ["agents", "unknown"],
+  ["agents", "check", "work", "extra"],
+  ["agents", "remove"],
+  ["agents", "configure", "--unknown=private"],
   ["run", ...flags, "--unknown=private"],
   ["setup", ...flags, "extra"],
   ["run", "--url"],
@@ -148,13 +155,13 @@ test.each([[], ["--help"]])(
   "root help lists the public commands and hides service",
   async (...args) => {
     const output = await informationalOutput(...args);
-    for (const command of ["run", "setup", ...controls])
+    for (const command of ["run", "setup", "agents", ...controls])
       expect(output).toMatch(new RegExp("^ +" + command + "\\s", "m"));
     expect(output).not.toMatch(/^ +service\s/m);
   },
 );
 
-test.each(["run", "setup", ...controls])(
+test.each(["run", "setup", "agents", ...controls])(
   "%s --help shows command usage without performing the operation",
   async (action) => {
     const output = await informationalOutput(action, "--help");
@@ -165,6 +172,28 @@ test.each(["run", "setup", ...controls])(
     }
   },
 );
+
+test.each([["list"], ["configure"], ["check"], ["check", "work"], ["remove", "work"]])(
+  "agents %s uses the injected host and a cancellation signal",
+  async (...args) => {
+    await runCli(["agents", ...args], fixture().container);
+    expect(agentsCLI).toHaveBeenCalledExactlyOnceWith(host, args, expect.any(AbortSignal));
+    expect(launch).not.toHaveBeenCalled();
+  },
+);
+
+test("agents help lists available actions without accessing the account", async () => {
+  const help = await informationalOutput("agents");
+  for (const action of ["list", "configure", "check", "remove"]) expect(help).toContain(action);
+});
+
+test.each(["list", "configure", "check", "remove"])("agents %s provides help", async (action) => {
+  expect(await informationalOutput("agents", action, "--help")).toContain("agents " + action);
+});
+
+test("agents remove rejects invalid IDs before accessing the account", async () => {
+  await expectRejected(["agents", "remove", "private!"], "Invalid agent ID.");
+});
 
 test("version prints only the package version", async () => {
   expect(await informationalOutput("--version")).toBe(version + "\n");
