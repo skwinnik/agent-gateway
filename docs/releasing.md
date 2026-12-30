@@ -90,21 +90,33 @@ branch tip to recover a different merge.
 
 ## Set up the registries
 
-1. Use the npm account that owns the `@skwinnik` scope. The publisher needs
-   permission to create `@skwinnik/agent-gateway` and `@skwinnik/agent-gateway-daemon`
-   and manage their versions and dist-tags. Use a granular access token
-   authorized for unattended publishing. Track its expiry.
-2. Create public `daemon` and `gateway` repositories on Docker Hub. Set
+1. Create the GitHub environment `publication` and restrict deployments to
+   `main`. Only the `publish` job needs `id-token: write`. Keep registry
+   credentials out of repository-wide secrets and `release-management`.
+2. In the npm settings for both `@skwinnik/agent-gateway` and
+   `@skwinnik/agent-gateway-daemon`, add a
+   [trusted publisher](https://docs.npmjs.com/trusted-publishers/).
+   Select GitHub Actions, owner `skwinnik`, repository `agent-gateway`,
+   workflow filename `release.yml` and environment `publication`. Allow
+   both `npm publish` and `npm dist-tag`. Complete the first publication
+   within two days to activate each connection.
+3. Use the npm CLI pinned in the root workspace through `pnpm exec`.
+   It exchanges the job's OIDC identity for short-lived credentials.
+   No npm secret is required. Keep each package's `repository.url`
+   aligned with the GitHub repository for provenance.
+4. Create public `daemon` and `gateway` repositories on Docker Hub. Set
    the repository variable `DOCKER_NAMESPACE` to the owning user or organization
    without a registry prefix. The previous-daemon check uses this public value.
    Set `DOCKER_USERNAME` to the publishing account and grant it read and write
    access to both repositories. Protect exact version and commit tags from
    replacement while allowing channel and minor tags to move.
-3. Create the `publication` environment, restrict deployments to `main` and
-   add `NPM_TOKEN` and `DOCKER_TOKEN` there. Keep registry credentials out
-   of repository-wide secrets and the release-management environment.
-   Rotate them before expiry. Enable the Release workflow only after
-   validating the protected environments and squash settings.
+5. Store a dedicated Docker Hub token as the `DOCKER_TOKEN` secret in
+   `publication`. For a personal account, choose Read & Write without
+   Delete or Cloud Sandboxes. Setting expiration to None avoids scheduled
+   renewal. This token can write to all repositories the account can
+   access. Replace it if exposed and revoke the old token after verifying
+   the replacement. Check the environment restrictions and squash settings
+   before enabling the Release workflow.
 
 ## Verify and recover a publication
 

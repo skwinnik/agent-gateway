@@ -64,6 +64,9 @@ jobs:
 
   publish:
     needs: [select, verify]
+    permissions:
+      contents: read
+      id-token: write
     concurrency:
       group: publish-${{ needs.select.outputs.channel }}
       queue: max
@@ -87,14 +90,13 @@ jobs:
           name: release-${{ github.run_id }}
           path: ${{ runner.temp }}/release
       - id: publish
-        run: node scripts/release/publish.ts "$RUNNER_TEMP/release"
+        run: pnpm exec node scripts/release/publish.ts "$RUNNER_TEMP/release"
         env:
           CHANNEL: ${{ needs.select.outputs.channel }}
           VERSION: ${{ needs.select.outputs.version }}
           DOCKER_NAMESPACE: ${{ vars.DOCKER_NAMESPACE }}
           DOCKER_USERNAME: ${{ vars.DOCKER_USERNAME }}
           DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   finalize:
     needs: [select, publish]
