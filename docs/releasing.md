@@ -54,14 +54,16 @@ Use the app to trigger normal PR checks on bot updates. Restrict writes to
 `release-please--branches--main` to this app. Review workflow and release
 tooling changes before merging. Keep the bot subject to the merge requirements.
 
-Before enabling publication, check the repository releases, Git tags,
-npm versions and both Docker Hub repositories for existing releases or
-occupied identifiers. The empty release manifest means no release has
-been recorded. With no previous release, the `initial-version` override
-proposes the existing `0.1.0` once. Release Please creates the shared
-changelog and records the version on that PR. After that, the manifest
-and matching release determine the next bump. To request 1.0 explicitly,
-review a squash message with this footer after a blank line.
+The workflow requires a recorded stable version on both the merge commit
+and its parent. Check each revision independently. For example, when
+`.release-please-manifest.json` contains `{".":"0.1.0"}`, both app versions,
+`version.txt` and the newest entry in `CHANGELOG.md` must say `0.1.0`.
+That entry must include release notes. An empty record stops publication.
+Ordinary merges preserve the release metadata. A Release PR moves the
+version forward for both apps.
+
+To request 1.0 explicitly, review a squash message with this footer after
+a blank line.
 
 ```text
 chore: promote product
@@ -87,6 +89,18 @@ even while a PR proposes `0.3.0`. Only the CI build checkout gets the suffix.
 Re-run the original workflow run for a retry. Keep its SHA, workflow run
 number and saved inputs together. Do not start a new run at the current
 branch tip to recover a different merge.
+
+The intermediate `packages`, `amd64` and `arm64` artifacts expire after
+one day. The combined `release-<run-id>` artifact uses the repository's
+default retention period and contains everything needed for publication.
+
+- If verification failed before saving the combined artifact and the
+  intermediate files expired, rerun all jobs of the original run to
+  rebuild and verify both packages and images.
+- If publication started, use the saved combined artifact even when the
+  intermediate files have expired. If that artifact is missing or expired,
+  stop and recover the original inputs or issue a corrective release.
+  Never replace the published build with a rebuild.
 
 ## Set up the registries
 
@@ -122,14 +136,23 @@ branch tip to recover a different merge.
 
 The project job checks the code and installs each packed CLI offline.
 The image jobs compare both bundles and exercise enrollment and replacement
-with disposable TLS and volumes. The first run reports a bootstrap skip
-for previous-version compatibility. Subsequent runs need full Git history
-and anonymous access to the preceding stable daemon image.
+with disposable TLS and volumes. They also reconnect the previous stable
+daemon using its saved credentials. This check needs full Git history and
+anonymous access to the preceding stable daemon image.
 
-A successful `npm publish` completes the upload. npm can take time to
-make the version and tag changes public. The workflow uses the exit
-status of `npm dist-tag` and removes staging tags visible during promotion.
-Check the public tags separately once npm finishes scanning the packages.
+Each npm upload uses `staging-stable` or `staging-canary`. These tags
+persist across runs and can point to an older or incomplete pair.
+Recover by exact version, source commit and artifact digests. Ignore the
+staging tags when deciding whether to reuse an upload or advance a channel.
+
+For both channels, the workflow uses the exit status of `npm publish`
+and `npm dist-tag add`. A failed command stops the run. After successful
+updates, the publisher verifies the Docker tags and a stable run can
+create the Git tag and GitHub Release.
+
+npm may still be scanning either package when the run finishes. Check
+the public versions and tags separately after scanning. A delay alone
+does not require a rerun.
 
 Download the original run's `release-<run-id>` artifact. Retain it through
 the recovery window. Compare `manifest.json` with the event SHA, channel,
@@ -154,18 +177,27 @@ check for `latest` and the stable minor tag, or for `canary`. Verify
 anonymous pulls. Confirm the other channel has not changed. For stable,
 check the Git tag's commit, public notes and `autorelease: tagged` label.
 
-If Docker fails after npm succeeds, keep the exact npm versions and
-`staging-<sha>` tags. Resolve the cause and rerun the original run.
+If Docker fails after npm succeeds, keep the exact npm versions.
+Resolve the cause and rerun the original run.
 It downloads the saved inputs, verifies existing content and fills in
 missing uploads. If promotion stopped halfway, inspect the reported tag
 updates and read both registries before retrying. The retry repairs
-missing aliases, removes staging tags and completes stable finalization.
+missing aliases and completes stable finalization.
 An older run skips promotion if a newer commit already owns the channel.
 
 Stop on a digest conflict, unrecognized source or missing original inputs.
 Inspect the affected name, tag, digest and source commit. Preserve existing
 versions and Git history. Recover the original verified inputs or issue
 a corrective release. Never force a fixed tag onto different bytes.
+
+### Optional cleanup of legacy npm tags
+
+Leave legacy tags in place during recovery. For a separate cleanup, pause
+publication and wait for all active runs to finish. Review each package
+independently. Only remove a tag named `staging-<sha>` with 40 lowercase
+hex digits after confirming that the version's `agentGatewayCommit` matches
+that SHA and no pending retry needs it. Keep `staging-stable`,
+`staging-canary`, every other tag and all published versions.
 
 ## Roll back a channel
 

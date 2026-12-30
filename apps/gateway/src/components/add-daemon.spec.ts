@@ -1,0 +1,115 @@
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { AddDaemon } from "./add-daemon";
+import { client } from "../client";
+import type { Created, Daemon } from "../contract";
+
+const name = "Build Mac";
+const daemonId = crypto.randomUUID();
+const run: Created = {
+  daemonId,
+  name,
+  state: "pending",
+  command: "npx -y example run --token '<token>'",
+  expiresAt: new Date(Date.now() + 900_000).toISOString(),
+};
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+function open() {
+  const refresh = vi.fn();
+  const dialog = (daemons: Daemon[]) =>
+    createElement(AddDaemon, { daemons, live: true, refresh, onCreated: vi.fn() });
+  const view = render(dialog([]));
+  fireEvent.click(screen.getByText("Add daemon"));
+  fireEvent.change(screen.getByLabelText("Daemon name"), { target: { value: name } });
+  return { refresh, snapshot: (records: Daemon[]) => view.rerender(dialog(records)) };
+}
+
+test("validates before sending, copies the exact command and clears it on registration by ID", async () => {
+  const post = vi.spyOn(client, "create").mockResolvedValue(run);
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const { snapshot } = open();
+  fireEvent.change(screen.getByLabelText("Daemon name"), { target: { value: "  " } });
+  fireEvent.click(screen.getByText("Create daemon"));
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Daemon name"), { target: { value: name } });
+  const form = screen.getByText("Create daemon").closest("form")!;
+  await act(async () => {
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+  });
+  expect(post).toHaveBeenCalledExactlyOnceWith({ name, mode: "run" });
+  fireEvent.click(screen.getByText("Copy"));
+  expect(await screen.findByText("Copied")).toBeTruthy();
+  expect(copy).toHaveBeenCalledExactlyOnceWith(run.command);
+  const record: Daemon = {
+    name,
+    daemonId: crypto.randomUUID(),
+    state: "online",
+    os: "linux",
+    version: "0.1.0",
+  };
+  snapshot([record]);
+  expect(screen.getByText("Waiting for host")).toBeTruthy();
+  snapshot([{ ...record, daemonId }]);
+  expect(screen.getByText("Daemon registered")).toBeTruthy();
+  expect(screen.queryByDisplayValue(run.command)).toBeNull();
+});
+
+test("setup supports manual selection and dismissal with no saved command", async () => {
+  const command = run.command.replace("run", "setup");
+  const post = vi.spyOn(client, "create").mockResolvedValue({ ...run, command });
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(Error());
+  open();
+  fireEvent.click(screen.getByRole("radio", { name: /Install as a service/ }));
+  fireEvent.click(screen.getByText("Create daemon"));
+  fireEvent.click(await screen.findByText("Copy"));
+  expect(await screen.findByText(/Copy it manually/)).toBeTruthy();
+  const field = screen.getByDisplayValue(command) as HTMLTextAreaElement;
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, command.length]);
+  expect(post).toHaveBeenCalledExactlyOnceWith({ name, mode: "setup" });
+  fireEvent.click(screen.getByText("Close"));
+  expect(screen.queryByDisplayValue(command)).toBeNull();
+  expect(localStorage.length + sessionStorage.length).toBe(0);
+  fireEvent.click(screen.getByText("Add daemon"));
+  expect(screen.queryByText("Copy")).toBeNull();
+});
+
+test("expired commands are discarded and replaced by CLI guidance", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(client, "create").mockResolvedValue({
+    ...run,
+    expiresAt: new Date(Date.now() + 1000).toISOString(),
+  });
+  open();
+  await act(async () => {
+    fireEvent.click(screen.getByText("Create daemon"));
+  });
+  expect(screen.getByText("Copy")).toBeTruthy();
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  expect(screen.queryByText("Copy")).toBeNull();
+  expect(screen.queryByDisplayValue(run.command)).toBeNull();
+  expect(screen.getByText("gateway reconnect " + daemonId + " run")).toBeTruthy();
+});
+
+test("an uncertain POST refreshes records without automatic resubmission", async () => {
+  const post = vi.spyOn(client, "create").mockRejectedValue(Error("connection lost"));
+  const { refresh } = open();
+  fireEvent.click(screen.getByText("Create daemon"));
+  expect(await screen.findByText("Creation could not be confirmed")).toBeTruthy();
+  expect(screen.getByText("gateway reconnect <id> run")).toBeTruthy();
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(post).toHaveBeenCalledOnce();
+});

@@ -1,70 +1,78 @@
-import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Store } from "./store";
 
-const db = vi.hoisted(() => ({ exec: vi.fn(), get: vi.fn(), run: vi.fn() }));
-vi.mock("node:sqlite", () => ({
-  DatabaseSync: class {
-    exec = db.exec;
-    prepare() {
-      return db;
-    }
-  },
-}));
-
-const daemonId = crypto.randomUUID();
-const now = 1234;
-const store = new Store(":memory:", () => now);
-const invalidate = vi.fn();
-store.onInvalidate = invalidate;
+let dir: string;
+let path: string;
+let now: number;
+let store: Store;
+let db: DatabaseSync;
 
 beforeEach(() => {
-  vi.resetAllMocks();
+  dir = mkdtempSync(join(tmpdir(), "gateway-"));
+  path = join(dir, "test.db");
+  now = 1234;
+  store = new Store(path, () => now);
+  db = new DatabaseSync(path);
 });
 
-test("an issued token expires after 15 minutes and is stored as a digest", () => {
-  db.run.mockReturnValue({ changes: 1 });
-  const token = store.issue(daemonId);
+afterEach(() => {
+  store.close();
+  db.close();
+  rmSync(dir, { recursive: true });
+});
+
+test("a failed initial token write rolls back the entire insert", () => {
+  db.exec(`CREATE TRIGGER reject_token AFTER INSERT ON daemons WHEN NEW.tokenDigest IS NOT NULL
+    BEGIN SELECT RAISE(ABORT, 'rejected'); END`);
+  expect(() => store.create("Build")).toThrow("rejected");
+  expect(db.prepare("SELECT * FROM daemons").all()).toEqual([]);
+});
+
+test("only digests persist, and redemption is single-use even after reopening", () => {
+  const { daemonId, token, expires } = store.create("Build");
+  expect(expires).toBe(now + 900_000);
   expect(token).toMatch(/^st_[A-Za-z0-9_-]{43}$/);
-  expect(db.run).toHaveBeenCalledWith(
-    expect.stringMatching(/^[a-f0-9]{64}$/),
-    now + 15 * 60_000,
-    daemonId,
-  );
-});
-
-test("enrollment stores a key digest and invalidates old sessions after commit", () => {
-  db.get.mockReturnValue({ daemonId });
-  invalidate.mockImplementationOnce(() => {
-    expect(db.exec).toHaveBeenLastCalledWith("COMMIT");
+  expect(db.prepare("SELECT tokenDigest, expires FROM daemons").get()).toEqual({
+    tokenDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    expires,
   });
-  const credentials = store.redeem("token", daemonId);
-  expect(credentials.daemonId).toBe(daemonId);
+  expect(readFileSync(path).includes(token)).toBe(false);
+  now = expires - 1;
+  expect(() => store.redeem(token, crypto.randomUUID())).toThrow("identityMismatch");
+  const credentials = store.redeem(token, daemonId);
   expect(credentials.key).toMatch(/^dk_[A-Za-z0-9_-]{43}$/);
-  expect(db.run).toHaveBeenCalledWith(expect.stringMatching(/^[a-f0-9]{64}$/), daemonId);
-  expect(invalidate).toHaveBeenCalledWith(daemonId);
+  store.close();
+  store = new Store(path, () => now);
+  expect(store.authenticate(credentials)).toEqual({ daemonId, generation: 1 });
+  expect(() => store.redeem(token)).toThrow("invalidToken");
+  expect(readFileSync(path).includes(credentials.key)).toBe(false);
 });
 
-test.each([
-  { row: undefined, reason: "invalidToken" },
-  { row: { daemonId: crypto.randomUUID() }, reason: "identityMismatch" },
-])("rolls back $reason without replacing the key", ({ row, reason }) => {
-  db.get.mockReturnValue(row);
-  expect(() => store.redeem("token", daemonId)).toThrow(reason);
-  expect(db.exec).toHaveBeenLastCalledWith("ROLLBACK");
-  expect(db.run).not.toHaveBeenCalled();
+test("a token is invalid at exactly fifteen minutes", () => {
+  const { token } = store.create("Build");
+  now += 900_000;
+  expect(() => store.redeem(token)).toThrow("invalidToken");
+});
+
+test("replacement invalidates stale generations after commit and revoke rejects the new key", () => {
+  const { token, daemonId } = store.create("Build");
+  const identity = store.authenticate(store.redeem(token));
+  const invalidate = vi.fn();
+  store.onInvalidate = invalidate;
+  const replacement = store.issue(daemonId);
   expect(invalidate).not.toHaveBeenCalled();
-});
-
-test("a stale generation cannot register", () => {
-  db.run.mockReturnValue({ changes: 0 });
-  expect(() => store.register({ daemonId, generation: 3 })).toThrow("rejectedKey");
-  expect(db.run).toHaveBeenCalledWith(now, daemonId, 3);
-});
-
-test("revocation invalidates sessions only for an existing daemon", () => {
-  db.run.mockReturnValueOnce({ changes: 0 }).mockReturnValueOnce({ changes: 1 });
-  expect(() => store.revoke(daemonId)).toThrow("identityMismatch");
-  expect(invalidate).not.toHaveBeenCalled();
+  invalidate.mockImplementationOnce(() => {
+    expect(db.prepare("SELECT generation FROM daemons").get()).toEqual({ generation: 2 });
+  });
+  const credentials = store.redeem(replacement);
+  expect(() => store.register(identity)).toThrow("rejectedKey");
+  expect(() => store.revoke(crypto.randomUUID())).toThrow("identityMismatch");
+  expect(invalidate).toHaveBeenCalledExactlyOnceWith(daemonId);
   store.revoke(daemonId);
-  expect(invalidate).toHaveBeenCalledWith(daemonId);
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  expect(() => store.authenticate(credentials)).toThrow("rejectedKey");
 });

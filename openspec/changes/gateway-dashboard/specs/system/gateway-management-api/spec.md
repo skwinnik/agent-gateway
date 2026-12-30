@@ -1,0 +1,123 @@
+# Spec Delta
+
+## Purpose
+
+Give dashboard users and external clients the same documented, versioned way to manage the gateway and observe daemon connections.
+
+## ADDED Requirements
+
+### Requirement: Cover every dashboard operation through the public API
+
+The gateway SHALL expose every management operation offered in the dashboard through its documented, versioned HTTP API. The dashboard MUST use that API. External clients MUST be able to supply the same inputs, obtain equivalent results and observe the same changes without browser state, private endpoints, a local socket or a gateway CLI process.
+
+#### Scenario: An external client completes onboarding
+
+- **WHEN** a script creates a daemon, delivers the resulting command to the host and monitors the record using only the public API
+- **THEN** it can identify the same daemon and observe the same registration outcome as an operator using the dashboard
+
+#### Scenario: A new management action ships
+
+- **WHEN** the dashboard adds a management action or an option to an existing one
+- **THEN** the same release exposes and documents the operation and all of those options for external clients
+- **AND** the dashboard invokes the documented operation
+
+### Requirement: Publish the management contract
+
+The management listener SHALL serve a machine-readable OpenAPI document at `/api/v1/openapi.json` and an interactive reference at `/docs`. The contract MUST describe the published operations, accepted inputs, success and error responses and event formats. Incompatible changes to v1 MUST use a new API version.
+
+#### Scenario: Discover operations on an installed gateway
+
+- **WHEN** a client fetches the OpenAPI document from a running gateway
+- **THEN** it describes daemon creation, listing, lookup and event streaming under `/api/v1`
+- **AND** an operator can use the interactive reference to inspect these operations and execute a list request against that gateway
+
+### Requirement: Separate management access from daemon access
+
+The gateway SHALL serve the dashboard, reference and public API together without a management login. The management address MUST default to loopback and be configurable independently of the daemon listener. Only the management listener SHALL expose these resources. Daemon credentials and WSS registration remain governed by `system/daemon-connection`.
+
+#### Scenario: The daemon listener accepts remote connections
+
+- **WHEN** the operator binds the WSS listener to all interfaces and leaves management settings at their defaults
+- **THEN** management is available only on loopback and requests for management resources on the WSS listener fail
+- **AND** a daemon still needs valid credentials to register
+
+#### Scenario: An operator chooses a management address
+
+- **WHEN** the operator explicitly changes the management host and port
+- **THEN** a client at the configured address can use the API without credentials
+- **AND** the public WSS URL in generated commands remains unchanged
+
+### Requirement: Create a daemon and return the command once
+
+`POST /api/v1/daemons` SHALL accept a JSON object with a valid `name` and a `mode` of `run` or `setup`. On success the gateway MUST return HTTP 201 with `daemonId`, `name`, `state` set to `pending`, the `command` defined by `domain/daemon-onboarding` and the token's actual expiry as a UTC RFC 3339 `expiresAt` timestamp. Creation and initial token issuance MUST succeed or fail together.
+
+#### Scenario: Request either launch mode
+
+- **WHEN** a client submits a valid name and either supported mode
+- **THEN** the response identifies one new record and includes the command for that mode with a single-use token valid for 15 minutes from issuance
+- **AND** the same ID is immediately available to the CLI and the read endpoints
+
+#### Scenario: Initial issuance fails
+
+- **WHEN** the gateway cannot commit the initial token and record
+- **THEN** creation fails without leaving a partial record, returning a command or announcing a new daemon
+
+### Requirement: Read daemon records by collection or ID
+
+`GET /api/v1/daemons` SHALL return HTTP 200 with a `daemons` array containing every record once. `GET /api/v1/daemons/{daemonId}` SHALL return HTTP 200 with the matching record. Both views MUST expose the same `daemonId`, `name`, `state`, `os` and `version`. State follows `domain/daemon-onboarding`. The OS and version MUST come from the current registration and be null when none is active.
+
+#### Scenario: No daemons exist
+
+- **WHEN** a client lists daemons on a fresh gateway
+- **THEN** the result contains an empty array
+
+#### Scenario: A CLI-created host connects and disconnects
+
+- **WHEN** a daemon created through the CLI registers with OS `linux` and version `0.2.3`
+- **THEN** both endpoints report the same ID, `online`, `linux` and `0.2.3`
+- **AND** after disconnection both report `offline` with null OS and version
+
+### Requirement: Report request failures consistently
+
+The API SHALL use JSON errors with a stable `error.code` and a human-readable `error.message`. Invalid input MUST fail before any mutation. The API MUST distinguish invalid requests, missing records and internal failures.
+
+#### Scenario: A client supplies invalid input
+
+- **WHEN** a request contains malformed JSON, a blank name, a name longer than 128 characters, a control character in the name, a missing or unsupported mode, or a malformed daemon ID
+- **THEN** the gateway returns HTTP 400 with `invalid_request` and leaves all records and credentials unchanged
+
+#### Scenario: A daemon ID is unknown
+
+- **WHEN** a lookup uses a valid daemon ID that has no record
+- **THEN** the gateway returns HTTP 404 with `daemon_not_found`
+
+#### Scenario: Storage fails
+
+- **WHEN** the gateway encounters an internal storage failure while processing an API request
+- **THEN** the gateway returns HTTP 500 with `internal_error` and omits internal error details
+
+### Requirement: Limit disclosure of enrollment credentials
+
+The API MUST expose the setup token only inside the command in the successful creation response and mark that response `Cache-Control: no-store`. The API MUST exclude commands and tokens from subsequent reads, events, errors and logs. No management response or log SHALL contain daemon keys, credential digests or host-supplied proxy secrets.
+
+#### Scenario: Observe a pending daemon from another client
+
+- **WHEN** one client creates a daemon while another lists, looks up and watches the pending record
+- **THEN** only the creating client receives the command
+- **AND** no client can retrieve it again by reading the record, even before expiry
+
+### Requirement: Stream current daemon availability
+
+`GET /api/v1/events` SHALL provide Server-Sent Events with media type `text/event-stream`. On every connection the first `daemons` event MUST contain a current snapshot in the same JSON shape as the list response. The gateway MUST send updated snapshots when records or their visible connection details change, regardless of which client initiated the change.
+
+#### Scenario: Follow changes from multiple sources
+
+- **WHEN** a stream is open and records are created through the CLI and API
+- **THEN** both appear in the stream without polling
+- **AND** registration, disconnect, credential invalidation and re-registration update the affected record under its original ID
+
+#### Scenario: Reconnect after missing events
+
+- **WHEN** a subscriber reconnects after status changes or a gateway restart
+- **THEN** the first snapshot reflects all current records and registrations without requiring an event cursor
+- **AND** closing the stream leaves all daemon connections intact
