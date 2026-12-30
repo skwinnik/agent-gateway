@@ -1,6 +1,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { daemonId } from "@agent-gateway/protocol";
 import { Diagnostic } from "./connection";
 import { writePrivate, type Host } from "./local";
 import { execute, systemPath, type Execute } from "./system";
@@ -19,9 +20,14 @@ function privileged(run: Execute, file: string, args: string[], input?: string) 
     throw new Diagnostic("System service operation failed. Check permissions and retry.");
 }
 
+export function validateInstallationId(installation: string) {
+  if (!daemonId.safeParse(installation).success) throw new Diagnostic("Invalid installation ID.");
+}
+
 function argumentsFor(host: Host, node: string, installation: string) {
-  if (!isAbsolute(node) || /\p{Cc}/u.test(node) || !/^[a-f0-9-]{36}$/.test(installation))
-    throw new Diagnostic("Invalid service runtime path or installation ID.");
+  if (!isAbsolute(node) || /\p{Cc}/u.test(node))
+    throw new Diagnostic("Invalid service runtime path.");
+  validateInstallationId(installation);
   return [node, host.entry, "service", installation];
 }
 

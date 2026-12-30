@@ -33,6 +33,22 @@ The gateway acts as the client from the user's perspective. The daemon is the
 [Agent Client Protocol (ACP) client](https://agentclientprotocol.com/protocol/v1/transports)
 that launches each local agent and communicates with it over stdio.
 
+### Daemon CLI
+
+Start with the [command registry](../apps/daemon/src/commands/index.ts).
+Each file in that directory declares one Commander command, its help text and
+its action. For example, [run.ts](../apps/daemon/src/commands/run.ts) and
+[setup.ts](../apps/daemon/src/commands/setup.ts) share the same
+[connection flags](../apps/daemon/src/launch-options.ts). The hidden
+[service command](../apps/daemon/src/commands/service.ts) is the entry point
+for launchd and systemd.
+
+[cli.ts](../apps/daemon/src/cli.ts) creates an [Awilix container](../apps/daemon/src/container.ts)
+for each invocation and disposes it on exit. Resolve `services.daemon` inside
+the action so help and version requests can skip the OS account lookup.
+The [daemon service](../apps/daemon/src/daemon.service.ts) connects the actions
+to the runtime, installer and service controls.
+
 ## Gateway management
 
 Every dashboard operation and option must ship with a documented, versioned

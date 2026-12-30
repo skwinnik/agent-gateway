@@ -3,7 +3,7 @@ import { accessSync, constants } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { Diagnostic } from "./connection";
 import { configure } from "./enroll";
-import { lock, preflight, storage, type Host } from "./local";
+import { lock, preflight, storage, type Host, type LaunchOptions } from "./local";
 import { manager, type Manager } from "./service";
 import { stage } from "./stage";
 import { inspect } from "./status";
@@ -18,7 +18,7 @@ type SetupOptions = {
 
 export async function setup(
   host: Host,
-  args: string[],
+  options: LaunchOptions,
   source: string,
   signal: AbortSignal,
   {
@@ -35,7 +35,7 @@ export async function setup(
     const previous = await inspect(host);
     if (previous?.mode === "run") throw new Diagnostic("Stop the foreground daemon before setup.");
     if (!previous) release = lock(host, "runtime");
-    const launch = preflight(host, "setup", args, () => {
+    const launch = preflight(host, "setup", options, () => {
       accessSync(source, constants.R_OK);
       check();
     });

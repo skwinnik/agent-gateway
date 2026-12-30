@@ -18,7 +18,6 @@ const host = account(user, "darwin");
 const file = { uid: user.uid, mode: 0o600, nlink: 1, isFile: () => true };
 const url = "wss://example.test/gateway";
 const token = "st_" + "a".repeat(43);
-const args = ["--url", url, "--token", token];
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -59,16 +58,15 @@ test.each(["run", "setup"] as const)(
   "%s rejects invalid launch arguments before checking services",
   (mode) => {
     const check = vi.fn();
-    for (const flags of [
-      [],
-      ["--token", token],
-      ["--url", url],
-      ["--url", url, "--token", "invalid"],
-      [...args, "--token", token],
-      [...args, "--header", "Host: hidden"],
-      [...args, "--invalid", "hidden"],
+    for (const options of [
+      {},
+      { token },
+      { url },
+      { url, token: "invalid" },
+      { url: "ws://example.test", token },
+      { url, token, header: ["Host: hidden"] },
     ])
-      expect(() => preflight(host, mode, flags, check)).toThrow();
+      expect(() => preflight(host, mode, options, check)).toThrow();
     expect(check).not.toHaveBeenCalled();
   },
 );
@@ -76,28 +74,38 @@ test.each(["run", "setup"] as const)(
 test("foreground mode accepts multiple headers without requiring a desktop session", () => {
   const check = vi.fn();
   const headers = ["Authorization: Bearer secret", "X-Access: value"];
-  const flags = headers.flatMap((header) => ["--header", header]);
-  expect(preflight(host, "run", [...args, ...flags], check)).toMatchObject({ url, token, headers });
+  expect(preflight(host, "run", { url, token, header: headers }, check)).toMatchObject({
+    url,
+    token,
+    headers,
+  });
   expect(check).not.toHaveBeenCalled();
   expect(fs.mkdirSync).not.toHaveBeenCalled();
 });
 
-test("preflight preserves saved headers and rejects a different gateway", () => {
-  const saved = {
-    url,
-    headers: ["X-Test: secret"],
-    daemonId: crypto.randomUUID(),
-    key: "dk_" + "b".repeat(43),
-  };
-  fs.lstatSync.mockReturnValue(file);
-  fs.readFileSync.mockReturnValue(JSON.stringify(saved));
-  const launch = preflight(host, "run", [], vi.fn());
-  expect(launch.saved).toEqual(saved);
-  expect(launch.headers).toBe(launch.saved?.headers);
-  expect(() =>
-    preflight(host, "run", ["--url", "wss://other.test", "--token", token], vi.fn()),
-  ).toThrow("differs");
-});
+test.each(["run", "setup"] as const)(
+  "%s preserves saved headers and rejects a different gateway",
+  (mode) => {
+    const saved = {
+      url,
+      headers: ["X-Test: secret"],
+      daemonId: crypto.randomUUID(),
+      key: "dk_" + "b".repeat(43),
+    };
+    fs.lstatSync.mockImplementation((path) => {
+      if (path === host.config) return file;
+      if (path === host.launchAgents)
+        return { uid: user.uid, mode: 0o700, isDirectory: () => true };
+    });
+    fs.readFileSync.mockReturnValue(JSON.stringify(saved));
+    const launch = preflight(host, mode, {}, vi.fn());
+    expect(launch.saved).toEqual(saved);
+    expect(launch.headers).toBe(launch.saved?.headers);
+    expect(() => preflight(host, mode, { url: "wss://other.test", token }, vi.fn())).toThrow(
+      "differs",
+    );
+  },
+);
 
 test("macOS setup rejects a shared or foreign LaunchAgents directory", () => {
   const check = vi.fn();
@@ -108,7 +116,7 @@ test("macOS setup rejects a shared or foreign LaunchAgents directory", () => {
     fs.lstatSync.mockImplementation((path) =>
       path === host.launchAgents ? { ...info, isDirectory: () => true } : undefined,
     );
-    expect(() => preflight(host, "setup", args, check)).toThrow("LaunchAgents");
+    expect(() => preflight(host, "setup", { url, token }, check)).toThrow("LaunchAgents");
   }
   expect(check).toHaveBeenCalledTimes(2);
   expect(fs.writeFileSync).not.toHaveBeenCalled();

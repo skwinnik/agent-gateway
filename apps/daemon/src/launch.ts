@@ -1,13 +1,13 @@
 import { publishAgents } from "./agents/socket";
 import { configure } from "./enroll";
-import { lock, preflight, readConfig, storage, type Host } from "./local";
+import { lock, preflight, readConfig, storage, type Host, type LaunchOptions } from "./local";
 import { Diagnostic } from "./connection";
 import { runtime, type Config } from "./runtime";
 import { publish } from "./status";
 
 export async function launch(
   host: Host,
-  args: string[],
+  options: LaunchOptions,
   signal: AbortSignal,
   installation?: string,
   ca?: Buffer,
@@ -25,7 +25,7 @@ export async function launch(
     else
       config = await configure(
         host,
-        preflight(host, "run", args, () => {}),
+        preflight(host, "run", options, () => {}),
         signal,
         ca,
       );

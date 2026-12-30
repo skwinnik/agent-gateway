@@ -4,7 +4,7 @@ import type { Host } from "../local";
 import { localCall } from "./socket";
 import { configureAgent } from "./wizard";
 
-export const agentsHelp = "agent-gateway-daemon agents configure | list | check [id] | remove <id>";
+const agentsHelp = "See agents --help.";
 type Print = (message: string) => void;
 
 function success(id: string, check: Check) {
@@ -60,7 +60,6 @@ export async function commands(call: AgentCall, args: string[], print: Print) {
 }
 
 export async function agentsCLI(host: Host, args: string[], signal: AbortSignal) {
-  if (args[0] === "--help" || !args.length) return console.log(agentsHelp);
   const interactive = args[0] === "configure" && args.length === 1;
   if (interactive && (!process.stdin.isTTY || !process.stdout.isTTY))
     throw new Diagnostic("agents configure requires a terminal.");
