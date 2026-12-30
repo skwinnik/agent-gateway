@@ -27,8 +27,9 @@
 - [ ] 4.2 Share argument, account, storage, platform and binding checks across commands. Check service support and elevation only for `setup`. Test missing credentials, denied elevation, root invocation, conflicting endpoints and concurrent commands. Verify failed checks consume no token.
 - [ ] 4.3 Implement common enrollment, expected-ID checks and atomic owner-only configuration writes. Test both commands for identical saved fields and file modes, absence of the consumed token, header reuse and replacement, unchanged settings on rejection and recovery after lost responses or failed writes.
 - [ ] 4.4 Implement per-user runtime exclusion, live local status and sanitized logging. Test concurrent foreground and service starts, stale status after a crash, separate user accounts and remote errors containing secret values.
-- [ ] 4.5 Implement `run` with first-use enrollment and argument-free reuse. Test a fresh account with no service manager or elevation, Ctrl+C during normal operation and reconnect, and a second run from disk. Verify no service operations, no background process and only one token exchange.
-- [ ] 4.6 Use the public-docs skill to update `public-docs/daemon-setup.md` with host prerequisites, the initial `run` command, saved files, Ctrl+C and argument-free restart. Check the examples against the CLI and verify the recovery procedure for each failure.
+- [ ] 4.5 Implement `run` with first-use enrollment and argument-free reuse. Spawn it without a TTY, service manager or elevation, with stdin closed and output piped. Verify it stays online, logs to stdout, reports errors to stderr and exits promptly with nonzero status on missing credentials. Check both streams for secret leakage.
+- [ ] 4.6 Handle `SIGINT` and `SIGTERM` in the foreground runtime. Test both signals while connected and during reconnect. Verify the process releases its connection and lock, makes no further attempts, leaves no background process and permits a second run from disk with only one token exchange.
+- [ ] 4.7 Use the public-docs skill to update `public-docs/daemon-setup.md` with the initial `run` command, Ctrl+C, container execution without a TTY, standard streams, signal handling and configuration volume reuse. Check that the restart example uses saved credentials without passing the consumed token again.
 
 ## 5. System services and operator controls
 
@@ -42,4 +43,5 @@
 
 - [ ] 6.1 Exercise a packed CLI and real gateway through a test reverse proxy. Enroll with `run`, stop, repeat `run` without arguments, stop and invoke `setup` without arguments. Verify one enrollment, unchanged ID and key, saved proxy headers after reconnect and accurate online and offline states. Then test explicit key replacement and redaction in both applications.
 - [ ] 6.2 On disposable macOS and Linux systemd hosts, install over SSH, close the last session and reboot. Verify registration before interactive login, the non-root runtime UID, crash recovery and removal of automatic startup after uninstall.
-- [ ] 6.3 Run `pnpm check`, `pnpm test`, `pnpm build` and `pnpm exec openspec validate daemon-setup --strict` from the root and resolve any failures.
+- [ ] 6.3 Run the packed CLI as the main process in a non-root Linux test container without a TTY or open stdin. Verify registration and reconnect through captured logs, send `SIGTERM`, then replace the container with one using the same volume and `run` alone. Verify a clean exit and the same daemon ID, key and proxy headers without another enrollment.
+- [ ] 6.4 Run `pnpm check`, `pnpm test`, `pnpm build` and `pnpm exec openspec validate daemon-setup --strict` from the root and resolve any failures.

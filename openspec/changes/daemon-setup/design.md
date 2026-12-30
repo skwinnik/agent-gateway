@@ -9,12 +9,13 @@ The repository has a workspace, architecture and tooling tests. The three compon
 **Goals**
 
 - Separate the authority to install a service, enroll a host and maintain a live connection. A failed step must give the operator a specific way to recover.
-- Use one runtime and one saved identity for a terminal session and a system service. Keep the installed process independent of the SSH session, interactive shell and npm cache.
+- Use one runtime and one saved identity for foreground execution in a terminal or container and for a system service. Keep the installed process independent of the SSH session, interactive shell and npm cache.
 - Make the first gateway and daemon testable together without Telegram, a model provider or an existing agent.
 
 **Non-goals**
 
 - A management UI, public administration API, automatic upgrades, named instances or gateway clustering.
+- Building or publishing a project Docker image.
 - Agent discovery, ACP, MCP, turns and replay. No workspace registry or checkout. A future session command carries a gateway-selected absolute `cwd` for an existing accessible directory. Directory validation belongs to session startup.
 
 ## Decisions
@@ -74,8 +75,16 @@ Serialize local launches for the invoking account. Both commands check the platf
 
 With an explicit token, exchange it once and atomically save the result as described below. Otherwise load the saved configuration, or explain how to obtain a command if it is missing. Starting a new process always requires authentication and registration. Changing modes never requires new enrollment.
 
-- `run` starts the packaged runtime directly as the current user, keeps it attached to the terminal and never calls the service manager. On Ctrl+C or termination, stop reconnect attempts, close the connection and release the runtime lock. Keep the configuration for later use.
+- `run` starts the packaged runtime directly in the foreground as the current user and never calls the service manager.
 - `setup` installs the runtime and starts it under OS supervision. Both paths use the same credentials, local headers, connection logic, diagnostics and per-user runtime lock.
+
+#### Foreground execution in a container
+
+Use the same `run` path with or without a TTY. Read configuration from arguments and disk. Leave stdin unused so EOF has no effect on the process lifetime. If required inputs are missing, print a diagnostic and exit unsuccessfully. Send line-oriented operational logs to stdout and errors to stderr through the same secret redaction as service logs.
+
+Run the packaged CLI directly as the container's main process under a non-root account. Mount a writable, private volume at that account's `~/.agent-gateway/`. Supply the URL, token and optional headers on first enrollment. Start replacement containers with `run` alone and the same volume so they reuse the key without replaying the single-use token.
+
+Handle `SIGINT` and `SIGTERM` in the foreground process. Enter the stopping state before cancelling timers and closing the socket so a late disconnect cannot schedule another connection. Release the instance lock and exit, leaving the saved configuration intact.
 
 ### 5. Install a stable runtime with minimal privilege
 
@@ -94,7 +103,7 @@ References include [Apple's service lifecycle](https://developer.apple.com/libra
 
 ### 6. Persist before starting and make recovery explicit
 
-Use an owner-only directory (`0700`). After enrollment, both commands atomically replace `~/.agent-gateway/config.json` via a private temporary file (`0600`) containing the daemon ID, endpoint, key and headers. Discard the setup token. A foreground run reports online after registration and stays attached. Only `setup` waits up to 30 seconds for the installed process to confirm registration before returning to the shell.
+Use an owner-only directory (`0700`). After enrollment, both commands atomically replace `~/.agent-gateway/config.json` via a private temporary file (`0600`) containing the daemon ID, endpoint, key and headers. Discard the setup token. A foreground run reports online after registration and continues running. Only `setup` waits up to 30 seconds for the installed process to confirm registration before returning to the shell.
 
 | Failure or operation                       | Recovery                                                                                                                                                           |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

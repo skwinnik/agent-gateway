@@ -13,7 +13,7 @@ The host CLI SHALL accept `--url <wss-url> --token <setup-token>` and repeatable
 #### Scenario: First launch without service installation
 
 - **WHEN** a user runs `run --url <wss-url> --token <setup-token>` on a fresh host without service administration privileges
-- **THEN** the CLI enrolls the host, saves its configuration and runs the daemon attached to the terminal
+- **THEN** the CLI enrolls the host, saves its configuration and runs the daemon in the foreground
 - **AND** it reports the daemon ID and online state after registration without requesting elevation or requiring a service manager
 
 #### Scenario: First service installation over SSH
@@ -27,15 +27,45 @@ The host CLI SHALL accept `--url <wss-url> --token <setup-token>` and repeatable
 - **WHEN** no credentials are saved and the user invokes either command without providing both the URL and the token
 - **THEN** it exits unsuccessfully with instructions to provide the gateway URL and token before any service changes
 
-### Requirement: Keep foreground execution under terminal control
+### Requirement: Run in the foreground with or without a TTY
 
-`run` SHALL keep the runtime attached to the invoking terminal. It MUST NOT install, enable, start, stop or modify an OS service. The foreground process SHALL release its connection and instance lock on graceful shutdown and preserve the saved configuration.
+`run` SHALL operate in the foreground without requiring a TTY, reading stdin or prompting for input. Closed stdin or end-of-file MUST NOT stop the daemon. The command MUST NOT install, enable, start, stop or modify an OS service.
+
+#### Scenario: Start a container without a terminal
+
+- **WHEN** a container starts `run` with valid enrollment arguments, no TTY, closed stdin and redirected output
+- **THEN** the daemon saves its configuration, registers and continues running in the foreground
+- **AND** it can reconnect after a temporary gateway outage without input
+
+#### Scenario: Missing credentials in an unattended launch
+
+- **WHEN** `run` starts without a TTY, saved credentials or enrollment arguments
+- **THEN** it writes an actionable error to stderr and exits with a nonzero status without waiting for input
+
+### Requirement: Report foreground activity on standard streams
+
+`run` SHALL write operational logs to stdout and errors to stderr, including when both streams are redirected. The same secret protection rules SHALL apply to both streams.
+
+#### Scenario: Collect container logs
+
+- **WHEN** a supervisor captures output from `run` through pipes during registration and a subsequent connection failure
+- **THEN** stdout reports registration and stderr reports the failure without revealing the token, key or header values
+
+### Requirement: Stop foreground execution on signals
+
+On `SIGINT` or `SIGTERM`, `run` SHALL cancel pending reconnect attempts, close any active connection, release its instance lock and exit without restarting itself. It MUST preserve the saved configuration.
 
 #### Scenario: Stop and run again
 
 - **WHEN** the user presses Ctrl+C after registration
 - **THEN** the foreground process closes its connection and exits without automatic restart
 - **AND** a later `run` with no arguments starts from the saved configuration
+
+#### Scenario: Stop and replace a container
+
+- **WHEN** the foreground daemon receives `SIGTERM` while connected or waiting to reconnect
+- **THEN** it exits without further connection attempts
+- **AND** a replacement container running `run` with the same configuration volume registers under the same ID without a new token
 
 ### Requirement: Wait for service registration
 

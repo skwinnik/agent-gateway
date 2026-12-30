@@ -2,12 +2,13 @@
 
 ## Why
 
-An operator needs to connect a remote host from a terminal and decide whether to keep it running after logout. Trying the daemon first and installing it later should take one enrollment.
+Operators need to run the daemon from a terminal, in a container without a TTY, or as a system service. Trying the daemon first and installing it later should take one enrollment.
 
 ## What Changes
 
 - Let a gateway operator create a named daemon and copy a `run` or `setup` command with the WSS endpoint and an expiring, single-use token.
-- Start the daemon in the foreground with `run` or install and start it as a system service with `setup`. Allow one active instance per OS user on each macOS or Linux host across both modes.
+- Start the daemon in the foreground with `run`, even with closed stdin and no TTY. Send logs to standard streams and shut down cleanly on `SIGINT` or `SIGTERM`.
+- Install and start the daemon as a system service with `setup`. Allow one active instance per OS user on each macOS or Linux host across both modes.
 - Exchange the token once. Both commands save the same daemon ID, revocable key, endpoint and optional host-supplied proxy headers. After stopping one mode, start the other without a fresh token.
 - Authenticate, register and reconnect through the same outbound connection protocol in either mode. Support replacement credentials for the same identity.
 - Provide local controls to inspect the daemon, read logs and manage the installed service.
@@ -25,8 +26,8 @@ An operator needs to connect a remote host from a terminal and decide whether to
 
 ## Impact
 
-Operators with Node.js and npm can run the daemon in a terminal without administrative privileges. Installing a system service requires permission to manage services and keeps the daemon running after SSH logout and across reboots.
+Operators with Node.js and npm can use `run` without administrative privileges or an interactive terminal. A container can reuse the saved daemon identity by mounting its configuration directory on a persistent volume. Installing a system service requires permission to manage services and keeps the daemon running after SSH logout and across reboots.
 
 The change introduces `apps/daemon`, the daemon management and connection endpoints in `apps/gateway`, and the first shared contract in `packages/protocol`. It needs a distributable CLI, durable gateway records, a WebSocket transport and OS service integration.
 
-Update `docs/architecture.md` and `public-docs/overview.md`. Add `public-docs/daemon-setup.md` for foreground use, switching to a service, proxy configuration, service management, credential replacement and troubleshooting.
+Update `docs/architecture.md` and `public-docs/overview.md`. Add `public-docs/daemon-setup.md` for terminal and container use, switching to a service, proxy configuration, service management, credential replacement and troubleshooting.
