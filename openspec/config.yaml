@@ -4,11 +4,29 @@ skillsScope: project
 context: |
   Write all OpenSpec artifacts in English, regardless of the conversation language.
 
+  Use the same capability paths in openspec/specs/ and openspec/changes/<change>/specs/:
+  - domain/<capability> describes business rules and outcomes for users.
+  - system/<capability> describes technical contracts such as API responses,
+    delivery guarantees, and compatibility constraints.
+  A change can affect either section or both. Include only the sections whose
+  requirements change. Keep implementation choices in design.md.
+
 rules:
   proposal:
     - >-
+      In New Capabilities and Modified Capabilities, list each full path with
+      its section prefix. For example, a change to who can invoke an agent
+      and how the API reports a denial can cover both domain/agent-access
+      and system/invocation-api in one proposal.
+    - >-
       If users will notice the change, describe what changes for them in
       the Impact section and identify the pages to add or update in public-docs/.
+  specs:
+    - >-
+      Write one spec.md per capability at the full path from the proposal.
+      When both sections change, state each requirement once in its own
+      section and reference the related capability by its full path as needed.
+      Do not create placeholder specs for unaffected sections.
   tasks:
     - >-
       For every user-visible change, include a checkbox task to add or update
