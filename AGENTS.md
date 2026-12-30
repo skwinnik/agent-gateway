@@ -21,6 +21,9 @@ linting and type checks, and `pnpm test` for tests. Import test APIs from
 Vite apps or `vp pack` for libraries. Run `pnpm build` from the root to
 build in dependency order.
 
+Keep unit tests beside the code they cover, using the same basename and
+the `.spec.ts` suffix (for example, `index.ts` and `index.spec.ts`).
+
 After `vp migrate`, check for automatic `minimumReleaseAgeExclude` entries
 and remove them before verifying the lockfile.
 

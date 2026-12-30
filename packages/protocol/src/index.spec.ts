@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { codes, request, response, subprotocol } from "../src";
+import { codes, request, response, subprotocol } from "./index";
 
 const daemonId = crypto.randomUUID();
 const key = "dk_" + "a".repeat(43);
