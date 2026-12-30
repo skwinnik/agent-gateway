@@ -64,7 +64,7 @@ function peer(...requests: Request[]) {
 test("registration requires authentication", () => {
   const socket = peer(register);
   expect(store.register).not.toHaveBeenCalled();
-  expect(endpoint.online(daemonId)).toBe(false);
+  expect(endpoint.registration(daemonId)).toBeUndefined();
   expect(JSON.parse(socket.send.mock.calls[0][0])).toMatchObject({
     id: register.id,
     error: { code: codes.protocol },
@@ -73,7 +73,7 @@ test("registration requires authentication", () => {
 
 test("authentication alone does not establish availability or cancel the deadline", () => {
   const socket = peer(auth);
-  expect(endpoint.online(daemonId)).toBe(false);
+  expect(endpoint.registration(daemonId)).toBeUndefined();
   vi.advanceTimersByTime(10_000);
   expect(socket.terminate).toHaveBeenCalledOnce();
 });
@@ -81,12 +81,14 @@ test("authentication alone does not establish availability or cancel the deadlin
 test("a delayed close from the previous session keeps the new one online", () => {
   const previous = peer(auth, register);
   expect(store.register).toHaveBeenCalledWith(identity);
-  const current = peer(auth, register);
+  expect(endpoint.registration(daemonId)).toEqual(register.params);
+  const updated = { os: "darwin", version: "2.0" } as const;
+  const current = peer(auth, { ...register, params: updated });
   expect(previous.terminate).toHaveBeenCalledOnce();
   previous.emit("close");
-  expect(endpoint.online(daemonId)).toBe(true);
+  expect(endpoint.registration(daemonId)).toEqual(updated);
   current.emit("close");
-  expect(endpoint.online(daemonId)).toBe(false);
+  expect(endpoint.registration(daemonId)).toBeUndefined();
 });
 
 test("invalidating a key disconnects registered and partially authenticated peers", () => {
@@ -95,7 +97,7 @@ test("invalidating a key disconnects registered and partially authenticated peer
   store.onInvalidate?.(daemonId);
   expect(registered.terminate).toHaveBeenCalledOnce();
   expect(pending.terminate).toHaveBeenCalledOnce();
-  expect(endpoint.online(daemonId)).toBe(false);
+  expect(endpoint.registration(daemonId)).toBeUndefined();
 });
 
 test("a missed heartbeat terminates the registered peer", () => {
@@ -107,4 +109,6 @@ test("a missed heartbeat terminates the registered peer", () => {
   expect(socket.terminate).not.toHaveBeenCalled();
   vi.advanceTimersByTime(20_000);
   expect(socket.terminate).toHaveBeenCalledOnce();
+  socket.emit("close");
+  expect(endpoint.registration(daemonId)).toBeUndefined();
 });

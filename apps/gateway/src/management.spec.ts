@@ -1,0 +1,162 @@
+import { once } from "node:events";
+import { request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { api } from "./contract";
+import { Daemons } from "./daemons";
+import { management } from "./management";
+import { Store } from "./store";
+
+const now = Date.parse("2026-01-01T10:00:00Z");
+const url = "wss://public.example/ws";
+let store: Store;
+let server: ReturnType<typeof management>;
+let base: string;
+let list: string;
+const input = { name: "Build Mac", mode: "run" };
+
+beforeEach(async () => {
+  store = new Store(":memory:", () => now);
+  server = management(new Daemons(store, url, () => undefined));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  list = base + "/api/v1/daemons";
+});
+
+afterEach(() => {
+  server.close();
+  server.closeAllConnections();
+  store.close();
+  vi.restoreAllMocks();
+});
+
+function post(body: string, headers: Record<string, string> = {}) {
+  return fetch(list, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body,
+  });
+}
+
+test.each(["run", "setup"])("create %s once and retrieve only safe fields", async (mode) => {
+  const log = vi.spyOn(console, "log");
+  const err = vi.spyOn(console, "error");
+  expect(await (await fetch(list)).json()).toEqual({ daemons: [] });
+  const response = await post(JSON.stringify({ ...input, mode }));
+  expect(response.status).toBe(201);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const result = api.create.result.parse(await response.json());
+  const { daemonId, name, state, command, expiresAt } = result;
+  expect(name).toBe(input.name);
+  expect(expiresAt).toBe("2026-01-01T10:15:00.000Z");
+  expect(command).toContain(` ${mode} --url '${url}' --token 'st_`);
+  const safe = { daemonId, name, state, os: null, version: null };
+  expect(await (await fetch(list + "/" + daemonId)).json()).toEqual(safe);
+  expect(await (await fetch(list)).json()).toEqual({ daemons: [safe] });
+  const token = command.split("'")[3];
+  const rejected = await post(JSON.stringify({ ...input, token }));
+  expect(await rejected.text()).not.toContain(token);
+  expect(JSON.stringify([log.mock.calls, err.mock.calls])).not.toContain(token);
+  expect(store.redeem(token).daemonId).toBe(daemonId);
+});
+
+async function failure(response: Response, status: number, code: string) {
+  expect(response.status).toBe(status);
+  expect(await response.json()).toEqual({ error: { code, message: expect.any(String) } });
+}
+
+test("invalid inputs and unknown IDs have distinct errors without mutation", async () => {
+  for (const body of [
+    "{",
+    "null",
+    "[]",
+    ...[
+      { name: "x" },
+      { ...input, mode: "stop" },
+      { ...input, extra: true },
+      ...["  ", "a".repeat(129), "x\n", "x\u0080"].map((name) => ({ ...input, name })),
+    ].map((value) => JSON.stringify(value)),
+  ])
+    await failure(await post(body), 400, "invalid_request");
+  await failure(await fetch(list + "/bad"), 400, "invalid_request");
+  await failure(await fetch(list + "/" + crypto.randomUUID()), 404, "daemon_not_found");
+  expect(store.records()).toEqual([]);
+});
+
+test("unknown API routes cannot return dashboard HTML", async () => {
+  const res = await fetch(base + "/api/v1/unknown", { headers: { Accept: "text/html" } });
+  expect(res.headers.get("content-type")).toContain("application/json");
+  await failure(res, 404, "not_found");
+});
+
+test("storage errors are generic and leave no partial record", async () => {
+  vi.spyOn(store, "create").mockImplementation(() => {
+    throw Error("private details");
+  });
+  const response = await post(JSON.stringify(input));
+  expect(response.status).toBe(500);
+  expect(await response.json()).toEqual({
+    error: { code: "internal_error", message: "The gateway could not complete this request." },
+  });
+  expect(store.records()).toEqual([]);
+});
+
+test("rejects foreign browser origins, rebinding hosts, non-JSON and oversized bodies", async () => {
+  const body = JSON.stringify(input);
+  for (const origin of ["null", "http://foreign.example", base + "0"])
+    await failure(await post(body, { origin }), 403, "forbidden");
+  const status = await new Promise((resolve) => {
+    const req = request(
+      list,
+      { method: "POST", headers: { host: "foreign.example", "content-type": "application/json" } },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      },
+    );
+    req.end(body);
+  });
+  expect(status).toBe(403);
+  await failure(await post(body, { "Content-Type": "text/plain" }), 400, "invalid_request");
+  await failure(await post(" ".repeat(8192) + body), 400, "invalid_request");
+  expect(store.records()).toEqual([]);
+  const accepted = await post(body, { origin: base });
+  expect(accepted.status).toBe(201);
+  expect(accepted.headers.has("access-control-allow-origin")).toBe(false);
+});
+
+test("the published operations match the typed client and HTTP response fields", async () => {
+  const { client } = await import("./client");
+  const document = await (await fetch(base + "/api/v1/openapi.json")).json();
+  const original = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation((path, init) =>
+    original(typeof path === "string" ? base + path : path, init),
+  );
+  const created = await client.create({ name: input.name, mode: "setup" });
+  const detail = await client.detail(created.daemonId);
+  const collection = await client.list();
+  expect(collection.daemons).toEqual([detail]);
+  const stream = document.paths[api.events.path].get.responses[200].content["text/event-stream"];
+  expect(stream.example).toContain("event: daemons");
+  expect(stream["x-event-data-schema"]).toEqual(
+    document.paths[api.list.path].get.responses[200].content["application/json"].schema,
+  );
+  for (const [route, payload] of [
+    [api.create, created],
+    [api.detail, detail],
+    [api.list, collection],
+  ] as const) {
+    const operation = document.paths[route.path][route.method.toLowerCase()];
+    const response = operation.responses[route.status].content["application/json"];
+    expect(response.schema.required.sort()).toEqual(Object.keys(payload).sort());
+    expect(
+      operation.responses[500].content["application/json"].schema.properties.error.properties.code
+        .const,
+    ).toBe("internal_error");
+  }
+  expect(
+    document.paths[api.create.path].post.requestBody.content["application/json"].schema.properties
+      .mode.enum,
+  ).toEqual(["run", "setup"]);
+});

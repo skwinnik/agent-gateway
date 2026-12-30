@@ -24,7 +24,8 @@ export class Store {
     private now = Date.now,
   ) {
     this.db = new DatabaseSync(path);
-    this.db.exec(`
+    try {
+      this.db.exec(`
       PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS daemons (
         daemonId TEXT PRIMARY KEY,
@@ -36,16 +37,36 @@ export class Store {
         expires INTEGER
       ) STRICT;
     `);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   close() {
     this.db.close();
   }
 
+  private token() {
+    return {
+      token: "st_" + randomBytes(32).toString("base64url"),
+      expires: this.now() + 15 * 60_000,
+    };
+  }
+
   create(name: string) {
     const daemonId = randomUUID();
-    this.db.prepare("INSERT INTO daemons (daemonId, name) VALUES (?, ?)").run(daemonId, name);
-    return daemonId;
+    const { token, expires } = this.token();
+    this.db
+      .prepare("INSERT INTO daemons (daemonId, name, tokenDigest, expires) VALUES (?, ?, ?, ?)")
+      .run(daemonId, name, digest(token), expires);
+    return { daemonId, token, expires };
+  }
+
+  records() {
+    return this.db
+      .prepare("SELECT daemonId, name, firstRegistration FROM daemons ORDER BY rowid")
+      .all() as RecordInfo[];
   }
 
   record(id: string) {
@@ -57,10 +78,10 @@ export class Store {
   }
 
   issue(id: string) {
-    const token = "st_" + randomBytes(32).toString("base64url");
+    const { token, expires } = this.token();
     const result = this.db
       .prepare("UPDATE daemons SET tokenDigest = ?, expires = ? WHERE daemonId = ?")
-      .run(digest(token), this.now() + 15 * 60_000, id);
+      .run(digest(token), expires, id);
     if (!result.changes) throw new GatewayError("identityMismatch");
     return token;
   }

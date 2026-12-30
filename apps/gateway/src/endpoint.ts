@@ -9,25 +9,36 @@ import {
   type Request,
   type Response,
 } from "@agent-gateway/protocol";
+import type { Registration } from "./daemons";
 import { GatewayError, type Identity, type Store } from "./store";
 
 export function attach(
   server: Server,
   path: string,
   store: Store,
-  { timeout = 10_000, rate = 8, heartbeat = 20_000 } = {},
+  {
+    timeout = 10_000,
+    rate = 8,
+    heartbeat = 20_000,
+    changed,
+  }: {
+    timeout?: number;
+    rate?: number;
+    heartbeat?: number;
+    changed?: () => void;
+  } = {},
 ) {
-  const active = new Map<string, WebSocket>();
+  const active = new Map<string, { ws: WebSocket; registration: Registration }>();
   const authenticated = new Map<WebSocket, Identity>();
   store.onInvalidate = (id) => {
     for (const [ws, identity] of authenticated) {
       if (identity.daemonId === id) ws.terminate();
     }
-    active.delete(id);
+    if (active.delete(id)) changed?.();
   };
   const waiting = new Set<WebSocket>();
   const timer = setInterval(() => {
-    for (const ws of active.values()) {
+    for (const { ws } of active.values()) {
       if (waiting.has(ws)) ws.terminate();
       else if (ws.readyState === WebSocket.OPEN) {
         waiting.add(ws);
@@ -61,7 +72,10 @@ export function attach(
       waiting.delete(ws);
       authenticated.delete(ws);
       clearTimeout(deadline);
-      if (identity && active.get(identity.daemonId) === ws) active.delete(identity.daemonId);
+      if (identity && active.get(identity.daemonId)?.ws === ws) {
+        active.delete(identity.daemonId);
+        changed?.();
+      }
     });
     ws.on("message", (data, binary) => {
       if (ws.readyState !== WebSocket.OPEN) return;
@@ -97,8 +111,10 @@ export function attach(
           send({ ...envelope, result: { daemonId: identity.daemonId } });
           registered = true;
           clearTimeout(deadline);
-          active.get(identity.daemonId)?.terminate();
-          active.set(identity.daemonId, ws);
+          const previous = active.get(identity.daemonId);
+          active.set(identity.daemonId, { ws, registration: rpc.params });
+          previous?.ws.terminate();
+          changed?.();
         } else throw new GatewayError("protocol");
       } catch (error) {
         const category = error instanceof GatewayError ? error.category : "temporary";
@@ -107,7 +123,10 @@ export function attach(
     });
   });
   return {
-    online: (id: string) => active.get(id)?.readyState === WebSocket.OPEN,
+    registration(id: string) {
+      const current = active.get(id);
+      return current?.ws.readyState === WebSocket.OPEN ? current.registration : undefined;
+    },
     close() {
       clearInterval(timer);
       store.onInvalidate = undefined;
