@@ -30,4 +30,4 @@
 ## 5. Verify the complete workflow
 
 - [x] 5.1 Run `pnpm check`, `pnpm test` and `pnpm build` from the root. Confirm that both release channels, cross-channel protection, partial recovery, credentials and Release Please tests pass.
-- [ ] 5.2 Check the read-only verification workflow for both Linux architectures. Verify that it consumes the tested tarballs, exercises enrollment and previous-daemon reconnection, and keeps registry writes and credentials outside PR jobs.
+- [x] 5.2 Check the read-only verification workflow for both Linux architectures. Verify that it consumes the tested tarballs, exercises enrollment and previous-daemon reconnection, and keeps registry writes and credentials outside PR jobs.
