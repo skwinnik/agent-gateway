@@ -19,7 +19,7 @@ export function registries(
 
   return {
     async metadata(app: App): Promise<Metadata> {
-      // Read without credentials so a private upload cannot pass verification.
+      // Only reuse an existing version if its public metadata matches.
       const res = await fetch(npm + "/" + npmPackages[app].replace("/", "%2f"), {
         headers: { "cache-control": "no-cache" },
       });
@@ -38,6 +38,12 @@ export function registries(
         sha: labels["org.opencontainers.image.revision"] as string,
         version: labels["org.opencontainers.image.version"] as string,
       };
+    },
+    tags(app: App): Record<string, string> {
+      // npm dist-tag works while npm is still scanning the new version.
+      const raw = command("npm", ["dist-tag", "ls", npmPackages[app], "--registry=" + npm]);
+      const lines = raw!.toString().trim().split(/\r?\n/);
+      return Object.fromEntries(lines.map((line) => line.split(": ")));
     },
     tag(app: App, alias: string, version?: string) {
       const name = npmPackages[app];
@@ -91,16 +97,14 @@ export async function upload(m: Manifest, r: Registries) {
   const imageMatches = (app: App) =>
     matches(r.digest(app, fixed), m[app].digest, `Docker ${app}:${fixed}`);
   // Preflight all four fixed identifiers before attempting a new write.
+  const missing: App[] = [];
   for (const app of apps) {
-    await npmMatches(app);
+    if (!(await npmMatches(app))) missing.push(app);
     imageMatches(app);
   }
-  for (const app of apps) {
-    if (!(await npmMatches(app))) {
-      r.upload(app, stagingTag(m));
-      console.log(`Uploaded npm ${app}@${m.version}`);
-    }
-    if (!(await npmMatches(app))) throw Error(`Missing public npm ${app}@${m.version}`);
+  for (const app of missing) {
+    r.upload(app, stagingTag(m));
+    console.log(`Uploaded npm ${app}@${m.version}`);
   }
   for (const app of apps) {
     if (!imageMatches(app)) {
