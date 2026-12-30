@@ -1,0 +1,124 @@
+name: Release
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      channel: ${{ steps.merge.outputs.channel }}
+      version: ${{ steps.merge.outputs.version }}
+      pr: ${{ steps.merge.outputs.pr }}
+      saved: ${{ steps.merge.outputs.saved }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - id: merge
+        run: node scripts/release/merge.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT: ${{ vars.RELEASE_BOT }}
+
+  propose:
+    needs: select
+    environment: release-management
+    if: needs.select.outputs.channel == 'canary'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: release-please
+      queue: max
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - run: node scripts/release/proposal.ts
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+
+  verify:
+    needs: select
+    if: needs.select.outputs.saved == 'false'
+    uses: ./.github/workflows/verify.yml
+    with:
+      channel: ${{ needs.select.outputs.channel }}
+      version: ${{ needs.select.outputs.version }}
+
+  publish:
+    needs: [select, verify]
+    concurrency:
+      group: publish-${{ needs.select.outputs.channel }}
+      queue: max
+    outputs:
+      promoted: ${{ steps.publish.outputs.promoted }}
+    if: >-
+      !cancelled() && needs.select.result == 'success' &&
+      (needs.verify.result == 'success' || needs.select.outputs.saved == 'true')
+    runs-on: ubuntu-24.04
+    environment: publication
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - run: sudo apt-get update && sudo apt-get install -y skopeo
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-${{ github.run_id }}
+          path: ${{ runner.temp }}/release
+      - id: publish
+        run: node scripts/release/publish.ts "$RUNNER_TEMP/release"
+        env:
+          CHANNEL: ${{ needs.select.outputs.channel }}
+          VERSION: ${{ needs.select.outputs.version }}
+          DOCKER_NAMESPACE: ${{ vars.DOCKER_NAMESPACE }}
+          DOCKER_USERNAME: ${{ vars.DOCKER_USERNAME }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  finalize:
+    needs: [select, publish]
+    if: >-
+      !cancelled() && needs.publish.result == 'success' &&
+      needs.publish.outputs.promoted == 'true' && needs.select.outputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    environment: release-management
+    concurrency:
+      group: release-please
+      queue: max
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - run: node scripts/release/finalize.ts
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ needs.select.outputs.version }}
+          RELEASE_PR: ${{ needs.select.outputs.pr }}

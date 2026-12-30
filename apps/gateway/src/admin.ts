@@ -3,6 +3,7 @@ import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { daemonId, endpoint } from "@agent-gateway/protocol";
+import { version } from "../package.json";
 import { Store } from "./store";
 
 function quote(value: string) {
@@ -34,7 +35,7 @@ export function operate(
   if (!issue) return info;
   return (
     info +
-    "\nnpx -y @agent-gateway/daemon " +
+    `\nnpx -y @skwinnik/agent-gateway-daemon@${version} ` +
     mode +
     " --url " +
     quote(url) +
