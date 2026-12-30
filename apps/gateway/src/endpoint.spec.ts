@@ -1,9 +1,9 @@
 import { EventEmitter } from "node:events";
 import type { Server } from "node:https";
 import {
-  agentProtocol,
+  runtimeProtocol,
   gatewayDeadline,
-  maxAgentCalls,
+  maxRuntimeCalls,
   codes,
   type Request,
 } from "@agent-gateway/protocol";
@@ -124,19 +124,19 @@ test("a missed heartbeat terminates the registered peer", () => {
   expect(endpoint.registration(daemonId)).toBeUndefined();
 });
 test("legacy and unavailable daemons receive no calls", async () => {
-  await expect(endpoint.call(daemonId, "agents.list", {})).rejects.toMatchObject({
+  await expect(endpoint.call(daemonId, "runtimes.list", {})).rejects.toMatchObject({
     code: "daemon_unavailable",
   });
   const old = peer(auth, register);
-  await expect(endpoint.call(daemonId, "agents.list", {})).rejects.toMatchObject({
+  await expect(endpoint.call(daemonId, "runtimes.list", {})).rejects.toMatchObject({
     code: "unsupported_daemon",
   });
   expect(old.send).toHaveBeenCalledTimes(2);
 });
 test("large, reordered and late responses are scoped to the live registration", async () => {
-  const ws = openPeer(agentProtocol, auth, register);
-  const list = endpoint.call(daemonId, "agents.list", {});
-  const registry = endpoint.call(daemonId, "agents.registry", {});
+  const ws = openPeer(runtimeProtocol, auth, register);
+  const list = endpoint.call(daemonId, "runtimes.list", {});
+  const registry = endpoint.call(daemonId, "runtimes.registry", {});
   const catalog = {
     choices: Array(100).fill({
       registryId: "example",
@@ -157,22 +157,29 @@ test("large, reordered and late responses are scoped to the live registration", 
   vi.advanceTimersByTime(20000);
   expect(ws.ping).toHaveBeenCalledOnce();
   ws.emit("pong");
-  respond(2, { revision: "a".repeat(64), agents: [] });
-  await expect(list).resolves.toMatchObject({ agents: [] });
-  const pending = endpoint.call(daemonId, "agents.check", { agentId: "test" });
-  const next = openPeer(agentProtocol, auth, register);
-  respond(4, {});
+  respond(2, { revision: "a".repeat(64), runtimes: [] });
+  await expect(list).resolves.toMatchObject({ runtimes: [] });
+  const mismatch = endpoint.call(daemonId, "runtimes.check", { runtimeId: "work" });
+  respond(4, {
+    runtimeId: "other",
+    revision: "a".repeat(64),
+    check: { protocolVersion: 1, capabilities: [] },
+  });
+  await expect(mismatch).rejects.toMatchObject({ code: "outcome_unknown" });
+  const pending = endpoint.call(daemonId, "runtimes.check", { runtimeId: "test" });
+  const next = openPeer(runtimeProtocol, auth, register);
+  respond(5, {});
   await expect(pending).rejects.toMatchObject({ code: "outcome_unknown" });
   expect(next.send).toHaveBeenCalledTimes(2);
 });
 test.each(["revoke", "delete", "close", "timeout"])(
   "release pending calls on %s and never replay",
   async (mode) => {
-    const ws = openPeer(agentProtocol, auth, register);
-    const pending = Array.from({ length: maxAgentCalls }, () =>
-      endpoint.call(daemonId, "agents.list", {}),
+    const ws = openPeer(runtimeProtocol, auth, register);
+    const pending = Array.from({ length: maxRuntimeCalls }, () =>
+      endpoint.call(daemonId, "runtimes.list", {}),
     );
-    await expect(endpoint.call(daemonId, "agents.list", {})).rejects.toMatchObject({
+    await expect(endpoint.call(daemonId, "runtimes.list", {})).rejects.toMatchObject({
       code: "busy",
     });
     if (mode === "revoke") store.onInvalidate?.(daemonId, "credentials");
@@ -181,7 +188,7 @@ test.each(["revoke", "delete", "close", "timeout"])(
     else vi.advanceTimersByTime(gatewayDeadline);
     for (const call of pending)
       await expect(call).rejects.toMatchObject({ code: "outcome_unknown" });
-    expect(ws.send).toHaveBeenCalledTimes(2 + maxAgentCalls);
+    expect(ws.send).toHaveBeenCalledTimes(2 + maxRuntimeCalls);
   },
 );
 

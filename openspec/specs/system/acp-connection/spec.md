@@ -8,7 +8,7 @@ Verify a selected program's ACP v1 handshake on its host without opening a sessi
 
 ### Requirement: Launch only the selected definition on demand
 
-The daemon SHALL start a dedicated child for an explicit connection check, including a confirmed add or replacement, using the account's execution context and the selected command, literal arguments and environment. It MUST use separate stdin and stdout pipes for ACP and keep stderr out of the protocol. Enrollment, startup, registration, reconnection and listing MUST NOT trigger checks.
+The daemon SHALL start a dedicated child for an explicit runtime check, including a confirmed add or replacement, using the account's execution context and the selected command, literal arguments and environment. It MUST use separate stdin and stdout pipes for ACP and keep stderr out of the protocol. Enrollment, startup, registration, reconnection and listing MUST NOT trigger checks.
 
 #### Scenario: Check an executable with spaces in its path
 
@@ -19,20 +19,25 @@ The daemon SHALL start a dedicated child for an explicit connection check, inclu
 #### Scenario: Requested program unavailable
 
 - **WHEN** the selected executable no longer exists or cannot be started
-- **THEN** the daemon reports a launch failure for that ID without substituting another agent
+- **THEN** the daemon reports a launch failure for that runtime ID without substituting another program
 
 ### Requirement: Negotiate ACP v1 over stdio
 
-The first ACP request SHALL be `initialize` with integer `protocolVersion: 1`, client name and version, and only supported client capabilities. Messages MUST use UTF-8 newline-delimited JSON-RPC 2.0. Success MUST require a valid correlated v1 response. The result SHALL report the negotiated version, available agent identity and a safe summary of advertised capabilities.
+The first ACP request SHALL be `initialize` with integer `protocolVersion: 1`, client name and version, and only supported client capabilities. Messages MUST use UTF-8 newline-delimited JSON-RPC 2.0. Success MUST require a valid correlated v1 response. The result SHALL report the negotiated version, available ACP program identity and a safe summary of advertised capabilities. ACP metadata MUST leave the selected runtime ID unchanged.
 
 #### Scenario: Minimal compatible agent
 
-- **WHEN** an agent returns a valid v1 result with no optional agent information and no optional capabilities
-- **THEN** the check succeeds, preserves the configured ID and makes no assumptions about omitted capabilities
+- **WHEN** an ACP program returns a valid v1 result with no optional agent information and no optional capabilities
+- **THEN** the check succeeds, preserves the configured runtime ID and makes no assumptions about omitted capabilities
+
+#### Scenario: Two runtimes launch one ACP program
+
+- **WHEN** checks of `work` and `personal` return identical `agentInfo` and `agentCapabilities`
+- **THEN** each result uses its own `runtimeId` and reports the program information separately
 
 #### Scenario: Reject an incompatible or invalid response
 
-- **WHEN** the agent selects another version, emits malformed protocol data or fails to supply a matching valid response
+- **WHEN** the ACP program selects another version, emits malformed protocol data or fails to supply a matching valid response
 - **THEN** the check reports an incompatible version, protocol failure or timeout as applicable and never reports compatibility
 
 ### Requirement: Stop at initialization

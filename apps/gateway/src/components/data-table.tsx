@@ -93,7 +93,7 @@ export function DataTable({
                         className="px-0 @xl:hidden"
                         onClick={() => open(daemonId)}
                       >
-                        Agents
+                        Runtimes
                       </Button>
                     </div>
                   </div>
@@ -117,7 +117,7 @@ export function DataTable({
                       className="hidden @xl:inline-flex"
                       onClick={() => open(daemonId)}
                     >
-                      Agents
+                      Runtimes
                     </Button>
                     <DeleteDaemon daemonId={daemonId} name={name} live={live} refresh={refresh} />
                   </div>

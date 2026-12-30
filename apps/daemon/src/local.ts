@@ -15,7 +15,7 @@ import { dirname, join, isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { enrollment, setupToken } from "@agent-gateway/protocol";
 import { Diagnostic, options, type Connection } from "./connection";
-import type { Config } from "./runtime";
+import type { Config } from "./daemon-loop";
 
 export type Account = { uid: number; homedir: string; username: string };
 export function account(user: Account = userInfo(), platform: string = process.platform) {
@@ -38,9 +38,9 @@ export function account(user: Account = userInfo(), platform: string = process.p
     dir,
     platform,
     config: join(dir, "config.json"),
-    agents: join(dir, "agents.json"),
-    agentChecks: join(dir, "agent-checks.json"),
-    agentSocket: join(dir, "agents.sock"),
+    runtimes: join(dir, "runtimes.json"),
+    runtimeChecks: join(dir, "runtime-checks.json"),
+    runtimeSocket: join(dir, "runtimes.sock"),
     log: join(dir, "daemon.log"),
     socket: join(dir, "status.sock"),
     entry: join(dir, "bin", "daemon.mjs"),
@@ -77,8 +77,9 @@ export function assertPrivate(host: Host, info: Stats, directory = false) {
 
 export function storage(host: Host) {
   if (!privatePath(host, host.dir, true)) mkdirSync(host.dir, { mode: 0o700 });
-  if (Buffer.byteLength(host.socket) >= (host.platform === "darwin" ? 104 : 108))
-    throw new Diagnostic("Home path too long for local status socket.");
+  const limit = host.platform === "darwin" ? 104 : 108;
+  if ([host.socket, host.runtimeSocket].some((path) => Buffer.byteLength(path) >= limit))
+    throw new Diagnostic("Home path too long for local daemon sockets.");
   privatePath(host, host.log);
   checkWritable(host.dir);
 }
@@ -94,8 +95,9 @@ function checkWritable(dir: string) {
 }
 
 // SQLite releases this exclusive OS lock on process death, even after SIGKILL.
-export function lock(host: Host, kind: "command" | "runtime" | "agents") {
-  const path = join(host.dir, kind + ".lock");
+export function lock(host: Host, kind: "command" | "daemon" | "runtimes") {
+  // Older daemon versions also use runtime.lock for exclusive process ownership.
+  const path = join(host.dir, kind === "daemon" ? "runtime.lock" : kind + ".lock");
   const db = new DatabaseSync(path);
   try {
     db.exec("BEGIN EXCLUSIVE");
@@ -103,7 +105,7 @@ export function lock(host: Host, kind: "command" | "runtime" | "agents") {
   } catch {
     db.close();
     throw new Diagnostic(
-      kind === "runtime"
+      kind === "daemon"
         ? "A daemon is already running for this account."
         : "Another daemon command is in progress.",
     );

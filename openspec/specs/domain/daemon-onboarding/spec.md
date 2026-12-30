@@ -25,7 +25,7 @@ The gateway SHALL let an operator create a persistent daemon record before the h
 
 ### Requirement: Show availability of the registered daemon
 
-The gateway SHALL distinguish pending, online and offline daemons using the registration defined by `system/daemon-connection`. Availability describes the connection to the daemon independently of agent readiness.
+The gateway SHALL distinguish pending, online and offline daemons using the registration defined by `system/daemon-connection`. Availability describes the connection to the daemon independently of runtime readiness.
 
 #### Scenario: Enrollment before registration
 
@@ -34,14 +34,14 @@ The gateway SHALL distinguish pending, online and offline daemons using the regi
 
 #### Scenario: First registration without agents
 
-- **WHEN** the daemon registers in either mode on a host with no configured agents or workspaces
+- **WHEN** the daemon registers in either mode with no gateway agents bound to it and no configured runtimes or workspaces on the host
 - **THEN** the operator sees the daemon online
 
 #### Scenario: Move a foreground daemon to a service
 
 - **WHEN** the operator stops a registered foreground daemon and later starts it as a service
 - **THEN** the same record goes offline on disconnect and returns online when the service registers
-- **AND** the operator keeps the same ID and any bot bindings without requesting another command from the gateway
+- **AND** the operator keeps the same ID and any gateway agent bindings without requesting another command from the gateway
 
 #### Scenario: Previously connected host goes away
 
@@ -50,7 +50,7 @@ The gateway SHALL distinguish pending, online and offline daemons using the regi
 
 ### Requirement: Restore access to an existing daemon
 
-The gateway SHALL let an operator obtain a fresh `run` or `setup` command for an existing record while retaining its ID, name and any bot bindings.
+The gateway SHALL let an operator obtain a fresh `run` or `setup` command for an existing record while retaining its ID, name and any gateway agent bindings. A binding identifies the daemon and its local runtime for a logical assistant (Agent).
 
 #### Scenario: Replace a lost command
 

@@ -1,8 +1,8 @@
-import { publishAgents } from "./agents/socket";
+import { publishRuntimes } from "./runtimes/socket";
 import { configure } from "./enroll";
 import { lock, preflight, readConfig, storage, type Host, type LaunchOptions } from "./local";
 import { Diagnostic } from "./connection";
-import { runtime, type Config } from "./runtime";
+import { runDaemon, type Config } from "./daemon-loop";
 import { publish } from "./status";
 
 export async function launch(
@@ -15,11 +15,11 @@ export async function launch(
   storage(host);
   const mode = installation ? "service" : "run";
   let releaseCommand = installation ? undefined : lock(host, "command");
-  let releaseRuntime: (() => void) | undefined;
+  let releaseDaemon: (() => void) | undefined;
   let live: Awaited<ReturnType<typeof publish>> | undefined;
-  let closeAgents: Awaited<ReturnType<typeof publishAgents>> | undefined;
+  let closeRuntimes: Awaited<ReturnType<typeof publishRuntimes>> | undefined;
   try {
-    releaseRuntime = lock(host, "runtime");
+    releaseDaemon = lock(host, "daemon");
     let config: Config | undefined;
     if (installation) config = readConfig(host);
     else
@@ -35,14 +35,14 @@ export async function launch(
       { mode, daemonId: config.daemonId, state: "connecting" },
       installation,
     );
-    closeAgents = await publishAgents(host, mode, signal);
+    closeRuntimes = await publishRuntimes(host, mode, signal);
     releaseCommand?.();
     releaseCommand = undefined;
-    await runtime(config, mode, signal, live.report, { ca, host });
+    await runDaemon(config, mode, signal, live.report, { ca, host });
   } finally {
-    await closeAgents?.();
+    await closeRuntimes?.();
     live?.close();
-    releaseRuntime?.();
+    releaseDaemon?.();
     releaseCommand?.();
   }
 }

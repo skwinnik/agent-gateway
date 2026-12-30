@@ -74,7 +74,7 @@ before you use the token. If the token expires, request a replacement
 for the same ID.
 
 A tag change leaves installed services and running containers alone.
-Restarting a service uses its staged runtime. To change versions, run
+Restarting a service uses its staged daemon executable. To change versions, run
 setup with the chosen package version or replace the container with the
 chosen image. Keep the saved configuration and state volume. Existing
 daemons can reconnect across product versions that support the same

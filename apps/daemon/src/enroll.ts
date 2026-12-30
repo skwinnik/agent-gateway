@@ -1,7 +1,7 @@
 import { enrollment } from "@agent-gateway/protocol";
 import { connect, exchange, Diagnostic, Rejection } from "./connection";
 import { writePrivate, type Host, type Launch } from "./local";
-import type { Config } from "./runtime";
+import type { Config } from "./daemon-loop";
 
 function persist(host: Host, config: Config) {
   writePrivate(host.config, JSON.stringify(config) + "\n");

@@ -4,7 +4,7 @@ import { client } from "./client";
 import type { Daemon } from "./contract";
 import { AppSidebar } from "./components/app-sidebar";
 import { DataTable } from "./components/data-table";
-import { Agents } from "./components/agents";
+import { Runtimes } from "./components/runtimes";
 import { SiteHeader } from "./components/site-header";
 import { AddDaemon } from "./components/add-daemon";
 import { Button } from "./components/ui/button";
@@ -60,7 +60,7 @@ export function Dashboard() {
         />
         <main className="mx-auto max-w-7xl px-4 py-7 sm:px-8 sm:py-10 lg:px-11">
           {host ? (
-            <Agents
+            <Runtimes
               key={[host.daemonId, host.state, live, host.version].join("-")}
               host={host}
               live={!!live}

@@ -1,7 +1,7 @@
 import { appendFileSync, chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import type { Host } from "./local";
-import type { Status } from "./runtime";
+import type { Status } from "./daemon-loop";
 import { daemonId } from "@agent-gateway/protocol";
 
 export type Live = Status & { pid: number; installation?: string };
@@ -28,7 +28,7 @@ export function inspect(host: Host) {
   });
 }
 
-// Call only while holding the runtime lock. A dead process can leave its socket behind.
+// Call only while holding the daemon process lock. A dead process can leave its socket behind.
 export async function publish(host: Host, initial: Status, installation?: string) {
   let current = initial;
   let lastError: string | undefined;

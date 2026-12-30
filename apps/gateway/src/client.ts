@@ -1,6 +1,6 @@
 import {
-  agentApi,
-  agentResults,
+  runtimeApi,
+  runtimeResults,
   needsRevision,
   api,
   failures,
@@ -8,11 +8,11 @@ import {
   type Daemon,
 } from "./contract";
 import {
-  agentCode,
-  AgentError,
-  type AgentMethod,
-  type AgentResult,
-  type AgentParams,
+  runtimeCode,
+  RuntimeError,
+  type RuntimeMethod,
+  type RuntimeResult,
+  type RuntimeParams,
 } from "@agent-gateway/protocol";
 
 export class DaemonNotFound extends Error {}
@@ -32,20 +32,21 @@ async function request<T>(
   return route.result.parse(response.status === 204 ? undefined : await response.json());
 }
 
-async function agents<M extends AgentMethod>(
+async function runtimes<M extends RuntimeMethod>(
   daemonId: string,
   method: M,
-  params: AgentParams<M>,
-): Promise<AgentResult<M>> {
-  const route = agentApi[method];
+  params: RuntimeParams<M>,
+): Promise<RuntimeResult<M>> {
+  const route = runtimeApi[method];
   let path = route.path.replace("{daemonId}", encodeURIComponent(daemonId));
-  if ("agentId" in params) path = path.replace("{agentId}", encodeURIComponent(params.agentId));
+  if ("runtimeId" in params)
+    path = path.replace("{runtimeId}", encodeURIComponent(params.runtimeId));
   if (needsRevision(method) && "revision" in params)
     path += "?revision=" + encodeURIComponent(params.revision);
   const body =
     "input" in route && "selection" in params
       ? route.input.parse({
-          ...(method === "agents.add" && { agentId: params.agentId }),
+          ...(method === "runtimes.add" && { runtimeId: params.runtimeId }),
           selection: params.selection,
         })
       : undefined;
@@ -56,8 +57,8 @@ async function agents<M extends AgentMethod>(
     });
     const data = await response.json();
     if (response.status !== route.status) {
-      const code = agentCode.safeParse(data?.error?.code);
-      throw new AgentError(
+      const code = runtimeCode.safeParse(data?.error?.code);
+      throw new RuntimeError(
         code.success
           ? code.data
           : route.method === "GET"
@@ -65,15 +66,15 @@ async function agents<M extends AgentMethod>(
             : "outcome_unknown",
       );
     }
-    return agentResults[method].parse(data) as AgentResult<M>;
+    return runtimeResults[method].parse(data) as RuntimeResult<M>;
   } catch (error) {
-    if (error instanceof AgentError) throw error;
-    throw new AgentError(route.method === "GET" ? "daemon_unavailable" : "outcome_unknown");
+    if (error instanceof RuntimeError) throw error;
+    throw new RuntimeError(route.method === "GET" ? "daemon_unavailable" : "outcome_unknown");
   }
 }
 
 export const client = {
-  agents,
+  runtimes,
   watch(snapshot: (daemons: Daemon[]) => void, failed: () => void) {
     let source: EventSource;
     let retry: ReturnType<typeof setTimeout>;

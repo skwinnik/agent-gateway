@@ -4,10 +4,10 @@ import { WebSocketServer, WebSocket } from "ws";
 import {
   codes,
   maxMessage,
-  maxAgentMessage,
-  agentProtocol,
-  AgentError,
-  type AgentMethod,
+  maxRuntimeMessage,
+  runtimeProtocol,
+  RuntimeError,
+  type RuntimeMethod,
   request,
   subprotocol,
   type Request,
@@ -57,13 +57,14 @@ export function attach(
   const wss = new WebSocketServer({
     server,
     path,
-    maxPayload: maxAgentMessage,
+    maxPayload: maxRuntimeMessage,
     perMessageDeflate: false,
     verifyClient: ({ req }: { req: IncomingMessage }) =>
       req.headers["sec-websocket-protocol"]
         ?.split(",")
-        .some((item) => [subprotocol, agentProtocol].includes(item.trim())) ?? false,
-    handleProtocols: (protocols) => (protocols.has(agentProtocol) ? agentProtocol : subprotocol),
+        .some((item) => [subprotocol, runtimeProtocol].includes(item.trim())) ?? false,
+    handleProtocols: (protocols) =>
+      protocols.has(runtimeProtocol) ? runtimeProtocol : subprotocol,
   });
   wss.on("connection", (ws) => {
     const remote = new Remote(ws);
@@ -89,7 +90,7 @@ export function attach(
     });
     ws.on("message", (data, binary) => {
       if (ws.readyState !== WebSocket.OPEN) return;
-      if (registered && ws.protocol === agentProtocol) {
+      if (registered && ws.protocol === runtimeProtocol) {
         if (binary || !Buffer.isBuffer(data)) return ws.terminate();
         return remote.receive(data);
       }
@@ -139,10 +140,10 @@ export function attach(
     });
   });
   return {
-    async call(this: void, id: string, method: AgentMethod, params: unknown) {
+    async call(this: void, id: string, method: RuntimeMethod, params: unknown) {
       const current = active.get(id);
       if (!current || current.ws.readyState !== WebSocket.OPEN)
-        throw new AgentError("daemon_unavailable");
+        throw new RuntimeError("daemon_unavailable");
       return current.remote.call(method, params);
     },
     registration(id: string) {

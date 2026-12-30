@@ -4,9 +4,9 @@ import { createServer } from "node:https";
 import { once, EventEmitter } from "node:events";
 import { join } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
-import { agentProtocol, subprotocol, codes, type Request } from "@agent-gateway/protocol";
-import { testHost } from "./agents/test-host";
-import { listenForAgents, register } from "./runtime";
+import { runtimeProtocol, subprotocol, codes, type Request } from "@agent-gateway/protocol";
+import { testHost } from "./runtimes/test-host";
+import { listenForRuntimes, register } from "./daemon-loop";
 import { expect, test, vi } from "vite-plus/test";
 import { connect, diagnostic, exchange, options, Rejection } from "./connection";
 
@@ -114,11 +114,19 @@ test.each(["early", "legacy", "extended"])(
     const server = createServer({ cert: ca, key: readFileSync(key) });
     const wss = new WebSocketServer({
       server,
-      handleProtocols: (offers) =>
-        offers.has(agentProtocol) && scenario !== "legacy" ? agentProtocol : subprotocol,
+      handleProtocols: (offers) => {
+        expect([...offers]).toEqual([runtimeProtocol, subprotocol]);
+        const supported = scenario === "legacy" ? "agent-gateway.v1.agents" : runtimeProtocol;
+        return offers.has(supported) ? supported : subprotocol;
+      },
     });
     const credentials = { daemonId: crypto.randomUUID(), key: "dk_" + "x".repeat(43) };
-    const agent = { jsonrpc: "2.0", id: crypto.randomUUID(), method: "agents.list", params: {} };
+    const runtime = {
+      jsonrpc: "2.0",
+      id: crypto.randomUUID(),
+      method: "runtimes.list",
+      params: {},
+    };
     const observed: unknown[] = [];
     wss.on("connection", (ws) =>
       ws.on("message", (data) => {
@@ -135,7 +143,7 @@ test.each(["early", "legacy", "extended"])(
         });
         if (rpc.method === "daemon.auth") return ws.send(ack);
         if (scenario !== "early") ws.send(ack);
-        if (scenario !== "legacy") ws.send(JSON.stringify(agent));
+        if (scenario !== "legacy") ws.send(JSON.stringify(runtime));
       }),
     );
     server.listen(0, "127.0.0.1");
@@ -150,10 +158,10 @@ test.each(["early", "legacy", "extended"])(
       true,
     );
     try {
-      expect(ws.protocol).toBe(scenario === "legacy" ? subprotocol : agentProtocol);
-      writeFileSync(host.agents, "invalid", { mode: 0o600 });
+      expect(ws.protocol).toBe(scenario === "legacy" ? subprotocol : runtimeProtocol);
+      writeFileSync(host.runtimes, "invalid", { mode: 0o600 });
       const ready = vi.fn(() => {
-        if (ws.protocol === agentProtocol) listenForAgents(ws, host, signal);
+        if (ws.protocol === runtimeProtocol) listenForRuntimes(ws, host, signal);
       });
       if (scenario === "early") {
         await expect(register(ws, credentials, ready)).rejects.toThrow("lost");
@@ -162,7 +170,7 @@ test.each(["early", "legacy", "extended"])(
       if (scenario === "extended")
         await expect
           .poll(() => observed[0])
-          .toMatchObject({ id: agent.id, error: { data: "invalid_config" } });
+          .toMatchObject({ id: runtime.id, error: { data: "invalid_config" } });
       else expect(observed).toEqual([]);
     } finally {
       ws.terminate();

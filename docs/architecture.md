@@ -1,16 +1,18 @@
 # Agent Gateway architecture
 
-Agent Gateway connects messaging channels to agents running on remote hosts.
-One central gateway owns conversations, routing, and access to integrations.
-Each host runs a daemon that manages local agents and their sessions.
-Telegram is the first channel.
+Agent Gateway connects to daemons on remote hosts. Each daemon manages
+**Runtimes**, saved definitions for launching ACP programs. Operators can
+configure runtimes and check ACP compatibility today.
 
-This document describes the target architecture for the first release.
+The target architecture adds **Agents**, logical assistants configured at
+the gateway. The gateway will own conversations, routing and access to
+integrations. Telegram is the first planned channel. The diagram and component
+responsibilities below include these planned features.
 
 ## Components and connections
 
 ```text
-Telegram <--> gateway <========= WSS =========> daemon <--- ACP ---> Agent
+Telegram <--> gateway <========= WSS =========> daemon <--- ACP ---> ACP program
                  |                                |                    |
              MCP clients                   Local MCP server <--- MCP --+
                  |
@@ -26,12 +28,12 @@ the gateway.
 | Workspace path      | Responsibility                                                                                                                               |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/gateway`      | Runs channel adapters, resolves routes, checks access, stores conversations, tracks connected daemons, and connects to external MCP servers. |
-| `apps/daemon`       | Runs in the foreground or as a background service, manages agent processes and sessions, and exposes tools to agents.                        |
+| `apps/daemon`       | Runs in the foreground or as a background service, manages runtimes, launches ACP programs and provides session tools.                       |
 | `packages/protocol` | Defines the shared, versioned contract for messages between the gateway and daemon.                                                          |
 
 The gateway acts as the client from the user's perspective. The daemon is the
 [Agent Client Protocol (ACP) client](https://agentclientprotocol.com/protocol/v1/transports)
-that launches each local agent and communicates with it over stdio.
+that launches each local ACP program and communicates with it over stdio.
 
 ### Daemon CLI
 
@@ -47,7 +49,7 @@ for launchd and systemd.
 for each invocation and disposes it on exit. Resolve `services.daemon` inside
 the action so help and version requests can skip the OS account lookup.
 The [daemon service](../apps/daemon/src/daemon.service.ts) connects the actions
-to the runtime, installer and service controls.
+to the daemon loop, installer and service controls.
 
 ## Gateway management
 
@@ -82,67 +84,71 @@ offline daemon. The host retains its service and configuration. Only the
 private CLI offers revocation, which preserves the ID, and replacement
 commands for existing records.
 
-### Agent management
+### Runtime management
 
 Management access permits executing software as a connected daemon's
 account. Protect the whole HTTP listener. The gateway forwards discovery,
 configuration and check requests over the current authenticated WSS
-registration. It keeps agent settings out of SQLite and daemon snapshots.
+registration. It keeps runtime settings out of SQLite and daemon snapshots.
 
-Enrollment uses `agent-gateway.v1`. Runtime connections offer
-`agent-gateway.v1.agents` and `agent-gateway.v1`. Authentication and
+Enrollment uses `agent-gateway.v1`. Registration connections offer
+`agent-gateway.v1.runtimes` and `agent-gateway.v1`. Authentication and
 registration retain the original 4 KiB contract. Only after acknowledgment
-on the extension can the gateway issue agent JSON-RPC requests. Up to eight
+on the extension can the gateway issue `runtimes.*` JSON-RPC requests. Up to eight
 requests per socket use independent IDs, with a 1 MiB reply ceiling and a
 100-second gateway deadline. A lost reply leaves the outcome unknown.
 Replacement, revocation and shutdown discard outstanding calls without replay.
 
-The host runs the same operations through a private `agents.sock` or directly
-under its runtime lock when stopped. Profiles live in `agents.json`. A
-confirmed save requires successful ACP v1 initialization within a 90-second
-budget and an unchanged file revision. Each check releases its process
+The host runs the same operations through a private `runtimes.sock` or directly
+under the daemon process lock when stopped. The daemon stores launch definitions
+in `runtimes.json` and serializes edits with `runtimes.lock`. The process
+lock remains `runtime.lock` across daemon versions. A confirmed save requires
+successful ACP v1 initialization within a 90-second budget and an unchanged
+file revision. Each check releases its process
 group without starting a session or establishing provider access. The daemon
-keeps the most recent result per profile in a private `agent-checks.json`
+keeps the most recent result per runtime in a private `runtime-checks.json`
 file keyed by a fingerprint of the ID and launch definition. The dashboard
-and CLI read these results with the profile list. Session workflows below
+and CLI read these results with the runtime list. Session workflows below
 describe the target architecture.
 
-## Channels, routes, and bots
+## Planned channels, routes, and agents
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
 bot account is a separate channel with its own credentials. A **Route** matches
-an incoming message on a channel to a **Bot**, the platform's logical assistant.
+an incoming message on a channel to an **Agent**, the platform's logical assistant.
 The channel adapter handles service-specific identifiers and message formats.
 
 For example, one Telegram bot account can serve several assistants in the
 same chat. A second account can reach one of those assistants independently.
 
-| Channel           | Chat | Topic | Bot       |
+| Channel           | Chat | Topic | Agent     |
 | ----------------- | ---- | ----- | --------- |
 | Personal Telegram | 100  | 10    | Developer |
 | Personal Telegram | 100  | 20    | DevOps    |
 | Work Telegram     | 200  | 30    | Developer |
 
-**Each bot uses exactly one agent.** Its configuration selects a daemon, an
-agent registered by that daemon, a workspace, instructions, and tool grants.
-Several bots can use the same agent with different configurations. The first
-release has no agent switching, load balancing, or automatic fallback.
+**Each agent selects exactly one runtime** by the pair `(daemonId, runtimeId)`.
+It also specifies a **Workspace** (an existing directory on that host),
+instructions and tool grants. For example, Developer and DevOps can share
+`codex-work` on the same daemon. Developer might work in the application
+repository with read-only tools while DevOps uses the infrastructure
+repository with deployment tools. The first release has no runtime switching,
+load balancing or automatic fallback.
 
-An **Agent** is a locally configured program that speaks ACP. A **Workspace**
-is an existing directory on that host selected by the gateway. The daemon
-resolves agent identifiers to launch commands and environment settings.
-Agent and model provider credentials stay on the host.
+The daemon resolves a runtime ID to a command, arguments and environment.
+Several IDs can launch the same program with different settings. Provider
+credentials stay on the host.
 
-## Conversations and execution
+## Planned conversations and execution
 
 The gateway owns the **Conversation**, a durable thread with its own ID,
 message history, and execution records. For Telegram, the gateway looks up the
-active conversation by channel, chat, topic (if present), and bot. The two
-Developer routes above share bot configuration and keep separate histories.
+active conversation by channel, chat, topic (if present), and agent. The two
+Developer routes above share agent configuration and keep separate histories.
 
 An **AgentSession** binds a conversation to the agent's execution context on
 a particular daemon and workspace. The gateway records the binding, the
-daemon manages the live session, and the agent maintains its internal context.
+daemon manages the live session, and the ACP program maintains its internal context.
 A **Turn** tracks one user request through completion, failure, or cancellation.
 
 ### From message to reply
@@ -151,26 +157,26 @@ A **Turn** tracks one user request through completion, failure, or cancellation.
    and sender. The gateway resolves the route and checks the sender's access.
    An unmatched or unauthorized message never reaches an agent.
 2. The gateway finds or creates the conversation, records the message and
-   turn, and resolves the bot's agent, workspace, and allowed tools.
+   turn, and resolves the agent's runtime, workspace, and allowed tools.
 3. To start a session, the gateway sends an absolute `cwd`. The daemon checks
    that the directory exists and is accessible. It creates or reuses the
    conversation's ACP session and runs one turn at a time.
-4. The daemon streams agent updates and permission requests to the gateway.
+4. The daemon streams ACP updates and permission requests to the gateway.
    The gateway records progress and sends replies through the originating
    channel to the original chat and topic. Permission decisions and
    cancellations travel back to the daemon.
 
-## Tools provided by the gateway
+## Planned tools provided by the gateway
 
 The gateway connects to external servers using the
 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/specification/latest/server/tools).
 It stores the credentials for each connection.
-A **ToolGrant** gives a bot access to all tools on one connection or an explicit
-subset. A bot can have grants for several servers.
+A **ToolGrant** gives an agent access to all tools on one connection or an explicit
+subset. An agent can have grants for several servers.
 
 The daemon exposes one local MCP server with a separate tool catalog for each
 agent session. Connection aliases distinguish tools with the same name. For
-example, a bot with full access to GitHub and read access to Jira could use
+example, an agent with full access to GitHub and read access to Jira could use
 `github__get_issue`, `jira__get_issue`, and `github__create_issue`. Its catalog
 would omit `jira__create_issue`.
 
@@ -178,20 +184,20 @@ would omit `jira__create_issue`.
    schemas for the session. External server credentials stay on the gateway.
 2. The daemon aggregates the tools and supplies its local server through
    [ACP's `mcpServers` configuration](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
-   when creating or restoring the session. Each agent connection can list and
+   when creating or restoring the session. Each ACP connection can list and
    call only the tools assigned to that session.
-3. When the agent calls a tool, the daemon forwards the call over the existing
+3. When the ACP program calls a tool, the daemon forwards the call over the existing
    WSS connection. The gateway verifies the session's binding to the calling
-   daemon and checks the bot's current grant on every call.
+   daemon and checks the agent's current grant on every call.
 4. The gateway resolves the original server and tool, invokes it with the
-   stored credentials, and returns the result through the daemon to the agent.
+   stored credentials, and returns the result through the daemon to the ACP program.
 
-Revoking a grant blocks subsequent calls even if an agent still has an old
+Revoking a grant blocks subsequent calls even if an ACP program still has an old
 catalog. These grants govern tools supplied by the gateway. The host controls
-the agent's native tools and operating system permissions.
+the ACP program's native tools and operating system permissions.
 
 The local server can use a stdio adapter or a loopback HTTP endpoint when
-the agent advertises HTTP support. In either case, the daemon binds the local
+the ACP program advertises HTTP support. In either case, the daemon binds the local
 connection to the specific agent session.
 
 ## Protocol and recovery
@@ -203,8 +209,8 @@ service that starts at boot under the installing user's account.
 
 The gateway provisions a stable daemon ID. Foreground `run` and service
 `setup` share one per-user configuration and the same JSON-RPC 2.0 protocol.
-Both negotiate `agent-gateway.v1` over outbound WSS. The host applies local
-proxy headers to each opening handshake, including reconnects.
+Both support the base protocol and the runtime management extension over
+outbound WSS. The host applies local proxy headers to each opening handshake, including reconnects.
 
 For direct loopback development, the gateway shares its public leaf certificate
 through its owner-only directory. The daemon under the same OS account reads
@@ -217,15 +223,15 @@ revocable key. The host saves them with the endpoint and optional headers.
 On a separate connection, each launch or reconnect authenticates with the
 key (`daemon.auth`) and registers the daemon version and OS (`daemon.register`).
 Only a live, acknowledged registration counts as online. Setup and registration
-require no agents or workspaces.
+require no runtimes or workspaces.
 
 Future session commands, streamed updates, permission decisions and tool calls
 will share the registered connection. Their methods and replay limits remain open.
 
 The initial recovery design distinguishes three failures.
 
-| Failure                                                      | Expected behavior                                                                                                                                                                                   |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| WSS disconnects during a turn                                | The daemon keeps the turn alive and buffers unacknowledged events for replay. Gateway tools are unavailable until reconnection. The daemon uses stable turn IDs to detect duplicate requests.       |
-| The agent process exits                                      | The gateway retains the conversation. The daemon can restore agent context only when the agent supports [session loading or resumption](https://agentclientprotocol.com/protocol/v1/session-setup). |
-| A turn or tool call may have executed but its result is lost | Report an unknown outcome. Do not automatically repeat an operation that may have had side effects.                                                                                                 |
+| Failure                                                      | Expected behavior                                                                                                                                                                                           |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WSS disconnects during a turn                                | The daemon keeps the turn alive and buffers unacknowledged events for replay. Gateway tools are unavailable until reconnection. The daemon uses stable turn IDs to detect duplicate requests.               |
+| The ACP process exits                                        | The gateway retains the conversation. The daemon can restore session context only when the ACP program supports [session loading or resumption](https://agentclientprotocol.com/protocol/v1/session-setup). |
+| A turn or tool call may have executed but its result is lost | Report an unknown outcome. Do not automatically repeat an operation that may have had side effects.                                                                                                         |
