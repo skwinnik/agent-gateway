@@ -10,11 +10,13 @@
   "type": "module",
   "scripts": {
     "prepack": "pnpm run build",
-    "build": "vp pack src/index.ts --deps.always-bundle @agent-gateway/protocol --deps.always-bundle ws --deps.always-bundle zod"
+    "build": "vp pack src/index.ts"
   },
   "devDependencies": {
     "@agent-gateway/protocol": "workspace:*",
     "@types/ws": "^8.18.1",
+    "awilix": "^14.0.2",
+    "commander": "^15.1.0",
     "vite-plus": "catalog:",
     "ws": "8.23.4"
   },

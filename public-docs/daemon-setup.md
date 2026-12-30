@@ -5,6 +5,30 @@ startup at desktop login on macOS or at boot on Linux. Both modes use the
 same credentials for one non-root account. You need Node.js 24 or later and npm.
 Only one daemon can run per account on a host.
 
+## Check commands and version
+
+You can check the daemon CLI before connecting to a gateway. Help and
+version checks work without credentials or an installed service.
+
+List the available commands.
+
+```sh
+npx -y @agent-gateway/daemon --help
+```
+
+Add `--help` after any command to inspect its options without running it.
+
+```sh
+npx -y @agent-gateway/daemon run --help
+npx -y @agent-gateway/daemon setup --help
+```
+
+Print the version of the CLI that npm runs.
+
+```sh
+npx -y @agent-gateway/daemon --version
+```
+
 ## Start the gateway
 
 If you already have a running gateway, skip this step. From the built
@@ -22,6 +46,11 @@ For a direct listener, set `--host` and `--port` to the desired interface and
 port. Preserve `~/.agent-gateway-server/gateway.db` across gateway restarts.
 
 ## Create a daemon on the gateway
+
+Use `--url` and `--token` at most once each with `run` or `setup`. If you
+repeat either flag, the CLI reports the duplicate and exits before it
+contacts the gateway. Remove the duplicate and retry with the same token
+if it is still valid.
 
 Run the gateway CLI from the built repository under the account running the
 gateway. It uses that account's private socket. Choose one launch mode.
@@ -195,10 +224,12 @@ node apps/gateway/dist/index.mjs revoke '<id>'
 
 ## Connect through a proxy
 
-Add one `--header` per field to either launch command on the host. Header
-values can appear in shell history and process listings. Use a private
-terminal and protect the configuration directory. The proxy may forward
-the headers to the gateway.
+Header values can appear in shell history and process listings. Use a
+private terminal and protect the configuration directory. The proxy may
+forward the headers to the gateway.
+
+Repeat `--header` once per distinct field with `run` or `setup`. The daemon
+rejects duplicate header names even if the capitalization differs.
 
 ```sh
 npx -y @agent-gateway/daemon run --url 'wss://gateway.example.com/daemon/ws' --token '<setup-token>' \
