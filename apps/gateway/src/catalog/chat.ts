@@ -1,11 +1,13 @@
-import type { Message, Snapshot, Turn } from "../resources";
+import type { Audit, Message, Snapshot, Turn } from "../resources";
 import { agentFixtures, fixtureId } from "./fixtures";
 
 export const conversationId = fixtureId(20);
 export const reviewRequest = "Review the changes to the deployment script and check the tests.";
+export type ChatSource = "web" | "telegram";
 
 export function chatFixture(
   state: "stopped" | "running" | "awaiting_permission" | "failed",
+  source: ChatSource = "web",
 ): Snapshot {
   const { host, agent } = agentFixtures();
   const createdAt = "2026-03-10T09:30:00Z";
@@ -81,9 +83,9 @@ export function chatFixture(
       agentName: agent.name,
       agentId: agent.agentId,
       title: "Deployment review",
-      canSend: true,
-      source: "web",
-      status: "active",
+      canSend: source === "web",
+      source,
+      status: source === "web" ? "active" : "read-only",
       createdAt,
       lastActivityAt: updatedAt,
       preview: messages.at(-1)!.text,
@@ -101,5 +103,43 @@ export function chatFixture(
         environmentRevision: agent.environmentRevision,
       },
     },
+  };
+}
+
+export function telegramAuditFixture({ conversation, turns: [turn] }: Snapshot): Audit {
+  return {
+    conversationId: conversation.conversationId,
+    agentId: conversation.agentId,
+    botId: fixtureId(30),
+    username: "studio_bot",
+    chatId: "-10",
+    topicId: "8",
+    revision: 1,
+    active: true,
+    paused: false,
+    retired: null,
+    inputs: [
+      {
+        requestId: turn.requestId,
+        turnId: turn.turnId,
+        messageId: turn.userMessageId,
+        originalTurn: null,
+        senderId: "12",
+        sender: "Anna",
+        telegramMessageId: "41",
+        disposition: "started",
+        text: reviewRequest,
+      },
+    ],
+    deliveries: [
+      {
+        kind: "answer",
+        requestId: turn.requestId,
+        state: "sent",
+        messageId: "42",
+        diagnostic: null,
+      },
+    ],
+    decisions: [],
   };
 }

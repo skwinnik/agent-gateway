@@ -9,12 +9,13 @@ type Page = {
   prepare?: () => Promise<void>;
 };
 
-// The dashboard's absolute home link would load the Storybook manager inside its own iframe.
-function navigateHome(event: MouseEvent) {
-  if (event.target instanceof Element && event.target.closest('a[href="/"]')) {
-    event.preventDefault();
-    location.hash = "#/";
-  }
+// Storybook targets the parent window by default. Keep dashboard routes in the preview.
+function navigateDashboard(event: MouseEvent) {
+  if (event.defaultPrevented || !(event.target instanceof Element)) return;
+  const href = event.target.closest("a:not([target])")?.getAttribute("href");
+  if (href !== "/" && !href?.startsWith("#/")) return;
+  event.preventDefault();
+  location.hash = href;
 }
 
 export function page({ route = "", backend = "Connected", data, prepare }: Page): StoryObj {
@@ -36,7 +37,7 @@ export function page({ route = "", backend = "Connected", data, prepare }: Page)
         return;
       }
       const url = location.href;
-      document.addEventListener("click", navigateHome);
+      document.addEventListener("click", navigateDashboard);
       history.replaceState(null, "", location.pathname + location.search + route);
       ready = !prepare;
       session = createSession(data(), ready ? selected : "Connected");
@@ -44,7 +45,7 @@ export function page({ route = "", backend = "Connected", data, prepare }: Page)
       return () => {
         session?.close();
         session = undefined;
-        document.removeEventListener("click", navigateHome);
+        document.removeEventListener("click", navigateDashboard);
         history.replaceState(null, "", url);
       };
     },

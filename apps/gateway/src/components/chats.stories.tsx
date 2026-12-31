@@ -1,5 +1,11 @@
 import { within } from "@testing-library/dom";
-import { chatFixture, conversationId, reviewRequest } from "../catalog/chat";
+import {
+  chatFixture,
+  conversationId,
+  reviewRequest,
+  telegramAuditFixture,
+  type ChatSource,
+} from "../catalog/chat";
 import { agentFixtures } from "../catalog/fixtures";
 import { page } from "../catalog/page";
 import { chatLink } from "../navigation";
@@ -16,12 +22,13 @@ export const Empty = page({
   }),
 });
 
-function thread(state: Parameters<typeof chatFixture>[0]) {
+function thread(state: Parameters<typeof chatFixture>[0], source: ChatSource = "web") {
+  const telegram = source === "telegram";
   return page({
-    route: chatLink(conversationId),
+    route: chatLink(conversationId, telegram ? { status: "read-only" } : {}),
     data() {
       const { host, agent } = agentFixtures();
-      const chat = chatFixture(state);
+      const chat = chatFixture(state, source);
       return {
         daemons: [host],
         chat,
@@ -38,19 +45,25 @@ function thread(state: Parameters<typeof chatFixture>[0]) {
               ]
             : [],
         responses: {
-          listAgents: () => ({ agents: [{ ...agent, chatCount: 1, writableChatCount: 1 }] }),
+          listAgents: () => ({
+            agents: [{ ...agent, chatCount: 1, writableChatCount: telegram ? 0 : 1 }],
+          }),
           listConversations: () => ({ conversations: [chat.conversation] }),
           getConversation: () => chat.conversation,
+          ...(telegram && { telegramAudit: () => telegramAuditFixture(chat) }),
         },
       };
     },
     async prepare() {
-      await within(document.body).findByText(reviewRequest, { selector: "p" }, { timeout: 5000 });
+      const view = within(document.body);
+      await view.findByText(reviewRequest, { selector: "p" }, { timeout: 5000 });
+      if (telegram) await view.findByText("Telegram reply · sent");
     },
   });
 }
 
 export const History = thread("stopped");
+export const TelegramReadOnly = thread("stopped", "telegram");
 export const StreamingReply = thread("running");
 export const PermissionRequested = thread("awaiting_permission");
 export const FailedTurn = thread("failed");

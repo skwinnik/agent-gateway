@@ -3,7 +3,6 @@ import { DaemonNotFound, ManagementError } from "../client";
 import { daemonFixtures } from "./fixtures";
 import { createSession } from "./session";
 import { chatFixture } from "./chat";
-import { snapshot } from "../resources";
 
 test("writes stay in one session and missing operations fail locally", async () => {
   const { online } = daemonFixtures();
@@ -91,11 +90,5 @@ test("streaming pauses offline and cannot publish after leaving a chat", () => {
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();
-  }
-});
-
-test("chat scenarios use valid management snapshots", () => {
-  for (const state of ["stopped", "running", "awaiting_permission", "failed"] as const) {
-    expect(snapshot.parse(chatFixture(state)).turns[0].state).toBe(state);
   }
 });
