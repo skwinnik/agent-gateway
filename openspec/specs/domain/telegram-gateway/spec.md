@@ -8,23 +8,37 @@ Let operators connect several Telegram bots to agents and control who can start,
 
 ### Requirement: Manage independent Telegram bots
 
-The dashboard SHALL offer **Gateways > Telegram** with **Add bot**, a list of bots, their connection status and default agent, and settings for each bot. Operators MUST be able to verify and replace a token, edit rules, enable or disable a bot and remove a connection. A new bot MUST have no access grants. Enabling one MUST make its effective audience and agent visible to the operator.
+**Gateways > Telegram** SHALL list bots by verified identity and polling status. **Add bot** MUST require only a token. A new bot starts idle with no connections or grants. Bot controls MUST be limited to token replacement, shared health checks and removal. The page MUST link to connected agents and offer no bot-wide switch, agent picker or connection editor.
 
 #### Scenario: Connect two bots
 
-- **WHEN** an operator supplies a valid token and a default agent for each of two bots
-- **THEN** each shows its verified identity and separate private and group settings
+- **WHEN** an operator supplies a valid token for each of two bots before creating any agents
+- **THEN** each shows its verified identity and a link to Agents for setup without requiring a default agent
+- **AND** both bots stay idle and accept no agent requests
 - **AND** changing one bot leaves the other bot and its conversations unchanged
+
+#### Scenario: Follow a connection from a shared bot
+
+- **WHEN** an operator opens a bot serving Developer and DevOps
+- **THEN** the bot page identifies both agents by name and ID and links to their respective connections
+- **AND** choosing DevOps opens that bot on the DevOps **Integrations** tab without changing either connection
+- **AND** the bot page offers no controls for connecting, editing, toggling or disconnecting individual agents
 
 #### Scenario: Warn about delivery limitations
 
-- **WHEN** an operator configures a group or expects private topics
+- **WHEN** an operator configures a group or expects private topics on an agent's Telegram connection
 - **THEN** settings show the bot's private topic support and warn when Telegram privacy or membership may prevent delivery of the requested messages
 - **AND** an operator can see when Steer falls back to Queue
 
 ### Requirement: Check readiness before use
 
-Operators SHALL be able to run **Check readiness** on a saved bot and see separate results for identity, polling conflicts, private topics, group delivery, reviewer verification, reactions and steering. The dashboard MUST distinguish verified support, limitations, failures and unknowns. Each issue MUST identify the affected scope and suggest a remedy or explain the fallback.
+**Check readiness** SHALL show shared identity, polling and private topic results on the bot page. The agent's saved connection MUST show these results plus its own group delivery, reviewer verification, reaction and steering checks. Distinguish verified support, limitations, failures and unknowns. Each issue MUST identify the affected bot and, where applicable, the connection and location and suggest a remedy or explain the fallback.
+
+#### Scenario: Check one connection on a shared bot
+
+- **WHEN** a shared bot has a polling conflict and only DevOps has a group delivery warning
+- **THEN** the group warning appears only on the DevOps connection
+- **AND** a polling conflict appears on the bot and on both connections
 
 #### Scenario: Check a bot with restricted group visibility
 
@@ -39,23 +53,23 @@ Operators SHALL be able to run **Check readiness** on a saved bot and see separa
 
 ### Requirement: Detect identities before granting access
 
-Operators SHALL be able to enter a user, group or topic ID manually or choose **Detect from Telegram**. A short-lived code MUST identify the intended bot and kind of target. Show the observed identity and scope for operator confirmation. Detection alone MUST never grant access, activate ordinary processing or create agent history.
+Operators SHALL be able to start **Detect from Telegram** in **Gateways > Telegram > Users & Groups** or from a rule dropdown. A short-lived command MUST identify the selected bot and target kind. Show the observed identity and scope for confirmation. Confirming a directory entry MUST only save that identity and, when launched from a rule, select it in the draft. Detection MUST NOT grant access, activate ordinary processing or create agent history.
 
 #### Scenario: Detect a group topic
 
 - **WHEN** an operator requests topic detection and a participant sends `/connect@this_bot CODE` in Engineering's Builds topic
 - **THEN** the dashboard shows the group and topic names when available and both numeric IDs
-- **AND** only an explicit operator confirmation can apply the detected topic, with no automatic grant to the entire group or sender
+- **AND** confirming saves Builds under Engineering, including the parent group if missing, without adding the sender or assigning the group or topic to an agent
 
 #### Scenario: Detect an unlisted private user
 
 - **WHEN** a user sends the matching private `/connect CODE` before having chat access
 - **THEN** the operator can review that sender's ID and available display identity
-- **AND** cancellation or expiry leaves the existing rules intact and the user cannot prompt the agent through detection
+- **AND** cancellation or expiry leaves the directory and existing rules intact and the user cannot prompt the agent through detection
 
 ### Requirement: Grant private access independently
 
-Private chats SHALL require an enabled bot, enabled private chats and a sender in the bot's **Allowed users** list. The list MUST support one or more users. An empty list grants nobody access. Private messages from these users require no mention. Group membership and private access MUST confer no rights on each other.
+Private chats SHALL require an enabled connection with private chats enabled and a sender in that connection's **Allowed users** list. The list supports multiple users. An empty list grants nobody access. Private messages require no mention. Group membership and private access MUST confer no rights on each other.
 
 #### Scenario: Use different audiences
 
@@ -65,7 +79,7 @@ Private chats SHALL require an enabled bot, enabled private chats and a sender i
 
 ### Requirement: Select groups and topics explicitly
 
-Each enabled bot SHALL accept group requests only in its **Allowed chats**. A group rule MUST cover either all topics or selected topics, including an explicit General option. A group without topics uses its group rule. An empty topic selection grants no access. Each topic can inherit or replace individual group settings. A denial under the effective rule MUST end evaluation.
+Group requests SHALL require an enabled connection and a matching rule in that connection's **Allowed chats**. A group rule covers **All topics** or selected topics including General. A group without topics uses only the All topics assignment. An empty selection grants no access. Each topic can inherit or replace individual group settings within its own connection. A denial under the effective rule MUST end evaluation.
 
 #### Scenario: Admit only one topic
 
@@ -78,6 +92,12 @@ Each enabled bot SHALL accept group requests only in its **Allowed chats**. A gr
 - **WHEN** a group allows everyone in all topics and Production overrides the audience with Anna alone
 - **THEN** Boris cannot invoke the bot in Production even by mentioning it
 - **AND** Boris retains the group defaults elsewhere
+
+#### Scenario: Separate General from an ordinary group
+
+- **WHEN** Developer covers All topics and Reviewer has an explicit assignment for General in a forum
+- **THEN** General goes to Reviewer and new named topics go to Developer unless explicitly assigned
+- **AND** a General assignment alone grants no access to messages in a group without topics
 
 ### Requirement: Combine audience and response conditions
 
@@ -103,13 +123,40 @@ For every admitted group or topic the operator SHALL choose **Everyone** or **Se
 
 ### Requirement: Route each conversation to one agent
 
-Private chats SHALL use the bot's default agent. A group can override the bot's agent and a topic can override the group's effective agent. Inherited settings MUST follow parent edits. An unavailable explicit target MUST block that route without trying a broader rule or another agent.
+Per bot, a private user SHALL have at most one connection across all private topics. Each group can have at most one All topics assignment and each actual topic at most one explicit assignment. Select the explicit topic first, otherwise use All topics. Determine ownership before checking enablement, access, response conditions or availability. An unassigned location gets no access. A failed check MUST never cause a second routing attempt.
 
 #### Scenario: Share a bot across teams
 
-- **WHEN** the default is Developer, Infrastructure selects DevOps and its Reviews topic selects Reviewer
-- **THEN** a private chat reaches Developer, ordinary Infrastructure topics reach DevOps and Reviews reaches Reviewer
+- **WHEN** Anna has private access to Developer, DevOps covers All topics in Infrastructure and Reviewer owns Reviews
+- **THEN** all of Anna's private topics reach Developer with separate histories, ordinary Infrastructure topics reach DevOps and Reviews reaches Reviewer
 - **AND** losing Reviewer leaves Reviews unavailable while other routes still work
+
+#### Scenario: Split private users without overlap
+
+- **WHEN** Anna belongs to Developer and Boris belongs to DevOps on the same bot
+- **THEN** their private messages reach only their respective agents
+- **AND** assigning Anna to DevOps as well fails even if Developer or its private chats are disabled
+- **AND** a second bot can assign Anna independently
+
+#### Scenario: Reject conflicting group assignments
+
+- **WHEN** an operator tries to assign a second All topics connection for Team or a second agent to Team's Production topic
+- **THEN** the dashboard identifies the conflicting location and existing agent and keeps the saved assignments intact
+- **AND** different audiences, disabled connections and unavailable agents do not relax these constraints
+
+#### Scenario: Protect a restricted exception
+
+- **WHEN** Developer accepts everyone in All topics and DevOps accepts only Anna in Production
+- **THEN** Boris cannot invoke Developer or use its commands, steering or approvals in Production
+- **AND** changing Developer's permissions cannot affect Production
+- **AND** disabling DevOps or losing its agent leaves Production reserved and other topics unchanged
+
+#### Scenario: Release a topic deliberately
+
+- **WHEN** removing a topic, group rule or connection would expose a previously reserved topic to another agent
+- **THEN** the dashboard shows the affected topic, successor agent and effective audience before confirmation
+- **AND** cancellation preserves the reservation
+- **AND** after removal future requests use the remaining All topics rule, or receive no access if none exists
 
 ### Requirement: Share history only within a Telegram conversation
 
@@ -128,11 +175,11 @@ Each bot SHALL maintain independent history and agent context per chat and topic
 
 ### Requirement: Choose how busy conversations handle follow-ups
 
-Operators SHALL set **While agent is busy** to Queue or Steer at bot level, with overrides for private chats, groups and individual group topics. Queue MUST retain accepted follow-ups in arrival order for separate turns. Steer MUST offer qualifying input to the current running turn. Other admitted messages MUST queue. The default is Steer with any accepted private follow-up eligible.
+Operators SHALL set **While agent is busy** to Queue or Steer on each connection, with overrides for private chats, groups and individual group topics. Queue MUST retain accepted follow-ups in arrival order for separate turns. Steer MUST offer qualifying input to the current running turn. Other admitted messages MUST queue. The default is Steer with any accepted private follow-up eligible.
 
 #### Scenario: Override the bot in one topic
 
-- **WHEN** a bot defaults to Steer, Engineering sets Queue and Builds overrides it with Steer
+- **WHEN** the bot's connection to Developer defaults to Steer, Engineering sets Queue and Builds overrides it with Steer
 - **THEN** a private follow-up can steer without a tag, ordinary Engineering follow-ups wait and Builds applies its steering rules
 - **AND** removing the Builds override restores Queue there
 
@@ -219,7 +266,7 @@ Every user with access to the current private chat, group or topic SHALL be able
 
 ### Requirement: Authorize decisions independently of steering
 
-**Who can approve in Telegram** SHALL govern tool decisions and fresh-context choices at bot, private, group and topic levels. Choose **Everyone with access** (default), **Request author only**, **Selected users** or **Nobody**. Telegram reviewers MUST have current conversation access and receive all offered options, including persistent grants and refusals. The dashboard and management API MUST retain all choices regardless of Telegram policy.
+**Who can approve in Telegram** SHALL govern tool decisions and fresh-context choices at connection, private, group and topic levels. Choose **Everyone with access** (default), **Request author only**, **Selected users** or **Nobody**. Telegram reviewers MUST have current conversation access and receive all offered options, including persistent grants and refusals. The dashboard and management API MUST retain all choices regardless of Telegram policy.
 
 #### Scenario: Explain the scope of the setting
 
@@ -255,3 +302,103 @@ Every user with access to the current private chat, group or topic SHALL be able
 - **THEN** no Telegram user, including the request author, can answer a tool permission or fresh-context choice in Telegram
 - **AND** eligible users keep their existing message, command and steering rights
 - **AND** the same pending decision remains available through Chats and the management API
+
+### Requirement: Save Telegram users, groups and topics once
+
+**Gateways > Telegram > Users & Groups** SHALL list saved users and groups with their topics across all bots and agents on the gateway. Show available names alongside Telegram IDs, falling back to IDs when names are missing. Operators MUST be able to add each kind through a registered bot without an agent or connection. The directory MUST survive restarts and removal of the originating connection or bot.
+
+#### Scenario: Add a user before creating an agent
+
+- **WHEN** an operator opens **Users & Groups**, chooses **Add user** and selects a registered bot
+- **THEN** the dashboard shows the command to send in private and lets the operator review the first matching sender before saving
+- **AND** after confirmation and restart that user is selectable on a different bot without repeating the command
+- **AND** if no bot is registered the page still lists saved entries and offers **Add bot** to start detection
+
+#### Scenario: Add a group without collecting its members
+
+- **WHEN** an operator chooses **Add group** and confirms a command received in Engineering
+- **THEN** Engineering appears once with its chat ID and available title
+- **AND** no member, topic or All topics assignment is added by that confirmation
+
+#### Scenario: Recognize a renamed entry
+
+- **WHEN** the operator confirms the same Telegram identity with a new name through another bot
+- **THEN** the existing entry displays the updated name and retains its ID and all existing rule references
+- **AND** two different IDs with the same name remain distinguishable
+
+### Requirement: Choose Telegram identities from rule dropdowns
+
+Connection settings SHALL use dropdowns for private users, selected group and topic audiences, selected approvers at every level, groups and explicit topics. The dashboard MUST offer no manual ID entry. Only the current group's topics are eligible. Each dropdown MUST offer the relevant **Add user**, **Add group** or **Add topic** action even when empty. Selections MUST remain local to the draft until the operator saves the rule.
+
+#### Scenario: Reuse saved users in several rules
+
+- **WHEN** an operator selects two saved users for private access, one for a group audience and one as a topic approver
+- **THEN** each list shows the selected names and IDs, allows removal and prevents duplicates within that list
+- **AND** the same person can appear independently in several lists without inheriting access or approval rights from another rule
+
+#### Scenario: Select a topic within its group
+
+- **WHEN** Engineering and Support both have a topic numbered 8 and the operator selects Engineering
+- **THEN** only Engineering's saved topics are offered, with General distinct from the **All topics** scope
+- **AND** replacing the group cannot carry any of its topic selections or overrides into Support
+- **AND** selecting a reserved entry still requires the existing conflict and move review before reassignment
+
+#### Scenario: Add an entry without leaving an unfinished rule
+
+- **WHEN** an operator with unsaved edits starts an add action inside a dropdown
+- **THEN** the matching command flow opens for that kind and connection's bot, limited to the selected group for a topic
+- **AND** confirmation saves the entry and selects it once in the originating field while preserving other selections and edits
+- **AND** cancelling or letting the command expire changes neither the draft nor the directory
+- **AND** discarding the draft after confirmation keeps the directory entry and leaves the saved rule unchanged
+
+#### Scenario: Open a rule whose IDs are absent from the directory
+
+- **WHEN** a saved rule contains a user, group or topic that has no directory entry
+- **THEN** the existing selection displays its ID and can be retained or removed without typing an ID
+- **AND** opening or saving the rule never imports entries or silently clears selections
+- **AND** confirming the same identity later supplies its display name without adding a duplicate selection
+
+### Requirement: Manage connections independently
+
+A bot SHALL support multiple agents and an agent multiple bots, with one connection per pair. Under **Integrations** in `domain/gateway-agents`, **Connect bot** MUST keep the available agent fixed and offer registered bots without an existing connection to it. Each connection starts disabled with no grants. Operators MUST be able to inspect, edit, enable, disable and disconnect it there. Access and behavior settings inherit only within that connection.
+
+#### Scenario: Choose the first bot
+
+- **WHEN** an operator chooses **Connect bot** before registering any bots
+- **THEN** the dashboard links to **Add bot** under **Gateways > Telegram**
+- **AND** registration alone creates no connection or access
+- **AND** the operator can return to the same agent and explicitly choose the verified bot by username and numeric ID
+
+#### Scenario: Configure two agents on one bot
+
+- **WHEN** an operator connects a bot to Developer and opens **Connect bot** on DevOps
+- **THEN** that bot remains selectable on DevOps and cannot be connected twice to Developer
+- **AND** each agent's card identifies the bot, its polling status, the connection's enabled state, assigned users and group or topic coverage
+- **AND** opening Settings identifies both endpoints and lets the operator set users, groups, topics, response conditions, Queue or Steer and approval rights without an agent selector
+- **AND** before confirming **Enable**, the operator sees the agent, effective audience and topic exceptions, including reservations held by disabled connections
+
+#### Scenario: Enable the first connection
+
+- **WHEN** an operator enables Developer with private access for Anna while DevOps remains disabled
+- **THEN** Anna can reach Developer without a second activation step on the bot page
+- **AND** DevOps keeps its reservations and cannot receive requests
+
+#### Scenario: Reuse an agent on another bot
+
+- **WHEN** Developer connects to a second bot after receiving private and group grants on the first
+- **THEN** the second connection starts empty and can have different review and steering rules
+- **AND** removing either connection keeps the agent, both bot accounts, unrelated connections and prior chat history
+
+#### Scenario: Clean up a deleted agent's connection
+
+- **WHEN** a bot retains a reserved topic for a deleted agent
+- **THEN** the bot's link identifies the deleted agent by ID and opens the retained connection with only disable and disconnect actions
+- **AND** disconnecting requires review of the affected topics, successor and audience or loss of access
+- **AND** cancelling preserves the reservation and no action recreates the agent
+
+#### Scenario: Pause the last enabled connection
+
+- **WHEN** an operator disables the only enabled connection on a shared bot
+- **THEN** the bot returns to idle and accepts no ordinary requests, even from previously allowed users
+- **AND** each connection keeps its settings and reservations
+- **AND** enabling one connection again leaves the others disabled
