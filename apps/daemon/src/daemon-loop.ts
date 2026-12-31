@@ -1,7 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
   sessionLimits,
-  sessionsProtocol,
+  supportsSessions,
+  steeringProtocol,
+  steeringCommand,
   supportsRuntimes,
   sessionCommand,
   sessionFrame,
@@ -62,6 +64,7 @@ export async function register(ws: WebSocket, { daemonId, key }: Credentials, re
 export type SessionHandler = (
   command: SessionCommand,
   send: (message: SessionReply) => void,
+  steering?: boolean,
 ) => void;
 export function listenForRuntimes(
   ws: WebSocket,
@@ -79,15 +82,21 @@ export function listenForRuntimes(
       ws.terminate();
       return;
     }
-    if (ws.protocol === sessionsProtocol) {
+    if (supportsSessions(ws.protocol)) {
       try {
         const raw = data.toString();
         if (JSON.parse(raw)?.method?.startsWith("sessions.")) {
-          sessions?.(sessionFrame(sessionCommand, raw), (message) => {
-            if (active.aborted || ws.readyState !== ws.OPEN) return;
-            if (ws.bufferedAmount > sessionLimits.buffer) return ws.terminate();
-            ws.send(JSON.stringify(message));
-          });
+          sessions?.(
+            ws.protocol === steeringProtocol
+              ? sessionFrame(steeringCommand, raw)
+              : sessionFrame(sessionCommand, raw),
+            (message) => {
+              if (active.aborted || ws.readyState !== ws.OPEN) return;
+              if (ws.bufferedAmount > sessionLimits.buffer) return ws.terminate();
+              ws.send(JSON.stringify(message));
+            },
+            ws.protocol === steeringProtocol,
+          );
           return;
         }
       } catch {

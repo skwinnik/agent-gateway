@@ -259,3 +259,42 @@ test("a permanent lock before readiness prevents the prompt and pending confirma
   wait.f.store.history.deleteAgent(wait.f.agent.agentId);
   expect(wait.confirm).toThrow();
 });
+import { setup as telegram } from "./telegram/fixture";
+test("separates assistant chunks at a confirmed injection without moving the owner", async () => {
+  const f = await telegram(),
+    id = f.start();
+  f.ready(id, true);
+  const owner = f.store.routes.active(id)!;
+  f.progress(id, { kind: "text", text: "first", messageId: "same" });
+  f.start({ senderId: "20", text: "earlier" });
+  const inputId = f.receive({ mention: true, text: "adjust" })!.requestId!;
+  f.progress(id, { kind: "steered", inputId, outcome: "injected" });
+  f.progress(id, { kind: "text", text: "after", messageId: "same" });
+  expect(f.store.history.conversation(id).messages.map((m) => m.text)).toEqual([
+    "hello",
+    "first",
+    "adjust",
+    "after",
+  ]);
+  expect(f.store.routes.active(id)?.userMessageId).toBe(owner.userMessageId);
+  expect(f.store.turns.queue(id).map((q) => q.text)).toEqual(["earlier"]);
+});
+test("preserves an admitted original reply on fallback and ignores later unaddressed replies", async () => {
+  const f = await telegram();
+  await f.store.bots.edit(f.b.botId, {
+    revision: 2,
+    settings: { ...f.settings, groups: [{ ...f.settings.groups[0], response: "addressed" }] },
+  });
+  const id = f.start({ mention: true, messageId: "8" });
+  f.ready(id, true);
+  f.start({ senderId: "20", mention: true, text: "before" });
+  const inputId = f.receive({ replyId: "8", text: "adjust" })!.requestId!;
+  f.start({ senderId: "20", mention: true, text: "after" });
+  f.progress(id, { kind: "steered", inputId, outcome: "promptRequired" });
+  expect(f.store.turns.queue(id).map((m) => m.text)).toEqual(["before", "adjust", "after"]);
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  expect(f.receive({ replyId: "8" })).toBeUndefined();
+  f.ready(id, true);
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  expect(f.store.routes.active(id)?.requestId).toBe(inputId);
+});

@@ -37,7 +37,7 @@ export function FieldSkeleton({ label }: { label: string }) {
   );
 }
 
-export function TableSkeleton({ label }: { label: "daemons" | "agents" | "runtimes" }) {
+export function TableSkeleton({ label }: { label: "daemons" | "agents" | "runtimes" | "bots" }) {
   const runtimes = label === "runtimes";
   const agents = label === "agents";
   return (

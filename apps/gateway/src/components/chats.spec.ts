@@ -741,3 +741,51 @@ test.each(["confirm", "cancel", "lock"])(
     expect(screen.getByText("Demo")).toBeTruthy();
   },
 );
+test("Telegram shows authors and controls without a composer, revokes them on retirement", async () => {
+  const thread = { ...saved, source: "telegram", canSend: false, status: "read-only" as const };
+  vi.mocked(client.getConversation).mockResolvedValue(thread);
+  const audit = {
+    conversationId: chat.conversationId,
+    agentId: agent.agentId,
+    active: true,
+    paused: false,
+    revision: 1,
+    retired: null,
+    botId: crypto.randomUUID(),
+    username: "example_bot",
+    chatId: "-5",
+    topicId: "8",
+    decisions: [],
+    deliveries: [],
+    inputs: [
+      {
+        requestId: turn.requestId,
+        messageId: turn.userMessageId,
+        senderId: "12",
+        sender: "Anna",
+        telegramMessageId: "5",
+        disposition: "started",
+        turnId: turn.turnId,
+        originalTurn: null,
+        text: "Hello",
+      },
+    ],
+  };
+  const load = vi.spyOn(client, "telegramAudit").mockResolvedValue(audit);
+  const cancel = vi.spyOn(client, "cancelTurn").mockResolvedValue(turn);
+  open(chat.conversationId);
+  await screen.findByText("@example_bot");
+  publish(thread, [{ ...turn, state: "awaiting_context" }], "available", [
+    { text: "waiting", requestId: crypto.randomUUID() },
+  ]);
+  expect(await screen.findByText(/Anna · 12/)).toBeTruthy();
+  expect(screen.getByText("Start fresh and send")).toBeTruthy();
+  expect(screen.getByLabelText("Message queue")).toBeTruthy();
+  expect(screen.queryByLabelText("Message")).toBeNull();
+  fireEvent.click(screen.getByText("Stop"));
+  expect(cancel).toHaveBeenCalledWith(chat.conversationId, turn.turnId);
+  load.mockResolvedValue({ ...audit, active: false, retired: "reset" });
+  publish(thread, [turn]);
+  await screen.findByText(/Retired/);
+  expect(screen.queryByText("Stop")).toBeNull();
+});

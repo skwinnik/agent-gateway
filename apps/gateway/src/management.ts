@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIPv4 } from "node:net";
 import { ZodError } from "zod";
+import { check } from "./telegram/readiness";
 import { asset } from "./assets";
 import { Coordinator } from "./coordinator";
 import { snapshots, conversationStreams } from "./events";
@@ -131,6 +132,36 @@ export function management(
             : undefined;
         const turnId = route.path.includes("{turnId}") ? resourceId.parse(match[2]) : "";
         switch (operation) {
+          case "telegramAudit":
+            return json(res, 200, store.routes.audit(id));
+          case "startDiscovery":
+            return json(
+              res,
+              201,
+              store.bots.discovery.start(id, resources.startDiscovery.input.parse(body)),
+            );
+          case "getDiscovery":
+            return json(res, 200, store.bots.discovery.get(id, resourceId.parse(match[2])));
+          case "cancelDiscovery":
+            store.bots.discovery.cancel(id, resourceId.parse(match[2]));
+            res.writeHead(204).end();
+            return;
+          case "checkBot":
+            return json(res, 200, await check(store.bots, id));
+          case "listBots":
+            return json(res, 200, { bots: store.bots.list() });
+          case "getBot":
+            return json(res, 200, store.bots.get(id));
+          case "createBot": {
+            const { token, agentId } = resources.createBot.input.parse(body);
+            return json(res, 201, await store.bots.create(token, agentId));
+          }
+          case "editBot":
+            return json(res, 200, await store.bots.edit(id, resources.editBot.input.parse(body)));
+          case "deleteBot":
+            store.bots.remove(id);
+            res.writeHead(204).end();
+            return;
           case "enqueueMessage":
             sessions.enqueue(id, resources.enqueueMessage.input.parse(body));
             res.writeHead(204).end();
@@ -275,7 +306,7 @@ export function management(
           error: { code: error.code, message: error.message },
         });
       if (error instanceof InvalidBody || error instanceof ZodError) {
-        if (/^\/api\/v1\/(agents|conversations)\b/.test(req.url ?? ""))
+        if (/^\/api\/v1\/(agents|conversations|gateways)\b/.test(req.url ?? ""))
           return json(res, 400, {
             error: { code: "invalid_request", message: "Check the ID, query and JSON fields." },
           });

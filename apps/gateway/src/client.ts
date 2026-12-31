@@ -103,12 +103,30 @@ async function runtimes<M extends RuntimeMethod>(
 
 function path(template: string, id: string, itemId = "", permissionId = "") {
   return template
+    .replace("{botId}", encodeURIComponent(id))
+    .replace("{discoveryId}", encodeURIComponent(itemId))
     .replace("{conversationId}", encodeURIComponent(id))
     .replace("{turnId}", encodeURIComponent(itemId))
     .replace("{requestId}", encodeURIComponent(itemId))
     .replace("{permissionId}", encodeURIComponent(permissionId));
 }
 export const client = {
+  telegramAudit: (id: string) =>
+    request(resources.telegramAudit, path(resources.telegramAudit.path, id)),
+  startDiscovery: (id: string, kind: import("./resources").Discovery["kind"], revision: number) =>
+    request(resources.startDiscovery, path(resources.startDiscovery.path, id), { kind, revision }),
+  getDiscovery: (id: string, key: string) =>
+    request(resources.getDiscovery, path(resources.getDiscovery.path, id, key)),
+  cancelDiscovery: (id: string, key: string) =>
+    request(resources.cancelDiscovery, path(resources.cancelDiscovery.path, id, key)),
+  checkBot: (id: string) => request(resources.checkBot, path(resources.checkBot.path, id)),
+  listBots: () => request(resources.listBots, resources.listBots.path),
+  getBot: (id: string) => request(resources.getBot, path(resources.getBot.path, id)),
+  createBot: (token: string, agentId: string) =>
+    request(resources.createBot, resources.createBot.path, { token, agentId }),
+  editBot: (id: string, input: import("./resources").BotEdit) =>
+    request(resources.editBot, path(resources.editBot.path, id), input),
+  deleteBot: (id: string) => request(resources.deleteBot, path(resources.deleteBot.path, id)),
   enqueueMessage: (id: string, message: QueuedMessage) =>
     request(resources.enqueueMessage, path(resources.enqueueMessage.path, id), message),
   removeQueuedMessage: (id: string, requestId: string) =>

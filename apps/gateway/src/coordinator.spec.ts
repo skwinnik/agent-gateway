@@ -342,3 +342,41 @@ test("interrupting WSS alone preserves the pending permission and never resends 
   expect(p.trace().filter((r) => r.method === "session/prompt")).toHaveLength(1);
   expect(p.trace().filter((r) => r.id === "tool-1")).toHaveLength(1);
 });
+import { setup as telegram } from "./telegram/fixture";
+test.each(["lost", "replace", "complete", "legacy"])(
+  "steering never repeats on %s",
+  async (mode) => {
+    const f = await telegram(),
+      id = f.start();
+    f.ready(id, true);
+    if (mode === "legacy") f.peer.steering = false;
+    const inputId = f.receive({ mention: true, text: "adjust" })!.requestId!;
+    const owner = f.store.turns.identity(f.store.routes.active(id)!);
+    if (mode === "lost") {
+      f.sessions.disconnected(f.peer);
+      f.sessions.connected(f.peer);
+      const reply = {
+        jsonrpc: "2.0",
+        method: "sessions.progress",
+        params: { owner, sequence: 2, event: { kind: "steered", inputId, outcome: "injected" } },
+      } as const;
+      f.sessions.receive(f.peer, reply);
+      f.sessions.receive(f.peer, reply);
+      expect(f.store.history.conversation(id).messageCount).toBe(2);
+    } else if (mode === "replace") {
+      f.sessions.disconnected(f.peer);
+      f.sessions.connected({
+        ...f.peer,
+        identity: { ...f.peer.identity, instanceId: crypto.randomUUID() },
+      });
+      expect(f.store.routes.audit(id).inputs.at(-1)?.disposition).toBe("uncertain");
+      expect(f.store.turns.queue(id)).toEqual([]);
+    } else {
+      f.progress(id, { kind: "stopped", reason: "end_turn" });
+      expect(f.store.routes.active(id)?.requestId).toBe(inputId);
+    }
+    expect(f.send.mock.calls.filter(([cmd]) => cmd.method === "sessions.steer")).toHaveLength(
+      mode === "legacy" ? 0 : 1,
+    );
+  },
+);

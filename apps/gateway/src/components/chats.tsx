@@ -244,6 +244,18 @@ function Thread({
     };
   }, [id, epoch]);
   const chat = snapshot?.conversation ?? initial;
+  const telegram = chat?.source === "telegram";
+  const audit = useResource(
+    useCallback(
+      () => (telegram && id ? client.telegramAudit(id) : Promise.resolve(undefined)),
+      [telegram, id],
+    ),
+  );
+  const reloadAudit = audit.reload;
+  useEffect(() => {
+    if (telegram && snapshot) void reloadAudit();
+  }, [telegram, snapshot, reloadAudit]);
+  const details = telegram && audit.data?.conversationId === id ? audit.data : undefined;
   return (
     <section aria-label="Conversation" className="flex h-full min-w-0 flex-1 flex-col">
       <div className="flex min-h-17 items-center gap-3 border-b px-4 py-3 sm:px-6">
@@ -267,7 +279,7 @@ function Thread({
             </p>
           </div>
         )}
-        {chat && <Details chat={chat} />}
+        {chat && <Details chat={chat} audit={details} />}
         {chat && <ChatMenu chat={chat} changed={changed} />}
       </div>
       {failed && !chat ? (
@@ -281,7 +293,16 @@ function Thread({
         <HistorySkeleton />
       ) : (
         <>
+          {telegram && audit.failed && (
+            <p role="alert" className="p-3 text-sm">
+              Telegram activity unavailable.{" "}
+              <Button variant="link" onClick={reloadAudit}>
+                Retry
+              </Button>
+            </p>
+          )}
           <Transcript
+            audit={details}
             chat={chat}
             snapshot={snapshot}
             disconnected={disconnected}

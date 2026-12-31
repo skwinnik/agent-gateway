@@ -7,8 +7,8 @@ An **operator** is a person who manages Agent Gateway through its dashboard,
 management API, or CLI. Operators can configure runtimes, check ACP
 compatibility, bind gateway **Agents** and run them in durable Web conversations.
 
-The gateway will handle channel routing and access to integrations.
-Telegram is the first planned external channel. The diagram and component
+The gateway handles channel routing and access to integrations.
+Telegram is the first external channel. The diagram and component
 responsibilities below include these planned features.
 
 ## Components and connections
@@ -145,7 +145,19 @@ return to an earlier path. Archived chats follow the same rules and stay
 archived until manually restored. A local removal followed by recreation
 between successful lists is invisible to the gateway.
 
-## Planned channels and routes
+## Telegram channels and routes
+
+One active SQLite mapping binds a bot connection, chat and actual topic to a
+conversation and its original agent snapshot. General and the threadless root
+have separate keys. A group shares one queue and session, with numeric sender
+IDs on prompts. The receipt, input and routing decision commit together before
+dispatch. Promotion checks the original sender and binding again. Control
+requests use the live binding while external text submission remains Web-only.
+
+Reassignment, permanent locks, removal and idle reset retire a mapping.
+Pending decisions and queued work cannot cross into a replacement. Disabling
+a bot abandons work while retaining eligible history. Rotating a token for the
+same bot preserves the mapping and polling position.
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
 bot account is a separate channel with its own credentials. A **Route** matches
@@ -157,9 +169,9 @@ same chat. A second account can reach one of those assistants independently.
 
 | Channel           | Chat | Topic | Agent     |
 | ----------------- | ---- | ----- | --------- |
-| Personal Telegram | 100  | 10    | Developer |
-| Personal Telegram | 100  | 20    | DevOps    |
-| Work Telegram     | 200  | 30    | Developer |
+| Personal Telegram | -100 | 10    | Developer |
+| Personal Telegram | -100 | 20    | DevOps    |
+| Work Telegram     | -200 | 30    | Developer |
 
 Future agent settings include instructions and tool grants.
 For example, Developer and DevOps can share
@@ -258,13 +270,18 @@ require no runtimes or workspaces.
 Enrollment offers only `agent-gateway.v1`. Registration offers the following
 protocols in order. The gateway chooses the first one both peers support.
 
-| Protocol                    | Available after registration                                                        |
-| --------------------------- | ----------------------------------------------------------------------------------- |
-| `agent-gateway.v1.sessions` | Runtime management and live execution                                               |
-| `agent-gateway.v1.runtimes` | Runtime management when either peer lacks sessions                                  |
-| `agent-gateway.v1`          | Registration and heartbeats, including peers with only the retired agents extension |
+| Protocol                             | Available after registration                                                                  |
+| ------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `agent-gateway.v1.sessions.steering` | Preferred for registration. Adds live steering readiness, scoped input and sequenced outcomes |
+| `agent-gateway.v1.sessions`          | Runtime management and live execution                                                         |
+| `agent-gateway.v1.runtimes`          | Runtime management when either peer lacks sessions                                            |
+| `agent-gateway.v1`                   | Registration and heartbeats, including peers with only the retired agents extension           |
 
 The daemon installs its dispatcher synchronously on the registration reply.
+Registration chooses the highest common protocol. Enrollment uses only the base protocol. On either older peer, the original sessions frames stay strict and Telegram corrections queue. A new pair also needs live ACP v1 support. The daemon checks the adapter name and version against the [Codex steering contract](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/steering.md) in `@agentclientprotocol/codex-acp` 2.18.0 and the [Claude example](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/examples/steering.ts) in `@agentclientprotocol/claude-agent-acp` 0.120.1. Explicit advertisement of the same idle behavior also qualifies.
+
+Each steering input reserves a FIFO position and targets one owner, turn and session. The daemon serializes corrections with terminal accounting. An injected result splits assistant output at the new attributed user message. A definite refusal or unused input restores the queue position. Ambiguity pauses dispatch. Recovery replays sequenced events without resending corrections.
+
 For sessions, the gateway sends `sessions.hello` with the credential generation
 and the daemon returns `sessions.instance` with its process ID (a random UUID).
 Only the current socket can deliver execution events. Short session requests

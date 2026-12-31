@@ -42,3 +42,23 @@ test.each([
     await live.close();
   }
 });
+import { steeringSupport } from "./client";
+test("advertisement and fallback evidence must agree", () => {
+  const agentInfo = { name: "@agentclientprotocol/codex-acp", version: "2.18.0" };
+  for (const steering of [
+    undefined,
+    {},
+    { supported: false },
+    { supported: true, idleBehavior: "startedNewTurn" },
+  ])
+    expect(steeringSupport({ agentInfo, _meta: { steering } })).toBe(false);
+  expect(
+    steeringSupport({
+      agentInfo: { ...agentInfo, version: "2.19.0" },
+      _meta: { steering: { supported: true } },
+    }),
+  ).toBe(false);
+  expect(
+    steeringSupport({ _meta: { steering: { supported: true, idleBehavior: "promptRequired" } } }),
+  ).toBe(true);
+});

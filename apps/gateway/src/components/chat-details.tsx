@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Copy, Info, LockKeyhole } from "lucide-react";
-import type { Conversation, Summary } from "../resources";
+import type { Conversation, Summary, Audit } from "../resources";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./ui/sheet";
 
@@ -11,7 +11,7 @@ const reasons = {
   runtime_deleted: "The original runtime was removed.",
 };
 export function sourceLabel(source: string) {
-  return source === "web" ? "Web" : source;
+  return source === "web" ? "Web" : source === "telegram" ? "Telegram" : source;
 }
 
 export function isWritable(chat: Summary) {
@@ -21,6 +21,8 @@ export function isWritable(chat: Summary) {
 function reason(chat: Conversation) {
   if (chat.readOnlyReason)
     return reasons[chat.readOnlyReason] + " This chat is permanently read-only.";
+  if (chat.source === "telegram")
+    return "Send messages in Telegram. You can review decisions, stop work and manage queues on active routes.";
   if (chat.source !== "web")
     return "You can only review messages from this source in the dashboard.";
   return "This chat is read-only.";
@@ -40,7 +42,7 @@ export function Locked({ chat, start }: { chat: Conversation; start: () => void 
   );
 }
 
-export function Details({ chat }: { chat: Conversation }) {
+export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) {
   const [copy, setCopy] = useState("Copy ID");
   const env = chat.snapshot;
   const writable = isWritable(chat);
@@ -95,6 +97,39 @@ export function Details({ chat }: { chat: Conversation }) {
           </p>
         ) : (
           <p className="rounded-lg bg-amber-50 p-3 text-amber-900">{reason(chat)}</p>
+        )}
+        {audit && (
+          <section className="grid gap-3 border-t pt-4 text-sm wrap-anywhere">
+            <h3 className="font-semibold">Telegram activity</h3>
+            <p>
+              @{audit.username} · {audit.chatId} · {audit.topicId} ·{" "}
+              {audit.retired ?? (audit.active ? "Active" : "Disabled")}
+            </p>
+            <code className="text-xs">{audit.botId}</code>
+            {audit.inputs.map((i) => (
+              <div key={i.requestId} className="rounded-lg bg-muted p-3">
+                <strong>
+                  {i.sender} · {i.senderId}
+                </strong>
+                <p>
+                  Message {i.telegramMessageId} · {i.disposition}
+                </p>
+                <p className="whitespace-pre-wrap">{i.text}</p>
+                {audit.deliveries
+                  .filter((d) => d.requestId === i.requestId && d.kind !== "clear")
+                  .map((d, j) => (
+                    <p className="mt-1 text-xs" key={j}>
+                      {d.kind} · {d.state} {d.diagnostic}
+                    </p>
+                  ))}
+              </div>
+            ))}
+            {audit.decisions.map((d) => (
+              <p key={d.id}>
+                Decision · {d.state} {d.source} {d.actor} {d.choice}
+              </p>
+            ))}
+          </section>
         )}
         <h3 className="border-t pt-4 font-semibold">Original environment</h3>
         <dl className="grid gap-3">

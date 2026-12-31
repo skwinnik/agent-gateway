@@ -134,3 +134,7 @@ Remove just the work runtime when you no longer need it.
 ```sh
 agent-gateway-daemon runtimes remove work
 ```
+
+## Check Telegram steering support
+
+Steering requires an upgraded gateway and daemon and a compatible ACP v1 process. The gateway recognizes the host-owned fallback in Codex ACP 2.18.0 and Claude Agent ACP 0.120.1 when they advertise steering. Other versions need explicit support for the same fallback. A runtime check alone cannot confirm support. Inspect **Check readiness** after a live turn. Older session peers can run ordinary requests with Queue.

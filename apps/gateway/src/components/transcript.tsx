@@ -9,7 +9,7 @@ import {
 } from "@assistant-ui/react";
 import { ArrowUp, Bot, LoaderCircle, Square, Server } from "lucide-react";
 import { client, ManagementError } from "../client";
-import type { Conversation, Message, Snapshot, Turn } from "../resources";
+import type { Audit, Conversation, Message, Snapshot, Turn } from "../resources";
 import { MessageInput, MessageQueue } from "./chat-composer";
 import { Activity, Review, visible } from "./turn-details";
 import { isWritable } from "./chat-details";
@@ -27,8 +27,22 @@ function convertMessage(message: Message) {
 
 const RichText = lazy(() => import("./rich-text"));
 
-function Entry({ agent, turns }: { agent: string; turns: Turn[] }) {
+function Entry({
+  agent,
+  turns,
+  audit,
+  telegram,
+}: {
+  agent: string;
+  turns: Turn[];
+  audit?: Audit;
+  telegram: boolean;
+}) {
   const message = useAuiState((s) => s.message);
+  const source = audit?.inputs.find((i) => i.messageId === message.id);
+  const delivery = audit?.deliveries.filter(
+    (d) => d.requestId === source?.requestId && d.kind === "answer",
+  );
   const user = message.role === "user";
   const turn = turns.find((t) => t.messageIds.includes(message.id));
   if (!message.content.length) return null;
@@ -37,14 +51,22 @@ function Entry({ agent, turns }: { agent: string; turns: Turn[] }) {
     <MessagePrimitive.Root
       className={`flex min-w-0 flex-col gap-1.5 ${user ? "items-end" : "items-start"}`}
     >
-      {turn?.freshContext && user && (
+      {turn?.freshContext && turn.userMessageId === message.id && user && (
         <div className="mb-4 flex w-full items-center gap-3 self-center text-xs font-medium text-secondary-foreground before:flex-1 before:border-t after:flex-1 after:border-t">
           Fresh context starts here
         </div>
       )}
       <div className="flex max-w-full items-center gap-2 text-xs text-muted-foreground">
         {!user && <Bot className="size-4 shrink-0 text-primary" />}
-        <span className="truncate font-medium text-foreground">{user ? "You" : agent}</span>
+        <span className="truncate font-medium text-foreground">
+          {user
+            ? source
+              ? source.sender + " · " + source.senderId + " · " + source.disposition
+              : telegram
+                ? "Telegram user"
+                : "You"
+            : agent}
+        </span>
         {message.metadata.custom.simulated === true && (
           <span className="rounded bg-secondary px-1.5 py-0.5 font-medium text-secondary-foreground">
             Demo
@@ -69,6 +91,11 @@ function Entry({ agent, turns }: { agent: string; turns: Turn[] }) {
           </Suspense>
         )}
       </div>
+      {!!delivery?.length && (
+        <p className="text-xs text-muted-foreground">
+          Telegram reply · {[...new Set(delivery.map((d) => d.state))].join(", ")}
+        </p>
+      )}
       {turn && <Activity turn={turn} id={message.id} />}
     </MessagePrimitive.Root>
   );
@@ -76,12 +103,13 @@ function Entry({ agent, turns }: { agent: string; turns: Turn[] }) {
 
 type Props = {
   chat: Conversation;
+  audit?: Audit;
   snapshot?: Snapshot;
   disconnected: boolean;
   reload: () => Promise<void>;
   refresh: () => void;
 };
-export function Transcript({ chat, snapshot, disconnected, reload, refresh }: Props) {
+export function Transcript({ chat, audit, snapshot, disconnected, reload, refresh }: Props) {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [accepted, setAccepted] = useState<Turn>();
@@ -98,6 +126,8 @@ export function Transcript({ chat, snapshot, disconnected, reload, refresh }: Pr
   const id = chat.conversationId;
   const { daemonName, runtimeId, workspace } = chat.snapshot;
   const writable = isWritable(chat);
+  const telegram = chat.source === "telegram";
+  const controls = writable || (telegram && audit?.active && !chat.readOnlyReason);
   const available = !disconnected && snapshot?.availability === "available";
   const queue = snapshot?.queue ?? [];
   const queueMode = !!current || pending || adding > 0 || queue.length > 0;
@@ -210,6 +240,12 @@ export function Transcript({ chat, snapshot, disconnected, reload, refresh }: Pr
           <code className="wrap-anywhere">{runtimeId}</code>
           <code className="text-muted-foreground wrap-anywhere">{visible(workspace)}</code>
         </div>
+        {audit && (
+          <div className="flex flex-wrap gap-2 border-b px-4 py-2 text-xs sm:px-6">
+            <strong>@{audit.username}</strong> · Chat {audit.chatId} · Topic {audit.topicId} ·{" "}
+            {audit.retired ? "Retired" : audit.active ? "Active route" : "Disabled"}
+          </div>
+        )}
         <ThreadPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-6 px-5 py-6 sm:px-8">
             {!chat.messages.length && (
@@ -228,9 +264,11 @@ export function Transcript({ chat, snapshot, disconnected, reload, refresh }: Pr
               </div>
             )}
             <ThreadPrimitive.Messages>
-              {() => <Entry agent={chat.agentName} turns={turns} />}
+              {() => (
+                <Entry agent={chat.agentName} turns={turns} audit={audit} telegram={telegram} />
+              )}
             </ThreadPrimitive.Messages>
-            {current && writable && (
+            {current && controls && (
               <>
                 {current.permissions.map((p) => (
                   <Review
@@ -280,7 +318,7 @@ export function Transcript({ chat, snapshot, disconnected, reload, refresh }: Pr
             {error}
           </p>
         )}
-        {writable && (
+        {controls && (
           <div className="mx-auto w-full max-w-3xl px-4 pb-4 sm:px-8">
             {!available && (
               <p className="mb-2 text-sm text-amber-900" role="status">
@@ -295,7 +333,16 @@ export function Transcript({ chat, snapshot, disconnected, reload, refresh }: Pr
             )}
             {queue.length > 0 && (
               <MessageQueue
-                items={queue}
+                items={
+                  audit
+                    ? queue.map((q) => {
+                        const i = audit.inputs.find((i) => i.requestId === q.requestId);
+                        return i
+                          ? { ...q, text: i.sender + " · " + i.senderId + " · " + q.text }
+                          : q;
+                      })
+                    : queue
+                }
                 disabled={pending || disconnected}
                 available={available}
                 resume={
@@ -308,37 +355,50 @@ export function Transcript({ chat, snapshot, disconnected, reload, refresh }: Pr
                 }
               />
             )}
-            <ComposerPrimitive.Root className="flex flex-wrap items-end gap-2 rounded-2xl border border-input bg-white p-2 shadow-xs focus-within:ring-2 focus-within:ring-ring/40">
-              <MessageInput
-                afterDemo={chat.messages.at(-1)?.simulated === true}
-                enqueue={queueMode ? enqueue : undefined}
-              />
-              {current ? (
+            {telegram ? (
+              current && (
                 <Button
-                  type="button"
-                  aria-label={stopping ? "Stopping…" : "Stop"}
-                  title="Stop the agent. Stopping cannot undo earlier tool effects."
-                  size="icon-lg"
-                  className="rounded-xl"
                   disabled={pending || stopping}
+                  variant="outline"
                   onClick={() => void control(() => client.cancelTurn(id, current.turnId))}
                 >
-                  {stopping ? (
-                    <LoaderCircle className="size-4 animate-spin" />
-                  ) : (
-                    <Square className="size-3.5 fill-current" />
-                  )}
+                  <Square />
+                  {stopping ? "Stopping…" : "Stop"}
                 </Button>
-              ) : (
-                !queueMode && (
-                  <ComposerPrimitive.Send asChild>
-                    <Button aria-label="Send message" size="icon-lg" className="rounded-xl">
-                      <ArrowUp className="size-5" />
-                    </Button>
-                  </ComposerPrimitive.Send>
-                )
-              )}
-            </ComposerPrimitive.Root>
+              )
+            ) : (
+              <ComposerPrimitive.Root className="flex flex-wrap items-end gap-2 rounded-2xl border border-input bg-white p-2 shadow-xs focus-within:ring-2 focus-within:ring-ring/40">
+                <MessageInput
+                  afterDemo={chat.messages.at(-1)?.simulated === true}
+                  enqueue={queueMode ? enqueue : undefined}
+                />
+                {current ? (
+                  <Button
+                    type="button"
+                    aria-label={stopping ? "Stopping…" : "Stop"}
+                    title="Stop the agent. Stopping cannot undo earlier tool effects."
+                    size="icon-lg"
+                    className="rounded-xl"
+                    disabled={pending || stopping}
+                    onClick={() => void control(() => client.cancelTurn(id, current.turnId))}
+                  >
+                    {stopping ? (
+                      <LoaderCircle className="size-4 animate-spin" />
+                    ) : (
+                      <Square className="size-3.5 fill-current" />
+                    )}
+                  </Button>
+                ) : (
+                  !queueMode && (
+                    <ComposerPrimitive.Send asChild>
+                      <Button aria-label="Send message" size="icon-lg" className="rounded-xl">
+                        <ArrowUp className="size-5" />
+                      </Button>
+                    </ComposerPrimitive.Send>
+                  )
+                )}
+              </ComposerPrimitive.Root>
+            )}
           </div>
         )}
       </ThreadPrimitive.Root>

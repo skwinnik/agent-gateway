@@ -106,3 +106,11 @@ first. Reusing the same environment cannot unlock earlier history.
 
 Only Web chats accept messages here. For another source, you can inspect
 history even if the conversation is active in its own channel.
+
+## Review Telegram decisions
+
+Choose **Read-only** in Chats and open the Telegram thread. Check the bot, chat ID, topic and route status. Open **Chat details** to inspect senders, queued and steered messages, delivery results and decision sources. Active routes allow Stop, queue removal and manual resume. Retired routes keep their transcript. Send new requests from Telegram.
+
+Check the author and pending request. Review the full operation before choosing an offered permission. Persistent grants and refusals may affect later requests. If context is lost, continue only if sending the pending message alone is safe. Decline or stop to avoid starting a new session.
+
+Telegram and management share one choice. The first valid answer wins. Stop and expiry invalidate outstanding choices. **Nobody** and an empty reviewer list leave dashboard and API review available. Refresh if another reviewer answered first.

@@ -556,3 +556,54 @@ test("an already deleted ID closes the dialog and reconciles stale data", async 
   act(() => watch.mock.calls[1][0]([]));
   expect(screen.getByText("No daemons yet")).toBeTruthy();
 });
+import { defaults } from "./telegram/policy";
+test.each([390, 1280])(
+  "Telegram settings and access guidance are reachable at %i px",
+  async (width) => {
+    const id = crypto.randomUUID();
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
+    vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+    vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
+    vi.spyOn(client, "listBots").mockResolvedValue({
+      bots: [
+        {
+          botId: id,
+          enabled: false,
+          identity: {
+            id: "100",
+            usernames: ["test_bot"],
+            privacy: true,
+            privateTopics: false,
+            canJoin: true,
+          },
+          settings: {
+            ...defaults(crypto.randomUUID()),
+            groups: [
+              {
+                chatId: "-5",
+                topicScope: "selected",
+                topics: [{ topicId: "general" }],
+                audience: { kind: "everyone" },
+                response: "addressed",
+              },
+            ],
+          },
+          revision: 1,
+          status: "disabled",
+          diagnostic: null,
+        },
+      ],
+    });
+    history.replaceState(null, "", "/#/gateways/telegram/" + id);
+    render(createElement(Dashboard));
+    expect(await screen.findByText("@test_bot")).toBeTruthy();
+    expect(screen.getByText("Check readiness")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Detect topic from Telegram" })).toBeTruthy();
+    expect(screen.getAllByText(/eligible reply to the active original/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/stop another participant/).length).toBeGreaterThan(0);
+    expect(screen.getAllByLabelText("Who can approve in Telegram")).toHaveLength(4);
+    expect(screen.getAllByText(/Inherited from group/)).toHaveLength(1);
+    if (width < 768) fireEvent.click(screen.getByLabelText("Toggle sidebar"));
+    expect(await screen.findByRole("link", { name: "Telegram" })).toBeTruthy();
+  },
+);

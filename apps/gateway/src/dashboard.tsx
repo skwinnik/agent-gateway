@@ -13,6 +13,7 @@ import { Button } from "./components/ui/button";
 import { useIsMobile } from "./hooks/use-mobile";
 import { useNavigation } from "./navigation";
 
+const Telegram = lazy(async () => ({ default: (await import("./components/telegram")).Telegram }));
 const Agents = lazy(async () => ({ default: (await import("./components/agents")).Agents }));
 const Chats = lazy(async () => ({ default: (await import("./components/chats")).Chats }));
 
@@ -70,7 +71,11 @@ export function Dashboard() {
             route.page === "chats" ? "" : "mx-auto max-w-7xl px-4 py-7 sm:px-8 sm:py-10 lg:px-11"
           }
         >
-          {route.page === "agents" ? (
+          {route.page === "telegram" ? (
+            <Suspense fallback={<TableSkeleton label="bots" />}>
+              <Telegram key={route.id} id={route.id} />
+            </Suspense>
+          ) : route.page === "agents" ? (
             <Suspense fallback={<TableSkeleton label="agents" />}>
               <Agents daemons={daemons} />
             </Suspense>

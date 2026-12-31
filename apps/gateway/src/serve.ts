@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { administer } from "./admin";
+import { Telegram } from "./telegram/polling";
 import { Coordinator } from "./coordinator";
 import { attach } from "./endpoint";
 import { management, loopback } from "./management";
@@ -83,8 +84,10 @@ export async function serve(dir: string, config: ReturnType<typeof options>) {
     changed: () => admin.daemons.onChange?.(),
   });
   const http = management(admin.daemons, admin.store, connections.call, sessions);
+  const telegram = new Telegram(admin.store, sessions);
   let local: ReturnType<typeof shareCertificate>;
   function close() {
+    telegram.close();
     http.endStreams();
     http.close();
     http.closeAllConnections();

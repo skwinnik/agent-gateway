@@ -63,3 +63,9 @@ Open **Chats** and select **Read-only** or **Archived** to review the retained h
 
 See [Run and review chats](chats.md) for message permissions, original
 environment details and restoring an archived conversation.
+
+## Route Telegram requests
+
+Choose a default agent for each [Telegram bot](telegram.md). Private chats always use it. A group can select another agent, and a topic can replace that selection. For example, move Reviews to Reviewer while Builds keeps Developer. Reviews starts fresh on its next request. Builds keeps its history. If Reviewer becomes unavailable, Reviews waits for repair without sending requests to Developer.
+
+Changing the target retires the old conversation, invalidates decisions and discards waiting work. You can still read its history in Chats. Switching back creates a new conversation.

@@ -9,8 +9,14 @@ function subscribe(update: () => void) {
 export function useNavigation() {
   const hash = useSyncExternalStore(subscribe, () => location.hash);
   const [path, query] = hash.split("?");
-  const [, section, id] = path.split("/");
-  const page = section === "agents" || section === "chats" ? section : "daemons";
+  const [, section, item, botId] = path.split("/");
+  const telegram = section === "gateways" && item === "telegram";
+  const id = telegram ? botId : item;
+  const page = telegram
+    ? "telegram"
+    : section === "agents" || section === "chats"
+      ? section
+      : "daemons";
   const values = filters.safeParse(Object.fromEntries(new URLSearchParams(query)));
   const { archived, ...rest } = values.data ?? {};
   return {

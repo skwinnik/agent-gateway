@@ -80,7 +80,15 @@ for await (const line of createInterface({ input: process.stdin })) {
         id: MODE === "wrong" ? 99 : id,
         result: {
           protocolVersion: MODE === "v2" ? 2 : 1,
-          agentInfo: { name: "Tést", version: "1" },
+          agentInfo:
+            MODE === "codex"
+              ? { name: "@agentclientprotocol/codex-acp", version: "2.18.0" }
+              : MODE === "claude"
+                ? { name: "@agentclientprotocol/claude-agent-acp", version: "0.120.1" }
+                : { name: "Tést", version: "1" },
+          ...(["codex", "claude", "unknown"].includes(MODE ?? "") && {
+            _meta: { steering: { supported: true } },
+          }),
           agentCapabilities: capabilities,
         },
       }) + "\n",
@@ -97,7 +105,17 @@ for await (const line of createInterface({ input: process.stdin })) {
     sessionId = randomUUID();
     send({ id, result: { sessionId } });
   } else if (method === "session/close") send({ id, result: {} });
-  else if (method === "session/resume" || method === "session/load") {
+  else if (method === "_session/steering") {
+    const text = params.prompt[0].text;
+    if (text === "hang") continue;
+    if (text === "race") stop("end_turn");
+    send({
+      id,
+      result: {
+        outcome: ["promptRequired", "startedNewTurn", "bad"].includes(text) ? text : "injected",
+      },
+    });
+  } else if (method === "session/resume" || method === "session/load") {
     sessionId = params.sessionId;
     if (MODE === "auth-load") {
       error(-32000);

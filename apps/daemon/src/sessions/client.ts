@@ -5,7 +5,6 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionNotification,
-  type AgentCapabilities,
 } from "@agentclientprotocol/sdk";
 import {
   type Definition,
@@ -27,6 +26,20 @@ export function failure(error: unknown): ExecutionError {
 }
 export const denied: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
 
+export function steeringSupport(result: {
+  _meta?: Record<string, unknown> | null;
+  agentInfo?: { name: string; version: string } | null;
+}) {
+  const info = result.agentInfo,
+    ad = result._meta?.steering;
+  if (!ad || typeof ad !== "object" || !("supported" in ad) || ad.supported !== true) return false;
+  if ("idleBehavior" in ad) return ad.idleBehavior === "promptRequired";
+  // Verified against the v1 initialization and idle fallback in the published packages.
+  return (
+    (info?.name === "@agentclientprotocol/codex-acp" && info.version === "2.18.0") ||
+    (info?.name === "@agentclientprotocol/claude-agent-acp" && info.version === "0.120.1")
+  );
+}
 export function client(host: Host, definition: Definition, cwd: string) {
   const { child, close } = launch(host, definition, cwd);
   let fault: LiveError | undefined;
@@ -139,14 +152,19 @@ export function client(host: Host, definition: Definition, cwd: string) {
         clearTimeout(timer);
       }
     },
-    async initialize(): Promise<AgentCapabilities> {
+    async initialize() {
       const result = await connection.agent.request("initialize", {
         protocolVersion: 1,
         clientInfo: { name: "agent-gateway-daemon", version },
         clientCapabilities: {},
       });
       if (result.protocolVersion !== 1) throw new LiveError("incompatible_version");
-      return result.agentCapabilities ?? {};
+      return {
+        capabilities: result.agentCapabilities ?? {},
+        agentInfo: result.agentInfo,
+        steering: result._meta?.steering,
+        compatible: steeringSupport(result),
+      };
     },
   };
 }

@@ -278,3 +278,49 @@ test("execution migration preserves locked archived Demo history and never inven
     if (i < 2) store.close();
   }
 });
+test("repeatable Telegram migration keeps live Web bindings, locks and queue order", () => {
+  const daemonId = store.create("Host").daemonId;
+  const h = store.history;
+  const make = () => h.createAgent({ daemonId, name: "A", runtimeId: "work", workspace: "/app" });
+  const a = make(),
+    locked = h.createConversation(a.agentId);
+  h.deleteAgent(a.agentId);
+  const chat = h.createConversation(make().agentId),
+    id = chat.conversationId;
+  db.prepare("INSERT INTO agentSessions VALUES(?,?,?,?,?,?,?,NULL)").run(
+    "ref",
+    id,
+    daemonId,
+    1,
+    "binding",
+    "session",
+    chat.createdAt,
+  );
+  const queue = ["second", "third"].map((text) => ({ text, requestId: crypto.randomUUID() }));
+  for (const item of queue) store.turns.enqueue(id, item);
+  store.close();
+  for (const table of [
+    "Handles",
+    "Decisions",
+    "Delivery",
+    "Steering",
+    "Receipts",
+    "Inputs",
+    "Routes",
+    "Bots",
+    "Discoveries",
+  ])
+    db.exec("DROP TABLE telegram" + table);
+  for (let i = 0; i < 3; i++) {
+    store = new Store(path, () => now);
+    expect(store.history.conversation(id)).toEqual(chat);
+    expect(store.history.conversation(locked.conversationId).readOnlyReason).toBe("agent_deleted");
+    expect(store.turns.queue(id)).toEqual(queue);
+    expect(db.prepare("SELECT sessionId FROM agentSessions WHERE retiredAt IS NULL").all()).toEqual(
+      [{ sessionId: "session" }],
+    );
+    expect(db.prepare("SELECT * FROM telegramBots").all()).toEqual([]);
+    expect(db.prepare("SELECT * FROM telegramRoutes").all()).toEqual([]);
+    if (i < 2) store.close();
+  }
+});

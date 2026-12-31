@@ -73,3 +73,12 @@ test.each([
       .poll(() => trace().find((r) => r.id === "tool-3")?.result?.outcome)
       .toEqual({ outcome: "cancelled" });
 });
+test.each(["codex", "claude", "unknown", "full"])(
+  "uses only the live %s adapter's support",
+  async (mode) => {
+    const { pool, start, signal } = agentFixture(mode);
+    const result = await pool.prepare(start, signal);
+    expect(result.evidence.compatible).toBe(mode === "codex" || mode === "claude");
+    expect(result.evidence.agentInfo?.version).toBeTruthy();
+  },
+);

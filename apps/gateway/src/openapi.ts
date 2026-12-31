@@ -6,7 +6,14 @@ import {
   maxRuntimeBody,
 } from "@agent-gateway/protocol";
 import { z } from "zod";
-import { turnChange, filters, historyFailures, resources, resourceId } from "./resources";
+import {
+  telegramFailures,
+  turnChange,
+  filters,
+  historyFailures,
+  resources,
+  resourceId,
+} from "./resources";
 import {
   api,
   failures,
@@ -259,6 +266,11 @@ for (const [operationId, route] of Object.entries(resources)) {
         schema: z.toJSONSchema(schema.unwrap()),
       });
   const codes: Record<string, readonly [number, string]> = {
+    ...(path.includes("/gateways/telegram/") && {
+      ...telegramFailures,
+      agent_not_found: historyFailures.agent_not_found,
+      agent_unavailable: historyFailures.agent_unavailable,
+    }),
     ...(saving && runtimeFailures),
     ...(path.includes("/queue") && {
       source_read_only: historyFailures.source_read_only,
@@ -359,7 +371,13 @@ for (const [operationId, route] of Object.entries(resources)) {
     operationId,
     summary,
     parameters,
-    tags: [path.startsWith(resources.listAgents.path) ? "Agents" : "Conversations"],
+    tags: [
+      path.includes("/telegram")
+        ? "Telegram"
+        : path.startsWith(resources.listAgents.path)
+          ? "Agents"
+          : "Conversations",
+    ],
     responses,
     ...("input" in route && {
       requestBody: {

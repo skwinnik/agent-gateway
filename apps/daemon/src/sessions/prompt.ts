@@ -12,6 +12,7 @@ import {
   tool,
   stopReason,
   type Progress,
+  type Steer,
 } from "@agent-gateway/protocol";
 import { denied, failure } from "./client";
 import type { Prepared } from "./pool";
@@ -185,6 +186,46 @@ export class Prompt {
       this.emit({ kind: "permission", permission: review });
     });
   }
+  private corrections = Promise.resolve();
+  private unsafe = false;
+  steer({ text, inputId, deadline }: Steer) {
+    this.corrections = this.corrections.then(async () => {
+      const { live, binding, evidence } = this.prepared;
+      let outcome: "injected" | "promptRequired" | "unknown" = "promptRequired";
+      if (
+        !this.closed &&
+        !this.stopping &&
+        !this.pending.size &&
+        evidence.compatible &&
+        !this.unsafe &&
+        Date.now() < deadline
+      ) {
+        outcome = "unknown";
+        try {
+          const reply = await live.connection.agent.request("_session/steering", {
+            sessionId: binding.sessionId,
+            prompt: [{ type: "text", text }],
+            _meta: { steering: { idleBehavior: "promptRequired" } },
+          });
+          if (
+            reply &&
+            typeof reply === "object" &&
+            "outcome" in reply &&
+            (reply.outcome === "injected" || reply.outcome === "promptRequired")
+          )
+            outcome = reply.outcome;
+        } catch {
+          /* A broken reply gives no evidence of non-consumption. */
+        }
+      }
+      this.flush();
+      this.emit({ kind: "steered", inputId, outcome });
+      if (outcome === "unknown") {
+        this.unsafe = true;
+        live.fail("protocol_error");
+      }
+    });
+  }
   decide(id: string, option: string) {
     return this.pending.get(id)?.(option) ?? false;
   }
@@ -218,8 +259,9 @@ export class Prompt {
       this.closed = true;
       live.listen(undefined);
       this.flush();
-      clearTimeout(this.timer);
       for (const finish of this.pending.values()) finish();
+      await this.corrections;
+      clearTimeout(this.timer);
     }
   }
 }

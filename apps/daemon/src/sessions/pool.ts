@@ -40,6 +40,7 @@ type Slot = {
   start: StartTurn;
   binding?: SessionBinding;
   canClose?: boolean;
+  evidence?: Awaited<ReturnType<Client["initialize"]>>;
   idle?: NodeJS.Timeout;
 };
 export class LostContext extends Error {
@@ -122,7 +123,12 @@ export class Pool {
         ) {
           clearTimeout(prior.idle);
           prior.idle = undefined;
-          return { live: prior.live, binding: prior.binding, definition };
+          return {
+            live: prior.live,
+            binding: prior.binding,
+            definition,
+            evidence: prior.evidence!,
+          };
         }
         await this.retire(id);
       }
@@ -143,7 +149,8 @@ export class Pool {
       signal.addEventListener("abort", abort, { once: true });
       try {
         const binding = await live.setup(async () => {
-          const capabilities = await live.initialize();
+          slot.evidence = await live.initialize();
+          const { capabilities } = slot.evidence;
           slot.canClose = !!capabilities.sessionCapabilities?.close;
           const args: NewSessionRequest = { cwd: workspace, mcpServers: [] };
           const agent = live.connection.agent;
@@ -175,7 +182,7 @@ export class Pool {
           return session;
         }, this.limits.setup);
         slot.binding = binding;
-        return { live, binding, definition };
+        return { live, binding, definition, evidence: slot.evidence! };
       } catch (error) {
         await this.retire(id);
         throw error;
