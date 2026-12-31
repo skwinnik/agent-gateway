@@ -89,7 +89,13 @@ export function Details({ chat }: { chat: Conversation }) {
             </div>
           ))}
         </dl>
-        {!writable && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">{reason(chat)}</p>}
+        {writable ? (
+          <p className="text-sm text-muted-foreground">
+            The agent can change files on this host and incur provider charges.
+          </p>
+        ) : (
+          <p className="rounded-lg bg-amber-50 p-3 text-amber-900">{reason(chat)}</p>
+        )}
         <h3 className="border-t pt-4 font-semibold">Original environment</h3>
         <dl className="grid gap-3">
           {[

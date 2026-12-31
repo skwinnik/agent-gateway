@@ -1,10 +1,17 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  runtimeProtocol,
+  sessionLimits,
+  sessionsProtocol,
+  supportsRuntimes,
+  sessionCommand,
+  sessionFrame,
+  type SessionCommand,
+  type SessionReply,
   maxRuntimeCalls,
   maxMessage,
   type Credentials,
 } from "@agent-gateway/protocol";
+import { Registry } from "./sessions/registry";
 import { dispatch } from "./runtimes/operations";
 import type { Host } from "./local";
 import type WebSocket from "ws";
@@ -52,7 +59,16 @@ export async function register(ws: WebSocket, { daemonId, key }: Credentials, re
 
 // Install synchronously in the acknowledgment handler. The first request
 // can arrive in the same TCP read, before the register promise resumes.
-export function listenForRuntimes(ws: WebSocket, host: Host, signal: AbortSignal) {
+export type SessionHandler = (
+  command: SessionCommand,
+  send: (message: SessionReply) => void,
+) => void;
+export function listenForRuntimes(
+  ws: WebSocket,
+  host: Host,
+  signal: AbortSignal,
+  sessions?: SessionHandler,
+) {
   const disconnected = new AbortController();
   const active = AbortSignal.any([signal, disconnected.signal]);
   const pending = new Set<Promise<void>>();
@@ -62,6 +78,21 @@ export function listenForRuntimes(ws: WebSocket, host: Host, signal: AbortSignal
     if (binary || !Buffer.isBuffer(data)) {
       ws.terminate();
       return;
+    }
+    if (ws.protocol === sessionsProtocol) {
+      try {
+        const raw = data.toString();
+        if (JSON.parse(raw)?.method?.startsWith("sessions.")) {
+          sessions?.(sessionFrame(sessionCommand, raw), (message) => {
+            if (active.aborted || ws.readyState !== ws.OPEN) return;
+            if (ws.bufferedAmount > sessionLimits.buffer) return ws.terminate();
+            ws.send(JSON.stringify(message));
+          });
+          return;
+        }
+      } catch {
+        return ws.terminate();
+      }
     }
     const work = dispatch(host, data.toString(), active, pending.size >= maxRuntimeCalls)
       .then((reply) => {
@@ -102,45 +133,52 @@ export async function runDaemon(
   { ca, host, sleep = (ms, signal) => delay(ms, undefined, { signal }) }: DaemonLoopOptions = {},
 ) {
   const { daemonId } = config;
-  let attempt = 0;
-  while (!signal.aborted) {
-    report({ mode, daemonId, state: "connecting" });
-    let ws: WebSocket | undefined;
-    let drain: (() => Promise<void>) | undefined;
-    try {
-      ws = await connect(config, signal, ca, !!host);
-      const peer = ws;
-      await register(peer, config, () => {
-        if (host && peer.protocol === runtimeProtocol)
-          drain = listenForRuntimes(peer, host, signal);
-        else if (host)
-          peer.on("message", (data) => {
-            if (!Buffer.isBuffer(data) || data.length > maxMessage) peer.terminate();
-          });
-      });
-      signal.throwIfAborted();
-      attempt = 0;
-      report({ mode, daemonId, state: "online" });
-      await monitor(ws);
-      throw new Diagnostic("Gateway connection lost.");
-    } catch (error) {
-      ws?.terminate();
-      await drain?.();
-      if (signal.aborted) return;
-      if (error instanceof Rejection && error.category === "rejectedKey") {
-        report({ mode, daemonId, state: "action-required", error: diagnostic(error) });
-        // Keep the supervised process alive until an operator replaces the credentials.
-        await new Promise<void>((resolve) =>
-          signal.addEventListener("abort", () => resolve(), { once: true }),
-        );
-        return;
-      }
-      report({ mode, daemonId, state: "disconnected", error: diagnostic(error) });
+  const registry = host ? new Registry(host, daemonId) : undefined;
+  try {
+    let attempt = 0;
+    while (!signal.aborted) {
+      report({ mode, daemonId, state: "connecting" });
+      let ws: WebSocket | undefined;
+      let drain: (() => Promise<void>) | undefined;
       try {
-        await sleep(backoff(attempt++), signal);
-      } catch (cause) {
-        if (!signal.aborted) throw cause;
+        ws = await connect(config, signal, ca, !!host);
+        const peer = ws;
+        await register(peer, config, () => {
+          if (host && supportsRuntimes(peer.protocol))
+            drain = listenForRuntimes(peer, host, signal, registry?.receive);
+          else if (host)
+            peer.on("message", (data) => {
+              if (!Buffer.isBuffer(data) || data.length > maxMessage) peer.terminate();
+            });
+        });
+        signal.throwIfAborted();
+        attempt = 0;
+        report({ mode, daemonId, state: "online" });
+        await monitor(ws);
+        throw new Diagnostic("Gateway connection lost.");
+      } catch (error) {
+        registry?.disconnect();
+        ws?.terminate();
+        await drain?.();
+        if (signal.aborted) return;
+        if (error instanceof Rejection && error.category === "rejectedKey") {
+          await registry?.close();
+          report({ mode, daemonId, state: "action-required", error: diagnostic(error) });
+          // Keep the supervised process alive until an operator replaces the credentials.
+          await new Promise<void>((resolve) =>
+            signal.addEventListener("abort", () => resolve(), { once: true }),
+          );
+          return;
+        }
+        report({ mode, daemonId, state: "disconnected", error: diagnostic(error) });
+        try {
+          await sleep(backoff(attempt++), signal);
+        } catch (cause) {
+          if (!signal.aborted) throw cause;
+        }
       }
     }
+  } finally {
+    await registry?.close();
   }
 }

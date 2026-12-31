@@ -1,8 +1,24 @@
-import { daemonId, runtimeId } from "@agent-gateway/protocol";
+import {
+  daemonId,
+  runtimeId,
+  tool,
+  permission,
+  stopReason,
+  executionError,
+  promptText,
+} from "@agent-gateway/protocol";
 import { z } from "zod";
 import { name } from "./contract";
 
 export const historyFailures = {
+  turn_not_found: [404, "No turn in this conversation has that ID."],
+  permission_not_found: [404, "No permission on this turn has that ID."],
+  request_conflict: [409, "That request ID was used with different text."],
+  turn_in_progress: [409, "Wait for the current turn to finish."],
+  queue_pending: [409, "Resume or clear the pending messages first."],
+  turn_conflict: [409, "The turn no longer accepts this action."],
+  permission_conflict: [409, "This choice is no longer pending."],
+  invalid_request: [400, "Check the ID, query and JSON fields."],
   agent_not_found: [404, "No agent has that ID."],
   agent_changed: [409, "The agent changed. Refresh and review your edit."],
   agent_unavailable: [409, "Repair this agent's environment before starting a chat."],
@@ -66,7 +82,7 @@ const summary = z.strictObject({
   preview: z.string().nullable(),
   canSend: z.boolean(),
 });
-const conversation = summary.extend({
+export const conversation = summary.extend({
   createdAt: z.iso.datetime(),
   agentDeleted: z.boolean(),
   agentAvailable: z.boolean(),
@@ -75,6 +91,38 @@ const conversation = summary.extend({
   readOnlyReason: loss.or(z.enum(["environment_changed", "agent_deleted"])).nullable(),
   messages: z.array(message),
 });
+export const turnInput = z.strictObject({ requestId: resourceId, text: promptText });
+export type QueuedMessage = z.infer<typeof turnInput>;
+export const turn = z.strictObject({
+  conversationId: resourceId,
+  turnId: resourceId,
+  requestId: resourceId,
+  userMessageId: resourceId,
+  state: z.enum([
+    "preparing",
+    "awaiting_context",
+    "running",
+    "awaiting_permission",
+    "cancelling",
+    "stopped",
+    "failed",
+    "cancelled_before_send",
+    "outcome_unknown",
+  ]),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  finishedAt: z.iso.datetime().nullable(),
+  messageIds: z.array(resourceId),
+  tools: z.array(tool.extend({ position: z.int().nonnegative() })),
+  permissions: z.array(permission),
+  freshContext: z.boolean(),
+  promptAuthorized: z.boolean(),
+  reconnecting: z.boolean(),
+  choiceBy: z.int().nullable(),
+  stopReason: stopReason.nullable(),
+  failure: executionError.nullable(),
+});
+export type Turn = z.infer<typeof turn>;
 const metadata = z.union([
   z.strictObject({ title: name, archived: z.boolean().optional() }),
   z.strictObject({ archived: z.boolean() }),
@@ -86,11 +134,105 @@ export type Summary = z.infer<typeof summary>;
 export type Filters = Omit<z.infer<typeof filters>, "archived"> & { archived?: boolean };
 const conversations = "/api/v1/conversations";
 const byChat = conversations + "/{conversationId}";
+const byTurn = byChat + "/turns/{turnId}";
+const turnList = z.strictObject({
+  queue: z.array(turnInput).optional(),
+  turns: z.array(turn),
+  availability: z.enum(["available", "daemon_unavailable", "unsupported_daemon"]),
+});
+export const snapshot = turnList.extend({
+  conversationId: resourceId,
+  conversation,
+  cursor: z.int().nonnegative(),
+});
+export const turnChange = snapshot.extend({ turnId: resourceId });
+export type Snapshot = z.infer<typeof snapshot>;
 const agents = "/api/v1/agents";
 const byAgent = agents + "/{agentId}";
 const exampleId = "ea447384-1458-43b1-8c8a-6642f5ab770c";
 const exampleBinding = { daemonId: exampleId, runtimeId: "work", workspace: "/srv/app" };
 export const resources = {
+  enqueueMessage: {
+    method: "POST",
+    path: byChat + "/queue",
+    status: 204,
+    summary: "Queue a message for the next successful turn completion",
+    input: turnInput,
+    maxBytes: 65536,
+    example: { requestId: exampleId, text: "Check the tests next" },
+    result: z.void(),
+  },
+  removeQueuedMessage: {
+    method: "DELETE",
+    path: byChat + "/queue/{requestId}",
+    status: 204,
+    summary: "Remove a waiting message without cancelling an active turn",
+    result: z.void(),
+  },
+  resumeQueue: {
+    method: "POST",
+    path: byChat + "/queue/{requestId}/resume",
+    status: 202,
+    summary: "Resume a paused queue if the selected message is still first",
+    result: turn,
+  },
+  submitTurn: {
+    method: "POST",
+    path: byChat + "/turns",
+    status: 202,
+    summary: "Save one live Web turn and dispatch it to the original host",
+    input: turnInput,
+    maxBytes: 65536,
+    example: { requestId: exampleId, text: "Review the build" },
+    result: turn,
+  },
+  listTurns: {
+    method: "GET",
+    path: byChat + "/turns",
+    status: 200,
+    summary: "Read turns in submission order and host availability",
+    result: turnList,
+  },
+  getTurn: {
+    method: "GET",
+    path: byTurn,
+    status: 200,
+    summary: "Read one turn in its conversation",
+    result: turn,
+  },
+  continueTurn: {
+    method: "POST",
+    path: byTurn + "/continue",
+    status: 202,
+    summary: "Confirm fresh context for the pending message only",
+    input: z.strictObject({ freshContext: z.literal(true) }),
+    example: { freshContext: true },
+    result: turn,
+  },
+  decidePermission: {
+    method: "POST",
+    path: byTurn + "/permissions/{permissionId}",
+    status: 202,
+    summary: "Claim one pending permission with an offered option ID",
+    maxBytes: 65536,
+    input: z.strictObject({ optionId: permission.shape.options.element.shape.optionId }),
+    example: { optionId: "reject_once" },
+    result: turn,
+  },
+  cancelTurn: {
+    method: "POST",
+    path: byTurn + "/cancel",
+    status: 202,
+    summary: "Stop an outstanding turn and cancel pending choices",
+    result: turn,
+  },
+  conversationEvents: {
+    method: "GET",
+    path: byChat + "/events",
+    status: 200,
+    summary: "Follow committed changes in one conversation",
+    result: snapshot,
+  },
   sendMessage: {
     method: "POST",
     path: byChat + "/messages",
@@ -98,11 +240,7 @@ export const resources = {
     summary: "Save a Web message and simulated reply together",
     maxBytes: 65536,
     input: z.strictObject({
-      text: z
-        .string()
-        .max(16384)
-        .regex(/^(?![\s\S]*\0)(?=[\s\S]*[^\s\p{Cc}])/u)
-        .describe("Nonblank text, including line breaks, without null characters."),
+      text: promptText.describe("Nonblank text, including line breaks, without null characters."),
     }),
     example: { text: "Hello!" },
     result: z.strictObject({

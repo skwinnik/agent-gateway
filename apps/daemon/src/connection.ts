@@ -6,6 +6,8 @@ import {
   endpoint,
   maxMessage,
   runtimeProtocol,
+  sessionsProtocol,
+  supportsRuntimes,
   maxRuntimeMessage,
   response,
   subprotocol,
@@ -75,7 +77,7 @@ export async function connect(
   const tls = ca ? { ca } : localTLS(settings.url);
   const ws = new WebSocket(
     settings.url,
-    registration ? [runtimeProtocol, subprotocol] : subprotocol,
+    registration ? [sessionsProtocol, runtimeProtocol, subprotocol] : subprotocol,
     {
       ...opts,
       ...tls,
@@ -106,8 +108,7 @@ export async function connect(
       ws.terminate();
     });
     ws.once("open", () => {
-      if (ws.protocol === subprotocol || (registration && ws.protocol === runtimeProtocol))
-        resolve();
+      if (ws.protocol === subprotocol || (registration && supportsRuntimes(ws.protocol))) resolve();
       else {
         reject(new Diagnostic("Incompatible gateway protocol."));
         ws.terminate();

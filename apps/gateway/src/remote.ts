@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type WebSocket from "ws";
 import {
   RuntimeError,
-  runtimeProtocol,
+  supportsRuntimes,
   runtimeRequest,
   gatewayDeadline,
   maxRuntimeCalls,
@@ -25,7 +25,7 @@ export class Remote {
     this.ws = ws;
   }
   async call(method: RuntimeMethod, params: unknown) {
-    if (this.ws.protocol !== runtimeProtocol) throw new RuntimeError("unsupported_daemon");
+    if (!supportsRuntimes(this.ws.protocol)) throw new RuntimeError("unsupported_daemon");
     if (this.pending.size >= maxRuntimeCalls) throw new RuntimeError("busy");
     const id = randomUUID();
     const request = runtimeRequest.parse({ jsonrpc: "2.0", method, id, params });

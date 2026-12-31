@@ -1,5 +1,9 @@
 import {
   resources,
+  snapshot,
+  turnChange,
+  type Snapshot,
+  type QueuedMessage,
   historyFailures,
   type AgentInput,
   type AgentEdit,
@@ -37,12 +41,13 @@ async function request<T>(
   route: { method: string; status: number; result: { parse(value: unknown): T } },
   path: string,
   body?: object,
+  duplicateStatus?: number,
 ) {
   const response = await fetch(path, {
     method: route.method,
     ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
-  if (response.status !== route.status) {
+  if (response.status !== route.status && response.status !== duplicateStatus) {
     const code = (await response.json()).error?.code;
     if (response.status === 404 && code === failures[404].code)
       throw new DaemonNotFound(failures[404].message);
@@ -96,7 +101,93 @@ async function runtimes<M extends RuntimeMethod>(
   }
 }
 
+function path(template: string, id: string, itemId = "", permissionId = "") {
+  return template
+    .replace("{conversationId}", encodeURIComponent(id))
+    .replace("{turnId}", encodeURIComponent(itemId))
+    .replace("{requestId}", encodeURIComponent(itemId))
+    .replace("{permissionId}", encodeURIComponent(permissionId));
+}
 export const client = {
+  enqueueMessage: (id: string, message: QueuedMessage) =>
+    request(resources.enqueueMessage, path(resources.enqueueMessage.path, id), message),
+  removeQueuedMessage: (id: string, requestId: string) =>
+    request(resources.removeQueuedMessage, path(resources.removeQueuedMessage.path, id, requestId)),
+  resumeQueue: (id: string, requestId: string) =>
+    request(resources.resumeQueue, path(resources.resumeQueue.path, id, requestId)),
+  submitTurn: (id: string, requestId: string, text: string) =>
+    request(
+      resources.submitTurn,
+      path(resources.submitTurn.path, id),
+      resources.submitTurn.input.parse({ requestId, text }),
+      200,
+    ),
+  listTurns: (id: string) => request(resources.listTurns, path(resources.listTurns.path, id)),
+  getTurn: (id: string, turnId: string) =>
+    request(resources.getTurn, path(resources.getTurn.path, id, turnId)),
+  continueTurn: (id: string, turnId: string) =>
+    request(resources.continueTurn, path(resources.continueTurn.path, id, turnId), {
+      freshContext: true,
+    }),
+  cancelTurn: (id: string, turnId: string) =>
+    request(resources.cancelTurn, path(resources.cancelTurn.path, id, turnId)),
+  decidePermission: (id: string, turnId: string, permissionId: string, optionId: string) =>
+    request(
+      resources.decidePermission,
+      path(resources.decidePermission.path, id, turnId, permissionId),
+      { optionId },
+    ),
+  watchConversation(id: string, receive: (data: Snapshot) => void, failed: () => void) {
+    let source: EventSource,
+      retry: ReturnType<typeof setTimeout>,
+      closed = false;
+    function connect() {
+      clearTimeout(retry);
+      source?.close();
+      if (closed) return;
+      const current = (source = new EventSource(path(resources.conversationEvents.path, id)));
+      let cursor: number | undefined;
+      function reset() {
+        if (closed || source !== current) return;
+        current.close();
+        failed();
+        retry = setTimeout(connect, 1000);
+      }
+      for (const kind of ["snapshot", "turn"]) {
+        current.addEventListener(kind, (event: MessageEvent<string>) => {
+          if (closed || source !== current) return;
+          try {
+            const data = (kind === "snapshot" ? snapshot : turnChange).parse(
+              JSON.parse(event.data),
+            );
+            if (
+              data.conversationId !== id ||
+              data.conversation.conversationId !== id ||
+              data.turns.some((t) => t.conversationId !== id)
+            )
+              return reset();
+            if (kind === "turn") {
+              if (cursor !== undefined && data.cursor <= cursor) return;
+              if (cursor === undefined || data.cursor !== cursor + 1) return reset();
+            }
+            cursor = data.cursor;
+            receive(data);
+          } catch {
+            reset();
+          }
+        });
+      }
+      current.onerror = reset;
+    }
+    connect();
+    window.addEventListener("focus", connect);
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      source.close();
+      window.removeEventListener("focus", connect);
+    };
+  },
   sendMessage: (id: string, text: string) =>
     request(
       resources.sendMessage,

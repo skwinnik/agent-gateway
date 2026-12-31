@@ -1,6 +1,8 @@
 import { EventEmitter } from "node:events";
 import type { Server } from "node:https";
 import {
+  sessionsProtocol,
+  subprotocol,
   runtimeProtocol,
   gatewayDeadline,
   maxRuntimeCalls,
@@ -8,10 +10,17 @@ import {
   type Request,
 } from "@agent-gateway/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { attach } from "./endpoint";
+import { attach, negotiate } from "./endpoint";
 import { Daemons } from "./daemons";
 import { Store } from "./store";
 
+test("registration selects the highest common protocol", () => {
+  expect(negotiate(new Set([subprotocol, runtimeProtocol, sessionsProtocol]))).toBe(
+    sessionsProtocol,
+  );
+  expect(negotiate(new Set([runtimeProtocol, subprotocol]))).toBe(runtimeProtocol);
+  expect(negotiate(new Set(["agent-gateway.v1.agents", subprotocol]))).toBe(subprotocol);
+});
 const server = new EventEmitter();
 vi.mock("ws", () => ({
   WebSocket: { OPEN: 1 },
@@ -226,4 +235,57 @@ test("committed deletion closes both peers and publishes once, even after late m
   pending.emit("close");
   expect(changed).toHaveBeenCalledOnce();
   expect(daemons.list().daemons).toEqual([]);
+});
+test("execution is fenced by acknowledgement and current registration alongside runtime calls", async () => {
+  endpoint.close();
+  const sessions = { connected: vi.fn(), receive: vi.fn(), disconnected: vi.fn() };
+  endpoint = attach({} as Server, "/ws", store as unknown as Store, { sessions });
+  const params = { ...identity, instanceId: crypto.randomUUID() };
+  const hello = Buffer.from(
+    JSON.stringify({ jsonrpc: "2.0", method: "sessions.instance", params }),
+  );
+  openPeer(sessionsProtocol, auth).emit("message", hello, false);
+  expect(sessions.connected).not.toHaveBeenCalled();
+  const ws = openPeer(sessionsProtocol, auth, register);
+  ws.emit("message", hello, false);
+  expect(sessions.connected).toHaveBeenCalledOnce();
+  const owner = {
+    ...params,
+    conversationId: crypto.randomUUID(),
+    environmentRevision: 1,
+    turnId: crypto.randomUUID(),
+  };
+  const data = Buffer.from(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      method: "sessions.progress",
+      params: { owner, sequence: 1, event: { kind: "text", text: "first" } },
+    }),
+  );
+  ws.emit("message", data, false);
+  const pending = endpoint.call(daemonId, "runtimes.check", { runtimeId: "work" });
+  vi.advanceTimersByTime(20000);
+  expect(ws.ping).toHaveBeenCalledOnce();
+  ws.emit("pong");
+  const { id } = JSON.parse(ws.send.mock.calls.at(-1)![0]);
+  ws.emit(
+    "message",
+    Buffer.from(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          runtimeId: "work",
+          revision: "a".repeat(64),
+          check: { protocolVersion: 1, capabilities: [] },
+        },
+      }),
+    ),
+    false,
+  );
+  await expect(pending).resolves.toMatchObject({ runtimeId: "work" });
+  openPeer(sessionsProtocol, auth, register);
+  ws.emit("message", data, false);
+  expect(sessions.receive).toHaveBeenCalledOnce();
+  expect(sessions.disconnected).toHaveBeenCalledOnce();
 });

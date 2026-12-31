@@ -1,4 +1,5 @@
-import { resources } from "./resources";
+import { Coordinator } from "./coordinator";
+import { resources, snapshot, turnChange } from "./resources";
 import { client } from "./client";
 import { z } from "zod";
 import {
@@ -26,6 +27,8 @@ const now = Date.parse("2026-01-01T10:00:00Z");
 const url = "wss://public.example/ws";
 const remote = vi.fn<RemoteCall>();
 let store: Store;
+let sessions: Coordinator;
+let registered = false;
 let dir: string;
 let db: DatabaseSync;
 let server: ReturnType<typeof management>;
@@ -39,7 +42,13 @@ beforeEach(async () => {
   store = new Store(file, () => now);
   db = new DatabaseSync(file);
   remote.mockReset();
-  server = management(new Daemons(store, url, () => undefined), store, remote);
+  registered = false;
+  sessions = new Coordinator(
+    store,
+    () => registered,
+    () => now,
+  );
+  server = management(new Daemons(store, url, () => undefined), store, remote, sessions);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
@@ -47,6 +56,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  server.endStreams();
   server.close();
   server.closeAllConnections();
   store.close();
@@ -760,7 +770,7 @@ test("send validates text, rejects other sources, and rolls back an incomplete p
 
 test("every agent and chat operation enforces listener trust and no-store", async () => {
   for (const route of Object.values(resources)) {
-    const target = base + route.path.replace(/\{\w+\}/, crypto.randomUUID());
+    const target = base + route.path.replace(/\{\w+\}/g, crypto.randomUUID());
     const method = route.method;
     const foreign = await fetch(target, { method, headers: { Origin: "https://foreign.example" } });
     expect(foreign.headers.get("cache-control")).toBe("no-store");
@@ -811,4 +821,274 @@ test("errors, application logs and daemon events never include chat data", async
   await reader.cancel();
   expect(data + JSON.stringify(logs.map((log) => log.mock.calls))).not.toContain(marker);
   expect(data).not.toContain(chat.conversationId);
+});
+function live() {
+  const agent = store.history.createAgent(binding());
+  const { conversationId: id } = store.history.createConversation(agent.agentId);
+  const identity = { daemonId: agent.daemonId, generation: 1, instanceId: crypto.randomUUID() };
+  const send = vi.fn((_command: import("@agent-gateway/protocol").SessionCommand) => true);
+  const peer = { identity, send };
+  const connect = () => {
+    registered = true;
+    sessions.connected(peer);
+  };
+  const target = "conversations/" + id + "/turns";
+  const input = { requestId: crypto.randomUUID(), text: "live" };
+  return { agent, id, peer, send, connect, target, input };
+}
+test("the queue survives cancellation, can be edited and resumes only at the expected head", async () => {
+  connectClient();
+  await verifyPublished(["enqueueMessage", "removeQueuedMessage", "resumeQueue"]);
+  const { id, connect, send, input } = live();
+  connect();
+  const active = await client.submitTurn(id, input.requestId, input.text);
+  const a = { requestId: crypto.randomUUID(), text: "waiting" };
+  const b = { requestId: crypto.randomUUID(), text: "later" };
+  await client.enqueueMessage(id, a);
+  await client.enqueueMessage(id, b);
+  await client.enqueueMessage(id, a);
+  await expect(client.enqueueMessage(id, { ...a, text: "changed" })).rejects.toMatchObject({
+    code: "request_conflict",
+  });
+  expect((await client.listTurns(id)).queue).toEqual([a, b]);
+  expect(send.mock.calls.filter(([c]) => c.method === "sessions.start")).toHaveLength(1);
+  await client.cancelTurn(id, active.turnId);
+  await expect(client.resumeQueue(id, b.requestId)).rejects.toMatchObject({
+    code: "turn_conflict",
+  });
+  await client.removeQueuedMessage(id, a.requestId);
+  await expect(client.resumeQueue(id, a.requestId)).rejects.toMatchObject({
+    code: "turn_conflict",
+  });
+  const resumed = await client.resumeQueue(id, b.requestId);
+  expect(resumed.requestId).toBe(b.requestId);
+  expect((await client.listTurns(id)).queue).toBeUndefined();
+  expect(store.history.conversation(id).messages.map((m) => m.text)).toEqual(["live", "later"]);
+});
+
+test("live route admission, duplicates, scoped IDs, conflicts and legacy simulation", async () => {
+  connectClient();
+  await verifyPublished([
+    "submitTurn",
+    "listTurns",
+    "getTurn",
+    "cancelTurn",
+    "continueTurn",
+    "decidePermission",
+  ]);
+  const { id, connect, send, target, input } = live();
+  for (const bad of [
+    { ...input, requestId: "invalid" },
+    { ...input, text: " " },
+    { ...input, text: "x".repeat(16385) },
+    { ...input, text: "\0" },
+    { ...input, env: {} },
+    { ...input, text: "\u0001".repeat(16000) + "x" },
+  ])
+    await failure(await write(target, bad), 400, "invalid_request");
+  await failure(await write(target, input), 503, "daemon_unavailable");
+  registered = true;
+  await failure(await write(target, input), 503, "unsupported_daemon");
+  expect(store.history.conversation(id).messages).toEqual([]);
+  connect();
+  const accepted = await write(target, input);
+  expect(accepted.status).toBe(202);
+  const turn = await accepted.json();
+  const duplicate = await write(target, input);
+  expect(duplicate.status).toBe(200);
+  expect(await duplicate.json()).toEqual(turn);
+  expect(await client.submitTurn(id, input.requestId, input.text)).toEqual(turn);
+  expect(await client.getTurn(id, turn.turnId)).toEqual(turn);
+  expect(await client.listTurns(id)).toEqual({ availability: "available", turns: [turn] });
+  await failure(await write(target, { ...input, text: "other" }), 409, "request_conflict");
+  await failure(
+    await write(target, { ...input, requestId: crypto.randomUUID() }),
+    409,
+    "turn_in_progress",
+  );
+  await expect(client.getTurn(crypto.randomUUID(), turn.turnId)).rejects.toMatchObject({
+    code: "turn_not_found",
+  });
+  expect((await write("conversations/" + id + "/messages", { text: "demo" })).status).toBe(201);
+  expect(send).toHaveBeenCalledOnce();
+});
+test("no start after storage failure, permanent lock or non-Web access", async () => {
+  const { agent, connect, send, target, input } = live();
+  connect();
+  db.exec(
+    "CREATE TRIGGER reject_turn AFTER INSERT ON turns BEGIN SELECT RAISE(ABORT,'PRIVATE'); END",
+  );
+  await failure(await write(target, input), 500, "internal_error");
+  db.exec("DROP TRIGGER reject_turn; UPDATE conversations SET source='external'");
+  await failure(await write(target, input), 409, "source_read_only");
+  db.exec("UPDATE conversations SET source='web'");
+  store.history.deleteAgent(agent.agentId);
+  await failure(await write(target, input), 409, "conversation_read_only");
+  expect(send).not.toHaveBeenCalled();
+});
+test("only winning HTTP controls reach the owner and Stop keeps the actual result", async () => {
+  connectClient();
+  const { id, connect, send, target, input } = live();
+  connect();
+  const { turnId } = await client.submitTurn(id, input.requestId, input.text);
+  const owner = store.turns.identity(store.turns.row(turnId)!);
+  const session = { sessionId: "one", bindingId: crypto.randomUUID() };
+  store.turns.apply({ owner, sequence: 1, event: { kind: "ready", session } });
+  const permissionId = crypto.randomUUID();
+  store.turns.apply({
+    owner,
+    sequence: 2,
+    event: {
+      kind: "permission",
+      permission: {
+        permissionId,
+        expiresAt: now + 1000,
+        tool: { toolCallId: "tool", title: "Read" },
+        options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }],
+      },
+    },
+  });
+  const path = target + "/" + turnId + "/permissions/" + permissionId;
+  await failure(await write(path, { optionId: "other" }), 400, "invalid_request");
+  await failure(await write(path, { optionId: "yes", allow: true }), 400, "invalid_request");
+  const responses = await Promise.all([
+    write(path, { optionId: "yes" }),
+    write(path, { optionId: "yes" }),
+  ]);
+  expect(responses.map((r) => r.status).sort((a, b) => a - b)).toEqual([202, 409]);
+  expect(send.mock.calls.filter(([c]) => c.method === "sessions.decide")).toHaveLength(1);
+  await failure(await write(target + "/" + turnId + "/cancel", {}), 400, "invalid_request");
+  expect((await client.cancelTurn(id, turnId)).state).toBe("cancelling");
+  store.turns.apply({ owner, sequence: 3, event: { kind: "stopped", reason: "end_turn" } });
+  await expect(client.cancelTurn(id, turnId)).rejects.toMatchObject({ code: "turn_conflict" });
+  const next = await client.submitTurn(id, crypto.randomUUID(), "later");
+  store.turns.apply({
+    owner: { ...owner, turnId: next.turnId },
+    sequence: 1,
+    event: { kind: "lost", bindingId: session.bindingId },
+  });
+  await failure(
+    await write(target + "/" + next.turnId + "/continue", { freshContext: false }),
+    400,
+    "invalid_request",
+  );
+  expect((await client.continueTurn(id, next.turnId)).state).toBe("preparing");
+  await expect(client.continueTurn(id, next.turnId)).rejects.toMatchObject({
+    code: "turn_conflict",
+  });
+  expect(send.mock.calls.filter(([c]) => c.method === "sessions.continue")).toHaveLength(1);
+});
+test("permission expiry and mismatches fail before dispatch", async () => {
+  connectClient();
+  const { id, connect, send, input } = live();
+  connect();
+  const { turnId } = await client.submitTurn(id, input.requestId, input.text);
+  const owner = store.turns.identity(store.turns.row(turnId)!);
+  store.turns.apply({
+    owner,
+    sequence: 1,
+    event: { kind: "ready", session: { sessionId: "s", bindingId: crypto.randomUUID() } },
+  });
+  const permissionId = crypto.randomUUID();
+  store.turns.apply({
+    owner,
+    sequence: 2,
+    event: {
+      kind: "permission",
+      permission: {
+        permissionId,
+        expiresAt: now + 50,
+        tool: { toolCallId: "tool", title: "Read" },
+        options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }],
+      },
+    },
+  });
+  db.exec("UPDATE turnPermissions SET expiresAt=1");
+  await expect(client.decidePermission(id, turnId, permissionId, "yes")).rejects.toMatchObject({
+    code: "permission_conflict",
+  });
+  await expect(
+    client.decidePermission(id, turnId, crypto.randomUUID(), "yes"),
+  ).rejects.toMatchObject({ code: "permission_not_found" });
+  expect(send).toHaveBeenCalledOnce();
+});
+test("scoped snapshots and changes reach two observers and recover missed state", async () => {
+  const { agent, id, connect, target, input } = live();
+  connect();
+  const other = store.history.createConversation(agent.agentId);
+  async function observe(id: string) {
+    const response = await fetch(base + "/api/v1/conversations/" + id + "/events");
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    return {
+      close: () => reader.cancel(),
+      async read() {
+        while (!buffer.includes("\n\n")) {
+          const next = await reader.read();
+          if (next.done) throw Error("ended");
+          buffer += next.value;
+        }
+        const [frame, ...rest] = buffer.split("\n\n");
+        buffer = rest.join("\n\n");
+        const [event, data] = frame.split("\n");
+        return (event === "event: snapshot" ? snapshot : turnChange).parse(
+          JSON.parse(data.slice(6)),
+        );
+      },
+    };
+  }
+  const a = await observe(id),
+    b = await observe(id),
+    c = await observe(other.conversationId);
+  const initial = await a.read();
+  expect(await b.read()).toEqual(initial);
+  expect((await c.read()).turns).toEqual([]);
+  const accepted = await write(target, input);
+  const { turnId } = await accepted.json();
+  const change = await a.read();
+  expect(change).toMatchObject({ turnId, conversationId: id, cursor: initial.cursor + 1 });
+  expect(await b.read()).toEqual(change);
+  await a.close();
+  store.history.send(id, "canary", () => "demo");
+  const after = await b.read();
+  expect(after.cursor).toBe(change.cursor + 1);
+  const resumed = await observe(id);
+  expect(await resumed.read()).toEqual(after);
+  const pending = { requestId: crypto.randomUUID(), text: "queue canary" };
+  sessions.enqueue(id, pending);
+  const update = await b.read();
+  expect(update.queue).toEqual([pending]);
+  expect(await resumed.read()).toEqual(update);
+  const reloaded = await observe(id);
+  expect(await reloaded.read()).toEqual(update);
+  await reloaded.close();
+  store.history.send(other.conversationId, "unrelated", () => "test");
+  expect(JSON.stringify(await c.read())).not.toContain("canary");
+  await Promise.all([b.close(), c.close(), resumed.close()]);
+  expect(store.turns.pending()).toHaveLength(1);
+});
+test("event schemas and live errors are published without exposing private data", async () => {
+  const spec = await (await fetch(base + "/api/v1/openapi.json")).json();
+  const shape =
+    spec.paths[resources.conversationEvents.path].get.responses[200].content["text/event-stream"][
+      "x-event-data-schema"
+    ];
+  expect(shape).toEqual({ snapshot: z.toJSONSchema(snapshot), turn: z.toJSONSchema(turnChange) });
+  expect(
+    spec.paths[resources.decidePermission.path].post.parameters.map(
+      (p: { name: string }) => p.name,
+    ),
+  ).toEqual(["conversationId", "turnId", "permissionId"]);
+  const log = vi.spyOn(console, "error");
+  const { connect, target, input } = live();
+  connect();
+  const marker = "PRIVATE-PROMPT";
+  const invalid = await write(target, { ...input, text: marker, env: { key: marker } });
+  const events = await fetch(base + "/api/v1/events");
+  const reader = events.body!.getReader();
+  const content = new TextDecoder().decode((await reader.read()).value);
+  await reader.cancel();
+  expect(content + (await invalid.text()) + JSON.stringify(log.mock.calls)).not.toContain(marker);
 });

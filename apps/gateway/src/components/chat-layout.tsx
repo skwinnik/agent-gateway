@@ -12,7 +12,7 @@ export function ChatLayout({ thread, children }: { thread?: ReactNode; children:
           </span>
           <h2 className="text-lg font-semibold">Select a chat</h2>
           <p className="max-w-72 leading-6 text-muted-foreground">
-            Review a conversation or start a new Web chat with simulated replies.
+            Review a conversation or start a live Web chat with an agent.
           </p>
         </div>
       )}

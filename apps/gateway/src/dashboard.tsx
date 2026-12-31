@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { CircleAlert, Server } from "lucide-react";
-import { Agents } from "./components/agents";
 import { ChatsSkeleton } from "./components/chat-layout";
 import { TableSkeleton } from "./components/loading";
 import { client } from "./client";
@@ -14,6 +13,7 @@ import { Button } from "./components/ui/button";
 import { useIsMobile } from "./hooks/use-mobile";
 import { useNavigation } from "./navigation";
 
+const Agents = lazy(async () => ({ default: (await import("./components/agents")).Agents }));
 const Chats = lazy(async () => ({ default: (await import("./components/chats")).Chats }));
 
 function Empty() {
@@ -71,7 +71,9 @@ export function Dashboard() {
           }
         >
           {route.page === "agents" ? (
-            <Agents daemons={daemons} />
+            <Suspense fallback={<TableSkeleton label="agents" />}>
+              <Agents daemons={daemons} />
+            </Suspense>
           ) : route.page === "chats" ? (
             <Suspense fallback={<ChatsSkeleton hasThread={!!route.id} />}>
               <Chats />

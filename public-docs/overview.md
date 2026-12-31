@@ -26,7 +26,10 @@ program without opening a session or checking provider access.
 
 [Configure an agent](agents.md) to use a runtime and workspace on that host.
 Open [Agents](http://127.0.0.1:8080/#/agents) to manage bindings and start
-independent Web chats. Replies are simulated at the gateway.
+independent Web chats. **Sending now runs the configured program on the host.**
+It can change files and incur provider charges. Back up the stopped gateway's
+database before upgrading. Upgrade the dashboard and gateway together, then
+upgrade daemons for live sends. Older daemons can still connect.
 
 [Delete a daemon from the gateway](daemon-setup.md#delete-a-daemon-from-the-gateway)
 to retire a host or discard a pending registration. To keep the ID for
@@ -36,5 +39,5 @@ later use, [revoke access](daemon-setup.md#check-or-restore-access).
 container or install a background service. The macOS LaunchAgent starts
 at desktop login without sudo. The Linux systemd service starts at boot.
 
-[Review chats](chats.md) to inspect original environments, find simulated
-exchanges or restore archived history.
+[Review chats](chats.md) to inspect original environments, review tool requests,
+manage interruptions and find earlier Demo replies.

@@ -3,9 +3,18 @@ import type { IncomingMessage } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import {
   codes,
+  sessionFrame,
+  sessionReply,
+  sessionLimits,
+  sameInstance,
+  type Instance,
+  type SessionReply,
+  type SessionCommand,
   maxMessage,
   maxRuntimeMessage,
   runtimeProtocol,
+  sessionsProtocol,
+  supportsRuntimes,
   RuntimeError,
   type RuntimeMethod,
   request,
@@ -17,6 +26,17 @@ import type { Registration } from "./daemons";
 import { Remote } from "./remote";
 import { GatewayError, type Identity, type Store } from "./store";
 
+export type SessionPeer = { identity: Instance; send: (command: SessionCommand) => boolean };
+export type SessionListener = {
+  invalidated?: (id: string) => void;
+  connected(peer: SessionPeer): void;
+  disconnected(peer: SessionPeer): void;
+  receive(peer: SessionPeer, message: SessionReply): void;
+};
+export function negotiate(protocols: Set<string>) {
+  return [sessionsProtocol, runtimeProtocol, subprotocol].find((p) => protocols.has(p)) ?? false;
+}
+
 export function attach(
   server: Server,
   path: string,
@@ -26,17 +46,25 @@ export function attach(
     rate = 8,
     heartbeat = 20_000,
     changed,
+    sessions,
   }: {
     timeout?: number;
     rate?: number;
     heartbeat?: number;
+    sessions?: SessionListener;
     changed?: () => void;
   } = {},
 ) {
-  const active = new Map<string, { ws: WebSocket; registration: Registration; remote: Remote }>();
+  const active = new Map<
+    string,
+    { ws: WebSocket; registration: Registration; remote: Remote; peer?: SessionPeer }
+  >();
   const authenticated = new Map<WebSocket, Identity>();
   store.onInvalidate = (id, reason) => {
-    active.get(id)?.remote.close();
+    sessions?.invalidated?.(id);
+    const current = active.get(id);
+    current?.remote.close();
+    if (current?.peer) sessions?.disconnected(current.peer);
     const wasActive = active.delete(id);
     for (const [ws, identity] of authenticated) {
       if (identity.daemonId === id) ws.terminate();
@@ -62,9 +90,9 @@ export function attach(
     verifyClient: ({ req }: { req: IncomingMessage }) =>
       req.headers["sec-websocket-protocol"]
         ?.split(",")
-        .some((item) => [subprotocol, runtimeProtocol].includes(item.trim())) ?? false,
-    handleProtocols: (protocols) =>
-      protocols.has(runtimeProtocol) ? runtimeProtocol : subprotocol,
+        .some((item) => [subprotocol, runtimeProtocol, sessionsProtocol].includes(item.trim())) ??
+      false,
+    handleProtocols: negotiate,
   });
   wss.on("connection", (ws) => {
     const remote = new Remote(ws);
@@ -84,14 +112,62 @@ export function attach(
       authenticated.delete(ws);
       clearTimeout(deadline);
       if (identity && active.get(identity.daemonId)?.ws === ws) {
+        const current = active.get(identity.daemonId);
         active.delete(identity.daemonId);
+        if (current?.peer) sessions?.disconnected(current.peer);
         changed?.();
       }
     });
     ws.on("message", (data, binary) => {
       if (ws.readyState !== WebSocket.OPEN) return;
-      if (registered && ws.protocol === runtimeProtocol) {
+      if (registered && supportsRuntimes(ws.protocol)) {
         if (binary || !Buffer.isBuffer(data)) return ws.terminate();
+        const current = identity && active.get(identity.daemonId);
+        if (!identity || !current || current.ws !== ws) return;
+        if (ws.protocol === sessionsProtocol) {
+          try {
+            const value = JSON.parse(data.toString());
+            if (value?.method || String(value?.id).startsWith("s:")) {
+              const message = sessionFrame(sessionReply, data.toString());
+              if ("method" in message && message.method === "sessions.instance") {
+                const { params } = message;
+                if (
+                  current.peer ||
+                  params.daemonId !== identity.daemonId ||
+                  params.generation !== identity.generation
+                )
+                  return ws.terminate();
+                current.peer = {
+                  identity: params,
+                  send(command) {
+                    if (active.get(params.daemonId) !== current || ws.readyState !== WebSocket.OPEN)
+                      return false;
+                    const frame = JSON.stringify(command);
+                    if (
+                      Buffer.byteLength(frame) > sessionLimits.frame ||
+                      ws.bufferedAmount > sessionLimits.buffer
+                    )
+                      return false;
+                    ws.send(frame);
+                    return true;
+                  },
+                };
+                sessions?.connected(current.peer);
+              } else if (
+                current.peer &&
+                sameInstance(
+                  current.peer.identity,
+                  "result" in message ? message.result.owner : message.params.owner,
+                )
+              ) {
+                sessions?.receive(current.peer, message);
+              }
+              return;
+            }
+          } catch {
+            return ws.terminate();
+          }
+        }
         return remote.receive(data);
       }
       if (Buffer.isBuffer(data) && data.length > maxMessage) return ws.terminate();
@@ -114,7 +190,7 @@ export function attach(
         }
         id = rpc.id;
         const envelope = { jsonrpc: "2.0", id } as const;
-        if (!identity && rpc.method === "daemon.enroll") {
+        if (!identity && rpc.method === "daemon.enroll" && ws.protocol === subprotocol) {
           const result = store.redeem(rpc.params.token, rpc.params.expectedDaemonId);
           send({ ...envelope, result });
           ws.close();
@@ -129,8 +205,11 @@ export function attach(
           clearTimeout(deadline);
           const previous = active.get(identity.daemonId);
           active.set(identity.daemonId, { ws, registration: rpc.params, remote });
+          if (previous?.peer) sessions?.disconnected(previous.peer);
           previous?.remote.close();
           previous?.ws.terminate();
+          if (ws.protocol === sessionsProtocol)
+            ws.send(JSON.stringify({ jsonrpc: "2.0", method: "sessions.hello", params: identity }));
           changed?.();
         } else throw new GatewayError("protocol");
       } catch (error) {

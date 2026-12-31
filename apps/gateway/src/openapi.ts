@@ -6,7 +6,7 @@ import {
   maxRuntimeBody,
 } from "@agent-gateway/protocol";
 import { z } from "zod";
-import { filters, historyFailures, resources, resourceId } from "./resources";
+import { turnChange, filters, historyFailures, resources, resourceId } from "./resources";
 import {
   api,
   failures,
@@ -173,12 +173,82 @@ for (const method of runtimeMethods) {
   };
 }
 
+const conversationId = "c50f7b19-b426-48d3-83a2-808a31fc9987";
+const createdAt = "2026-01-01T00:00:00.000Z";
+const initial = resources.conversationEvents.result.parse({
+  conversationId,
+  availability: "available",
+  cursor: 0,
+  turns: [],
+  conversation: {
+    conversationId,
+    agentId: "2dfa85a5-16b2-4c0a-b6a6-fb8cf2518b06",
+    agentName: "Developer",
+    source: "web",
+    status: "active",
+    canSend: true,
+    title: null,
+    preview: null,
+    archivedAt: null,
+    lastActivityAt: createdAt,
+    createdAt,
+    agentDeleted: false,
+    agentAvailable: true,
+    readOnlyReason: null,
+    messageCount: 0,
+    messages: [],
+    snapshot: {
+      daemonId: "e3460132-1c70-4d55-ae05-3b0261dda992",
+      workspace: "/srv/app",
+      runtimeId: "work",
+      daemonName: "Studio",
+      environmentRevision: 1,
+    },
+  },
+});
+const { text, requestId } = resources.submitTurn.example;
+const messageId = "376eac57-08d0-41f3-8930-825003d777b5";
+const turnId = "432a07b4-c4c8-4eda-85c6-5673bb0a85e3";
+const accepted = turnChange.parse({
+  ...initial,
+  cursor: 1,
+  turnId,
+  conversation: {
+    ...initial.conversation,
+    title: text,
+    preview: text,
+    messageCount: 1,
+    messages: [{ messageId, role: "user", text, simulated: false, createdAt }],
+  },
+  turns: [
+    {
+      turnId,
+      conversationId,
+      requestId,
+      userMessageId: messageId,
+      state: "preparing",
+      messageIds: [messageId],
+      createdAt,
+      updatedAt: createdAt,
+      finishedAt: null,
+      tools: [],
+      permissions: [],
+      freshContext: false,
+      promptAuthorized: false,
+      reconnecting: false,
+      choiceBy: null,
+      stopReason: null,
+      failure: null,
+    },
+  ],
+});
+
 for (const [operationId, route] of Object.entries(resources)) {
   const { path, method, summary, status, result } = route;
   const parameters: { name: string; in: string; required: boolean; schema: unknown }[] = [];
   const key = path.match(/\{(\w+)\}/)?.[1];
-  if (key)
-    parameters.push({ name: key, in: "path", required: true, schema: z.toJSONSchema(resourceId) });
+  for (const [, name] of path.matchAll(/\{(\w+)\}/g))
+    parameters.push({ name, in: "path", required: true, schema: z.toJSONSchema(resourceId) });
   const saving = route === resources.createAgent || route === resources.editAgent;
   if (route === resources.listConversations)
     for (const [name, schema] of Object.entries(filters.shape))
@@ -190,6 +260,39 @@ for (const [operationId, route] of Object.entries(resources)) {
       });
   const codes: Record<string, readonly [number, string]> = {
     ...(saving && runtimeFailures),
+    ...(path.includes("/queue") && {
+      source_read_only: historyFailures.source_read_only,
+      conversation_read_only: historyFailures.conversation_read_only,
+      ...(route === resources.resumeQueue && {
+        turn_conflict: historyFailures.turn_conflict,
+        turn_in_progress: historyFailures.turn_in_progress,
+        daemon_unavailable: runtimeFailures.daemon_unavailable,
+        unsupported_daemon: runtimeFailures.unsupported_daemon,
+      }),
+      ...(route === resources.enqueueMessage && {
+        request_conflict: historyFailures.request_conflict,
+      }),
+    }),
+    ...(path.includes("/turns") && {
+      ...(path.includes("{turnId}") && { turn_not_found: historyFailures.turn_not_found }),
+      ...(method === "POST" && { turn_conflict: historyFailures.turn_conflict }),
+      ...(route === resources.decidePermission && {
+        permission_not_found: historyFailures.permission_not_found,
+        permission_conflict: historyFailures.permission_conflict,
+      }),
+      ...(route === resources.submitTurn && {
+        request_conflict: historyFailures.request_conflict,
+        queue_pending: historyFailures.queue_pending,
+        turn_in_progress: historyFailures.turn_in_progress,
+      }),
+      ...(method === "POST" &&
+        route !== resources.cancelTurn && {
+          source_read_only: historyFailures.source_read_only,
+          conversation_read_only: historyFailures.conversation_read_only,
+          daemon_unavailable: runtimeFailures.daemon_unavailable,
+          unsupported_daemon: runtimeFailures.unsupported_daemon,
+        }),
+    }),
     invalid_request: [400, "Check the ID, query and JSON fields."],
     ...(saving && { daemon_not_found: [404, failures[404].message] }),
     ...(key === "agentId" && { agent_not_found: historyFailures.agent_not_found }),
@@ -210,10 +313,33 @@ for (const [operationId, route] of Object.entries(resources)) {
     ...common,
     [status]: {
       description: summary,
-      ...(status !== 204 && { content: json(result) }),
+      ...(status !== 204 && {
+        content:
+          route === resources.conversationEvents
+            ? {
+                "text/event-stream": {
+                  schema: {
+                    type: "string",
+                    description:
+                      "Snapshots and turn events replace the conversation, turns and waiting messages. An omitted queue is empty. Reconnect for a snapshot on gaps.",
+                  },
+                  "x-event-data-schema": {
+                    snapshot: z.toJSONSchema(result),
+                    turn: z.toJSONSchema(turnChange),
+                  },
+                  example: `event: snapshot\ndata: ${JSON.stringify(initial)}\n\nevent: turn\ndata: ${JSON.stringify(accepted)}\n\n`,
+                },
+              }
+            : json(result),
+      }),
       headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
     },
   };
+  if (route === resources.submitTurn)
+    responses[200] = {
+      description: "Existing request with identical text. No second dispatch.",
+      content: json(result),
+    };
   for (const errorStatus of new Set(Object.values(codes).map(([s]) => s))) {
     const entries = Object.entries(codes).filter(([, [s]]) => s === errorStatus);
     responses[errorStatus] = {

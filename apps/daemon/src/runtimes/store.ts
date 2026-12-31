@@ -36,7 +36,7 @@ export function uniqueJson(text: string): unknown {
 }
 
 const limit = 1024 * 1024;
-function readPrivateText(host: Host, path: string, maxBytes: number) {
+export function readPrivateText(host: Host, path: string, maxBytes: number) {
   if (!privatePath(host, host.dir, true) || !privatePath(host, path)) return;
   // Validate the opened file too, in case an editor replaced the path.
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
