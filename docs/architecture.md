@@ -1,9 +1,11 @@
 # Agent Gateway architecture
 
 Agent Gateway connects to daemons on remote hosts. Each daemon manages
-**Runtimes**, saved definitions for launching ACP programs. Operators can
-configure runtimes, check ACP compatibility, bind gateway **Agents** and
-run them in durable Web conversations.
+**Runtimes**, saved definitions for launching ACP programs.
+
+An **operator** is a person who manages Agent Gateway through its dashboard,
+management API, or CLI. Operators can configure runtimes, check ACP
+compatibility, bind gateway **Agents** and run them in durable Web conversations.
 
 The gateway will handle channel routing and access to integrations.
 Telegram is the first planned external channel. The diagram and component
