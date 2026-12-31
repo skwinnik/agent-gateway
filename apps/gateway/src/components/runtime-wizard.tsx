@@ -10,10 +10,17 @@ import {
 } from "@agent-gateway/protocol";
 import { client } from "../client";
 import type { Daemon } from "../contract";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import {
+  Alert,
+  Button,
+  DialogDescription,
+  DialogTitle,
+  Input,
+  Radio,
+  SearchInput,
+  SegmentedControl,
+} from "@agent-gateway/ui-kit";
 import { ChoicesSkeleton } from "./loading";
-import { DialogTitle, DialogDescription } from "./ui/dialog";
 
 type Choice = {
   input: Selection;
@@ -268,32 +275,27 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
           />
         </label>
         {validateId && idError && (
-          <p id={idErrorId} role="alert" className="mt-1.5 text-xs text-destructive">
+          <Alert id={idErrorId} tone="danger" className="mt-1.5 text-xs">
             {idError}
-          </p>
+          </Alert>
         )}
-        <div className="my-4 flex flex-wrap gap-1 rounded-lg bg-muted p-1">
-          {sources.map((item) => (
-            <button
-              key={item}
-              aria-pressed={item === source}
-              onClick={() => {
-                if (item !== source) change(item);
-              }}
-              className="flex-1 rounded-md px-2 py-1.5 font-medium text-muted-foreground aria-pressed:bg-white aria-pressed:text-foreground aria-pressed:shadow-xs"
-            >
-              {item}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          label="Runtime source"
+          className="my-4"
+          stretch
+          options={sources}
+          value={source}
+          onChange={change}
+        />
         {source === "Custom" ? (
           <Custom edit={setChoice} />
         ) : (
           <>
             <div className="mb-2 flex items-center justify-end gap-2">
               {source === "ACP Registry" && (
-                <Input
-                  aria-label="Search Registry"
+                <SearchInput
+                  className="w-full"
+                  label="Search Registry"
                   placeholder="Search Registry"
                   value={filter}
                   onChange={(e) => {
@@ -318,10 +320,9 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
                   className="flex items-center rounded-lg border has-checked:border-primary has-checked:bg-blue-50/60 has-focus-visible:ring-2 has-focus-visible:ring-ring"
                 >
                   <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 p-3 has-disabled:cursor-default">
-                    <input
-                      type="radio"
+                    <Radio
                       name="choice"
-                      className="mt-1 shrink-0 accent-primary"
+                      className="mt-1"
                       disabled={!!c.reason}
                       checked={choice === c}
                       onChange={() => setChoice(c)}
@@ -352,7 +353,7 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
               ))}
               {hints.map(({ base, registryId }) => (
                 <div key={base} className="flex items-start gap-3 rounded-lg border p-3">
-                  <input type="radio" disabled aria-label={base} className="mt-1 shrink-0" />
+                  <Radio disabled aria-label={base} className="mt-1" />
                   <div className="flex grow flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <div className="grid gap-1">
                       <span className="font-medium">{base}</span>
@@ -390,11 +391,7 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
           </p>
         </>
       )}
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <Alert tone="danger">{error}</Alert>}
       <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
         <Button disabled={busy} variant="ghost" onClick={cancel}>
           Cancel

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleCheck, Clock, Copy, Plus, Settings, Terminal } from "lucide-react";
 import { client, DaemonNotFound } from "../client";
 import { creation, type Created, type Creation, type Daemon } from "../contract";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
 import {
+  Alert,
+  Button,
   Dialog,
   DialogClose,
   DialogContent,
@@ -13,7 +13,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "./ui/dialog";
+  Input,
+  Radio,
+  Textarea,
+} from "@agent-gateway/ui-kit";
 
 type Props = {
   daemons: Daemon[];
@@ -149,9 +152,9 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
               }}
             />
             {invalid && (
-              <p role="alert" className="mt-2 text-destructive">
+              <Alert tone="danger" className="mt-2">
                 Enter a nonblank name of up to 128 characters without control characters.
-              </p>
+              </Alert>
             )}
           </div>
           <fieldset className="grid gap-2" disabled={sending}>
@@ -171,9 +174,8 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
                     {description}
                   </span>
                 </span>
-                <input
-                  className="size-4 shrink-0 accent-primary"
-                  type="radio"
+                <Radio
+                  className="size-4"
                   name="mode"
                   value={value}
                   checked={mode === value}
@@ -272,11 +274,11 @@ function Command({ created, live }: { created: Created; live: boolean }) {
         </DialogDescription>
       </DialogHeader>
       <div className="grid min-w-0 gap-3">
-        <textarea
+        <Textarea
           ref={field}
           readOnly
           aria-label="Connection command"
-          className="h-36 w-full resize-none rounded-lg bg-slate-950 p-4 font-mono text-[13px] leading-5 break-all text-slate-50 selection:bg-blue-700"
+          className="h-36 resize-none border-0 bg-slate-950 p-4 font-mono text-[13px] leading-5 break-all text-slate-50 selection:bg-blue-700"
           value={created.command}
           onFocus={(event) => event.target.select()}
         />

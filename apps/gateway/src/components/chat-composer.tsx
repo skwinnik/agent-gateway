@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ComposerPrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import { ListPlus, X } from "lucide-react";
 import type { QueuedMessage } from "../resources";
-import { Button } from "./ui/button";
+import { Button } from "@agent-gateway/ui-kit";
 
 export function MessageInput({
   afterDemo,

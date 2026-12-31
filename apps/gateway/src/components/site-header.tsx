@@ -1,6 +1,5 @@
 import { PanelLeft } from "lucide-react";
-import { Button } from "./ui/button";
-import { Separator } from "./ui/separator";
+import { Button, Separator } from "@agent-gateway/ui-kit";
 
 export function SiteHeader({ toggle, live }: { toggle: () => void; live: boolean | undefined }) {
   return (

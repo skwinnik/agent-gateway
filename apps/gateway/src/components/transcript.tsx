@@ -13,7 +13,7 @@ import type { Audit, Conversation, Message, Snapshot, Turn } from "../resources"
 import { MessageInput, MessageQueue } from "./chat-composer";
 import { Activity, Review, visible } from "./turn-details";
 import { isWritable } from "./chat-details";
-import { Button } from "./ui/button";
+import { Alert, Button } from "@agent-gateway/ui-kit";
 
 function convertMessage(message: Message) {
   return {
@@ -314,9 +314,9 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
           </div>
         </ThreadPrimitive.Viewport>
         {error && (
-          <p role="alert" className="mx-auto max-w-3xl px-5 py-2 text-destructive">
+          <Alert tone="danger" className="mx-auto max-w-3xl px-5 py-2">
             {error}
-          </p>
+          </Alert>
         )}
         {controls && (
           <div className="mx-auto w-full max-w-3xl px-4 pb-4 sm:px-8">

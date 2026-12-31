@@ -1,0 +1,75 @@
+// @vitest-environment happy-dom
+import { createElement as h } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { Dialog, DialogContent, DialogTitle, Select } from "@agent-gateway/ui-kit";
+
+afterEach(cleanup);
+
+function mount(disabled = false) {
+  const change = vi.fn();
+  const submit = vi.fn((event: Event) => event.preventDefault());
+  const close = vi.fn();
+  render(
+    h(
+      Dialog,
+      { defaultOpen: true, onOpenChange: close },
+      h(
+        DialogContent,
+        { "aria-describedby": undefined },
+        h(DialogTitle, null, "Environment"),
+        h(
+          "form",
+          { onSubmit: (event) => submit(event.nativeEvent) },
+          h(Select, {
+            label: "Agent",
+            placeholder: "Pick one",
+            disabled,
+            options: [
+              { value: "first", label: "Developer", detail: "Local" },
+              { value: "second", label: "Developer", detail: "Remote" },
+            ],
+            onChange: change,
+          }),
+        ),
+      ),
+    ),
+  );
+  return { trigger: screen.getByRole("combobox"), change, submit, close };
+}
+
+test("pointer selection uses the option ID and restores focus inside the dialog", async () => {
+  const { trigger, change, submit, close } = mount();
+  expect(trigger.getAttribute("type")).toBe("button");
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
+  fireEvent.click(await screen.findByRole("option", { name: /Developer.*Remote/ }));
+  expect(change).toHaveBeenCalledExactlyOnceWith("second");
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(close).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+test("keyboard selection and Escape close only the list without submitting", async () => {
+  const { trigger, change, submit, close } = mount();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const first = await screen.findByRole("option", { name: /Local/ });
+  fireEvent.keyDown(first, { key: "Enter" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(change).toHaveBeenCalledExactlyOnceWith("first");
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  const list = await screen.findByRole("listbox");
+  fireEvent.keyDown(list, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+  expect(change).toHaveBeenCalledOnce();
+  expect(close).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+test("disabled controls cannot open the list", () => {
+  const { trigger, change } = mount(true);
+  expect(trigger.hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+});

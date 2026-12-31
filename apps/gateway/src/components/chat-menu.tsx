@@ -1,12 +1,21 @@
 import { useState } from "react";
-import { DropdownMenu } from "radix-ui";
 import { Archive, ArchiveRestore, Ellipsis, Pencil } from "lucide-react";
 import { client } from "../client";
 import { name } from "../contract";
 import type { Metadata, Summary } from "../resources";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "./ui/dialog";
+import {
+  Alert,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Input,
+} from "@agent-gateway/ui-kit";
 
 export function ChatMenu({ chat, changed }: { chat: Summary; changed: (id: string) => void }) {
   const [rename, setRename] = useState(false);
@@ -28,12 +37,10 @@ export function ChatMenu({ chat, changed }: { chat: Summary; changed: (id: strin
       changed(chat.conversationId);
     }
   }
-  const item =
-    "flex items-center gap-2 rounded-md p-2 text-sm outline-none cursor-pointer focus:bg-muted [&_svg]:size-4";
   return (
     <>
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
           <Button
             disabled={pending}
             size="icon-sm"
@@ -43,42 +50,32 @@ export function ChatMenu({ chat, changed }: { chat: Summary; changed: (id: strin
           >
             <Ellipsis />
           </Button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content
-            align="end"
-            sideOffset={4}
-            className="z-50 min-w-36 rounded-lg border bg-white p-1 shadow-md"
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            onSelect={() => {
+              setTitle(chat.title ?? "");
+              setRename(true);
+            }}
           >
-            <DropdownMenu.Item
-              className={item}
-              onSelect={() => {
-                setTitle(chat.title ?? "");
-                setRename(true);
-              }}
-            >
-              <Pencil />
-              Rename
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className={item}
-              onSelect={() => void save({ archived: !chat.archivedAt })}
-            >
-              {chat.archivedAt ? (
-                <>
-                  <ArchiveRestore />
-                  Unarchive
-                </>
-              ) : (
-                <>
-                  <Archive />
-                  Archive
-                </>
-              )}
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
+            <Pencil />
+            Rename
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void save({ archived: !chat.archivedAt })}>
+            {chat.archivedAt ? (
+              <>
+                <ArchiveRestore />
+                Unarchive
+              </>
+            ) : (
+              <>
+                <Archive />
+                Archive
+              </>
+            )}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <Dialog
         open={rename || error}
         onOpenChange={(open) => {
@@ -90,9 +87,7 @@ export function ChatMenu({ chat, changed }: { chat: Summary; changed: (id: strin
       >
         <DialogContent aria-describedby={undefined}>
           <DialogTitle>{rename ? "Rename chat" : "Could not confirm the change"}</DialogTitle>
-          {error && (
-            <p role="alert">Check the current title and archive state before trying again.</p>
-          )}
+          {error && <Alert>Check the current title and archive state before trying again.</Alert>}
           {rename && (
             <form
               className="grid gap-5"

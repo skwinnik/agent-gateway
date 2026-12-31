@@ -4,9 +4,7 @@ import { client, ManagementError } from "../client";
 import type { Agent } from "../resources";
 import { settings, type Bot, type Group, type Settings, type Topic } from "../telegram/policy";
 import { ReadinessPanel, Detect } from "./telegram-checks";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Select } from "./ui/select";
+import { Alert, Button, Checkbox, Input, Select } from "@agent-gateway/ui-kit";
 
 const panel = "grid min-w-0 gap-4 rounded-xl border p-4 shadow-xs sm:p-6";
 const grid = "grid min-w-0 gap-4 md:grid-cols-2";
@@ -168,8 +166,7 @@ function Rules({
                     const active = steer.triggers === "any" ? [] : steer.triggers;
                     return (
                       <label key={t} className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={active.includes(t)}
                           onChange={(e) =>
                             set({
@@ -361,8 +358,7 @@ export function SettingsEditor({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">Private chats</h2>
           <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={privateRule.enabled}
               onChange={(e) => set({ private: { ...privateRule, enabled: e.target.checked } })}
             />
@@ -461,8 +457,7 @@ export function SettingsEditor({
                         />
                       </label>
                       <label className="flex h-9 items-center gap-2">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={t.topicId === "general"}
                           onChange={(e) => edit({ topicId: e.target.checked ? "general" : "" })}
                         />
@@ -507,9 +502,9 @@ export function SettingsEditor({
       {draft && (
         <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-end gap-3 rounded-xl border bg-background p-3 shadow-lg">
           {(error || stale) && (
-            <p className="min-w-0 flex-1 text-destructive" role="alert">
+            <Alert tone="danger" className="min-w-0 flex-1">
               {stale ? "This bot changed. Discard edits and review the current revision." : error}
-            </p>
+            </Alert>
           )}
           <Button
             variant="outline"

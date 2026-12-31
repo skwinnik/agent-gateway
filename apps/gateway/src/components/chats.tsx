@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, LockKeyhole, Plus, Search } from "lucide-react";
+import { ArrowLeft, LockKeyhole, Plus } from "lucide-react";
 import { client } from "../client";
 import { chatLink, useNavigation } from "../navigation";
 import { useResource } from "../hooks/use-resource";
@@ -7,19 +7,22 @@ import type { Snapshot, Agent, Filters, Summary, Conversation } from "../resourc
 import { ChatLayout } from "./chat-layout";
 import { Transcript } from "./transcript";
 import { ChatMenu } from "./chat-menu";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Select } from "./ui/select";
-import { ChatListSkeleton, FieldSkeleton, HistorySkeleton, Skeleton } from "./loading";
-import { Details, isWritable, Locked, sourceLabel } from "./chat-details";
 import {
+  Alert,
+  Button,
   Dialog,
   DialogContent,
-  DialogHeader,
-  DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "./ui/dialog";
+  DialogHeader,
+  DialogTitle,
+  FieldSkeleton,
+  SearchInput,
+  Select,
+  Skeleton,
+} from "@agent-gateway/ui-kit";
+import { ChatListSkeleton, HistorySkeleton } from "./loading";
+import { Details, isWritable, Locked, sourceLabel } from "./chat-details";
 
 const emptyList = {
   active: "No current chats",
@@ -91,12 +94,12 @@ function NewChat({
           </DialogDescription>
         </DialogHeader>
         {failed ? (
-          <p role="alert">
+          <Alert>
             Could not load agents.{" "}
             <Button variant="link" onClick={refresh}>
               Retry
             </Button>
-          </p>
+          </Alert>
         ) : !choices ? (
           <div className="grid gap-2 font-medium">
             Agent
@@ -139,7 +142,7 @@ function NewChat({
             )}
           </>
         )}
-        {error && <p role="alert">Could not confirm creation. Check Chats before trying again.</p>}
+        {error && <Alert>Could not confirm creation. Check Chats before trying again.</Alert>}
         <DialogFooter className="-mx-6 -mb-6 px-6">
           <Button variant="outline" disabled={pending} onClick={close}>
             Cancel
@@ -283,23 +286,23 @@ function Thread({
         {chat && <ChatMenu chat={chat} changed={changed} />}
       </div>
       {failed && !chat ? (
-        <p className="p-5" role="alert">
+        <Alert className="p-5">
           Could not open this chat.{" "}
           <Button onClick={reload} variant="outline">
             Retry
           </Button>
-        </p>
+        </Alert>
       ) : !chat ? (
         <HistorySkeleton />
       ) : (
         <>
           {telegram && audit.failed && (
-            <p role="alert" className="p-3 text-sm">
+            <Alert className="p-3 text-sm">
               Telegram activity unavailable.{" "}
               <Button variant="link" onClick={reloadAudit}>
                 Retry
               </Button>
-            </p>
+            </Alert>
           )}
           <Transcript
             audit={details}
@@ -389,20 +392,15 @@ export function Chats() {
               New chat
             </Button>
           </div>
-          <label className="relative">
-            <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
-            <Input
-              className="h-9 pl-9"
-              type="search"
-              aria-label="Search chats"
-              placeholder="Search by title"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                change({ q: e.target.value });
-              }}
-            />
-          </label>
+          <SearchInput
+            label="Search chats"
+            placeholder="Search by title"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              change({ q: e.target.value });
+            }}
+          />
           <div className="-mt-2 grid grid-cols-2 gap-2">
             <Select
               label="Filter by agent"
@@ -435,12 +433,12 @@ export function Chats() {
           </div>
         </div>
         {list.failed ? (
-          <p role="alert" className="p-4">
+          <Alert className="p-4">
             Could not load chats.{" "}
             <Button onClick={list.reload} variant="outline">
               Retry
             </Button>
-          </p>
+          </Alert>
         ) : !matches ? (
           <ChatListSkeleton />
         ) : !matches.length ? (

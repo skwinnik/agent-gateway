@@ -49,6 +49,7 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
   const row = async (id: string) => within((await screen.findByText(id)).closest("tr")!);
   const unavailable = await row(other.agentId);
   expect(unavailable.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(true);
+  expect(unavailable.getByText("Unavailable")).toBeTruthy();
   fireEvent.click(screen.getByText("available"));
   expect(screen.queryByText(other.agentId)).toBeNull();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nothing" } });
@@ -67,7 +68,8 @@ test("retry failed reads independently from daemon updates", async () => {
   vi.spyOn(client, "listAgents").mockRejectedValueOnce(Error()).mockResolvedValue({ agents: [] });
   render(createElement(Agents, { daemons: undefined }));
   expect(screen.getByRole("status").querySelector('[data-slot="skeleton"]')).toBeTruthy();
-  fireEvent.click(await screen.findByText("Retry"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not load agents");
+  fireEvent.click(screen.getByText("Retry"));
   expect(await screen.findByText("No agents yet")).toBeTruthy();
   expect(screen.queryByRole("status")).toBeNull();
 });

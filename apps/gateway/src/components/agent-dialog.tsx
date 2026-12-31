@@ -4,18 +4,19 @@ import { client, ManagementError } from "../client";
 import type { Daemon } from "../contract";
 import { name as nameRule } from "../contract";
 import { type Agent, changedBinding, workspace as pathRule } from "../resources";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Select } from "./ui/select";
-import { FieldSkeleton } from "./loading";
 import {
+  Alert,
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "./ui/dialog";
+  FieldSkeleton,
+  Input,
+  Select,
+} from "@agent-gateway/ui-kit";
 
 export type AgentAction = { kind: "add" } | { kind: "edit" | "delete"; agent: Agent };
 type Props = { action: AgentAction; daemons?: Daemon[]; refresh: () => void; close: () => void };
@@ -250,25 +251,21 @@ export function AgentDialog({ action, daemons, refresh, close }: Props) {
                     Enter an absolute path on the daemon host. Saving starts no program.
                   </p>
                   {workspace && !pathRule.safeParse(workspace).success && (
-                    <p role="alert" className="text-destructive">
+                    <Alert tone="danger">
                       Use an absolute path starting with / and no control characters.
-                    </p>
+                    </Alert>
                   )}
                   {move && agent.available && (
-                    <p className="rounded-lg bg-amber-50 p-3 text-amber-900" role="alert">
+                    <Alert tone="warning">
                       {agent.writableChatCount} {agent.writableChatCount === 1 ? "chat" : "chats"}{" "}
                       will become permanently read-only, including any archived chats.
-                    </p>
+                    </Alert>
                   )}
                 </>
               )}
             </>
           )}
-          {error && (
-            <p role="alert" className="text-destructive">
-              {error}
-            </p>
-          )}
+          {error && <Alert tone="danger">{error}</Alert>}
           <DialogFooter className="-mx-6 -mb-6 px-6">
             <Button type="button" variant="outline" onClick={close} disabled={pending}>
               Cancel

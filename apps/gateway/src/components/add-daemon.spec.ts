@@ -81,6 +81,7 @@ test("setup supports manual selection and dismissal with no saved command", asyn
   fireEvent.click(await screen.findByText("Copy"));
   expect(await screen.findByText(/Copy it manually/)).toBeTruthy();
   const field = screen.getByDisplayValue(command) as HTMLTextAreaElement;
+  expect(field.readOnly).toBe(true);
   expect([field.selectionStart, field.selectionEnd]).toEqual([0, command.length]);
   expect(post).toHaveBeenCalledExactlyOnceWith({ name, mode: "setup" });
   fireEvent.click(screen.getByText("Close"));

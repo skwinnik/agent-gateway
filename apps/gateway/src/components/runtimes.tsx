@@ -3,10 +3,17 @@ import { ArrowLeft, Terminal, Plus, RefreshCw } from "lucide-react";
 import { RuntimeError, type RuntimeList, type Selection } from "@agent-gateway/protocol";
 import { client } from "../client";
 import type { Daemon } from "../contract";
-import { Button } from "./ui/button";
+import {
+  Alert,
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@agent-gateway/ui-kit";
 import { TableSkeleton } from "./loading";
 import { RuntimeWizard } from "./runtime-wizard";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./ui/dialog";
 
 type Action = { kind: "add" } | { kind: "replace" | "remove"; id: string };
 type Outcome = "Checking" | "Passed" | RuntimeError;
@@ -14,23 +21,19 @@ function failure(error: unknown) {
   return error instanceof RuntimeError ? error : new RuntimeError("outcome_unknown");
 }
 
-const checkStyles = {
-  Unchecked: "bg-slate-100 text-slate-600 ring-slate-200 before:bg-slate-400",
-  Checking: "bg-blue-50 text-blue-800 ring-blue-200 before:bg-blue-500",
-  Passed: "bg-emerald-50 text-emerald-800 ring-emerald-200/70 before:bg-emerald-500",
-  Failed: "bg-red-50 text-red-800 ring-red-200 before:bg-red-500",
-};
+const checkTones = {
+  Unchecked: "neutral",
+  Checking: "info",
+  Passed: "success",
+  Failed: "danger",
+} as const;
 
 function CheckStatus({ runtimeId, value }: { runtimeId: string; value?: Outcome }) {
   const status = value instanceof RuntimeError ? "Failed" : (value ?? "Unchecked");
   return (
-    <span
-      role="status"
-      aria-label={`ACP v1 check for ${runtimeId}`}
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset before:size-1.5 before:rounded-full ${checkStyles[status]}`}
-    >
+    <Badge role="status" aria-label={`ACP v1 check for ${runtimeId}`} tone={checkTones[status]}>
       {status}
-    </span>
+    </Badge>
   );
 }
 
@@ -197,9 +200,9 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
         <p role="status">{busy}…</p>
       )}
       {error && (
-        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
+        <Alert className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
           {error.code} · {error.message}
-        </p>
+        </Alert>
       )}
       {list && (
         <div className="divide-y rounded-xl border shadow-xs">
@@ -243,9 +246,9 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
                     {command}
                   </p>
                   {outcome instanceof RuntimeError && (
-                    <p role="alert" className="mt-1.5 text-xs text-destructive">
+                    <Alert tone="danger" className="mt-1.5 text-xs">
                       {outcome.code} · {outcome.message}
-                    </p>
+                    </Alert>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1 max-[360px]:gap-0 max-[360px]:[&_button]:px-1.5">

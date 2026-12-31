@@ -1,15 +1,6 @@
+import { Skeleton } from "@agent-gateway/ui-kit";
 import type { ReactNode } from "react";
 import { cn } from "cn";
-
-export function Skeleton({ className }: { className: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      data-slot="skeleton"
-      className={cn("block rounded-md bg-slate-200/80 motion-safe:animate-pulse", className)}
-    />
-  );
-}
 
 function Loading({
   label,
@@ -25,15 +16,6 @@ function Loading({
       <span className="sr-only">Loading {label}…</span>
       {children}
     </div>
-  );
-}
-
-export function FieldSkeleton({ label }: { label: string }) {
-  return (
-    <span role="status">
-      <span className="sr-only">Loading {label}…</span>
-      <Skeleton className="h-9 w-full rounded-lg" />
-    </span>
   );
 }
 

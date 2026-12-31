@@ -1,16 +1,21 @@
 import { useState } from "react";
-import { Monitor, Search } from "lucide-react";
+import { Monitor } from "lucide-react";
 import type { Daemon } from "../contract";
 import { DeleteDaemon } from "./delete-daemon";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
-import { Input } from "./ui/input";
-import { Button } from "./ui/button";
+import {
+  Badge,
+  Button,
+  SearchInput,
+  SegmentedControl,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@agent-gateway/ui-kit";
 
-const badges = {
-  pending: "bg-amber-50 text-amber-800 ring-amber-200/70 before:bg-amber-500",
-  online: "bg-emerald-50 text-emerald-800 ring-emerald-200/70 before:bg-emerald-500",
-  offline: "bg-slate-100 text-slate-600 ring-slate-200 before:bg-slate-400",
-};
+const badges = { pending: "warning", online: "success", offline: "neutral" } as const;
 
 export function DataTable({
   daemons,
@@ -33,29 +38,19 @@ export function DataTable({
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex gap-1 rounded-lg bg-muted p-1 text-[13px]">
-          {["all", "online", "pending", "offline"].map((option) => (
-            <button
-              key={option}
-              aria-pressed={status === option}
-              onClick={() => setStatus(option)}
-              className="rounded-md px-2 py-1 font-medium text-muted-foreground capitalize hover:text-foreground aria-pressed:bg-white aria-pressed:text-foreground aria-pressed:shadow-xs sm:px-3"
-            >
-              {option}
-            </button>
-          ))}
-        </div>
-        <label className="relative w-full sm:w-60">
-          <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
-          <Input
-            type="search"
-            aria-label="Search daemons"
-            placeholder="Search by name or ID"
-            className="h-9 bg-white pl-9"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
+        <SegmentedControl
+          label="Daemon status"
+          options={["all", "online", "pending", "offline"]}
+          value={status}
+          onChange={setStatus}
+        />
+        <SearchInput
+          className="w-full sm:w-60"
+          label="Search daemons"
+          placeholder="Search by name or ID"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
       </div>
       <div className="@container overflow-hidden rounded-xl border shadow-xs">
         <Table aria-label="Daemons" className="table-fixed">
@@ -99,11 +94,9 @@ export function DataTable({
                   </div>
                 </TableCell>
                 <TableCell>
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium capitalize ring-1 ring-inset before:size-1.5 before:rounded-full ${badges[state]}`}
-                  >
+                  <Badge tone={badges[state]} className="capitalize">
                     {state}
-                  </span>
+                  </Badge>
                 </TableCell>
                 <TableCell className="hidden @xl:table-cell">{os ?? "—"}</TableCell>
                 <TableCell className="hidden font-mono text-xs wrap-anywhere whitespace-normal @xl:table-cell">

@@ -1,45 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "@fontsource-variable/geist";
-
-@custom-variant data-open (&[data-state="open"]);
-@custom-variant data-closed (&[data-state="closed"]);
-@custom-variant dark (&:is(.dark *));
-
-@theme {
-  --font-sans: "Geist Variable", sans-serif;
-  --font-heading: var(--font-sans);
-  --color-background: white;
-  --color-foreground: #19212e;
-  --color-popover: white;
-  --color-popover-foreground: var(--color-foreground);
-  --color-primary: #325adc;
-  --color-primary-foreground: white;
-  --color-secondary: #e8eeff;
-  --color-secondary-foreground: #264dc6;
-  --color-muted: #f5f7fa;
-  --color-muted-foreground: #616d80;
-  --color-destructive: #b42318;
-  --color-border: #e1e6ed;
-  --color-input: #d3dae4;
-  --color-ring: #6386ff;
-}
-
-@layer base {
-  * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground antialiased;
-  }
-  button:not(:disabled),
-  [role="button"]:not(:disabled) {
-    cursor: pointer;
-  }
-  [data-variant="default"] {
-    @apply shadow-xs inset-shadow-[0_1px_0_#ffffff26];
-  }
-}
+@import "@agent-gateway/ui-kit/theme.css";
 
 .chat-text {
   @apply min-w-0 space-y-3 leading-6 wrap-anywhere;
