@@ -6,6 +6,7 @@ import { settings, type Bot, type Group, type Settings, type Topic } from "../te
 import { ReadinessPanel, Detect } from "./telegram-checks";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Select } from "./ui/select";
 
 const panel = "grid min-w-0 gap-4 rounded-xl border p-4 shadow-xs sm:p-6";
 const grid = "grid min-w-0 gap-4 md:grid-cols-2";
@@ -29,35 +30,27 @@ type Common = Pick<Settings, "agentId" | "busy" | "whoCanApprove" | "steering">;
 function list(ids: string[]) {
   return ids.join(", ") || "Nobody";
 }
-function Choice<T extends string>({
-  label,
-  value,
-  options,
-  inherit,
-  set,
-}: {
-  label: string;
-  value?: T;
-  options: Record<T, string>;
-  inherit?: string;
-  set: (value: T) => void;
-}) {
+function Choice<T extends string>(
+  props: { label: string; options: Record<T, string> } & (
+    | { value: T; set: (value: T) => void }
+    | { inherit: string | undefined; value?: T; setOverride: (value: T | undefined) => void }
+  ),
+) {
+  const { label, options, value } = props;
+  const items = (Object.keys(options) as T[]).map((key) => ({ value: key, label: options[key] }));
+  const inherit = "inherit" in props && props.inherit;
   return (
-    <label className="grid min-w-0 content-start gap-1.5 font-medium">
+    <label className="grid min-w-0 grid-cols-1 content-start gap-1.5 font-medium">
       {label}
-      <select
-        aria-label={label}
-        className="h-9 w-full min-w-0 truncate rounded-lg border border-input bg-background px-2 font-normal shadow-xs focus:ring-2 focus:ring-ring"
-        value={value ?? ""}
-        onChange={(e) => set(e.target.value as T)}
-      >
-        {inherit && <option value="">Inherit · {inherit}</option>}
-        {Object.keys(options).map((k) => (
-          <option key={k} value={k}>
-            {options[k as T]}
-          </option>
-        ))}
-      </select>
+      <Select<T | "inherit">
+        label={label}
+        value={value ?? "inherit"}
+        options={inherit ? [{ value: "inherit", label: "Inherit · " + inherit }, ...items] : items}
+        onChange={(next) => {
+          if ("setOverride" in props) props.setOverride(next === "inherit" ? undefined : next);
+          else if (next !== "inherit") props.set(next);
+        }}
+      />
     </label>
   );
 }
@@ -120,7 +113,7 @@ function Rules({
             value={rule.agentId}
             options={options}
             inherit={parent && owner + " · " + (options[parent.agentId] ?? "Unavailable")}
-            set={(v) => set({ agentId: v || undefined })}
+            setOverride={(agentId) => set({ agentId })}
           />
         )}
         <Choice
@@ -128,7 +121,7 @@ function Rules({
           value={rule.busy}
           options={modes}
           inherit={parent && owner + " · " + modes[parent.busy]}
-          set={(v) => set({ busy: v || undefined })}
+          setOverride={(busy) => set({ busy })}
         />
       </div>
       {busy === "steer" &&
@@ -214,7 +207,7 @@ function Rules({
               approval[reviewer.kind] +
               (reviewer.kind === "selected" ? " · " + list(reviewer.users) : "")
           }
-          set={(kind) =>
+          setOverride={(kind) =>
             set({
               whoCanApprove: !kind
                 ? undefined
@@ -261,7 +254,7 @@ function Audience({
           options={audiences}
           value={rule.audience?.kind}
           inherit={parent && "group · " + audiences[parent.audience.kind]}
-          set={(kind) =>
+          setOverride={(kind) =>
             set({
               audience: !kind ? undefined : kind === "everyone" ? { kind } : { kind, users: [] },
             })
@@ -272,7 +265,7 @@ function Audience({
           options={responses}
           value={rule.response}
           inherit={parent && "group · " + responses[parent.response]}
-          set={(v) => set({ response: v || undefined })}
+          setOverride={(response) => set({ response })}
         />
       </div>
       {rule.audience?.kind === "selected" && (

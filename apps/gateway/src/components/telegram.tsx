@@ -6,6 +6,7 @@ import { useResource } from "../hooks/use-resource";
 import { SettingsEditor } from "./telegram-settings";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Select } from "./ui/select";
 import {
   Dialog,
   DialogContent,
@@ -56,6 +57,10 @@ export function Telegram({ id }: { id?: string }) {
     return () => clearInterval(timer);
   }, [reload]);
   const credentials = modal === "Add bot" || modal === "Replace token";
+  const canApply =
+    !pending &&
+    (!credentials || !!token) &&
+    (modal !== "Add bot" || available.some((a) => a.agentId === agent));
   function close() {
     secret("");
     select("");
@@ -63,7 +68,7 @@ export function Telegram({ id }: { id?: string }) {
     setDialog(undefined);
   }
   async function apply() {
-    if (pending) return;
+    if (!canApply) return;
     setPending(true);
     setError("");
     secret("");
@@ -209,7 +214,10 @@ export function Telegram({ id }: { id?: string }) {
             if (!v && !pending) close();
           }}
         >
-          <DialogContent className="grid-cols-1 p-6 sm:max-w-md" showCloseButton={!pending}>
+          <DialogContent
+            className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6 sm:max-w-md"
+            showCloseButton={!pending}
+          >
             <DialogHeader>
               <DialogTitle>{modal}</DialogTitle>
               <DialogDescription>
@@ -236,20 +244,20 @@ export function Telegram({ id }: { id?: string }) {
             )}
             {modal === "Add bot" &&
               (available.length ? (
-                <label className="grid min-w-0 gap-2">
+                <label className="grid grid-cols-1 gap-2">
                   Default agent
-                  <select
-                    className="h-9 min-w-0 rounded-lg border px-2"
+                  <Select
+                    label="Default agent"
+                    placeholder="Select an agent"
+                    disabled={pending}
                     value={agent}
-                    onChange={(e) => select(e.target.value)}
-                  >
-                    <option value="">Select an agent</option>
-                    {available.map((a) => (
-                      <option key={a.agentId} value={a.agentId}>
-                        {a.name} · {a.runtimeId} · {a.agentId.slice(0, 8)}
-                      </option>
-                    ))}
-                  </select>
+                    options={available.map((a) => ({
+                      value: a.agentId,
+                      label: a.name,
+                      detail: `${a.runtimeId} · ${a.agentId.slice(0, 8)}`,
+                    }))}
+                    onChange={select}
+                  />
                 </label>
               ) : (
                 <a className="text-primary underline" href="#/agents">
@@ -297,7 +305,7 @@ export function Telegram({ id }: { id?: string }) {
               </Button>
               <Button
                 variant={modal === "Remove bot" ? "destructive" : "default"}
-                disabled={pending || (credentials && !token) || (modal === "Add bot" && !agent)}
+                disabled={!canApply}
                 onClick={apply}
               >
                 {pending

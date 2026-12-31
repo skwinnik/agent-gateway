@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { client, ManagementError } from "../client";
 import type { Agent } from "../resources";
@@ -15,6 +15,7 @@ afterEach(() => {
 });
 const agentId = crypto.randomUUID(),
   id = crypto.randomUUID();
+const agent = { name: "Developer", agentId, runtimeId: "work", available: true } as Agent;
 const b: Bot = {
   botId: id,
   enabled: false,
@@ -30,11 +31,9 @@ const b: Bot = {
   status: "disabled",
   diagnostic: null,
 };
-function mount(detail = true, bot = b) {
-  vi.spyOn(client, "listAgents").mockResolvedValue({
-    agents: [{ name: "Developer", agentId, available: true } as Agent],
-  });
-  vi.spyOn(client, "listBots").mockResolvedValue({ bots: [bot] });
+function mount(detail = true, agents = [agent]) {
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents });
+  vi.spyOn(client, "listBots").mockResolvedValue({ bots: [b] });
   return render(createElement(Telegram, { id: detail ? id : undefined }));
 }
 const click = (text: string) => fireEvent.click(screen.getByRole("button", { name: text }));
@@ -50,6 +49,32 @@ test.each([true, false])("Telegram deep link survives reload on mobile=%s", asyn
   fireEvent.click(link);
   expect(close).toHaveBeenCalled();
 });
+test("Add bot only accepts a currently available default agent", async () => {
+  const other = { ...agent, agentId: crypto.randomUUID() };
+  const unavailable = { ...agent, agentId: crypto.randomUUID(), available: false };
+  mount(false, [other, agent, unavailable]);
+  await screen.findByText("@test_bot");
+  click("Add bot");
+  change("Bot token", "100:private");
+  const dialog = within(screen.getByRole("dialog"));
+  const picker = dialog.getByRole("combobox", { name: "Default agent" });
+  const submit = dialog.getByRole("button", { name: "Verify and add" });
+  expect(submit.hasAttribute("disabled")).toBe(true);
+  fireEvent.pointerDown(picker, { button: 0, pointerType: "mouse" });
+  const list = within(await screen.findByRole("listbox"));
+  expect(list.getAllByRole("option")).toHaveLength(2);
+  const option = list.getByRole("option", { name: new RegExp(agentId.slice(0, 8)) });
+  expect(option.textContent).toContain(agent.runtimeId);
+  fireEvent.click(option);
+  expect(picker.getAttribute("aria-expanded")).toBe("false");
+  expect(picker.title).toContain(agentId.slice(0, 8));
+  expect(submit.hasAttribute("disabled")).toBe(false);
+
+  vi.mocked(client.listAgents).mockResolvedValue({ agents: [other] });
+  fireEvent.focus(window);
+  await waitFor(() => expect(picker.textContent).toBe("Select an agent"));
+  expect(submit.hasAttribute("disabled")).toBe(true);
+});
 test("clears credentials on rejected creation and rotation and confirms removal", async () => {
   const create = vi
     .spyOn(client, "createBot")
@@ -58,11 +83,13 @@ test("clears credentials on rejected creation and rotation and confirms removal"
   await screen.findByText("@test_bot");
   click("Add bot");
   change("Bot token", "100:private");
-  change("Default agent", agentId);
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Default agent" }), { key: "ArrowDown" });
+  const list = within(await screen.findByRole("listbox"));
+  fireEvent.click(list.getByRole("option", { name: /Developer/ }));
   click("Verify and add");
   await screen.findByText("Already added");
   expect((screen.getByLabelText("Bot token") as HTMLInputElement).value).toBe("");
-  expect(create).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledExactlyOnceWith("100:private", agentId);
   click("Cancel");
   ui.rerender(createElement(Telegram, { id }));
   const rotate = vi.spyOn(client, "editBot").mockRejectedValue(Error());
