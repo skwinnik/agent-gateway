@@ -120,7 +120,7 @@ The gateway SHALL dispatch runtime operations only on the current authenticated 
 
 #### Scenario: Both peers support runtime management
 
-- **WHEN** a daemon enrolls using `agent-gateway.v1` and offers `agent-gateway.v1.runtimes` and `agent-gateway.v1` on its separate registration connection
+- **WHEN** a daemon enrolls using `agent-gateway.v1` and offers only `agent-gateway.v1.runtimes` and `agent-gateway.v1` on its separate registration connection
 - **THEN** a capable gateway selects `agent-gateway.v1.runtimes`
 - **AND** after registration acknowledgment it can send `runtimes.list`, `runtimes.discover`, `runtimes.registry`, `runtimes.add`, `runtimes.replace`, `runtimes.check` and `runtimes.remove` using the runtime fields from `system/runtime-management-api`
 
@@ -161,3 +161,106 @@ Each management request and reply MUST be bound to the selected daemon, the live
 - **WHEN** the gateway invalidates the credentials for a registered daemon
 - **THEN** it releases the pending requests for that connection and stops dispatching to it
 - **AND** the daemon cancels unfinished remote work on loss of that connection without cancelling independent local operations
+
+### Requirement: Negotiate live execution on a registered connection
+
+For registration, a steering-capable daemon SHALL offer `agent-gateway.v1.sessions.steering`, `agent-gateway.v1.sessions`, `agent-gateway.v1.runtimes` and `agent-gateway.v1` in preference order. A capable gateway MUST select the highest common option. Both session variants include runtime management and require current authenticated, acknowledged registration for execution. Enrollment MUST retain the base protocol.
+
+#### Scenario: Both peers support live sessions
+
+- **WHEN** a new daemon registers with a new gateway
+- **THEN** the negotiated sessions variant permits turn commands, streamed events, acknowledgements, decisions and cancellation alongside all existing runtime operations
+- **AND** a long turn or a pending decision leaves heartbeats and unrelated runtime calls responsive
+
+#### Scenario: Mixed versions
+
+- **WHEN** either peer supports runtime management but lacks both session variants
+- **THEN** registration, heartbeats, reconnects and runtime operations work over the runtime extension
+- **AND** the gateway sends no execution commands on that connection and reports `unsupported_daemon` for live submissions
+
+#### Scenario: Unregistered or obsolete connection
+
+- **WHEN** an execution command arrives before registration acknowledgement or an event arrives from a superseded socket
+- **THEN** the receiver performs no launch, approval, transcript mutation or disclosure in response
+
+#### Scenario: Only one peer understands steering
+
+- **WHEN** a gateway or daemon supports only the original sessions extension and its peer supports steering
+- **THEN** they negotiate `agent-gateway.v1.sessions` and retain the original frames, text turns, decisions, recovery and cancellation
+- **AND** eligible follow-ups use Queue without a steering frame or a new enrollment
+
+### Requirement: Bind execution traffic to its owner
+
+Execution commands and events MUST be scoped to the authenticated daemon, its credential generation, the running daemon instance, conversation, environment and turn. The daemon SHALL accept only a configured runtime ID and bound workspace for launch, without command or environment overrides. Duplicate start commands for a turn MUST NOT cause another prompt.
+
+#### Scenario: Duplicate or mismatched command
+
+- **WHEN** the same turn ID arrives twice or is presented under a different binding
+- **THEN** a matching duplicate returns the known state without executing again and a conflicting command is rejected
+
+#### Scenario: Permission from a different conversation
+
+- **WHEN** a control references a request ID belonging to another session or turn
+- **THEN** the daemon rejects the control and leaves the original request unchanged
+
+### Requirement: Recover progress after temporary transport loss
+
+The daemon SHALL keep an active turn and bounded unacknowledged progress during a temporary WSS outage. Each turn event MUST have a monotonically increasing sequence. The gateway MUST acknowledge only contiguous durably committed events. A fresh registration by the same execution owner can reconcile a pending turn and replay only missing events. Runtime management RPCs retain their existing disconnection rules.
+
+#### Scenario: Lost acknowledgement
+
+- **WHEN** the gateway commits a chunk, loses the connection before acknowledging it and reconnects to the same daemon instance
+- **THEN** the peers reconcile from the committed sequence and the transcript contains that chunk once
+- **AND** the original prompt continues without another start command
+
+#### Scenario: Turn completes during gateway restart
+
+- **WHEN** the daemon finishes during the outage and reconnects within its retention window to a gateway with the original database
+- **THEN** the gateway recovers missing updates and the final outcome in order, even if the original HTTP client is gone
+
+#### Scenario: Missing sequence or exhausted recovery window
+
+- **WHEN** an event gap cannot be filled, a buffer overflows or the disconnected turn exceeds the recovery deadline
+- **THEN** the daemon stops abandoned work within a bounded interval and the gateway preserves all committed progress
+- **AND** a possibly dispatched prompt without a confirmed result becomes `outcome_unknown` and is never resubmitted
+
+### Requirement: Reject stale work and decisions
+
+The gateway MUST reject reconciliation by a replacement daemon instance or credential generation. Both peers SHALL prevent expired, cancelled or superseded decisions from granting permission. Loss of authorization MUST end execution access immediately at the gateway. The daemon MUST stop affected work on explicit invalidation, definitive key rejection or expiry of its bounded disconnected lifetime.
+
+#### Scenario: Host credentials are replaced during a turn
+
+- **WHEN** a new installation authenticates for the same daemon ID with a replacement key
+- **THEN** the old socket cannot publish progress and the replacement receives no outstanding prompt, buffered data or decision from that turn
+- **AND** any unconfirmed execution is reported as unknown
+
+#### Scenario: Permission is pending during a disconnect
+
+- **WHEN** the daemon loses communication while waiting for a choice
+- **THEN** no default approval is inferred and an expired request cannot be approved after reconnect
+- **AND** a decision with uncertain delivery is never resent automatically
+
+### Requirement: Scope steering to a live turn and its session
+
+Only peers using `agent-gateway.v1.sessions.steering` SHALL exchange steering capability and `sessions.steer` requests. Each request MUST carry a unique input ID, bounded text and the exact execution owner and session. The daemon MUST reject unrelated, obsolete or repeated input without injecting it again. A transport receipt MUST NOT imply the agent accepted the input.
+
+#### Scenario: Deliver a correction
+
+- **WHEN** the current gateway requests steering for an eligible live prompt
+- **THEN** the daemon correlates the result with the original input and turn and reports the outcome from `system/acp-sessions`
+- **AND** ordinary progress, permissions and cancellation remain available without exposing Telegram credentials to the host
+
+#### Scenario: Receive a stale or duplicate request
+
+- **WHEN** the daemon sees a reused input ID, a changed daemon generation, process, conversation, environment, session or turn, or an expired request
+- **THEN** no second injection or new prompt occurs and work cannot move to another owner
+
+### Requirement: Reconcile steering outcomes with ordered progress
+
+The daemon SHALL report steering outcomes through the existing bounded, sequenced recovery contract. The gateway MUST accept each result once from the original owner. Neither peer may resubmit an unconfirmed correction after connection loss. If a definitive outcome cannot be recovered, the gateway MUST mark the input uncertain.
+
+#### Scenario: Lose the acknowledgement
+
+- **WHEN** a successful injection is followed by a connection loss before the result is acknowledged
+- **THEN** the original owner can replay the outcome on reconciliation without another injection
+- **AND** on recovery expiry the gateway retains confirmed data and never converts a possibly applied correction into queued work
