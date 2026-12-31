@@ -162,11 +162,17 @@ between successful lists is invisible to the gateway.
 ## Telegram channels and routes
 
 Each bot owns one encrypted credential, polling cursor and receipt log. Each
-bot and agent pair owns its access, response, steering and review rules. The
+bot and agent pair owns its enabled state, activation time, access, response,
+steering and review rules. The
 gateway first selects a private user's connection across all private threads,
 or the exact group topic before the group's All topics assignment. Disabled
 and unavailable owners keep their assignments. Authorization then uses only
 the selected connection, including for commands and delayed work.
+
+The first enabled connection starts a shared reader. Disabling or removing
+the last enabled connection returns the bot to idle. While idle, the reader
+runs only for pending discovery codes. Each connection rejects messages
+sent before its latest activation, even when another connection kept polling.
 
 One active SQLite mapping binds a bot, chat and actual topic to a
 conversation and its original agent snapshot. General and the threadless root
@@ -177,8 +183,8 @@ requests use the live binding while external text submission remains Web-only.
 
 Reassignment, permanent locks, removal and idle reset retire a mapping.
 Pending decisions and queued work cannot cross into a replacement. Disabling
-a bot or connection abandons affected work while retaining eligible history. Rotating a token for the
-same bot preserves the mapping and polling position.
+a connection abandons its work while retaining eligible history. Rotating a
+token for the same bot preserves the mapping and polling position.
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
 bot account is a separate channel with its own credentials. A **Route** matches

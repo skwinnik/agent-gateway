@@ -81,9 +81,10 @@ environment details and restoring an archived conversation.
 
 Register each [Telegram bot](telegram.md#connect-a-bot) once with its token.
 Open the agent's **Integrations** tab, choose **Connect bot** and select
-the verified username and numeric ID. Choose **Connect**. Configure
-**Settings** before enabling the connection. Each connection has its
-own permissions, even when the same agent also serves another bot.
+the verified username and numeric ID. Choose **Connect**. Open **Settings**,
+configure access and save. Choose **Enable** on the connection, review the
+audience and topic exceptions, then confirm. The first enabled connection
+starts polling. Each connection has its own permissions.
 
 For example, give Anna private access to Developer. All her private topics
 reach Developer, each with a separate history. Give Developer **All topics**

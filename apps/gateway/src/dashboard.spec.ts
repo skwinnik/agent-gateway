@@ -600,9 +600,8 @@ test.each([390, 1280])(
         {
           botId: id,
           connectedAgentIds: [agentId],
-          enabled: false,
           revision: 1,
-          status: "disabled",
+          status: "idle",
           diagnostic: null,
           identity: {
             id: "100",
@@ -691,9 +690,8 @@ test("switching agents or bots clears drafts, late checks and detection commands
     bots: [x, y].map((botId, i) => ({
       botId,
       connectedAgentIds: [a, b],
-      enabled: false,
       revision: 1,
-      status: "disabled",
+      status: "idle",
       diagnostic: null,
       identity: {
         id: String(i + 1),

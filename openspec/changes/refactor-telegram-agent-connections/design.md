@@ -4,7 +4,7 @@
 
 See [the proposal](proposal.md) for the operator problem. The gateway currently stores one JSON policy per bot in `telegramBots.data`. The dashboard, client, OpenAPI and server share strict schemas. `telegram/policy.ts` resolves each field independently, including the agent. A topic can therefore change agents while keeping the parent group's audience and reviewers. Private chats always use the default agent.
 
-The reader, encrypted token, activation time, cursor and update receipts already belong to the bot. Active history is unique by bot, chat and actual topic. Routes retain the agent and conversation snapshot. Preserve both boundaries.
+The bot owns the reader, encrypted token, cursor and update receipts. The first connection-based format also stored a bot-wide switch and activation time. That switch can block every configured connection even after an operator enables one. Active history is unique by bot, chat and actual topic. Routes retain the agent and conversation snapshot.
 
 ## Goals / Non-Goals
 
@@ -28,7 +28,7 @@ Use the existing bot row as the transaction boundary. Replace its old `settings`
 
 | Owner               | Fields                                                                                                      |
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Bot                 | Identity, enabled, revision, status, diagnostic, connections                                                |
+| Bot                 | Identity, revision, polling status, diagnostic, connections                                                 |
 | Connection          | Agent ID, enabled, settings                                                                                 |
 | Connection settings | Busy mode, steering triggers and audience, reviewers, private rule, group rules                             |
 | Private rule        | Enabled, allowed user IDs, optional busy and reviewer overrides                                             |
@@ -59,7 +59,7 @@ Use the existing Telegram normalization for private threads, General and the thr
 | Team, Production                      | DevOps, Anna only   | Boris gets no response even if he mentions the bot |
 | Team, Production with DevOps disabled | Still DevOps        | Blocked until enabled, moved or released           |
 
-Use the same pure resolver in bot validation, the settings editor, readiness and all runtime checks. Evaluate bot, connection and private enablement, sender, addressing, busy behavior and review rights after selecting the owner. Preserve command and active-request exceptions. A group review opened in private uses the originating group route and current membership. Only ordinary private input uses the private assignment.
+Use the same pure resolver in bot validation, the settings editor, readiness and all runtime checks. After selecting the owner, check whether its connection is enabled, then apply private chat settings where relevant, sender access, addressing, busy behavior and review rights. Preserve command and active-request exceptions. A group review opened in private uses the originating group route and current membership. Only ordinary private input uses the private assignment.
 
 ### 3. Address connections by agent and serialize writes by bot
 
@@ -74,11 +74,11 @@ Apply the [v1 exception](specs/system/gateway-management-api/spec.md) to the [Te
 | `/check` relative to a bot or connection         | POST for shared checks on a bot or shared plus pair-specific checks on a connection.                                                    |
 | `/discoveries` relative to a connection          | Start detection, then read or cancel by challenge ID. Confirm through the same connection's PATCH.                                      |
 
-Use distinct schemas for stored snapshots, public accounts, connections and assignment summaries. Derive agent lists from the current bot rows so no second copy of policy can drift. The client and HTTP dispatcher must bind `agentId`, `botId` and `discoveryId` by name. Publish operation-specific errors and parameters for both route families in OpenAPI. Remove the bot-scoped connection batch and discovery routes from the server, client and reference together.
+Use distinct schemas for stored snapshots, public accounts, connections and assignment summaries. Accept only `token` for registration and `revision` plus `token` for replacement. Remove `enabled` from account reads and reject it on account writes, including token rotation. Derive agent lists from the current bot rows so no second copy of policy can drift. The client and HTTP dispatcher must bind `agentId`, `botId` and `discoveryId` by name. Publish operation-specific errors and parameters for both route families in OpenAPI. Remove the bot-scoped connection batch and discovery routes from the server, client and reference together.
 
 #### Save or move an assignment
 
-An ordinary PATCH can send just `{"revision":4,"enabled":true}`. For a move, PATCH the receiving pair with its complete intended settings and an explicit `moves` list. For example, this request moves topic 8 from the named source to a previously empty destination. It leaves the destination's enabled state unchanged.
+A connection PATCH can send just `{"revision":4,"enabled":true}`. For a move, PATCH the receiving pair with its complete intended settings and an explicit `moves` list. For example, this request moves topic 8 from the named source to a previously empty destination. It leaves the destination's enabled state unchanged.
 
 ```json
 {
@@ -116,18 +116,24 @@ An ordinary PATCH can send just `{"revision":4,"enabled":true}`. For a move, PAT
 
 #### Scope checks and detection
 
-Run shared checks once per request. A connection check adds only the selected agent's location and steering checks. Bind discovery creation, lookup, cancellation and confirmation to both path IDs. A confirmation permits only the observed change on the original revision. Validate its kind and scope and consume it in the same transaction as the settings update. Reject transfers and enablement during confirmation. Continue to allow setup-only polling for disabled bots.
+Run shared checks once per request. A connection check adds only the selected agent's location and steering checks. Bind discovery creation, lookup, cancellation and confirmation to both path IDs. A confirmation permits only the observed change on the original revision. Validate its kind and scope and consume it in the same transaction as the settings update. Reject transfers and enablement during confirmation. A saved connection can request detection before activation.
 
 ### 4. Preserve route identity and isolate delayed work
 
-Keep one reader, activation boundary and receipt key per bot. Add a connection activation boundary on initial enable and re-enable so a late batch cannot admit disabled traffic. Check both boundaries for ordinary input. Refresh the policy snapshot after a committed edit without resetting the cursor. Discard stale asynchronous results. A reader per connection would compete for updates.
+Derive ordinary polling from `connections.some(connection => connection.enabled)` at startup and after committed edits. A separate account flag could disagree with the connection settings. Share one reader, cursor and receipt log per bot because multiple readers would compete for the same updates.
+
+- When the first connection is enabled, start the reader or reuse the setup reader. Report `connecting` until ready, then `polling`. Refresh the policy after edits and discard stale results without resetting the cursor.
+- When the last enabled connection is disabled or removed, stop ordinary input and output and report `idle`. With no enabled connections, run the reader only for waiting discovery challenges. Match setup commands without dispatching messages, reactions or reviews. Stop when no challenge awaits a match.
+- Report polling failures as `error` with a safe diagnostic. If the credential key cannot be read, stop processing until credentials are restored. Determine polling from the saved connections after recovery.
+
+Record a fresh activation time for each connection on enable or re-enable. Reject input sent before the selected connection's activation even if another connection kept the reader running. Preserve activation times across unrelated edits, token rotation and restarts. Polling status never grants access.
 
 Compare old and new ownership for every active location on the changed bot. Keep the existing unique active location index. Use the existing conversation ID to distinguish successive assignments, including a move away and back.
 
 | Event                               | Action                                                                                                                                 |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Same owner and environment          | Retain history. Revalidate queued requests and pending decisions against current rights.                                               |
-| Connection or bot disabled          | Keep assignments. Cancel active work, invalidate decisions and suppress pending output for affected routes. Preserve eligible history. |
+| Connection disabled                 | Keep assignments. Cancel active work, invalidate decisions and suppress pending output for affected routes. Preserve eligible history. |
 | Assignment removed or owner changed | Retire the affected mapping and session, cancel work and retain the audit. Start fresh on the next admitted message.                   |
 | Permanent environment lock          | Follow the existing agent lock and retirement behavior. Never release a reservation implicitly.                                        |
 | Same-bot token rotation             | Invalidate old reader credentials. Preserve policies, eligible mappings and progress.                                                  |
@@ -152,13 +158,13 @@ Use the existing agent and conversation reads. Request recent conversations by a
 
 Keep the current agent fixed. Use the UI kit `Select` for **Connect bot** and `DropdownMenu` for action menus. List registered bots by username and numeric ID, excluding only those already connected to this agent. If no bot is available, link to **Add bot** and provide a return path to the agent. Registration never connects a bot implicitly. Require an available agent for a new connection.
 
-Build cards from the agent's connection list and match each `botId` to its account for the verified identity, status and link. Show global polling status, connection state and private user, group and topic coverage separately. Put settings, detection, readiness, enable, disable and disconnect on the card. Reuse the Telegram editor with one draft per selected pair. Bind drafts, checks and confirmations to both IDs and the saved bot revision. Discard late results after navigation and require fresh review after a stale edit.
+Build cards from the agent's connection list and match each `botId` to its account for the verified identity, status and link. Show shared polling status, connection state and private user, group and topic coverage separately. Put settings, detection, readiness, enable, disable and disconnect on the card. Reuse the Telegram editor with one draft per selected pair. Bind drafts, checks and confirmations to both IDs and the saved bot revision. Discard late results after navigation and require fresh review after a stale edit.
 
-Fetch the read-only assignment summary when reviewing a change. Match its revision to the draft and overlay the proposed claims for this pair only. Use the same scope keys as the server. Label inheritance with the actual connection or group. Preview exact exceptions on All topics rows, including disabled or unavailable owners. Show conflicting owners and review both sides of a move before one atomic save. Before releasing an exception, including on disconnect, show the successor and audience or that access ends. Refresh affected reads after a write.
+Fetch the read-only assignment summary when reviewing a change. Before enabling a connection, show its agent, effective audience and topic exceptions. Confirmation activates that connection in one PATCH. Match its revision to the draft and overlay the proposed claims for this pair only. Use the same scope keys as the server. Label inheritance with the actual connection or group. Preview exact exceptions on All topics rows, including disabled or unavailable owners. Show conflicting owners and review both sides of a move before one atomic save. Before releasing an exception, including on disconnect, show the successor and audience or that access ends. Refresh affected reads after a write.
 
 ### 7. Keep Telegram focused on the bot account
 
-Preserve `#/gateways/telegram` and `#/gateways/telegram/{botId}`. Support token-only registration without agents, token replacement, global enable and disable, removal and shared health. Use the assignment summary at the reviewed revision to show audiences and exceptions before enabling the bot. Keep **Connected agents** as compact links by name and ID to the matching agent cards. Link to Agents when empty.
+Preserve `#/gateways/telegram` and `#/gateways/telegram/{botId}`. Support token-only registration without agents, token replacement, removal and shared health. Show **Idle** when there are no enabled connections and direct operators to **Integrations** for activation. Keep **Connected agents** as compact links by name and ID to the matching agent cards. Link to Agents when empty.
 
 Call the bot check from Telegram and the pair check from its agent card. If an agent is unavailable, keep its page accessible for repair. If the agent lookup returns `agent_not_found` and the individual pair GET succeeds, open a limited view for disable or reviewed disconnect. A network failure alone is insufficient evidence of deletion. Never recreate the agent or release an assignment on navigation.
 
@@ -172,7 +178,8 @@ Call the bot check from Telegram and the pair check from its agent card. If an a
 ## Migration Plan
 
 1. Stop the gateway, back up the database and protect the matching `telegram.key` separately. Ship the dashboard and server together. Update external management clients before resuming automation.
-2. Inside the existing SQLite startup transaction in `store.ts`, detect the legacy storage shape. Run a migration-only parser before strict new reads and before polling. Create one connection per distinct default, group or topic target. Keep the bot's enabled state. Mark migrated connections enabled behind that switch to preserve existing behavior. Preserve the existing activation boundary without treating upgrade as a new enable.
-3. Copy bot behavior defaults into each connection. Copy the full private rule only to the former default agent. For every group, create a local group on its effective agent with its original scope. Partition explicit topics by their effective agent. For any other destination copy the parent group values into a **selected topics** rule containing only its assigned topics. Strip nested agent IDs. Keep explicit overrides, empty selections and blocked targets. Merge repeated references to the same pair. Never create an extra All topics rule.
-4. Preserve credential material, offsets, receipts, histories and valid routes. Keep connection ownership for cleanup and review actions. Expire unscoped discovery challenges. Revalidate pending work under normal restart rules and suppress unverifiable legacy deliveries. Commit the storage version with the conversion. On failure roll back before polling with a safe diagnostic. Subsequent startups skip conversion.
-5. Verify representative private, explicit, unlisted, General and ordinary group decisions against the old resolver in fixture tests, including a second restart. For rollback stop the new gateway and restore the old binary with its matching database and key. If new traffic has already been processed, reconcile receipts and pending effects before resuming to avoid replay from a stale backup.
+2. Inside the SQLite startup transaction in `store.ts`, identify the stored policy version before strict reads or polling. Parse both prior formats with migration-only schemas. For a single legacy policy, create one connection per distinct default, group or topic target. Give each the old bot's enabled state and, if enabled, its activation time.
+3. For that single-policy format, copy bot behavior defaults into each connection. Copy the full private rule only to the former default agent. For every group, create a local group on its effective agent with its original scope. Partition explicit topics by their effective agent. For any other destination copy the parent group values into a **selected topics** rule containing only its assigned topics. Strip nested agent IDs. Keep explicit overrides, empty selections and blocked targets. Merge repeated references to the same pair. Never create an extra All topics rule.
+4. For version 2 accounts with existing connections, keep each policy intact and set its enabled state to `oldBot.enabled && oldConnection.enabled`. For enabled pairs retain the later of the previous bot and connection activation times. Clear activation times for disabled pairs. Preserve reservations even when the previous bot switch was off.
+5. For both formats remove the account switch and stop reading the bot activation time. Derive initial status from the resulting connections. Preserve credential material, offsets, receipts, histories and valid routes. Keep connection ownership for cleanup and review actions. Expire unscoped discovery challenges. Revalidate pending work under normal restart rules and suppress unverifiable legacy deliveries. Commit policy version 3 with the conversion and use it for new accounts. On failure roll back before polling with a safe diagnostic. Subsequent startups skip conversion.
+6. Verify both prior formats with fixture tests covering each previous switch combination, private users, explicit and unlisted topics, General, ordinary groups and a second restart. For rollback stop the new gateway and restore the old binary with its matching database and key. If new traffic has already been processed, reconcile receipts and pending effects before resuming to avoid replay from a stale backup.

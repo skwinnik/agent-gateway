@@ -16,6 +16,7 @@ import {
   bot,
   type Connection,
   type Move,
+  hasEnabledConnection,
   newConnection,
   type Bot,
 } from "./policy";
@@ -28,7 +29,6 @@ type RecordRow = {
   secret: string;
   generation: number;
   offset: number | null;
-  activated: number | null;
   lastUpdate: number | null;
   policyVersion: number;
   activations: string;
@@ -112,7 +112,7 @@ export class Bots {
   }
   activated(row: RecordRow, agentId: string) {
     const times: Record<string, number> = JSON.parse(row.activations);
-    return Math.max(row.activated ?? 0, times[agentId] ?? 0);
+    return times[agentId] ?? 0;
   }
   token(id: string) {
     const row = this.row(id);
@@ -134,14 +134,13 @@ export class Bots {
         botId,
         identity,
         connections: [],
-        enabled: false,
         revision: 1,
-        status: "disabled",
+        status: "idle",
         diagnostic: null,
       };
       this.db
         .prepare(
-          "INSERT INTO telegramBots(botId,account,data,secret,generation,policyVersion) VALUES(?,?,?,?,1,2)",
+          "INSERT INTO telegramBots(botId,account,data,secret,generation,policyVersion) VALUES(?,?,?,?,1,3)",
         )
         .run(
           botId,
@@ -153,51 +152,25 @@ export class Bots {
     });
   }
   async edit(id: string, edit: BotEdit) {
-    const prior = this.get(id, edit.revision);
-    const identity =
-      edit.token !== undefined || (edit.enabled && !prior.enabled)
-        ? await this.api.verify(edit.token ?? this.token(id))
-        : undefined;
-    return this.commit(id, edit, identity);
-  }
-  disableForMissingKey(b: Bot, diagnostic: string) {
-    this.commit(b.botId, { revision: b.revision, enabled: false }, undefined, diagnostic);
-  }
-  private commit(
-    id: string,
-    edit: BotEdit,
-    identity?: Bot["identity"],
-    diagnostic: string | null = null,
-  ) {
+    this.get(id, edit.revision);
+    const identity = await this.api.verify(edit.token);
     const result = this.history.transaction(() => {
       const old = this.get(id, edit.revision);
-      if (identity && identity.id !== old.identity.id)
-        throw new HistoryError("telegram_identity_mismatch");
+      if (identity.id !== old.identity.id) throw new HistoryError("telegram_identity_mismatch");
       const row = this.row(id),
-        generation = row.generation + Number(edit.token !== undefined);
-      const enabled = edit.enabled ?? old.enabled;
+        generation = row.generation + 1;
       const b: Bot = {
         ...old,
         revision: old.revision + 1,
-        enabled,
-        identity: identity ?? old.identity,
-        status: diagnostic ? "error" : enabled ? "connecting" : "disabled",
-        diagnostic,
+        identity,
+        status: hasEnabledConnection(old) ? "connecting" : "idle",
+        diagnostic: null,
       };
       this.cancelDiscoveries(id);
-      const secret =
-        edit.token === undefined
-          ? row.secret
-          : this.vault.seal(edit.token, [id, row.account, generation].join("/"));
+      const secret = this.vault.seal(edit.token, [id, row.account, generation].join("/"));
       this.db
-        .prepare("UPDATE telegramBots SET data=?,generation=?,secret=?,activated=? WHERE botId=?")
-        .run(
-          JSON.stringify(b),
-          generation,
-          secret,
-          enabled ? (old.enabled ? row.activated : this.now()) : null,
-          id,
-        );
+        .prepare("UPDATE telegramBots SET data=?,generation=?,secret=? WHERE botId=?")
+        .run(JSON.stringify(b), generation, secret, id);
       this.reconcile?.(old, b);
       return b;
     });
@@ -269,6 +242,8 @@ export class Bots {
           if (conflict) throw new HistoryError("telegram_assignment_conflict", conflict);
         }
       }
+      next.status = hasEnabledConnection(next) ? "connecting" : "idle";
+      next.diagnostic = null;
       this.cancelDiscoveries(id);
       this.db
         .prepare("UPDATE telegramBots SET data=?,activations=? WHERE botId=?")

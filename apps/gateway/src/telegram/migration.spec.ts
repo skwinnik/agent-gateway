@@ -6,6 +6,7 @@ import { onTestFinished } from "vite-plus/test";
 import { Store } from "../store";
 import { expect, it } from "vite-plus/test";
 import { access, assignments, defaults, effective } from "./policy";
+import { setup } from "./fixture";
 import { convert } from "./migration";
 
 const primary = crypto.randomUUID(),
@@ -84,7 +85,9 @@ it("preserves the former field-by-field resolver across destinations and scopes"
   old.settings.private.enabled = false;
   const disabled = convert({ ...old, enabled: false, status: "disabled" });
   expect(assignments(disabled.connections).owner(dm)?.agentId).toBe(primary);
-  expect(access({ ...disabled, enabled: true }, dm, "10")).toBeUndefined();
+  expect(disabled.status).toBe("idle");
+  expect(disabled.connections.every((c) => !c.enabled)).toBe(true);
+  expect(access(disabled, dm, "10")).toBeUndefined();
   expect(
     access(disabled, { chatId: "-5", topicId: "general", private: false }, "10"),
   ).toBeUndefined();
@@ -111,14 +114,13 @@ function fixture() {
   store.history.append(id, "user", "Retained");
   db.exec(`ALTER TABLE telegramBots DROP COLUMN policyVersion;
     ALTER TABLE telegramBots DROP COLUMN activations;
+    ALTER TABLE telegramBots ADD COLUMN activated INTEGER;
     ALTER TABLE telegramDiscoveries DROP COLUMN agentId;
     ALTER TABLE telegramDelivery DROP COLUMN agentId;`);
   const secret = store.bots.vault.seal("9:private", [botId, 9, 3].join("/"));
-  db.prepare("INSERT INTO telegramBots VALUES(?, '9', ?, ?,3,123,1000,1234)").run(
-    botId,
-    JSON.stringify(old),
-    secret,
-  );
+  db.prepare(
+    "INSERT INTO telegramBots(botId,account,data,secret,generation,offset,activated,lastUpdate) VALUES(?, '9', ?, ?,3,123,1000,1234)",
+  ).run(botId, JSON.stringify(old), secret);
   db.prepare(
     "INSERT INTO telegramDiscoveries VALUES('obsolete',?,8,'user','old',9999999999999,NULL,'waiting')",
   ).run(botId);
@@ -162,12 +164,12 @@ it("retains credentials, work and conversation identity on two opens and invalid
       expect(store.bots.list()).toEqual([convert(old)]);
       expect(store.bots.row(botId)).toMatchObject({
         secret,
-        activated: 1000,
         offset: 123,
         lastUpdate: 1234,
         generation: 3,
-        policyVersion: 2,
+        policyVersion: 3,
       });
+      expect(store.bots.activated(store.bots.row(botId), agentId)).toBe(1000);
       expect(store.bots.token(botId)).toBe("9:private");
       expect(store.bots.discovery.waiting(botId)).toBe(false);
       expect(() => store.bots.discovery.get(agentId, botId, "obsolete")).toThrow();
@@ -189,6 +191,54 @@ it("retains credentials, work and conversation identity on two opens and invalid
     }
   }
 });
+it.each([true, false])(
+  "preserves effective access across two upgrades with a version 2 bot enabled=%s",
+  async (enabled) => {
+    const f = await setup(),
+      { botId } = f.b,
+      { agentId } = f.agent;
+    const other = f.another(),
+      paused = f.another();
+    f.connectAgent(other);
+    f.exception(other, "8");
+    f.connectAgent(paused);
+    const old = f.exception(paused, "general", false);
+    const { db } = f.store.bots;
+    db.exec("ALTER TABLE telegramBots ADD COLUMN activated INTEGER");
+    db.prepare(
+      "UPDATE telegramBots SET policyVersion=2,data=?,activated=200,activations=?,offset=123",
+    ).run(
+      JSON.stringify({ ...old, enabled, status: enabled ? "polling" : "disabled" }),
+      JSON.stringify({ [agentId]: 100, [other]: 300 }),
+    );
+    db.prepare("INSERT INTO telegramReceipts VALUES(?,122,NULL)").run(botId);
+    for (let i = 0; i < 2; i++) {
+      f.reopen();
+      const { bots } = f.store,
+        b = bots.get(botId),
+        row = bots.row(botId);
+      expect(b).not.toHaveProperty("enabled");
+      expect(b.status).toBe(enabled ? "connecting" : "idle");
+      expect(b.connections).toEqual(
+        old.connections.map((c) => ({ ...c, enabled: enabled && c.enabled })),
+      );
+      expect(row).toMatchObject({ policyVersion: 3, offset: 123 });
+      expect(JSON.parse(row.activations)).toEqual(enabled ? { [agentId]: 200, [other]: 300 } : {});
+      expect(bots.token(botId)).toBe("1:token");
+      expect(bots.db.prepare("SELECT updateId FROM telegramReceipts").all()).toEqual([
+        { updateId: 122 },
+      ]);
+      expect(assignments(b.connections).owner(f.message())?.agentId).toBe(paused);
+      expect(f.receive()).toBeUndefined();
+      expect(access(b, f.message({ topicId: "8" }), "10")?.agentId).toBe(
+        enabled ? other : undefined,
+      );
+      if (!enabled) expect(f.receive({ topicId: "8" })).toBeUndefined();
+      expect(f.send).not.toHaveBeenCalled();
+    }
+  },
+);
+
 it("rolls back all rows and schema changes on an invalid second policy", () => {
   const { file, old } = fixture();
   const db = new DatabaseSync(file);

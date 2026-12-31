@@ -57,7 +57,6 @@ import { access, addressed, effective, type Bot } from "./policy";
 import type { Incoming } from "./normalize";
 const b: Bot = {
   botId: crypto.randomUUID(),
-  enabled: true,
   revision: 1,
   identity: { id: "9", usernames: ["bot"], privacy: true, privateTopics: false, canJoin: true },
   connections: [{ agentId, enabled: true, settings: config }],
@@ -109,7 +108,9 @@ it("checks all audience and address combinations at each location", () => {
 it("fails closed without falling back to parent grants", () => {
   const dm = { ...m, private: true, chatId: "1" };
   for (const where of [m, dm]) expect(access(configured(base), where, "1")).toBeUndefined();
-  expect(access({ ...b, enabled: false }, m, "1")).toBeUndefined();
+  expect(
+    access({ ...b, connections: [{ ...b.connections[0], enabled: false }] }, m, "1"),
+  ).toBeUndefined();
   expect(access(b, { ...m, topicId: "99" }, "1")).toBeUndefined();
   const s = {
     ...config,

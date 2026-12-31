@@ -387,13 +387,13 @@ Register each bot once. Connect it separately to each agent that needs it. The f
 
 ### Register and connect
 
-POST to `/api/v1/gateways/telegram/bots` with a token to create a disabled account (201). Replace the placeholder locally. Tokens are write-only. See [Telegram setup](telegram.md) for key recovery.
+POST to `/api/v1/gateways/telegram/bots` with a token to register an idle bot (201). Replace the placeholder locally. Tokens are write-only. See [Telegram setup](telegram.md) for key recovery.
 
 ```json
 { "token": "REDACTED" }
 ```
 
-GET the collection for `bots` or append `/{botId}` for the verified identity, polling status, revision and `connectedAgentIds`. Every successful account PATCH or connection write advances the same bot revision once. Always use the current value.
+GET the collection for `bots` or append `/{botId}` for the verified identity, polling status, revision and `connectedAgentIds`. The bot reports `idle`, `connecting`, `polling` or `error`. Read `enabled` on each agent connection. Every successful account PATCH or connection write advances the same bot revision once. Always use the current value.
 
 POST to `/api/v1/agents/{agentId}/telegram/connections` for an available agent. Replace the sample bot ID with the saved ID.
 
@@ -427,7 +427,7 @@ Show the command once. Append `/{discoveryId}` to that URL and GET the candidate
 }
 ```
 
-Limit confirmation to the observed change. For a new topic in an unlisted group, select only that topic. Restart detection on `telegram_discovery_invalid`. To allow the user, PATCH the connection again at revision 3 with the complete settings, changing `private.enabled` to true and adding top-level `enabled` set to true.
+Limit confirmation to the observed change. For a new topic in an unlisted group, select only that topic. Restart detection on `telegram_discovery_invalid`. To prepare access for this user, PATCH the connection at revision 3 with the complete settings and set `private.enabled` to true. Leave the connection disabled until you review the audience.
 
 ### Check and enable
 
@@ -438,13 +438,23 @@ POST without a body to either check endpoint.
 
 Compare the returned revision with the saved bot. Each result includes a check ID, scope, explanation and status of `ready`, `warning`, `blocked` or `unknown`.
 
-Before enabling the bot, GET `/api/v1/gateways/telegram/bots/{botId}/assignments`. Review each owner, audience and exception, including disabled reservations. PATCH the bot account at that revision with `enabled`, a same-account replacement `token` or both.
+GET `/api/v1/gateways/telegram/bots/{botId}/assignments` and review each owner, audience and exception, including disabled reservations. Enable the connection by sending this PATCH to `/api/v1/agents/{agentId}/telegram/connections/{botId}` at the reviewed revision.
 
 ```json
 { "revision": 4, "enabled": true }
 ```
 
+The first enabled connection starts polling. When you disable or remove the last enabled connection, the bot returns to `idle`. Detection can still receive a setup code without granting access.
+
 Disabling preserves reservations. Removing a topic exception can expose it to **All topics**. Review the assignments before sending DELETE to `/api/v1/agents/{agentId}/telegram/connections/{botId}?revision={revision}` without a body (204). For a deleted agent you can still read, disable or delete the individual connection. Deleting the bot account removes its credentials and all connections.
+
+### Replace a token
+
+PATCH `/api/v1/gateways/telegram/bots/{botId}` with the current revision and a replacement token for the same Telegram account. The bot endpoint rejects `enabled` with HTTP 400. Rotation preserves every connection's settings and enabled state.
+
+```json
+{ "revision": 5, "token": "REDACTED" }
+```
 
 ### Move a topic in one edit
 

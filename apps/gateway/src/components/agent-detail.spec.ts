@@ -187,7 +187,6 @@ test.each([true, false])(
     });
     const bot = {
       botId,
-      enabled: true,
       revision: 1,
       connectedAgentIds: [ownerId, agentId],
       identity: {

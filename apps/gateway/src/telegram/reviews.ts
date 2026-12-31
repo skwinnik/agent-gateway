@@ -133,7 +133,7 @@ export class Reviews {
       this.revoke(d.id);
       const m = this.routes.input(row.requestId);
       this.db.prepare("UPDATE telegramDecisions SET announced=1 WHERE id=?").run(d.id);
-      if (b.enabled && m && this.routes.allowed(id, row.requestId))
+      if (m && this.routes.allowed(id, row.requestId))
         this.outbox.queue(
           r.botId,
           m,
@@ -160,7 +160,7 @@ export class Reviews {
       if (prior) this.revoke(key);
       const d = this.get(key)!;
       const m = this.routes.input(row.requestId);
-      if (!m || !b.enabled || d.state !== "pending") continue;
+      if (!m || d.state !== "pending") continue;
       const policy = effective(b, m)?.whoCanApprove;
       if (
         !policy ||
@@ -314,7 +314,7 @@ export class Reviews {
     const cb = callback.safeParse(raw).data;
     const start =
       m?.command === "start" && m.private && m.argument?.startsWith("review_") ? m : undefined;
-    if (!b.enabled || (!cb && !start)) return;
+    if (!cb && !start) return;
     const actor = cb ? String(cb.from.id) : start!.senderId;
     const key = cb?.data ?? start!.argument!.slice(7);
     const { bots } = this.routes;

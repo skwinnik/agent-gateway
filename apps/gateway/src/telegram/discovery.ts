@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { HistoryError } from "../history";
 import type { Discovery } from "../resources";
-import type { Bot, Connection, Settings } from "./policy";
+import { hasEnabledConnection, type Bot, type Connection, type Settings } from "./policy";
 import type { Bots } from "./bots";
 import type { Incoming } from "./normalize";
 const digest = (code: string) => createHash("sha256").update(code).digest("hex");
@@ -34,7 +34,7 @@ export class Discoveries {
     this.bots.db
       .prepare("INSERT INTO telegramDiscoveries VALUES(?,?,?,?,?,?,NULL,'waiting',?)")
       .run(id, botId, revision, kind, digest(code), expires, agentId);
-    this.bots.changed?.(botId);
+    if (!hasEnabledConnection(b)) this.bots.changed?.(botId);
     return {
       ...this.get(agentId, botId, id),
       command: "/connect" + (kind === "user" ? "" : "@" + b.identity.usernames[0]) + " " + code,
@@ -72,7 +72,7 @@ export class Discoveries {
     this.bots.db
       .prepare("UPDATE telegramDiscoveries SET state='cancelled',digest=NULL WHERE id=?")
       .run(id);
-    this.bots.changed?.(botId);
+    if (!hasEnabledConnection(this.bots.get(botId))) this.bots.changed?.(botId);
   }
   observe(b: Bot, m: Incoming) {
     if (m.command !== "connect" || !m.argument) return;

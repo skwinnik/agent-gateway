@@ -266,6 +266,21 @@ it("keeps a group review scoped to its agent across independent private edits", 
   await drain();
   expect(sent.at(-1)?.chat_id).toBe("-5");
 });
+it("invalidates approvals on a disabled pair while another connection stays live", async () => {
+  const { f, click, open, p, id } = await reviewing();
+  const link = await click(0, 20);
+  await open(link, 20);
+  const other = f.another();
+  f.connectAgent(other);
+  const { revision } = f.exception(other, "50");
+  f.store.bots.update(f.agent.agentId, f.b.botId, { revision, enabled: false });
+  await click(1, 20);
+  expect(f.store.reviews.get(p.permissionId)?.state).toBe("cancelled");
+  expect(f.store.routes.audit(id).active).toBe(false);
+  expect(f.receive()).toBeUndefined();
+  expect(f.store.routes.route(f.start({ topicId: "50" }))?.agentId).toBe(other);
+});
+
 it("invalidates old review links and buttons after a topic moves away and back", async () => {
   const { f, click, open, sent, p } = await reviewing();
   const link = await click(0, 20);

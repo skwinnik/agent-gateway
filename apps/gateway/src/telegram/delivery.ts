@@ -135,7 +135,7 @@ export class Outbox {
     for (const delivery of interrupted) this.record(delivery, "unknown", "Delivery interrupted");
   }
   valid(b: Bot, d: Delivery) {
-    if (!b.enabled || !d.agentId || d.botId !== b.botId) return false;
+    if (!d.agentId || d.botId !== b.botId) return false;
     const route = d.conversationId ? this.routes.route(d.conversationId) : undefined;
     if (d.conversationId && !route) return false;
     if (

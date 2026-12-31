@@ -35,7 +35,7 @@ export class Routes {
       if (this.route(id)) this.retire(id, "environment");
     };
     bots.reconcile = (old, next) => {
-      if (!next?.enabled)
+      if (!next)
         this.db
           .prepare(
             "UPDATE telegramDelivery SET state='suppressed' WHERE botId=? AND state='pending'",
@@ -53,12 +53,11 @@ export class Routes {
         const location = where(route),
           before = effective(old, location),
           after = effective(next, location);
-        if (!next.enabled || !after) this.abandon(id);
+        if (!after) this.abandon(id);
         else {
           // Carry a live button forward only while its originating review rights are unchanged.
           if (
             before &&
-            old.enabled &&
             isDeepStrictEqual(before.whoCanApprove, after.whoCanApprove) &&
             (location.private || isDeepStrictEqual(before.audience, after.audience))
           ) {
@@ -74,7 +73,7 @@ export class Routes {
         }
         bots.history.changed(id);
       }
-      if (next?.enabled) this.revalidateDelivery?.(next);
+      if (next) this.revalidateDelivery?.(next);
     };
     bots.history.telegramAccess = (id, requestId) => this.allowed(id, requestId);
   }
@@ -141,7 +140,7 @@ export class Routes {
     const route = this.route(id);
     if (!route || route.retired) return false;
     const b = this.bots.get(route.botId);
-    if (!b.enabled || effective(b, where(route))?.agentId !== route.agentId) return false;
+    if (effective(b, where(route))?.agentId !== route.agentId) return false;
     if (!requestId) return true;
     const row = this.db
       .prepare(

@@ -4,12 +4,13 @@
 
 ### Requirement: Manage independent Telegram bots
 
-**Gateways > Telegram** SHALL list bots by verified identity and status. **Add bot** MUST require only a token. Each bot starts disabled without connections or access grants. Bot controls MUST be limited to token replacement, shared health checks, global enablement, disablement and removal. Connected agents MUST appear as links without an agent picker or connection editor. Before enabling a bot, show which connections will be active, their agents, audiences and topic exceptions.
+**Gateways > Telegram** SHALL list bots by verified identity and polling status. **Add bot** MUST require only a token. A new bot starts idle with no connections or grants. Bot controls MUST be limited to token replacement, shared health checks and removal. The page MUST link to connected agents and offer no bot-wide switch, agent picker or connection editor.
 
 #### Scenario: Connect two bots
 
 - **WHEN** an operator supplies a valid token for each of two bots before creating any agents
 - **THEN** each shows its verified identity and a link to Agents for setup without requiring a default agent
+- **AND** both bots stay idle and accept no agent requests
 - **AND** changing one bot leaves the other bot and its conversations unchanged
 
 #### Scenario: Follow a connection from a shared bot
@@ -64,7 +65,7 @@ Operators SHALL be able to open a saved connection under the agent's **Integrati
 
 ### Requirement: Grant private access independently
 
-Private chats SHALL require an enabled bot, an enabled connection with private chats enabled and a sender in that connection's **Allowed users** list. The list supports multiple users. An empty list grants nobody access. Private messages require no mention. Group membership and private access MUST confer no rights on each other.
+Private chats SHALL require an enabled connection with private chats enabled and a sender in that connection's **Allowed users** list. The list supports multiple users. An empty list grants nobody access. Private messages require no mention. Group membership and private access MUST confer no rights on each other.
 
 #### Scenario: Use different audiences
 
@@ -74,7 +75,7 @@ Private chats SHALL require an enabled bot, an enabled connection with private c
 
 ### Requirement: Select groups and topics explicitly
 
-Each connection SHALL have its own **Allowed chats**. A group rule covers **All topics** or selected topics including General. A group without topics uses only the All topics assignment. An empty selection grants no access. Each topic can inherit or replace individual group settings within its own connection. A denial under the effective rule MUST end evaluation.
+Group requests SHALL require an enabled connection and a matching rule in that connection's **Allowed chats**. A group rule covers **All topics** or selected topics including General. A group without topics uses only the All topics assignment. An empty selection grants no access. Each topic can inherit or replace individual group settings within its own connection. A denial under the effective rule MUST end evaluation.
 
 #### Scenario: Admit only one topic
 
@@ -197,9 +198,15 @@ A bot SHALL support multiple agents and an agent multiple bots, with one connect
 
 - **WHEN** an operator connects a bot to Developer and opens **Connect bot** on DevOps
 - **THEN** that bot remains selectable on DevOps and cannot be connected twice to Developer
-- **AND** each agent's card identifies the bot, its global status, the connection's enabled state, assigned users and group or topic coverage
+- **AND** each agent's card identifies the bot, its polling status, the connection's enabled state, assigned users and group or topic coverage
 - **AND** opening Settings identifies both endpoints and lets the operator set users, groups, topics, response conditions, Queue or Steer and approval rights without an agent selector
-- **AND** enabling a connection shows its effective audience and requires the bot to be enabled before requests can run
+- **AND** before confirming **Enable**, the operator sees the agent, effective audience and topic exceptions, including reservations held by disabled connections
+
+#### Scenario: Enable the first connection
+
+- **WHEN** an operator enables Developer with private access for Anna while DevOps remains disabled
+- **THEN** Anna can reach Developer without a second activation step on the bot page
+- **AND** DevOps keeps its reservations and cannot receive requests
 
 #### Scenario: Reuse an agent on another bot
 
@@ -214,8 +221,9 @@ A bot SHALL support multiple agents and an agent multiple bots, with one connect
 - **AND** disconnecting requires review of the affected topics, successor and audience or loss of access
 - **AND** cancelling preserves the reservation and no action recreates the agent
 
-#### Scenario: Pause a bot without resetting its connections
+#### Scenario: Pause the last enabled connection
 
-- **WHEN** an operator disables a bot with one enabled and one disabled connection
-- **THEN** neither connection accepts ordinary input
-- **AND** enabling the bot again preserves their individual states and previous assignments
+- **WHEN** an operator disables the only enabled connection on a shared bot
+- **THEN** the bot returns to idle and accepts no ordinary requests, even from previously allowed users
+- **AND** each connection keeps its settings and reservations
+- **AND** enabling one connection again leaves the others disabled

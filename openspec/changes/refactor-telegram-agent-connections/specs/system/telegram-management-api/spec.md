@@ -4,14 +4,21 @@
 
 ### Requirement: Publish bot management operations
 
-Under `/api/v1/gateways/telegram/bots`, the API SHALL support POST (201), GET (200 with `bots`), GET and PATCH on `/{botId}` (200) and DELETE on `/{botId}` (204). Each account exposes `botId`, verified `identity`, `revision`, `enabled`, polling `status`, safe `diagnostic` and `connectedAgentIds`. All Telegram operations MUST follow `system/gateway-management-api` publication, listener, access and safe error rules and return non-cacheable responses.
+Under `/api/v1/gateways/telegram/bots`, the API SHALL support POST (201), GET (200 with `bots`), GET and PATCH on `/{botId}` (200) and DELETE on `/{botId}` (204). Each account exposes `botId`, verified `identity`, `revision`, polling `status`, safe `diagnostic` and `connectedAgentIds`. Bot accounts MUST omit `enabled`. All Telegram operations MUST follow `system/gateway-management-api` publication, listener, access and safe error rules and return non-cacheable responses.
 
 #### Scenario: Configure from a second client
 
 - **WHEN** a client creates a bot with only a token, then connects an agent through the agent's Telegram collection
-- **THEN** the bot starts disabled with empty `connectedAgentIds` and subsequent bot reads include the new ID without embedding connection settings
-- **AND** the dashboard and client see the same rules through the agent's connection and distinguish disabled, connecting, polling and error states on the bot
+- **THEN** the bot starts with `status: "idle"` and empty `connectedAgentIds` and subsequent bot reads include the new ID without embedding connection settings
+- **AND** the dashboard and client see the same rules through the agent's connection and distinguish `idle`, `connecting`, `polling` and `error` on the bot
 - **AND** the published contract exposes every setting, including private topic support, group privacy warnings and known steering limitations
+
+#### Scenario: Observe connection changes on the bot
+
+- **WHEN** a client enables the first connection through the agent's PATCH operation
+- **THEN** the bot reports `connecting` until ordinary polling starts, then `polling` on success or `error` with a safe diagnostic on failure
+- **AND** disabling or disconnecting the last enabled connection returns the bot to `idle`
+- **AND** successful discovery alone leaves an idle bot at `idle` and never changes connection enablement
 
 #### Scenario: Remove a connection
 
@@ -21,9 +28,10 @@ Under `/api/v1/gateways/telegram/bots`, the API SHALL support POST (201), GET (2
 
 #### Scenario: Reject the former contract
 
-- **WHEN** a client sends `agentId` or policy fields on bot creation, or `settings`, `connections` or `connectedAgentIds` in a bot PATCH
-- **THEN** it receives 400 `invalid_request` without mutation
-- **AND** bot PATCH accepts only the current `revision` with `enabled`, a replacement `token` or both
+- **WHEN** a client sends `enabled`, `agentId`, `settings`, `connections` or `connectedAgentIds` on bot creation or bot PATCH, even with a valid token
+- **THEN** it receives 400 `invalid_request` without changing the token, revision or connections
+- **AND** bot POST accepts only `token` and bot PATCH requires exactly the current `revision` and a replacement `token`
+- **AND** the published OpenAPI bot schemas omit `enabled` while the agent connection schemas retain it
 
 #### Scenario: Retire the bot-scoped write paths
 
@@ -37,7 +45,7 @@ Creation and token replacement MUST verify the token using Telegram `getMe` befo
 #### Scenario: Rotate without changing identity
 
 - **WHEN** a valid replacement identifies the same bot
-- **THEN** the original gateway ID, agent connections, settings, pending update position and conversation mappings survive
+- **THEN** the original gateway ID, agent connections, their enabled states and settings, pending update position and conversation mappings survive
 - **AND** neither token can be retrieved through the API or UI
 
 #### Scenario: Reject invalid or conflicting credentials

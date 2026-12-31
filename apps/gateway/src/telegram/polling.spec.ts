@@ -57,6 +57,59 @@ async function harness() {
     },
   };
 }
+it("shares one reader from first enable to last disconnect and keeps the cursor", async () => {
+  const { f, calls, batches } = await harness();
+  const { bots } = f.store;
+  const { botId } = await bots.create("2:new"),
+    a = f.agent.agentId,
+    b = f.another();
+  f.connectAgent(a, botId);
+  f.connectAgent(b, botId);
+  const polls = () => calls.filter((c) => c.account === 2 && c.method === "getUpdates");
+  await expect.poll(() => bots.get(f.b.botId).status).toBe("polling");
+  expect(polls()).toHaveLength(0);
+  batches.set(2, [[update(7)]]);
+  const first = f.update(f.settings, a, botId, true);
+  await expect.poll(() => bots.row(botId).offset).toBe(8);
+  const challenge = bots.discovery.start(botId, {
+    agentId: b,
+    kind: "user",
+    revision: first.revision,
+  });
+  bots.discovery.cancel(b, botId, challenge.id);
+  expect(calls.filter((c) => c.account === 2 && c.method === "getWebhookInfo")).toHaveLength(1);
+  const both = bots.update(b, botId, { revision: first.revision, enabled: true });
+  await expect.poll(() => bots.get(botId).status).toBe("polling");
+  const one = bots.update(a, botId, { revision: both.revision, enabled: false });
+  await expect.poll(() => bots.get(botId).status).toBe("polling");
+  const last = bots.disconnect(b, botId, one.revision);
+  expect(last.status).toBe("idle");
+  const count = polls().length;
+  await delay(150);
+  expect(polls()).toHaveLength(count);
+  expect(bots.row(botId).offset).toBe(8);
+});
+
+it.each(["cancel", "expire"])("ends setup polling on %s without dispatching input", async (end) => {
+  const { f, calls, batches } = await harness();
+  const { bots } = f.store,
+    { botId } = f.b;
+  const { revision } = bots.update(f.agent.agentId, botId, {
+    revision: f.b.revision,
+    enabled: false,
+  });
+  batches.set(1, [[update(8)]]);
+  const d = bots.discovery.start(botId, { agentId: f.agent.agentId, revision, kind: "user" });
+  await expect.poll(() => bots.row(botId).offset).toBe(9);
+  if (end === "cancel") bots.discovery.cancel(f.agent.agentId, botId, d.id);
+  else bots.db.prepare("UPDATE telegramDiscoveries SET expires=0 WHERE id=?").run(d.id);
+  const count = calls.length;
+  await delay(150);
+  expect(calls).toHaveLength(count);
+  expect(bots.get(botId).status).toBe("idle");
+  expect(f.send).not.toHaveBeenCalled();
+});
+
 it("polls independently, skips old messages and stale credentials, and stops on conflict", async () => {
   const { f, service, calls, batches, conflict } = await harness();
   batches.set(1, [[update(1, { date: 1 }), update(2)]]);
@@ -65,9 +118,12 @@ it("polls independently, skips old messages and stale credentials, and stops on 
   await expect.poll(() => f.store.history.conversations().length).toBe(2);
   expect(f.store.bots.row(f.b.botId).offset).toBe(3);
   expect(f.store.turns.pending()).toHaveLength(2);
-  const disabled = await f.store.bots.edit(f.b.botId, { revision: f.b.revision, enabled: false });
+  const disabled = f.store.bots.update(f.agent.agentId, f.b.botId, {
+    revision: f.b.revision,
+    enabled: false,
+  });
   batches.set(1, [[update(3, { date: 1 })]]);
-  await f.store.bots.edit(f.b.botId, { revision: disabled.revision, enabled: true });
+  f.store.bots.update(f.agent.agentId, f.b.botId, { revision: disabled.revision, enabled: true });
   await expect.poll(() => f.store.bots.row(f.b.botId).offset).toBe(4);
   expect(f.store.turns.pending()).toHaveLength(1);
   conflict();
@@ -184,10 +240,13 @@ it("connects actual topic messages to independent turns, steering and new owners
   expect(f.store.routes.input(f.store.routes.active(id)!.requestId)?.senderId).toBe("20");
 });
 it.each(["user", "group", "topic"] as const)(
-  "limits disabled polling to %s discovery and stops after the first candidate",
+  "limits idle polling to %s discovery and stops after the first candidate",
   async (kind) => {
     const { f, batches, calls } = await harness();
-    const b = await f.store.bots.edit(f.b.botId, { revision: f.b.revision, enabled: false });
+    const b = f.store.bots.update(f.agent.agentId, f.b.botId, {
+      revision: f.b.revision,
+      enabled: false,
+    });
     const d = f.store.bots.discovery.start(b.botId, {
       revision: b.revision,
       kind,
@@ -223,7 +282,8 @@ it.each(["user", "group", "topic"] as const)(
     await delay(200);
     expect(calls).toHaveLength(n);
     expect(f.store.history.conversations()).toEqual([]);
-    expect(f.store.bots.get(b.botId).enabled).toBe(false);
+    expect(f.store.bots.get(b.botId).status).toBe("idle");
+    expect(f.pair().enabled).toBe(false);
     const expired = f.store.bots.discovery.start(b.botId, {
       revision: b.revision,
       kind,
@@ -270,7 +330,7 @@ it.each(["private", "group", "topic"])(
     expect(f.store.history.conversations()).toEqual([]);
   },
 );
-it("disables a bot with an unreadable key on restart and permits verified recovery", async () => {
+it("reports an unreadable key without mutating connections and resumes on verified recovery", async () => {
   const f = await setup();
   const id = f.b.botId;
   f.reopen();
@@ -283,15 +343,28 @@ it("disables a bot with an unreadable key on restart and permits verified recove
   onTestFinished(() => service.close());
   const failed = bots.get(id);
   expect(failed).toMatchObject({
-    enabled: false,
-    revision: f.b.revision + 1,
+    connections: f.b.connections,
+    revision: f.b.revision,
     status: "error",
     diagnostic: expect.stringContaining("telegram.key"),
   });
   expect(history.createConversation(f.agent.agentId).source).toBe("web");
   open.mockRestore();
+  f.fake.mockImplementation(async (url) =>
+    Response.json({
+      ok: true,
+      result: (url as string).endsWith("getUpdates")
+        ? []
+        : { is_bot: true, id: 1, username: "test_bot", url: "" },
+    }),
+  );
   const recovered = await bots.edit(id, { revision: failed.revision, token: "1:replacement" });
-  expect(recovered).toMatchObject({ enabled: false, status: "disabled", diagnostic: null });
+  expect(recovered).toMatchObject({
+    connections: f.b.connections,
+    status: "connecting",
+    diagnostic: null,
+  });
+  await expect.poll(() => bots.get(id).status).toBe("polling");
   expect(bots.token(id)).toBe("1:replacement");
 });
 

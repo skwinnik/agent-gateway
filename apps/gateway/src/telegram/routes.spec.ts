@@ -83,7 +83,8 @@ it.each(["disable", "remove", "move", "delete", "retarget", "rotate"])(
     f.start({ text: "queued" });
     const bots = f.store.bots,
       bid = f.b.botId;
-    if (mode === "disable") await bots.edit(bid, { revision: f.b.revision, enabled: false });
+    if (mode === "disable")
+      bots.update(f.agent.agentId, bid, { revision: f.b.revision, enabled: false });
     if (mode === "remove") bots.remove(bid);
     if (mode === "move") f.store.history.editAgent(f.agent, { ...f.agent, workspace: "/other" });
     if (mode === "delete") f.store.history.deleteAgent(f.agent.agentId);
@@ -225,6 +226,12 @@ it("confines commands, cancellation and pending work to the selected pair", asyn
   expect(f.store.routes.active(id)?.state).toBe("running");
   f.update(restricted, agentId, b.botId, false);
   expect(f.store.routes.active(id)?.state).toBe("cancelling");
+  expect(f.store.turns.queue(id)).toEqual([]);
+  for (const command of ["status", "queue", "stop", "new"] as const)
+    expect(f.store.routes.command(b.botId, f.message({ command }))).toBeUndefined();
+  expect(
+    f.store.routes.command(b.botId, f.message({ command: "status", topicId: "50" })),
+  ).toBeDefined();
   expect(() => f.sessions.resumeQueue(id, waiting)).toThrow();
   expect(f.store.turns.head(other)?.requestId).toBe(kept);
   f.progress(other, { kind: "stopped", reason: "end_turn" });

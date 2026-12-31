@@ -48,7 +48,8 @@ manage interruptions and find earlier Demo replies.
 [Register a bot](telegram.md#connect-a-bot) with its token under **Gateways > Telegram**.
 Open an agent's **Integrations** tab and choose **Connect bot**. Set private
 users, groups, topics and approval rights separately for each connection.
-Check readiness and review the audience before enabling the connection and the bot.
+Check readiness, choose **Enable** on the connection and review the audience.
+Confirm to start receiving requests through that connection.
 
 If you're [upgrading from a default agent](telegram.md#upgrade-from-a-default-agent),
 back up the stopped database and its matching key separately before upgrading.

@@ -185,14 +185,7 @@ export type BotAccount = z.infer<typeof botAccount>;
 export type ConnectionRecord = z.infer<typeof connectionRecord>;
 export type AssignmentSummary = z.infer<typeof assignmentSummary>;
 const token = z.string().max(256).meta({ writeOnly: true });
-const editBot = z
-  .strictObject({
-    revision: z.int().positive(),
-    token: token.optional(),
-    enabled: z.boolean().optional(),
-  })
-  .refine((v) => Object.keys(v).length > 1)
-  .meta({ minProperties: 2 });
+const editBot = z.strictObject({ revision: bot.shape.revision, token });
 export const editConnection = z
   .strictObject({
     revision: bot.shape.revision,
@@ -348,7 +341,7 @@ export const resources = {
     path: bots,
     method: "POST",
     status: 201,
-    summary: "Verify and save a disabled Telegram bot",
+    summary: "Verify and register an idle Telegram bot",
     input: z.strictObject({ token }),
     example: { token: "REDACTED" },
     result: botAccount,
@@ -357,10 +350,10 @@ export const resources = {
     path: byBot,
     method: "PATCH",
     status: 200,
-    summary: "Change activation or rotate a token at the given revision",
+    summary: "Replace the token for the same bot at the given revision",
     input: editBot,
     maxBytes: 262144,
-    example: { revision: 1, enabled: false },
+    example: { revision: 1, token: "REDACTED" },
     result: botAccount,
   },
   getAssignments: {

@@ -6,7 +6,7 @@ import type { Store } from "../store";
 import { HistoryError } from "../history";
 import { TelegramFailure } from "./api";
 import { normalize } from "./normalize";
-import { access, type Bot } from "./policy";
+import { access, hasEnabledConnection, type Bot } from "./policy";
 
 const packet = z.object({
   update_id: z.int().nonnegative(),
@@ -35,10 +35,19 @@ export class Telegram {
     const b = bots.list().find((b) => b.botId === id);
     this.readers.get(id)?.abort();
     this.readers.delete(id);
-    if (!b || this.closed || (!b.enabled && !bots.discovery.waiting(id))) return;
+    if (!b || this.closed) return;
+    const active = hasEnabledConnection(b);
+    if (!active && !bots.discovery.waiting(id)) {
+      if (b.status !== "idle") bots.health(b, "idle", null);
+      return;
+    }
+    if (active && b.status !== "connecting") bots.health(b, "connecting", null);
     const controller = new AbortController();
     this.readers.set(id, controller);
-    void this.poll(b, controller.signal);
+    void this.poll(b, active, controller.signal).finally(() => {
+      controller.abort();
+      if (this.readers.get(id) === controller) this.readers.delete(id);
+    });
   }
   private async feedback(b: Bot, signal: AbortSignal) {
     while (!signal.aborted) {
@@ -61,12 +70,12 @@ export class Telegram {
       await delay(200, undefined, { signal }).catch(() => undefined);
     }
   }
-  private async poll(b: Bot, signal: AbortSignal) {
+  private async poll(b: Bot, active: boolean, signal: AbortSignal) {
     const { bots } = this.store,
       id = b.botId;
     let retries = 0,
       started = false;
-    while (!signal.aborted && (b.enabled || bots.discovery.waiting(id))) {
+    while (!signal.aborted && (active || bots.discovery.waiting(id))) {
       try {
         const token = bots.token(id);
         const identity = await bots.api.verify(token, signal);
@@ -77,14 +86,14 @@ export class Telegram {
           .parse(await bots.api.call(token, "getWebhookInfo", {}, signal));
         if (signal.aborted) return;
         if (webhook.url) throw new TelegramFailure(409);
-        if (b.enabled && !started) {
+        if (active && !started) {
           started = true;
           this.store.outbox.recover(id);
           void this.outgoing(b, signal);
           void this.feedback(b, signal);
         }
-        bots.health(b, b.enabled ? "polling" : "disabled", null, identity);
-        while (!signal.aborted && (b.enabled || bots.discovery.waiting(id))) {
+        bots.health(b, active ? "polling" : "idle", null, identity);
+        while (!signal.aborted && (active || bots.discovery.waiting(id))) {
           const row = bots.row(id);
           const offset =
             row.lastUpdate && bots.now() - row.lastUpdate > 6 * 86400000
@@ -99,7 +108,7 @@ export class Telegram {
                 "getUpdates",
                 {
                   offset,
-                  timeout: b.enabled ? 25 : 5,
+                  timeout: active ? 25 : 5,
                   limit: 50,
                   allowed_updates: ["message", "callback_query"],
                 },
@@ -116,10 +125,6 @@ export class Telegram {
         }
       } catch (error) {
         if (signal.aborted) return;
-        if (error instanceof HistoryError && error.code === "telegram_key_unavailable") {
-          bots.disableForMissingKey(b, error.message);
-          return;
-        }
         const code = error instanceof TelegramFailure ? error.code : 0;
         const fatal = error instanceof HistoryError && error.code !== "telegram_unavailable";
         bots.health(
@@ -152,6 +157,7 @@ export class Telegram {
     const m = normalize(message, b.identity);
     const review =
       (packetData.callback_query || m?.command === "start") &&
+      hasEnabledConnection(b) &&
       !bots.db
         .prepare("SELECT 1 FROM telegramReceipts WHERE botId=? AND updateId=?")
         .get(id, update_id)

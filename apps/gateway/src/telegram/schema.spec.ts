@@ -28,19 +28,18 @@ it("keeps the edit revision and settings separate from storage version and activ
     botId: crypto.randomUUID(),
     identity: { id: "9", usernames: ["bot"], privacy: null, privateTopics: false, canJoin: true },
     revision: 17,
-    enabled: true,
     status: "connecting",
     diagnostic: null,
     connections: [c],
   };
   store.bots.db
     .prepare(
-      "INSERT INTO telegramBots(botId,account,data,secret,generation,activated,activations) VALUES(?,?,?,'private',1,20,?)",
+      "INSERT INTO telegramBots(botId,account,data,secret,generation,activations) VALUES(?,?,?,'private',1,?)",
     )
     .run(saved.botId, "9", JSON.stringify(saved), JSON.stringify({ [c.agentId]: 30 }));
   function check() {
     const row = store.bots.row(saved.botId);
-    expect(row.policyVersion).toBe(2);
+    expect(row.policyVersion).toBe(3);
     expect(store.bots.activated(row, c.agentId)).toBe(30);
     expect(store.bots.list()).toEqual([saved]);
     expect(store.bots.get(saved.botId)).toEqual(saved);

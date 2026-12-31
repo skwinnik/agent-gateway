@@ -17,7 +17,6 @@ const agentId = crypto.randomUUID(),
 const agent = { name: "Developer", agentId, runtimeId: "work", available: true } as Agent;
 const b: BotAccount = {
   botId: id,
-  enabled: false,
   identity: {
     id: "100",
     usernames: ["test_bot"],
@@ -27,7 +26,7 @@ const b: BotAccount = {
   },
   connectedAgentIds: [agentId],
   revision: 1,
-  status: "disabled",
+  status: "idle",
   diagnostic: null,
 };
 function mount(detail = true, agents = [agent]) {
@@ -85,44 +84,19 @@ test("clears credentials on rejected creation and rotation and confirms removal"
   click("Confirm");
   await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith(id));
 });
-test("shows saved audience before enabling and refreshes the status", async () => {
+test("shows polling health without account activation or assignment previews", async () => {
+  const read = vi.spyOn(client, "getAssignments");
   mount();
-  await screen.findByText("@test_bot");
-  const edit = vi.spyOn(client, "editBot").mockResolvedValue({ ...b, enabled: true });
-  const read = vi.spyOn(client, "getAssignments").mockResolvedValue({
-    botId: id,
-    revision: 1,
-    assignments: [
-      {
-        ownerId: agentId,
-        kind: "all",
-        chatId: "-5",
-        enabled: true,
-        audience: { kind: "everyone" },
-      },
-      {
-        ownerId: crypto.randomUUID(),
-        kind: "topic",
-        topicId: "general",
-        chatId: "-5",
-        enabled: false,
-        audience: { kind: "selected", users: ["32"] },
-      },
-    ],
-  });
-  click("Enable bot");
-  expect(await screen.findByText(/Exception.*General.*Disabled.*32/)).toBeTruthy();
-  expect(screen.getByText(/All topics.*Everyone/)).toBeTruthy();
-  expect(read).toHaveBeenCalledExactlyOnceWith(id);
+  await screen.findByText("idle");
+  expect(screen.getByText(/Integrations tab to enable/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /enable|disable/i })).toBeNull();
   vi.mocked(client.listBots).mockResolvedValue({
-    bots: [{ ...b, enabled: true, status: "polling", revision: 2 }],
+    bots: [{ ...b, status: "polling", revision: 2 }],
   });
-  click("Confirm");
+  fireEvent.focus(window);
   await screen.findByText("polling");
-  expect(edit).toHaveBeenCalledWith(id, { revision: 1, enabled: true });
-  click("Disable bot");
-  click("Confirm");
-  await waitFor(() => expect(edit).toHaveBeenCalledWith(id, { revision: 2, enabled: false }));
+  expect(screen.queryByRole("button", { name: /enable|disable/i })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
 });
 test("readiness retries and rejects stale results", async () => {
   const result = {
@@ -164,30 +138,6 @@ test("links to both agent cards without any connection controls", async () => {
     screen.queryByRole("button", { name: /^Connect|^Settings|^Enable$|^Disable$|^Disconnect/ }),
   ).toBeNull();
   expect(screen.queryByText("Private chats")).toBeNull();
-});
-test("keeps a reviewed revision and prevents enabling on a mismatched preview", async () => {
-  mount();
-  const read = vi
-    .spyOn(client, "getAssignments")
-    .mockResolvedValueOnce({ botId: id, revision: 0, assignments: [] })
-    .mockResolvedValue({ botId: id, revision: 1, assignments: [] });
-  const edit = vi
-    .spyOn(client, "editBot")
-    .mockRejectedValue(new ManagementError("telegram_bot_changed", "Review the new revision."));
-  await screen.findByText("Enable bot");
-  click("Enable bot");
-  await screen.findByText(/Cancel and review/);
-  expect(screen.getByText("Confirm").hasAttribute("disabled")).toBe(true);
-  click("Cancel");
-  click("Enable bot");
-  await screen.findByText(/No access grants/);
-  vi.mocked(client.listBots).mockResolvedValue({ bots: [{ ...b, revision: 2 }] });
-  fireEvent.focus(window);
-  await screen.findByText(/Revision 2/);
-  click("Confirm");
-  await screen.findByText("Review the new revision.");
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(edit).toHaveBeenCalledWith(id, { revision: 1, enabled: true });
 });
 test("shows a setup link for an empty account and accepts a same-account rotation", async () => {
   mount();

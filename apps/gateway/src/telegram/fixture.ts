@@ -76,8 +76,7 @@ export async function setup() {
   async function addBot(token: string) {
     const { botId } = await store.bots.create(token);
     connectAgent(agent.agentId, botId);
-    const { revision } = update(settings, agent.agentId, botId, true);
-    return store.bots.edit(botId, { revision, enabled: true });
+    return update(settings, agent.agentId, botId, true);
   }
   const b: import("./policy").Bot = await addBot("1:token");
   const identity = { daemonId, generation: 1, instanceId: crypto.randomUUID() };

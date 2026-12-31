@@ -2,8 +2,8 @@
 export const telegramSchema = `
 CREATE TABLE IF NOT EXISTS telegramBots(
  botId TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE, data TEXT NOT NULL,
- secret TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER, activated INTEGER,
- lastUpdate INTEGER, policyVersion INTEGER NOT NULL DEFAULT 2, activations TEXT NOT NULL DEFAULT '{}'
+ secret TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER,
+ lastUpdate INTEGER, policyVersion INTEGER NOT NULL DEFAULT 3, activations TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
 CREATE TABLE IF NOT EXISTS telegramDiscoveries(
  id TEXT PRIMARY KEY, botId TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL,

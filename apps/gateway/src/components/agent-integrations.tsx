@@ -366,7 +366,7 @@ function ConnectionDialog({
               ? "Stop active work and discard waiting requests. Assignments stay reserved."
               : operation === "Disconnect"
                 ? "Remove these grants and stop work. Reconnecting starts fresh. History stays in Chats."
-                : "Review the audience. Requests also require an enabled bot."}
+                : "Review who can reach this agent. Once enabled, participants can run commands on the host and incur charges."}
           </DialogDescription>
         </DialogHeader>
         {preview.failed ? (

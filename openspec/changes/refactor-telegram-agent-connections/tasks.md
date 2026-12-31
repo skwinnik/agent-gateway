@@ -36,10 +36,24 @@
 - [x] 5.3 Build the default Integrations tab with bot cards and Recent chats. Test agent-specific conversations, links to Chats and empty states. Check the two-column layout at 1280 px and stacked layout at 390 px.
 - [x] 5.4 Populate bot cards from the agent's connections and bot identities. Wire shared UI kit controls to the agent routes. Test Connect bot with no registered bots, return from registration, reuse across agents, duplicate prevention, unavailable agents, disabled defaults and independent enable, disable and disconnect.
 - [x] 5.5 Mount `telegram-settings.tsx` and `telegram-checks.tsx` on the selected card. Adapt `telegram-assignments.ts` to preview a matching revision and send only the receiving pair's settings and confirmed moves. Test inherited rules, scoped checks and detection, reservation previews, release warnings, cancellation, stale drafts and conflict recovery after switching agents or bots in component tests and `dashboard.spec.ts`.
-- [x] 5.6 Simplify `components/telegram.tsx` to account controls, shared checks and agent links. In `telegram.spec.ts` and agent page tests verify token-only setup, rotation, global controls, enable previews from the assignments read, removal, no connection editor on Telegram, correct links and safe cleanup for deleted agents.
+- [x] 5.6 Simplify `components/telegram.tsx` to account controls, shared checks and agent links. In `telegram.spec.ts` and agent page tests verify token-only setup, rotation, shared checks, removal, no connection editor on Telegram, correct links and safe cleanup for deleted agents.
 - [x] 5.7 Use the public-docs skill to update `public-docs/agents.md`, `public-docs/overview.md` and `public-docs/telegram.md`. Walk through agent configuration, bot registration, Connect bot, detection, readiness and upgrade checks. Verify the examples for two private users, All topics with exceptions, approvals and disable versus disconnect against the dashboard.
 
 ## 6. Integration verification
 
 - [x] 6.1 Run `pnpm check`, `pnpm test` and `pnpm build` from the repository root and verify all three pass.
 - [x] 6.2 Exercise the dashboard and public API on an isolated migrated fixture with simulated Telegram updates. Follow a shared bot's links to both agents. Confirm the dashboard uses the published agent routes for edits, discovery and checks. Verify a move changes both owners in one request, a stale attempt changes neither and both clients agree on conflicts, explicit topic precedence and safe fallback after removal. Restart and confirm unchanged access and history.
+
+## 7. Control Telegram activation through connections
+
+- [x] 7.1 Remove account `enabled` from the bot model and persistence. Update `telegram/policy.ts`, `bots.ts` and fixtures. Test token-only registration, idle accounts, disabled connection defaults and independent private chat settings.
+- [x] 7.2 Migrate both single policies and version 2 snapshots in `telegram/migration.ts`. Test all previous switch combinations, the later activation time for active pairs, reserved assignments, cursor and history preservation, rollback and two successive opens. Verify no paused route starts work.
+- [x] 7.3 Update the management API, client and OpenAPI. Test that bot reads omit `enabled`, bot writes reject it with 400 without mutation, and token replacement requires `revision` and `token`. Verify connection PATCH still accepts `enabled` and bot status reflects shared polling.
+- [x] 7.4 Drive `telegram/polling.ts` from enabled connections and waiting challenges. Test first enable, shared polling, last disable or disconnect, setup-only detection through match, expiry or cancellation, credential failure and recovery, rotation and late batches after re-enable.
+- [x] 7.5 Remove bot switch checks from access, routes, reviews and delivery. Test that a disabled owner keeps its assignments, cannot run commands or approve work, and receives no queued input or delayed output while another connection remains active.
+- [x] 7.6 Remove bot activation actions and prompts from `components/telegram.tsx` and `agent-integrations.tsx`. Test idle status, agent links and the audience and exception preview on the connection. Verify enabling it needs no further action or bot PATCH.
+- [x] 7.7 Update `docs/architecture.md` and use the public-docs skill for `public-docs/overview.md`, `public-docs/agents.md`, `public-docs/telegram.md` and `public-docs/management-api.md`. Check the setup walkthrough, idle state, detection, key recovery, migration and token replacement examples against the dashboard and OpenAPI.
+
+## 8. Verify connection activation end to end
+
+- [x] 8.1 Run `pnpm check`, `pnpm test` and `pnpm build`. On fresh and migrated fixtures with simulated Telegram updates, verify that the dashboard and API agree on idle bots, activation of one of two connections, last disconnect and restart without replay or new access.

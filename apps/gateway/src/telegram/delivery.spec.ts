@@ -107,9 +107,13 @@ it.each(["injected", "promptRequired", "unknown"] as const)(
 it("suppresses unsent status notices across disable and re-enable", async () => {
   const f = await setup();
   const { bots, outbox } = f.store;
+  const owner = f.another();
+  f.connectAgent(owner);
+  const { revision } = f.exception(owner);
   outbox.queue(f.b.botId, f.message(), "Idle", "command");
-  const disabled = await bots.edit(f.b.botId, { revision: f.b.revision, enabled: false });
-  const enabled = await bots.edit(f.b.botId, { revision: disabled.revision, enabled: true });
+  const disabled = bots.update(owner, f.b.botId, { revision, enabled: false });
+  expect(disabled.connections[0].enabled).toBe(true);
+  const enabled = bots.update(owner, f.b.botId, { revision: disabled.revision, enabled: true });
   const send = vi.fn<typeof fetch>();
   bots.api = new TelegramApi(send);
   await outbox.drain(enabled, new AbortController().signal);

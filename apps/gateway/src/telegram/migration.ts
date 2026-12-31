@@ -1,24 +1,54 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { assignments, bot, defaults, group, settings, type Connection, type Group } from "./policy";
+import {
+  assignments,
+  bot,
+  defaults,
+  group,
+  hasEnabledConnection,
+  settings,
+  type Bot,
+  type Connection,
+  type Group,
+} from "./policy";
 
 const target = { agentId: z.uuidv4().optional() };
 const legacyGroup = group.extend({
   ...target,
   topics: z.array(group.shape.topics.element.extend(target)),
 });
-const legacy = bot.omit({ connections: true }).extend({
+const version2 = bot.extend({
+  enabled: z.boolean(),
+  status: z.enum(["disabled", "connecting", "polling", "error"]),
+});
+const legacy = version2.omit({ connections: true }).extend({
   settings: settings.extend({ agentId: z.uuidv4(), groups: z.array(legacyGroup) }),
 });
 
+function upgraded(account: Omit<Bot, "connections" | "status">, connections: Connection[]): Bot {
+  if (assignments(connections).conflicts.length) throw Error("Invalid Telegram assignments.");
+  return bot.parse({
+    ...account,
+    connections,
+    status: hasEnabledConnection({ connections }) ? "connecting" : "idle",
+    diagnostic: null,
+  });
+}
+
+function convertConnections(value: unknown) {
+  const { enabled, connections, ...account } = version2.parse(value);
+  if (!enabled) for (const c of connections) c.enabled = false;
+  return upgraded(account, connections);
+}
+
 export function convert(value: unknown) {
-  const { settings: policy, ...account } = legacy.parse(value);
+  const { enabled, settings: policy, ...account } = legacy.parse(value);
   const { agentId: primary, groups, private: direct, ...behavior } = policy;
   const connections = new Map<string, Connection>();
   function destination(agentId: string) {
     let c = connections.get(agentId);
     if (!c) {
-      c = { agentId, enabled: true, settings: { ...defaults(), ...behavior } };
+      c = { agentId, enabled, settings: { ...defaults(), ...behavior } };
       connections.set(agentId, c);
     }
     return c.settings;
@@ -38,21 +68,21 @@ export function convert(value: unknown) {
       copy.topics.push(topic);
     }
   }
-  const result = bot.parse({ ...account, connections: [...connections.values()] });
-  if (assignments(result.connections).conflicts.length)
-    throw Error("Invalid Telegram assignments.");
-  return result;
+  return upgraded(account, [...connections.values()]);
 }
 
 // The caller owns the startup transaction. A failure rolls back the DDL as well as the data.
 export function migrateTelegram(db: DatabaseSync) {
-  if (
-    db.prepare("SELECT 1 FROM pragma_table_info('telegramBots') WHERE name='policyVersion'").get()
-  )
-    return;
+  const columns = db
+    .prepare("PRAGMA table_info(telegramBots)")
+    .all()
+    .map((c) => c.name);
+  if (!columns.includes("activated")) return;
+  const singlePolicy = !columns.includes("policyVersion");
   try {
-    db.exec(`
-      ALTER TABLE telegramBots ADD COLUMN policyVersion INTEGER NOT NULL DEFAULT 2;
+    if (singlePolicy)
+      db.exec(`
+      ALTER TABLE telegramBots ADD COLUMN policyVersion INTEGER NOT NULL DEFAULT 3;
       ALTER TABLE telegramBots ADD COLUMN activations TEXT NOT NULL DEFAULT '{}';
       ALTER TABLE telegramDiscoveries ADD COLUMN agentId TEXT;
       DELETE FROM telegramDiscoveries;
@@ -63,12 +93,27 @@ export function migrateTelegram(db: DatabaseSync) {
       );
       UPDATE telegramDelivery SET state='suppressed' WHERE agentId IS NULL AND state='pending';
     `);
-    const save = db.prepare("UPDATE telegramBots SET data=?,activations=? WHERE botId=?");
-    for (const row of db.prepare("SELECT botId,data,activated FROM telegramBots").all()) {
-      const b = convert(JSON.parse(String(row.data)));
-      const times = Object.fromEntries(b.connections.map((c) => [c.agentId, row.activated ?? 0]));
+    const save = db.prepare(
+      "UPDATE telegramBots SET data=?,activations=?,policyVersion=3 WHERE botId=?",
+    );
+    const rows = db
+      .prepare("SELECT botId,data,activated,activations,policyVersion FROM telegramBots")
+      .all();
+    for (const row of rows) {
+      if (!singlePolicy && row.policyVersion !== 2)
+        throw Error("Unexpected Telegram policy version.");
+      const data = JSON.parse(String(row.data));
+      const b = singlePolicy ? convert(data) : convertConnections(data);
+      const prior = z
+        .record(z.uuidv4(), z.int().nonnegative())
+        .parse(JSON.parse(String(row.activations)));
+      const times: Record<string, number> = {};
+      for (const c of b.connections) {
+        if (c.enabled) times[c.agentId] = Math.max(Number(row.activated), prior[c.agentId] ?? 0);
+      }
       save.run(JSON.stringify(b), JSON.stringify(times), row.botId);
     }
+    db.exec("ALTER TABLE telegramBots DROP COLUMN activated");
   } catch {
     throw Error(
       "Telegram settings upgrade failed. Restore the stopped database and matching key before retrying.",

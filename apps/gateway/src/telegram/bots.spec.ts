@@ -9,7 +9,8 @@ it("manages the bot independently of pair activation, availability and removal",
     { bots, history } = f.store;
   const { botId } = await bots.create("2:new"),
     agentId = f.another();
-  expect(bots.get(botId)).toMatchObject({ connections: [], enabled: false });
+  expect(bots.get(botId)).toMatchObject({ connections: [], status: "idle" });
+  expect(JSON.parse(bots.row(botId).data)).not.toHaveProperty("enabled");
   const pair = bots.connect(agentId, botId, 1);
   expect(pair.connections).toEqual([newConnection(agentId)]);
   expect(() => bots.connect(agentId, botId, 2)).toThrow(/already/);
@@ -18,9 +19,10 @@ it("manages the bot independently of pair activation, availability and removal",
   expect(() => f.connectAgent(a, botId)).toThrow(/Repair/);
   expect(() => f.connectAgent(crypto.randomUUID(), botId)).toThrow(/agent/i);
   const on = bots.update(agentId, botId, { revision: 2, enabled: true });
-  expect(on.enabled).toBe(false);
+  expect(on.status).toBe("connecting");
+  expect(on.connections[0].settings.private.enabled).toBe(false);
   expect(on.connections[0].enabled).toBe(true);
-  const rotated = await bots.edit(botId, { revision: 3, token: "2:rotated", enabled: true });
+  const rotated = await bots.edit(botId, { revision: 3, token: "2:rotated" });
   expect(rotated.connections).toEqual(on.connections);
   history.deleteAgent(agentId);
   expect(() => bots.listConnections(agentId)).toThrow(/agent/i);
@@ -30,7 +32,7 @@ it("manages the bot independently of pair activation, availability and removal",
   expect(() => bots.update(agentId, botId, { revision: 4, enabled: true })).toThrow(/agent/i);
   expect(bots.connection(agentId, botId).enabled).toBe(true);
   const off = bots.update(agentId, botId, { revision: 4, enabled: false });
-  expect(off.enabled).toBe(true);
+  expect(off.status).toBe("idle");
   expect(off.connections[0].enabled).toBe(false);
   const empty = bots.disconnect(agentId, botId, 5);
   expect(empty.connections).toEqual([]);
@@ -192,8 +194,7 @@ it("projects accounts, agent records and disabled reservations independently", a
     botId: second.botId,
     revision: 1,
     identity: second.identity,
-    status: "disabled",
-    enabled: false,
+    status: "idle",
     diagnostic: null,
     connectedAgentIds: [],
   });

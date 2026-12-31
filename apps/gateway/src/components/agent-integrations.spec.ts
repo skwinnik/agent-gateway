@@ -19,7 +19,6 @@ const agent = { agentId, name: "Developer", available: true } as Agent;
 const bot: BotAccount = {
   botId,
   revision: 1,
-  enabled: false,
   identity: {
     id: "100",
     usernames: ["test_bot"],
@@ -27,7 +26,7 @@ const bot: BotAccount = {
     privateTopics: false,
     canJoin: true,
   },
-  status: "disabled",
+  status: "idle",
   diagnostic: null,
   connectedAgentIds: [crypto.randomUUID()],
 };
@@ -111,6 +110,55 @@ test("enables, disables and disconnects the selected pair independently", async 
   await confirm();
   expect(remove).toHaveBeenCalledExactlyOnceWith(agentId, botId, 1);
 });
+test("reviews the audience and reserved exceptions before enabling only the pair", async () => {
+  const accountEdit = vi.spyOn(client, "editBot");
+  const edit = vi.spyOn(client, "editConnection").mockResolvedValue({ ...pair, enabled: true });
+  const read = vi.spyOn(client, "getAssignments").mockResolvedValue({
+    botId,
+    revision: 1,
+    assignments: [
+      {
+        ownerId: agentId,
+        kind: "all",
+        chatId: "-5",
+        enabled: false,
+        audience: { kind: "everyone" },
+      },
+      {
+        ownerId: bot.connectedAgentIds[0],
+        kind: "topic",
+        topicId: "general",
+        chatId: "-5",
+        enabled: false,
+        audience: { kind: "selected", users: ["32"] },
+      },
+    ],
+  });
+  mount([bot], [pair]);
+  await screen.findByText(/Bot idle/);
+  click("Enable");
+  await screen.findByText(/Exception.*General.*Disabled.*32/);
+  expect(screen.getByText(/All topics.*Everyone/)).toBeTruthy();
+  expect(screen.getByText(/Developer/)).toBeTruthy();
+  expect(screen.queryByText(/enabled bot/i)).toBeNull();
+  expect(edit).not.toHaveBeenCalled();
+  await confirm();
+  expect(read).toHaveBeenCalledExactlyOnceWith(botId);
+  expect(edit).toHaveBeenCalledExactlyOnceWith(agentId, botId, { revision: 1, enabled: true });
+  expect(accountEdit).not.toHaveBeenCalled();
+});
+
+test("blocks activation when the preview belongs to a different revision", async () => {
+  const edit = vi.spyOn(client, "editConnection");
+  vi.spyOn(client, "getAssignments").mockResolvedValue({ botId, revision: 2, assignments: [] });
+  mount([bot], [pair]);
+  await screen.findByText("@test_bot");
+  click("Enable");
+  await screen.findByText(/Could not verify the current assignments/);
+  expect(screen.getByText("Confirm").hasAttribute("disabled")).toBe(true);
+  expect(edit).not.toHaveBeenCalled();
+});
+
 test("unavailable agents keep access to their saved connections but cannot add a bot", async () => {
   vi.spyOn(client, "getAssignments").mockResolvedValue({ botId, revision: 1, assignments: [] });
   mount([bot], [pair], false);

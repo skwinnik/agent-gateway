@@ -1135,7 +1135,13 @@ test("Telegram management publishes strict revisioned writes and never returns t
   const agent = store.history.createAgent(binding()),
     token = "100:test_secret";
   const b = await client.createBot(token);
-  expect(b.enabled).toBe(false);
+  expect(b.status).toBe("idle");
+  expect(b).not.toHaveProperty("enabled");
+  await failure(
+    await write("gateways/telegram/bots", { token, enabled: true }),
+    400,
+    "invalid_request",
+  );
   expect(b.connectedAgentIds).toEqual([]);
   const old = await fetch(resources.listBots.path, {
     method: "POST",
@@ -1150,8 +1156,9 @@ test("Telegram management publishes strict revisioned writes and never returns t
     code: "telegram_bot_exists",
   });
   const id = b.botId;
-  const updated = await client.editBot(id, { revision: 1, enabled: true });
-  await expect(client.editBot(id, { revision: 1, enabled: false })).rejects.toMatchObject({
+  const updated = await client.editBot(id, { revision: 1, token: "100:rotated" });
+  expect(updated.status).toBe("idle");
+  await expect(client.editBot(id, { revision: 1, token })).rejects.toMatchObject({
     code: "telegram_bot_changed",
   });
   await expect(client.createConnection(crypto.randomUUID(), id, 2)).rejects.toMatchObject({
@@ -1164,6 +1171,9 @@ test("Telegram management publishes strict revisioned writes and never returns t
   });
   for (const bad of [
     { revision: 2, extra: true },
+    { token },
+    { revision: 2, enabled: false },
+    { revision: 2, token, enabled: true },
     { revision: 2, settings: defaults() },
     { revision: 2, connections: [] },
     { revision: 2, connectedAgentIds: [] },
@@ -1179,12 +1189,24 @@ test("Telegram management publishes strict revisioned writes and never returns t
       "invalid_request",
     );
   expect(await client.getBot(id)).toEqual(updated);
+  expect(store.bots.token(id)).toBe("100:rotated");
   const a = agent.agentId,
     bid = store.history.createAgent(binding()).agentId;
   const collection = "agents/" + a + "/telegram/connections";
   const pair = collection + "/" + id;
   const path = "/api/v1/" + pair;
   const spec = await (await fetch("/api/v1/openapi.json")).json();
+  const botOps = spec.paths[resources.getBot.path];
+  const patch = botOps.patch.requestBody.content["application/json"].schema;
+  expect(patch.required).toEqual(["revision", "token"]);
+  expect(patch.properties).not.toHaveProperty("enabled");
+  const account = botOps.get.responses[200].content["application/json"].schema.properties;
+  expect(account).not.toHaveProperty("enabled");
+  expect(account.status.enum).toEqual(["idle", "connecting", "polling", "error"]);
+  expect(
+    spec.paths[resources.editConnection.path].patch.requestBody.content["application/json"].schema
+      .properties.enabled,
+  ).toBeDefined();
   const oldPath = resources.listBots.path + "/" + id;
   for (const [suffix, method] of [
     ["/connections", "PATCH"],
@@ -1358,11 +1380,29 @@ test("readiness uses only safe reads and rejects obsolete findings", async () =>
   expect(store.bots.row(id).offset).toBeNull();
   expect(remote).not.toHaveBeenCalled();
   mock.mockImplementationOnce(async () => {
-    await store.bots.edit(id, { revision: 3, enabled: false });
+    store.bots.update(agent.agentId, id, { revision: 3, enabled: false });
     return Response.json({ ok: false });
   });
   await expect(client.checkBot(id)).rejects.toMatchObject({ code: "telegram_bot_changed" });
 });
+test("the first and last enabled connections control polling across clients", async () => {
+  connectClient();
+  fakeTelegram();
+  const a = store.history.createAgent(binding()).agentId,
+    b = store.history.createAgent(binding()).agentId;
+  const { botId } = await withConnection(a);
+  await client.createConnection(b, botId, 2);
+  expect((await client.getBot(botId)).status).toBe("idle");
+  await client.editConnection(a, botId, { revision: 3, enabled: true });
+  expect((await client.getBot(botId)).status).toBe("connecting");
+  expect((await client.getConnection(b, botId)).enabled).toBe(false);
+  await client.editConnection(b, botId, { revision: 4, enabled: true });
+  await client.editConnection(a, botId, { revision: 5, enabled: false });
+  expect((await client.getBot(botId)).status).toBe("connecting");
+  await client.deleteConnection(b, botId, 6);
+  expect(await client.getBot(botId)).toMatchObject({ status: "idle", connectedAgentIds: [a] });
+});
+
 test("readiness reports a lost key without mutating settings or contacting Telegram", async () => {
   connectClient();
   const mock = fakeTelegram();
@@ -1500,7 +1540,7 @@ test("scoped Telegram audit and committed cursor changes preserve strict convers
     enabled: true,
     settings: { ...defaults(), private: { enabled: true, users: ["12"] } },
   });
-  await client.editBot(b.botId, { revision: 3, enabled: true });
+  expect((await client.getBot(b.botId)).status).toBe("connecting");
   const message = {
     date: 1,
     message_id: 7,
@@ -1598,6 +1638,7 @@ test("published Telegram request examples use the current OpenAPI inputs", async
     createBot,
     createConnection,
     startDiscovery,
+    editConnection,
     editConnection,
     editBot,
     editConnection,

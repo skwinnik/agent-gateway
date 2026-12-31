@@ -55,9 +55,8 @@ export const bot = z.strictObject({
   botId: z.uuidv4(),
   identity,
   connections: z.array(connection).refine((list) => unique(list.map((c) => c.agentId))),
-  enabled: z.boolean(),
   revision: z.int().positive(),
-  status: z.enum(["disabled", "connecting", "polling", "error"]),
+  status: z.enum(["idle", "connecting", "polling", "error"]),
   diagnostic: z.string().nullable(),
 });
 export type Bot = z.infer<typeof bot>;
@@ -65,6 +64,9 @@ export type Settings = z.infer<typeof settings>;
 export type Group = z.infer<typeof group>;
 export type Topic = Group["topics"][number];
 export type Reviewers = z.infer<typeof reviewers>;
+export function hasEnabledConnection(b: Pick<Bot, "connections">) {
+  return b.connections.some((c) => c.enabled);
+}
 export function newConnection(agentId: string): Connection {
   return { agentId, enabled: false, settings: defaults() };
 }
@@ -198,7 +200,7 @@ export function effective(b: Pick<Bot, "connections">, where: Location): Effecti
   };
 }
 export function access(b: Bot, w: Location, senderId: string) {
-  if (!b.enabled || (w.private && w.chatId !== senderId)) return;
+  if (w.private && w.chatId !== senderId) return;
   const p = effective(b, w);
   if (p && (p.audience.kind === "everyone" || p.audience.users.includes(senderId))) return p;
 }

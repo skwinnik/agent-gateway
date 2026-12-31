@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Plus, Send } from "lucide-react";
 import { client, ManagementError } from "../client";
-import { agentLabel, coverage } from "./telegram-assignments";
+import { agentLabel } from "./telegram-assignments";
 import { agentLink } from "../navigation";
 import { ReadinessPanel } from "./telegram-checks";
-import type { BotAccount, AssignmentSummary } from "../resources";
+import type { BotAccount } from "../resources";
 import { useResource } from "../hooks/use-resource";
 import {
   Alert,
@@ -42,13 +42,11 @@ function Status({ bot }: { bot: BotAccount }) {
 export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: string }) {
   const agents = useResource(client.listAgents);
   const { data, failed, reload } = useResource(client.listBots);
-  type Action = "Add bot" | "Replace token" | "Remove bot" | "Enable bot" | "Disable bot";
+  type Action = "Add bot" | "Replace token" | "Remove bot";
   const [dialog, setDialog] = useState<{ action: Action; bot?: BotAccount } | undefined>(
     !id && returnAgentId ? { action: "Add bot" } : undefined,
   );
-  const modal = dialog?.action,
-    saved = dialog?.bot;
-  const [summary, setSummary] = useState<AssignmentSummary>();
+  const modal = dialog?.action;
   const [token, secret] = useState("");
   const [pending, setPending] = useState(false),
     [error, setError] = useState("");
@@ -56,32 +54,14 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
   const bot = data?.bots.find((b) => b.botId === id);
   function show(action: Action) {
     setDialog({ action, bot });
-    setSummary(undefined);
   }
-  useEffect(() => {
-    if (modal !== "Enable bot" || !saved) return;
-    let active = true;
-    client.getAssignments(saved.botId).then(
-      (result) => {
-        if (!active) return;
-        if (result.botId === saved.botId && result.revision === saved.revision) setSummary(result);
-        else setError("The bot changed. Cancel and review the latest assignments.");
-      },
-      () => {
-        if (active) setError("Cannot verify assignments. Cancel and try again.");
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [modal, saved]);
   const agentName = (id: string) => all.find((a) => a.agentId === id)?.name ?? "Unavailable";
   useEffect(() => {
     const timer = setInterval(() => void reload(), 10000);
     return () => clearInterval(timer);
   }, [reload]);
   const credentials = modal === "Add bot" || modal === "Replace token";
-  const canApply = !pending && (!credentials || !!token) && (modal !== "Enable bot" || !!summary);
+  const canApply = !pending && (!credentials || !!token);
   function close() {
     secret("");
     setError("");
@@ -101,11 +81,7 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
         if (modal === "Remove bot") {
           await client.deleteBot(bot.botId);
           next = undefined;
-        } else
-          await client.editBot(bot.botId, {
-            revision: bot.revision,
-            ...(credentials ? { token } : { enabled: modal === "Enable bot" }),
-          });
+        } else await client.editBot(bot.botId, { revision: bot.revision, token });
       }
       close();
       await reload();
@@ -118,7 +94,7 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
       setError(
         e instanceof ManagementError
           ? e.message
-          : "Could not confirm the change. Reload and verify the saved connection.",
+          : "Could not confirm the change. Reload and verify the bot account.",
       );
     } finally {
       setPending(false);
@@ -172,7 +148,8 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
               className="min-h-72"
               icon={<Send className="size-10 text-primary" />}
             >
-              Add a bot with a token from BotFather. Access starts disabled.
+              Add a bot with a token from BotFather, then connect it from an agent’s Integrations
+              tab.
             </EmptyState>
           ) : (
             <div className="divide-y overflow-hidden rounded-xl border shadow-xs">
@@ -215,14 +192,9 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
                 <Status bot={bot} /> · {bot.identity.id} · Revision {bot.revision}
               </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => show("Replace token")}>
-                Replace token
-              </Button>
-              <Button onClick={() => show(bot.enabled ? "Disable bot" : "Enable bot")}>
-                {bot.enabled ? "Disable bot" : "Enable bot"}
-              </Button>
-            </div>
+            <Button variant="outline" onClick={() => show("Replace token")}>
+              Replace token
+            </Button>
           </div>
           {bot.diagnostic && <Alert tone="warning">{bot.diagnostic}</Alert>}
           <ReadinessPanel key={bot.botId + bot.revision} bot={bot} />
@@ -238,6 +210,11 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
               </EmptyState>
             ) : (
               <div className="divide-y rounded-xl border">
+                {bot.status === "idle" && (
+                  <p className="p-4 text-muted-foreground">
+                    Open an agent’s Integrations tab to enable a connection.
+                  </p>
+                )}
                 {bot.connectedAgentIds.map((agentId) => (
                   <a
                     key={agentId}
@@ -275,12 +252,10 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
               <DialogTitle>{modal}</DialogTitle>
               <DialogDescription>
                 {modal === "Add bot"
-                  ? "Verify a BotFather token. The bot starts disabled with no access grants."
+                  ? "Verify a BotFather token. The bot stays idle until you enable a connection on an agent."
                   : modal === "Replace token"
                     ? "Only a verified token for the same bot can replace this credential."
-                    : modal === "Enable bot"
-                      ? "Check the saved audience below. Participants can run commands on the host and incur charges."
-                      : "Active requests will be stopped and waiting work discarded. History stays in Chats."}
+                    : "Active requests will be stopped and waiting work discarded. History stays in Chats."}
               </DialogDescription>
             </DialogHeader>
             {credentials && (
@@ -295,29 +270,6 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
                 />
               </label>
             )}
-            {saved &&
-              modal === "Enable bot" &&
-              (summary ? (
-                <div className="grid max-h-72 gap-3 overflow-auto rounded-lg bg-muted p-3 text-sm wrap-anywhere">
-                  {!saved.connectedAgentIds.length && <p>No agent will receive requests.</p>}
-                  {saved.connectedAgentIds.map((id) => {
-                    const first = summary.assignments.find((a) => a.ownerId === id);
-                    return (
-                      <div key={id} className="grid gap-1">
-                        <strong>
-                          {agentLabel(all, id)} ·{" "}
-                          {!first ? "No access grants" : first.enabled ? "Enabled" : "Disabled"}
-                        </strong>
-                        {coverage(summary.assignments, id, all).map((line) => (
-                          <p key={line}>{line}</p>
-                        ))}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                !error && <p role="status">Checking assignments…</p>
-              ))}
             {error && <Alert tone="danger">{error}</Alert>}
             <DialogFooter>
               <Button variant="outline" disabled={pending} onClick={close}>

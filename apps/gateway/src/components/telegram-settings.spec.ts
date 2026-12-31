@@ -12,7 +12,6 @@ afterEach(() => {
 });
 const bot: Bot = {
   botId: crypto.randomUUID(),
-  enabled: false,
   identity: {
     id: "100",
     usernames: ["test_bot"],
@@ -22,7 +21,7 @@ const bot: Bot = {
   },
   connections: [{ agentId: crypto.randomUUID(), enabled: false, settings: defaults() }],
   revision: 1,
-  status: "disabled",
+  status: "idle",
   diagnostic: null,
 };
 const { connections, ...fields } = bot;

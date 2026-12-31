@@ -4,7 +4,21 @@
 
 ### Requirement: Receive updates independently per bot
 
-The gateway SHALL use outbound HTTPS long polling with a single reader per enabled bot shared by all its agent connections. Conflicting webhooks or pollers MUST produce a visible conflict without taking over another consumer. Disabling, removing or replacing credentials MUST prevent stale poll results from admitting work. A failure on one bot MUST leave other bots and Web chats available.
+The gateway SHALL use one shared outbound HTTPS long poller per bot for ordinary traffic only while at least one connection is enabled. Conflicting webhooks or pollers MUST produce a visible conflict without taking over another consumer. Disabling or removing a connection, removing a bot or rotating its token MUST prevent stale results from admitting affected work. A failure on one bot MUST leave other bots and Web chats available.
+
+#### Scenario: Start and stop polling with the connections
+
+- **WHEN** a bot is registered and its first connection is saved but left disabled
+- **THEN** neither registration nor saving the connection starts ordinary polling
+- **AND** enabling the first connection starts polling automatically and enabling another shares the same reader
+- **AND** disabling or disconnecting one connection keeps polling for any remaining enabled connections
+- **AND** disabling or disconnecting the last enabled connection stops ordinary polling without resetting the cursor or receipts
+
+#### Scenario: Resume after an idle period
+
+- **WHEN** an enabled connection receives a batch containing messages sent before its most recent activation
+- **THEN** those earlier messages cannot start work, run commands or produce replies
+- **AND** eligible messages sent after activation are handled once, including after a restart
 
 #### Scenario: Another consumer owns a bot
 
@@ -21,6 +35,23 @@ The gateway SHALL use outbound HTTPS long polling with a single reader per enabl
 - **WHEN** a bot serves three agents including an explicit exception to All topics
 - **THEN** the bot consumes the update once and uses one polling position and one deduplication history across all connections
 - **AND** changing one connection cannot reset the position or replay earlier updates
+
+### Requirement: Handle setup commands without granting agent access
+
+The receiving bot SHALL match `/connect CODE` from the actual private user or `/connect@bot CODE` in the actual group or topic to a live challenge in `system/telegram-management-api`. With no enabled connections, the bot MUST poll only while a challenge awaits a match. Setup traffic MUST stay separate from prompts, conversation admission, reactions and decision callbacks.
+
+#### Scenario: Detect a location with no existing access
+
+- **WHEN** an operator requests topic discovery on a saved connection while all connections are disabled and a user sends a valid command from an unlisted topic
+- **THEN** only that topic becomes a candidate and all connections remain disabled
+- **AND** an ordinary message, another bot's code, a mismatched kind or expired code cannot create a candidate or grant access
+- **AND** polling stops when the last waiting challenge matches, expires or is cancelled unless a connection has been enabled
+
+#### Scenario: Detect a location while another connection is active
+
+- **WHEN** Developer is enabled and an operator starts discovery on disabled DevOps
+- **THEN** the shared reader continues to serve Developer and matches only the issued challenge for DevOps
+- **AND** ending discovery leaves Developer running and DevOps disabled
 
 ### Requirement: Deduplicate and revalidate before execution
 
@@ -107,6 +138,13 @@ Before accepting Telegram work the gateway SHALL convert existing bot policies t
 - **THEN** all three assignments retain their previous permissions, including the inherited audience and denial in Reviews
 - **AND** later DevOps edits cannot change Reviewer permissions or grant Reviewer access to other topics
 
+#### Scenario: Preserve effective activation on upgrade
+
+- **WHEN** an installation upgrades saved settings that include a bot-wide switch
+- **THEN** connections created from a single bot policy inherit the former bot's enabled state
+- **AND** a previously configured connection is enabled exactly when both it and its bot were enabled
+- **AND** no previously paused route starts processing messages, and all saved assignments remain reserved
+
 #### Scenario: Keep restrictive and unavailable assignments
 
 - **WHEN** saved settings include disabled private users, selected topics only, an empty audience, a General exception or an unavailable explicit agent
@@ -115,6 +153,6 @@ Before accepting Telegram work the gateway SHALL convert existing bot policies t
 #### Scenario: Restart twice after conversion
 
 - **WHEN** the gateway reopens the converted database with unchanged owners and environments
-- **THEN** bot IDs, credentials, activation state, polling progress, receipts, eligible mappings, conversation IDs and history remain intact
+- **THEN** bot IDs, credentials, connection activation times, polling progress, receipts, eligible mappings, conversation IDs and history remain intact
 - **AND** existing eligible queued work and decisions remain bound to their original conversation under normal restart rules
 - **AND** a second restart creates no extra connection or execution
