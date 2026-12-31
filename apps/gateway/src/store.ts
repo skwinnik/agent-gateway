@@ -155,6 +155,26 @@ export class Store {
     return { daemonId, token, expires };
   }
 
+  // Created only by the worktree admin adapter. A name is never an identity.
+  defaultDaemon() {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS developmentDaemon (
+       slot INTEGER PRIMARY KEY CHECK(slot=1),
+       daemonId TEXT NOT NULL REFERENCES daemons(daemonId) ON DELETE CASCADE
+    ) STRICT`);
+    const row = this.db.prepare("SELECT daemonId FROM developmentDaemon").get();
+    return row ? String(row.daemonId) : null;
+  }
+
+  provisionDefault(): { daemonId: string; token?: string } {
+    return this.history.transaction(() => {
+      const previous = this.defaultDaemon();
+      if (previous) return { daemonId: previous };
+      const { daemonId, token } = this.create("Local");
+      this.db.prepare("INSERT INTO developmentDaemon VALUES(1,?)").run(daemonId);
+      return { daemonId, token };
+    });
+  }
+
   records() {
     return this.db
       .prepare("SELECT daemonId, name, firstRegistration FROM daemons ORDER BY rowid")

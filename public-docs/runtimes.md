@@ -2,6 +2,26 @@
 
 Save a runtime for each way you want to start an ACP program. Each daemon account owns its runtimes. You can configure them before enrollment. A saved runtime can exist while the program is stopped.
 
+## Manage runtimes in a worktree
+
+From the [gateway worktree](daemon-setup.md#use-the-local-daemon-build), list or configure the default daemon's runtimes. These commands also work offline.
+
+```sh
+pnpm dev:daemon runtimes list
+pnpm dev:daemon runtimes configure
+```
+
+For a daemon created through **Add daemon**, use its manual ID from the same dashboard.
+
+```sh
+pnpm dev:daemon --id '<manual-id>' runtimes list
+pnpm dev:daemon --id '<manual-id>' runtimes check
+```
+
+The default daemon keeps `runtimes.json`, `runtime-checks.json` and managed binaries under `.dev/daemon/`. Manual daemons use `.dev/manual/<id>/`. The dashboard and CLI share the selected daemon's files. A missing file starts an empty list. External ACP programs still see your real home directory and provider sign-ins.
+
+The account paths below apply to the regular CLI and service.
+
 ## Transfer settings from a canary build
 
 If your daemon account has an `agents.json` file from an earlier canary, transfer it before adding runtimes. The new daemon reads only `runtimes.json`. An empty list can mean the transfer is still pending. For a fresh installation, skip to [the dashboard](#use-the-dashboard) or [the daemon CLI](#use-the-daemon-cli).

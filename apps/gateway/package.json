@@ -19,6 +19,7 @@
     "build": "vp pack src/index.ts --deps.always-bundle @agent-gateway/protocol --deps.always-bundle ws --deps.always-bundle zod && vp build"
   },
   "devDependencies": {
+    "@agent-gateway/development": "workspace:*",
     "@agent-gateway/protocol": "workspace:*",
     "@agent-gateway/ui-kit": "workspace:*",
     "@assistant-ui/react": "^0.16.1",

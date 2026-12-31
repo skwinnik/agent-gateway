@@ -12,7 +12,7 @@ import { check } from "./telegram/readiness";
 import { asset } from "./assets";
 import { Coordinator } from "./coordinator";
 import { snapshots, conversationStreams } from "./events";
-import { openapi } from "./openapi";
+import { openapi, worktreeOpenapi } from "./openapi";
 import { api, failures, maxBodyBytes, runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import {
   RuntimeError,
@@ -373,7 +373,8 @@ export function management(
           return;
         }
       }
-      if (req.method === "GET" && path === "/api/v1/openapi.json") return json(res, 200, openapi);
+      if (req.method === "GET" && path === "/api/v1/openapi.json")
+        return json(res, 200, daemons.worktree ? worktreeOpenapi() : openapi);
       if (req.method === "GET" && (await asset(path, res))) return;
       json(res, 404, { error: { code: "not_found", message: "Unknown route." } });
     } catch (error) {

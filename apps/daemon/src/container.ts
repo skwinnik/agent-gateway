@@ -3,9 +3,9 @@ import { asClass, asFunction, createContainer } from "awilix/browser";
 import { account } from "./local";
 import { DaemonService } from "./daemon.service";
 
-export function createCliContainer() {
+export function createCliContainer(resolveHost = () => account()) {
   return createContainer({ strict: true }).register({
-    host: asFunction(() => account()).singleton(),
+    host: asFunction(resolveHost).singleton(),
     daemon: asClass(DaemonService).singleton(),
   });
 }

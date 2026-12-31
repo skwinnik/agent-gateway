@@ -293,11 +293,38 @@ The gateway provisions a stable daemon ID. Foreground `run` and service
 `setup` share one per-user configuration and the same JSON-RPC 2.0 protocol.
 Both use outbound WSS. The host applies local proxy headers to each opening handshake, including reconnects.
 
-In a checkout, `pnpm dev` builds the daemon for later use and runs the
-gateway from TypeScript. Vite serves dashboard assets and hot updates
-on the management listener. The gateway handles API requests directly.
-Each start generates a new TLS key in memory and a self-signed certificate
-for the daemon listener on `127.0.0.1:8444`.
+### Development worktrees
+
+The root `dev:gateway` and `dev:daemon` scripts run the checkout's TypeScript
+entry points. The `dev` alias starts the gateway alone with the dashboard.
+Vite handles dashboard assets and hot updates on the management listener.
+The gateway serves the API directly. Each listener tries its previous
+loopback port, initially 8080 for management and 8444 for WSS. On a conflict
+the OS assigns a free port. The gateway prints the addresses after binding.
+
+The private `@agent-gateway/development` package resolves the checkout root,
+state paths and short Unix socket paths. Gateway data lives in `.dev/gateway/`.
+The default daemon owns `.dev/daemon/` and manual daemons own separate
+`.dev/manual/<id>/` directories. This scopes SQLite locks, credentials and
+runtime definitions while retaining the account's home for ACP processes.
+Both Vite servers exclude private state. The standalone development UI uses
+the live management address unless the developer explicitly sets a target.
+
+After taking its locks, the default daemon requests a single-use token
+through the worktree's private admin socket. The store reserves one ID in
+the same transaction. An interrupted exchange requires an explicit replacement
+for the reserved ID. Manual commands carry the checkout path, expected ID,
+WSS URL and token. Both paths use the normal enrollment and registration
+protocol. The built gateway's `serve --dev` flag selects the bundled daemon
+and keeps regular account storage and service support.
+
+Every worktree gateway start generates a fresh TLS key in memory. Before
+each connection the daemon queries its own admin socket for the bound
+endpoint and certificate fingerprint, checks the private copy of the
+public leaf and verifies the peer. A port change only updates the daemon's
+saved URL after successful registration. See the [two-terminal workflow](../public-docs/daemon-setup.md#use-the-local-daemon-build).
+
+### Connection and registration
 
 For direct loopback development, the gateway shares its public leaf certificate
 through its owner-only directory. The daemon under the same OS account reads

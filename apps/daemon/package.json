@@ -18,6 +18,7 @@
     "build": "vp pack src/index.ts"
   },
   "devDependencies": {
+    "@agent-gateway/development": "workspace:*",
     "@agent-gateway/protocol": "workspace:*",
     "@agentclientprotocol/sdk": "^2.16.1",
     "@inquirer/prompts": "8.8.2",

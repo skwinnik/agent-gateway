@@ -69,13 +69,29 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
   const [name, setName] = useState("");
   const [mode, setMode] = useState<Creation["mode"]>("run");
   const [invalid, setInvalid] = useState(false);
+  const [worktree, setWorktree] = useState<boolean | "loading" | "failed">(
+    import.meta.env.DEV ? "loading" : false,
+  );
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const controller = new AbortController();
+    client
+      .worktreeGateway(controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setWorktree(result);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setWorktree("failed");
+      });
+    return () => controller.abort();
+  }, []);
   const [sending, setSending] = useState(false);
   const submitted = useRef(false);
   const observed = useRef(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitted.current) return;
+    if (submitted.current || typeof worktree !== "boolean") return;
     const input = creation.safeParse({ name, mode });
     if (!input.success) {
       setInvalid(true);
@@ -157,40 +173,53 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
               </Alert>
             )}
           </div>
-          <fieldset className="grid gap-2" disabled={sending}>
-            <legend className="mb-2 font-medium">Launch mode</legend>
-            {modes.map(({ value, title, description, icon: Icon }) => (
-              <label
-                key={value}
-                className="flex cursor-pointer items-center gap-3 rounded-lg border p-3.5 has-checked:border-primary has-checked:bg-blue-50/60 has-focus-visible:ring-2 has-focus-visible:ring-ring"
-              >
-                <Icon className="size-5 shrink-0 text-muted-foreground" />
-                <span className="grow">
-                  <span className="font-medium">
-                    {title}{" "}
-                    <code className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs">{value}</code>
+          {worktree === "loading" ? (
+            <p role="status">Checking launch modes…</p>
+          ) : worktree === "failed" ? (
+            <Alert tone="danger">Could not load launch modes. Reopen this dialog to retry.</Alert>
+          ) : worktree ? (
+            <p className="flex items-center gap-2 text-sm">
+              <Terminal className="size-4" />
+              Run in foreground
+            </p>
+          ) : (
+            <fieldset className="grid gap-2" disabled={sending}>
+              <legend className="mb-2 font-medium">Launch mode</legend>
+              {modes.map(({ value, title, description, icon: Icon }) => (
+                <label
+                  key={value}
+                  className="flex cursor-pointer items-center gap-3 rounded-lg border p-3.5 has-checked:border-primary has-checked:bg-blue-50/60 has-focus-visible:ring-2 has-focus-visible:ring-ring"
+                >
+                  <Icon className="size-5 shrink-0 text-muted-foreground" />
+                  <span className="grow">
+                    <span className="font-medium">
+                      {title}{" "}
+                      <code className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-xs">
+                        {value}
+                      </code>
+                    </span>
+                    <span className="mt-1 block text-[13px] text-muted-foreground">
+                      {description}
+                    </span>
                   </span>
-                  <span className="mt-1 block text-[13px] text-muted-foreground">
-                    {description}
-                  </span>
-                </span>
-                <Radio
-                  className="size-4"
-                  name="mode"
-                  value={value}
-                  checked={mode === value}
-                  onChange={() => setMode(value)}
-                />
-              </label>
-            ))}
-          </fieldset>
+                  <Radio
+                    className="size-4"
+                    name="mode"
+                    value={value}
+                    checked={mode === value}
+                    onChange={() => setMode(value)}
+                  />
+                </label>
+              ))}
+            </fieldset>
+          )}
           <DialogFooter className="-mx-6 -mb-6 px-6">
             <DialogClose asChild>
               <Button type="button" variant="outline" size="lg">
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={sending} size="lg">
+            <Button type="submit" disabled={sending || typeof worktree !== "boolean"} size="lg">
               {sending ? "Creating…" : "Create daemon"}
             </Button>
           </DialogFooter>
@@ -238,9 +267,11 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
         <code className="break-all">{step.daemonId}</code>
       ) : (
         <div>
-          Run this on the gateway{uncertain ? " with the matching ID" : ""}.
+          {worktree ? "Run this in the gateway worktree" : "Run this on the gateway"}
+          {uncertain ? " with the matching ID" : ""}.
           <code className="mt-2 block rounded-lg bg-muted p-3 break-all">
-            gateway reconnect {uncertain ? "<id>" : step.daemonId} {mode}
+            {worktree ? "pnpm dev:gateway" : "gateway"} reconnect{" "}
+            {uncertain ? "<id>" : step.daemonId} {mode}
           </code>
         </div>
       )}

@@ -1,6 +1,24 @@
 // @vitest-environment happy-dom
 import { expect, vi, test } from "vite-plus/test";
 import { client } from "./client";
+import { openapi, worktreeOpenapi } from "./openapi";
+
+test("the proxied gateway schema selects the foreground-only dashboard", async () => {
+  const signal = new AbortController().signal;
+  const response = vi.spyOn(globalThis, "fetch");
+  try {
+    for (const [doc, expected] of [
+      [worktreeOpenapi(), true],
+      [openapi, false],
+    ] as const) {
+      response.mockResolvedValueOnce(Response.json(doc));
+      await expect(client.worktreeGateway(signal)).resolves.toBe(expected);
+      expect(response).toHaveBeenLastCalledWith("/api/v1/openapi.json", { signal });
+    }
+  } finally {
+    response.mockRestore();
+  }
+});
 
 test("the thread stream recovers gaps and focus changes, fencing obsolete callbacks", () => {
   const sources: EventTarget[] = [];

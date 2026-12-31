@@ -113,7 +113,10 @@ test("creating a daemon reveals the new row even when a filter was active", asyn
   const [snapshot] = watch.mock.calls[0];
   act(() => snapshot([online]));
   fireEvent.click(screen.getByRole("button", { name: "online" }));
-  fireEvent.click(screen.getByText("Add daemon"));
+  vi.spyOn(client, "worktreeGateway").mockResolvedValue(false);
+  await act(async () => {
+    fireEvent.click(screen.getByText("Add daemon"));
+  });
   fireEvent.change(screen.getByLabelText("Daemon name"), { target: { value: pending.name } });
   fireEvent.click(screen.getByText("Create daemon"));
   await screen.findByText("Waiting for host");

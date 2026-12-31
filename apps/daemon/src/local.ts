@@ -18,7 +18,11 @@ import { Diagnostic, options, type Connection } from "./connection";
 import type { Config } from "./daemon-loop";
 
 export type Account = { uid: number; homedir: string; username: string };
-export function account(user: Account = userInfo(), platform: string = process.platform) {
+export function account(
+  user: Account = userInfo(),
+  platform: string = process.platform,
+  paths?: { dir: string; socket: string; runtimeSocket: string },
+) {
   if (platform !== "darwin" && platform !== "linux")
     throw new Diagnostic("Requires macOS or Linux.");
   if (
@@ -30,19 +34,20 @@ export function account(user: Account = userInfo(), platform: string = process.p
     /\p{Cc}/u.test(user.homedir)
   )
     throw new Diagnostic("Use a non-root OS account with a home directory.");
-  const dir = join(user.homedir, ".agent-gateway");
+  const dir = paths?.dir ?? join(user.homedir, ".agent-gateway");
   return {
     uid: user.uid,
     home: user.homedir,
     name: user.username,
+    development: !!paths,
     dir,
     platform,
     config: join(dir, "config.json"),
     runtimes: join(dir, "runtimes.json"),
     runtimeChecks: join(dir, "runtime-checks.json"),
-    runtimeSocket: join(dir, "runtimes.sock"),
+    runtimeSocket: paths?.runtimeSocket ?? join(dir, "runtimes.sock"),
     log: join(dir, "daemon.log"),
-    socket: join(dir, "status.sock"),
+    socket: paths?.socket ?? join(dir, "status.sock"),
     entry: join(dir, "bin", "daemon.mjs"),
     launchAgents: join(user.homedir, "Library", "LaunchAgents"),
   };
@@ -79,7 +84,7 @@ export function storage(host: Host) {
   if (!privatePath(host, host.dir, true)) mkdirSync(host.dir, { mode: 0o700 });
   const limit = host.platform === "darwin" ? 104 : 108;
   if ([host.socket, host.runtimeSocket].some((path) => Buffer.byteLength(path) >= limit))
-    throw new Diagnostic("Home path too long for local daemon sockets.");
+    throw new Diagnostic("Storage path too long for local daemon sockets.");
   privatePath(host, host.log);
   checkWritable(host.dir);
 }
@@ -106,7 +111,9 @@ export function lock(host: Host, kind: "command" | "daemon" | "runtimes") {
     db.close();
     throw new Diagnostic(
       kind === "daemon"
-        ? "A daemon is already running for this account."
+        ? host.development
+          ? "A daemon is already running for this worktree profile."
+          : "A daemon is already running for this account."
         : "Another daemon command is in progress.",
     );
   }

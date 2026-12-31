@@ -7,7 +7,7 @@ import { testHost } from "./test-host";
 import { launch, resolveRuntime } from "./process";
 
 test("live launches require a valid workspace and retain literal arguments and private settings", async () => {
-  const host = testHost(),
+  const host = testHost(true),
     TRACE = join(host.home, "log");
   const def = {
     command: process.execPath,

@@ -125,6 +125,17 @@ function connectionPath(template: string, agentId: string, botId = "", discovery
     .replace("{discoveryId}", encodeURIComponent(discoveryId));
 }
 export const client = {
+  worktreeGateway: async (signal: AbortSignal) => {
+    const res = await fetch("/api/v1/openapi.json", { signal });
+    if (!res.ok) throw Error("Cannot determine launch modes.");
+    const spec = await res.json();
+    const mode =
+      spec.paths[api.create.path].post.requestBody.content["application/json"].schema.properties
+        .mode;
+    if (mode.const === "run") return true;
+    if (mode.enum?.includes("setup")) return false;
+    throw Error("Unknown launch modes.");
+  },
   telegramAudit: (id: string) =>
     request(resources.telegramAudit, path(resources.telegramAudit.path, id)),
   getDirectory: () => request(resources.getDirectory, resources.getDirectory.path),

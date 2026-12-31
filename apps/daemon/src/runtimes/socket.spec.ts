@@ -6,7 +6,7 @@ import { testHost } from "./test-host";
 import { localCall, publishRuntimes } from "./socket";
 
 test("service owns a separate private socket while disconnected, with no unsafe fallback", async () => {
-  const host = testHost();
+  const host = testHost(true);
   const controller = new AbortController();
   const context = vi.fn();
   const call = localCall(host, controller.signal, context);

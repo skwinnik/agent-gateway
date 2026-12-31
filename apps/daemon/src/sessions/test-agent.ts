@@ -6,7 +6,7 @@ import { writePrivate } from "../local";
 import { testHost } from "../runtimes/test-host";
 import { Pool } from "./pool";
 export function agentFixture(MODE = "full", limits: Partial<typeof sessionLimits> = {}) {
-  const host = testHost(),
+  const host = testHost(true),
     TRACE = join(host.home, "log");
   const def = {
     command: process.execPath,

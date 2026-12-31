@@ -1,3 +1,5 @@
+import type { ConnectionOptions } from "node:tls";
+import { persist } from "./enroll";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   sessionLimits,
@@ -128,7 +130,12 @@ async function monitor(ws: WebSocket) {
   });
 }
 
+export type DevelopmentConnection = {
+  resolve: () => Promise<{ url: string; tls: ConnectionOptions }>;
+  recovery: (id: string) => string;
+};
 type DaemonLoopOptions = {
+  development?: DevelopmentConnection;
   host?: Host;
   ca?: Buffer;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -139,7 +146,12 @@ export async function runDaemon(
   mode: Mode,
   signal: AbortSignal,
   report: (status: Status) => void,
-  { ca, host, sleep = (ms, signal) => delay(ms, undefined, { signal }) }: DaemonLoopOptions = {},
+  {
+    ca,
+    host,
+    development,
+    sleep = (ms, signal) => delay(ms, undefined, { signal }),
+  }: DaemonLoopOptions = {},
 ) {
   const { daemonId } = config;
   const registry = host ? new Registry(host, daemonId) : undefined;
@@ -150,7 +162,13 @@ export async function runDaemon(
       let ws: WebSocket | undefined;
       let drain: (() => Promise<void>) | undefined;
       try {
-        ws = await connect(config, signal, ca, !!host);
+        const current = await development?.resolve();
+        ws = await connect(
+          current ? { ...config, url: current.url } : config,
+          signal,
+          current?.tls ?? ca,
+          !!host,
+        );
         const peer = ws;
         await register(peer, config, () => {
           if (host && supportsRuntimes(peer.protocol))
@@ -161,6 +179,11 @@ export async function runDaemon(
             });
         });
         signal.throwIfAborted();
+        if (current && host && current.url !== config.url) {
+          const updated = { ...config, url: current.url };
+          persist(host, updated);
+          config = updated;
+        }
         attempt = 0;
         report({ mode, daemonId, state: "online" });
         await monitor(ws);
@@ -172,11 +195,17 @@ export async function runDaemon(
         if (signal.aborted) return;
         if (error instanceof Rejection && error.category === "rejectedKey") {
           await registry?.close();
-          report({ mode, daemonId, state: "action-required", error: diagnostic(error) });
+          report({
+            mode,
+            daemonId,
+            state: "action-required",
+            error: development?.recovery(daemonId) ?? diagnostic(error),
+          });
           // Keep the supervised process alive until an operator replaces the credentials.
-          await new Promise<void>((resolve) =>
-            signal.addEventListener("abort", () => resolve(), { once: true }),
-          );
+          if (!signal.aborted)
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), { once: true }),
+            );
           return;
         }
         report({ mode, daemonId, state: "disconnected", error: diagnostic(error) });

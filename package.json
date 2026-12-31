@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "prepare": "vp config --no-agent",
-    "dev": "vp run @skwinnik/agent-gateway-daemon#build --logLevel warn && node --import vite-plus/register apps/gateway/src/dev.ts",
+    "dev": "pnpm dev:gateway",
+    "dev:gateway": "node --import vite-plus/register apps/gateway/src/dev.ts",
+    "dev:daemon": "node --import vite-plus/register apps/daemon/src/dev.ts",
     "dev:ui": "vp run @skwinnik/agent-gateway#dev",
     "build": "vp run -r --if-present build",
     "check": "vp check",

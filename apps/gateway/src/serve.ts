@@ -3,7 +3,7 @@ import { createServer } from "node:https";
 import type { RequestListener, Server } from "node:http";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { administer } from "./admin";
+import { administer, type DevelopmentAdmin } from "./admin";
 import { Telegram } from "./telegram/polling";
 import { Coordinator } from "./coordinator";
 import { attach } from "./endpoint";
@@ -54,7 +54,13 @@ export function options(args: string[], directory = import.meta.dirname) {
   };
 }
 
-async function listen(server: Server, host: string, port: number, label: string) {
+async function listen(
+  server: Server,
+  host: string,
+  port: number,
+  label: string,
+  flexible = false,
+): Promise<void> {
   try {
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject).listen(port, host, () => {
@@ -62,28 +68,43 @@ async function listen(server: Server, host: string, port: number, label: string)
         resolve();
       });
     });
-  } catch {
+  } catch (error) {
+    if (flexible && port && (error as NodeJS.ErrnoException).code === "EADDRINUSE")
+      return listen(server, host, 0, label);
     throw new ListenerError(`Cannot start ${label} ${port}. Check the address and port.`);
   }
 }
 
 export async function serve(
   dir: string,
-  config: ReturnType<typeof options>,
+  config: ReturnType<typeof options> & { development?: DevelopmentAdmin },
   dashboard?: RequestListener,
 ) {
   const wss = createServer(config.tls, (_, res) => res.writeHead(404).end());
+  const dev = config.development;
+  let url = config.url;
+  async function resolveUrl() {
+    await listen(wss, config.host, config.port, "WSS listener on --port", !!dev);
+    const bound = wss.address();
+    if (dev && bound && typeof bound !== "string") url = `wss://127.0.0.1:${bound.port}/ws`;
+    return url;
+  }
   const admin = await administer(
     dir,
-    config.url,
+    resolveUrl,
     (id) => connections.registration(id),
     config.localDaemon,
-  );
+    dev,
+  ).catch((error) => {
+    wss.close();
+    wss.closeAllConnections();
+    throw error;
+  });
   const sessions: Coordinator = new Coordinator(
     admin.store,
     (id) => !!connections.registration(id),
   );
-  const connections = attach(wss, new URL(config.url).pathname, admin.store, {
+  const connections = attach(wss, new URL(url).pathname, admin.store, {
     sessions,
     changed: () => admin.daemons.onChange?.(),
   });
@@ -105,10 +126,9 @@ export async function serve(
     }
   }
   try {
-    await listen(wss, config.host, config.port, "WSS listener on --port");
     const bound = wss.address();
     if (bound && typeof bound !== "string" && loopback(bound.address)) {
-      local = shareCertificate(dir, new URL(config.url), bound, config.tls.cert);
+      local = shareCertificate(dir, new URL(url), bound, config.tls.cert);
       if (local?.selfSigned) admin.daemons.localCertificate = local.name;
     }
     await listen(
@@ -116,13 +136,14 @@ export async function serve(
       config.managementHost,
       config.managementPort,
       "management listener on --management-port",
+      !!dev,
     );
     const address = http.address();
     if (address && typeof address !== "string" && !loopback(address.address))
       console.warn(
         "Warning: management is listening beyond loopback without a login. Anyone with access can read transcripts and workspace paths, provision and permanently delete daemons and execute software as connected daemon accounts.",
       );
-    return { wss, http, close };
+    return { wss, http, close, url };
   } catch (error) {
     close();
     throw error;

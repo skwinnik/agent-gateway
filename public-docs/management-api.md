@@ -22,7 +22,12 @@ runtime operations and long-lived events.
 
 ## Reach the gateway
 
-[Start the gateway](daemon-setup.md#start-the-gateway). Management defaults to
+For [worktree development](daemon-setup.md#use-the-local-daemon-build),
+use the dashboard address printed at startup. Open `/docs` at that address
+or append `/api/v1` to its origin for the API. Substitute the current port
+in the examples below. It can change on restart.
+
+For a [regular gateway](daemon-setup.md#start-the-gateway), management defaults to
 `127.0.0.1` on port `8080`. Use `--management-host` and `--management-port`
 to change these independently of the daemon listener. If the port is taken,
 startup fails. The `--url` value still supplies the WSS address for hosts.
@@ -57,7 +62,13 @@ api=http://127.0.0.1:8080/api/v1
 curl -fsS "$api/openapi.json" | jq '.paths | keys'
 ```
 
-Choose `run` for foreground use or `setup` for a service. Send a nonblank
+The worktree server accepts only `run`. It returns HTTP 400 for `setup`
+without creating a record. A manual request creates an independent daemon.
+[Copy or replace its command](daemon-setup.md#test-manual-enrollment)
+from the issuing worktree. The default daemon enrolls automatically.
+
+Regular gateways accept `run` for foreground use or `setup` for a service.
+Send a nonblank
 name of up to 128 characters without control characters. Keep the JSON
 body within 4096 bytes.
 
@@ -69,7 +80,7 @@ before the UTC time in `expiresAt`. The token works once and expires after
 For a [local development certificate](daemon-setup.md#use-a-development-certificate-on-this-computer),
 keep the full command, including any certificate setting for the daemon.
 When the gateway runs with `--dev`, the command uses the
-[local daemon build](daemon-setup.md#use-the-local-daemon-build) on the gateway host.
+[local daemon build](daemon-setup.md#test-service-installation-with-a-built-gateway) on the gateway host.
 
 ```sh
 created=$(curl -fsS -H 'Content-Type: application/json' \
@@ -91,7 +102,7 @@ curl -fsS "$api/daemons/$id" | jq .
 If creation times out, list records before trying again. A second request
 creates a second ID. For a lost or expired command,
 [issue a replacement for the existing ID](daemon-setup.md#check-or-restore-access)
-through the private CLI. Reads never return the original command.
+through the private CLI. For a worktree, follow the [local recovery instructions](daemon-setup.md#recover-a-worktree-connection). Reads never return the original command.
 
 ## Delete a daemon by ID
 

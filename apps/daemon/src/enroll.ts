@@ -1,9 +1,10 @@
+import type { ConnectionOptions } from "node:tls";
 import { enrollment } from "@agent-gateway/protocol";
 import { connect, exchange, Diagnostic, Rejection } from "./connection";
 import { writePrivate, type Host, type Launch } from "./local";
 import type { Config } from "./daemon-loop";
 
-function persist(host: Host, config: Config) {
+export function persist(host: Host, config: Config) {
   writePrivate(host.config, JSON.stringify(config) + "\n");
 }
 
@@ -11,7 +12,8 @@ export async function configure(
   host: Host,
   { url, headers, token, saved }: Launch,
   signal: AbortSignal,
-  ca?: Buffer,
+  ca?: Buffer | ConnectionOptions,
+  expectedDaemonId = saved?.daemonId,
 ): Promise<Config> {
   if (!token) {
     if (!saved) throw new Diagnostic("Provide --url and --token from the gateway.");
@@ -25,10 +27,11 @@ export async function configure(
       jsonrpc: "2.0",
       id: 1,
       method: "daemon.enroll",
-      params: { token, expectedDaemonId: saved?.daemonId },
+      params: { token, expectedDaemonId },
     });
     const credentials = enrollment.parse(reply);
-    if (saved && saved.daemonId !== credentials.daemonId) throw new Rejection("identityMismatch");
+    if (expectedDaemonId && expectedDaemonId !== credentials.daemonId)
+      throw new Rejection("identityMismatch");
     const config = { url, headers, ...credentials };
     persist(host, config);
     return config;
