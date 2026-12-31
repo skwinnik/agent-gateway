@@ -22,6 +22,7 @@ The management listener SHALL serve a machine-readable OpenAPI document at `/api
 
 - **WHEN** the dashboard and external clients adopt `system/telegram-management-api` in v1
 - **THEN** the reference publishes bot accounts, shared checks and assignment summaries under `/api/v1/gateways/telegram/bots` and connection operations, moves, checks and discovery under `/api/v1/agents/{agentId}/telegram/connections`
+- **AND** the reference publishes shared directory reads and discovery under `/api/v1/gateways/telegram/directory` without requiring an agent or changing the connection contract
 - **AND** the former bot-scoped connection and discovery routes are absent from OpenAPI and return 404 without redirects, aliases or writes
 - **AND** the agent records in `system/gateway-agent-api`, conversation audit, other conversation operations and all non-Telegram APIs keep their contracts
 

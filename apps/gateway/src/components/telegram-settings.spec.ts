@@ -1,11 +1,25 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { SettingsEditor } from "./telegram-settings";
 import { defaults, type Bot, settings, claims } from "../telegram/policy";
 import { client, ManagementError } from "../client";
 import type { Agent } from "../resources";
+const savedDirectory = {
+  users: ["1", "2", "12", "99"].map((userId) => ({ userId, name: "Anna" })),
+  groups: ["-10", "-5"].map((chatId, i) => ({
+    chatId,
+    name: i ? "Team" : "Work",
+    topics: [
+      { topicId: "general", name: "General" },
+      { topicId: "8", name: i ? "Builds" : "Production" },
+    ],
+  })),
+};
+beforeEach(() => {
+  vi.spyOn(client, "getDirectory").mockResolvedValue(savedDirectory);
+});
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -36,12 +50,12 @@ const view = (revision = 1) =>
     agents: [],
     reload: vi.fn(),
   });
-const change = (key: string, value: string) =>
-  fireEvent.change(screen.getByRole("textbox", { name: key }), { target: { value } });
 const click = (text: string) => fireEvent.click(screen.getByText(text));
 const picker = (name: string, index = 0) => screen.getAllByRole("combobox", { name })[index];
 async function choose(label: string, name: string | RegExp, index = 0) {
   const trigger = picker(label, index);
+  await waitFor(() => expect(client.getDirectory).toHaveBeenCalled());
+  await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
   fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
   const list = within(await screen.findByRole("listbox"));
   fireEvent.click(list.getByRole("option", { name }));
@@ -58,15 +72,14 @@ test.each([
   expect(screen.getByText(/Privacy mode/)).toBeTruthy();
   await choose("Who can approve in Telegram", label);
   expect(screen.getAllByText(/Decisions can always/).length).toBeGreaterThan(0);
-  change("Allowed users", "1,2");
+  await choose("Private users", "Anna · 1");
+  await choose("Private users", "Anna · 2");
   click("Enable private chats");
-  click("Add group");
-  change("Group ID", "-10");
+  await choose("Choose group", "Work · -10");
   await choose("While agent is busy", "Queue", 2);
   await choose("Allowed users", "Everyone");
   await choose("Respond to", "All messages");
-  click("Add topic");
-  click("General");
+  await choose("Choose topic", "General");
   await choose("Allowed users", "Selected users", 1);
   await choose("While agent is busy", "Steer", 3);
   await choose("Who can steer", "Everyone with access", 1);
@@ -103,12 +116,10 @@ test("keeps unavailable agents visible and restores inheritance after explicit o
   await choose("While agent is busy", "Inherit · connection · Steer", 1);
   await choose("While agent is busy", "Queue");
   expect(picker("While agent is busy", 1).textContent).toBe("Inherit · connection · Queue");
-  click("Add group");
-  change("Group ID", "-10");
+  await choose("Choose group", "Work · -10");
   await choose("Topic scope", "All topics");
   expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
-  click("Add topic");
-  click("General");
+  await choose("Choose topic", "General");
   await choose("Respond to", "All messages", 1);
   await choose("Respond to", "Inherit · group · Mentions and replies", 1);
   click("Save settings");
@@ -187,8 +198,7 @@ test("previews a disabled unavailable owner and submits one confirmed move", asy
   const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
   render(view(target));
   expect(screen.getByText(/Reserved exception/).textContent).toContain(source.agentId);
-  click("Add topic");
-  click("General");
+  await choose("Choose topic", "General");
   click("Review move");
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText(/is reserved by/).textContent).toContain("Developer");
@@ -234,7 +244,7 @@ test("requires reload after a server conflict and never resubmits the draft", as
     }),
   );
   render(view());
-  change("Allowed users", "12");
+  await choose("Private users", "Anna · 12");
   click("Save settings");
   expect((await screen.findByRole("alert")).textContent).toContain(ownerId);
   click("Save settings");
@@ -254,12 +264,12 @@ test("blocks a mismatched assignment revision even before a draft is created", a
     }),
   );
   expect(screen.getByText("Reload assignments")).toBeTruthy();
-  change("Allowed users", "99");
+  await choose("Private users", "Anna · 99");
   expect(screen.getByText("Save settings").hasAttribute("disabled")).toBe(true);
   expect(edit).not.toHaveBeenCalled();
 });
 
-test("an account refresh cannot give a draft based on older settings a newer revision", () => {
+test("an account refresh cannot give a draft based on older settings a newer revision", async () => {
   const edit = vi.spyOn(client, "editConnection");
   const ui = render(
     createElement(SettingsEditor, {
@@ -270,9 +280,169 @@ test("an account refresh cannot give a draft based on older settings a newer rev
       reload: vi.fn(),
     }),
   );
-  change("Allowed users", "99");
+  await choose("Private users", "Anna · 99");
   ui.rerender(view(2));
   expect(screen.getByText("Save settings").hasAttribute("disabled")).toBe(true);
   click("Save settings");
   expect(edit).not.toHaveBeenCalled();
+});
+
+test("selects named users independently in private and reviewer lists, preserving unknown IDs", async () => {
+  const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
+  const settings = defaults();
+  settings.private.users = ["74"];
+  render(
+    createElement(SettingsEditor, {
+      bot: account,
+      connection: { ...pair, settings },
+      summary,
+      agents: [],
+      reload: vi.fn(),
+    }),
+  );
+  await choose("Private users", "Anna · 1");
+  expect(screen.getByText("74")).toBeTruthy();
+  const trigger = picker("Private users");
+  fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
+  const list = within(await screen.findByRole("listbox"));
+  expect(list.queryByRole("option", { name: "Anna · 1" })).toBeNull();
+  fireEvent.click(list.getByRole("option", { name: "Anna · 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove user 1" }));
+  await choose("Who can approve in Telegram", "Selected users");
+  await choose("Selected approvers", "Anna · 2");
+  await choose("Who can approve in Telegram", "Selected users", 1);
+  await choose("Selected approvers", "Anna · 1", 1);
+  click("Save settings");
+  await waitFor(() => expect(edit).toHaveBeenCalledOnce());
+  expect(edit.mock.calls[0][2].settings).toMatchObject({
+    private: { users: ["74", "2"], whoCanApprove: { kind: "selected", users: ["1"] } },
+    whoCanApprove: { kind: "selected", users: ["2"] },
+  });
+});
+test("selects group and topic audiences and reviewers independently", async () => {
+  const { source, view } = shared();
+  const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
+  render(view(source));
+  await choose("Audience members", "Anna · 1");
+  await choose("Allowed users", "Selected users", 1);
+  await choose("Audience members", "Anna · 2", 1);
+  await choose("Who can approve in Telegram", "Selected users", 2);
+  await choose("Selected approvers", "Anna · 1");
+  await choose("Who can approve in Telegram", "Selected users", 3);
+  await choose("Selected approvers", "Anna · 2", 1);
+  click("Save settings");
+  await waitFor(() => expect(edit).toHaveBeenCalledOnce());
+  expect(edit.mock.calls[0][2].settings?.groups[0]).toMatchObject({
+    audience: { users: ["10", "1"] },
+    whoCanApprove: { users: ["1"] },
+    topics: [{ audience: { users: ["2"] }, whoCanApprove: { users: ["2"] } }],
+  });
+});
+
+test("limits topics to the current group and resets overrides when replacing that group", async () => {
+  const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
+  render(view());
+  await choose("Choose group", "Work · -10");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  await choose("Choose topic", "Production · 8");
+  await choose("Respond to", "All messages", 1);
+  await choose("Group", "Team · -5");
+  expect(screen.queryByText("Production · 8")).toBeNull();
+  fireEvent.pointerDown(picker("Choose topic"), { button: 0, pointerType: "mouse" });
+  const list = within(await screen.findByRole("listbox"));
+  expect(list.queryByRole("option", { name: /Production/ })).toBeNull();
+  fireEvent.click(list.getByRole("option", { name: "Builds · 8" }));
+  click("Save settings");
+  await waitFor(() => expect(edit).toHaveBeenCalledOnce());
+  expect(edit.mock.calls[0][2].settings?.groups).toEqual([
+    {
+      chatId: "-5",
+      topicScope: "selected",
+      topics: [{ topicId: "8" }],
+      audience: { kind: "selected", users: [] },
+      response: "addressed",
+    },
+  ]);
+});
+test("keeps an existing group and topic outside the directory without importing them", async () => {
+  vi.mocked(client.getDirectory).mockResolvedValue({ users: [], groups: [] });
+  const { source, view } = shared();
+  const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
+  render(view(source));
+  expect(picker("Group").textContent).toBe("-5");
+  expect(screen.getByText("General")).toBeTruthy();
+  click("Enable private chats");
+  click("Save settings");
+  await waitFor(() => expect(edit).toHaveBeenCalledOnce());
+  expect(edit.mock.calls[0][2].settings?.groups).toEqual(source.settings.groups);
+});
+
+test("discards a draft after adding a user but keeps the directory choice", async () => {
+  const entry = { kind: "user" as const, userId: "41", name: "Robin" };
+  const d = {
+    id: crypto.randomUUID(),
+    botId: bot.botId,
+    kind: entry.kind,
+    chatId: null,
+    revision: 1,
+    command: "/connect invite",
+    state: "waiting" as const,
+    candidate: null,
+    expires: Date.now() + 300000,
+  };
+  vi.mocked(client.getDirectory).mockResolvedValue({ users: [], groups: [] });
+  vi.spyOn(client, "startDirectoryDiscovery").mockResolvedValue(d);
+  vi.spyOn(client, "getDirectoryDiscovery").mockResolvedValue({
+    ...d,
+    state: "matched",
+    candidate: entry,
+  });
+  vi.spyOn(client, "confirmDirectoryDiscovery").mockImplementation(async () => {
+    vi.mocked(client.getDirectory).mockResolvedValue({
+      users: [{ name: "Robin", userId: "41" }],
+      groups: [],
+    });
+    return entry;
+  });
+  const edit = vi.spyOn(client, "editConnection");
+  render(view());
+  await choose("Private users", "Add user");
+  await screen.findByText(d.command);
+  click("Check for match");
+  fireEvent.click(await screen.findByText("Save user"));
+  await screen.findByText("Robin · 41");
+  click("Discard edits");
+  expect(screen.queryByText("Robin · 41")).toBeNull();
+  await choose("Private users", "Robin · 41");
+  expect(screen.getByText("Robin · 41")).toBeTruthy();
+  expect(edit).not.toHaveBeenCalled();
+});
+test("a new bot revision cancels an outstanding command and ignores its late response", async () => {
+  const d = {
+    id: crypto.randomUUID(),
+    botId: bot.botId,
+    kind: "user" as const,
+    chatId: null,
+    revision: 1,
+    command: "/connect stale",
+    state: "waiting" as const,
+    candidate: null,
+    expires: Date.now() + 300000,
+  };
+  let finish!: (v: typeof d) => void;
+  vi.spyOn(client, "startDirectoryDiscovery").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const cancel = vi.spyOn(client, "cancelDirectoryDiscovery").mockResolvedValue();
+  const ui = render(view());
+  await choose("Private users", "Add user");
+  await screen.findByText("Working…");
+  ui.rerender(view(2));
+  finish(d);
+  await waitFor(() => expect(cancel).toHaveBeenCalledWith(bot.botId, d.id));
+  expect(screen.queryByText(d.command)).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

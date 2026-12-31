@@ -8,8 +8,9 @@ import {
   promptText,
 } from "@agent-gateway/protocol";
 import { z } from "zod";
-import { assignment, bot, connection, move, settings } from "./telegram/policy";
+import { assignment, bot, connection, move, settings, groupId } from "./telegram/policy";
 import { name } from "./contract";
+import { directory, directoryEntry } from "./telegram/directory";
 
 export const telegramFailures = {
   telegram_bot_not_found: [404, "No Telegram bot has that ID."],
@@ -236,6 +237,23 @@ const discovery = z.strictObject({
   candidate: candidate.nullable(),
 });
 export type Discovery = z.infer<typeof discovery>;
+export const directoryRequest = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("topic"),
+    revision: bot.shape.revision,
+    chatId: groupId.optional(),
+  }),
+  z.strictObject({ kind: z.enum(["user", "group"]), revision: bot.shape.revision }),
+]);
+export const directoryDiscovery = discovery.omit({ agentId: true }).extend({
+  chatId: groupId.nullable(),
+  candidate: directoryEntry.nullable(),
+});
+export type DirectoryDiscovery = z.infer<typeof directoryDiscovery>;
+export type DirectoryRequest = z.infer<typeof directoryRequest>;
+const directoryPath = "/api/v1/gateways/telegram/directory",
+  directoryDiscoveries = directoryPath + "/bots/{botId}/discoveries",
+  byDirectoryDiscovery = directoryDiscoveries + "/{discoveryId}";
 const connections = byAgent + "/telegram/connections",
   byConnection = connections + "/{botId}",
   discoveries = byConnection + "/discoveries",
@@ -292,6 +310,45 @@ export const resources = {
     status: 200,
     summary: "Read Telegram route, authors, decisions and delivery outcomes",
     result: audit,
+  },
+  getDirectory: {
+    path: directoryPath,
+    method: "GET",
+    status: 200,
+    summary: "List saved Telegram users, groups and topics",
+    result: directory,
+  },
+  startDirectoryDiscovery: {
+    path: directoryDiscoveries,
+    method: "POST",
+    status: 201,
+    summary: "Create a five-minute directory command without an agent",
+    input: directoryRequest,
+    example: { kind: "topic", revision: 1, chatId: "-100" },
+    result: directoryDiscovery.extend({ command: z.string() }),
+  },
+  getDirectoryDiscovery: {
+    path: byDirectoryDiscovery,
+    method: "GET",
+    status: 200,
+    summary: "Review the matched Telegram identity without the command",
+    result: directoryDiscovery,
+  },
+  cancelDirectoryDiscovery: {
+    path: byDirectoryDiscovery,
+    method: "DELETE",
+    status: 204,
+    summary: "Cancel directory detection",
+    result: z.void(),
+  },
+  confirmDirectoryDiscovery: {
+    path: byDirectoryDiscovery + "/confirm",
+    method: "POST",
+    status: 200,
+    summary: "Save the matched identity without granting access",
+    input: z.strictObject({ revision: bot.shape.revision }),
+    example: { revision: 1 },
+    result: directoryEntry,
   },
   startDiscovery: {
     path: discoveries,

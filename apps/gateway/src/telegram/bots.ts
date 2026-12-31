@@ -180,6 +180,11 @@ export class Bots {
   private cancelDiscoveries(id: string) {
     this.db
       .prepare(
+        "UPDATE telegramDirectoryDiscoveries SET state='cancelled',digest=NULL,candidate=NULL WHERE botId=? AND state IN ('waiting','matched')",
+      )
+      .run(id);
+    this.db
+      .prepare(
         "UPDATE telegramDiscoveries SET state='cancelled',digest=NULL WHERE botId=? AND state IN ('waiting','matched')",
       )
       .run(id);
@@ -259,6 +264,7 @@ export class Bots {
       const old = this.get(id);
       this.db.prepare("DELETE FROM telegramBots WHERE botId=?").run(id);
       this.db.prepare("DELETE FROM telegramDiscoveries WHERE botId=?").run(id);
+      this.db.prepare("DELETE FROM telegramDirectoryDiscoveries WHERE botId=?").run(id);
       this.reconcile?.(old);
     });
     this.changed?.(id);

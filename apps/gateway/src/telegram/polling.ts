@@ -171,9 +171,11 @@ export class Telegram {
         .run(id, update_id).changes;
       if (fresh) {
         const row = bots.row(id);
-        const policy = m && access(b, m, m.senderId);
-        if (review) review();
-        else if (m?.command === "connect") bots.discovery.observe(b, m);
+        // Both discovery flows use the receipt transaction, even before a bot has an agent.
+        const policy =
+          m && m.command !== "connect" && hasEnabledConnection(b) && access(b, m, m.senderId);
+        if (m?.command === "connect") bots.discovery.observe(b, m);
+        else if (review) review();
         else if (
           policy &&
           m &&

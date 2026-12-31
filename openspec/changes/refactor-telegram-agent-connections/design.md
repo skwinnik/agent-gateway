@@ -2,9 +2,9 @@
 
 ## Context
 
-See [the proposal](proposal.md) for the operator problem. The gateway currently stores one JSON policy per bot in `telegramBots.data`. The dashboard, client, OpenAPI and server share strict schemas. `telegram/policy.ts` resolves each field independently, including the agent. A topic can therefore change agents while keeping the parent group's audience and reviewers. Private chats always use the default agent.
+See [the proposal](proposal.md) for the operator problem. The original bot policy resolved agent and permission fields independently. The connection refactor below now stores each agent's policy in the bot snapshot, with a shared revision, reader, encrypted token, cursor and update receipts. Active history is unique by bot, chat and actual topic.
 
-The bot owns the reader, encrypted token, cursor and update receipts. The first connection-based format also stored a bot-wide switch and activation time. That switch can block every configured connection even after an operator enables one. Active history is unique by bot, chat and actual topic. Routes retain the agent and conversation snapshot.
+The current editor accepts raw IDs. Its detection dialog requires a saved connection and confirms by patching that connection. A reusable directory needs to work before the first agent exists and while a rule has unsaved edits. The dashboard, client, OpenAPI and server share strict schemas.
 
 ## Goals / Non-Goals
 
@@ -12,12 +12,14 @@ The bot owns the reader, encrypted token, cursor and update receipts. The first 
 
 - Use one source of truth for assignment conflicts, dashboard previews and runtime decisions, including after a restart.
 - Apply changes that affect several owners as a single transaction. Keep unaffected sessions and approvals usable.
+- Resolve display names independently of authorization. Let users add a missing entry without losing a draft or writing a connection.
 - Convert every valid stored policy before polling without contacting Telegram, launching a runtime or opening credentials.
 
 **Non-Goals**
 
 - No agent switching by command, per-private-topic assignments, message fan-out or fallback to another eligible agent.
 - No changes to agent environments, the Web composer, the daemon, ACP, or the public conversation and audit shapes.
+- No import of names or IDs from settings, history or ordinary Telegram traffic. Directory membership alone has no effect on access.
 - No general channel framework or parallel public Telegram API versions.
 
 ## Decisions
@@ -74,7 +76,7 @@ Apply the [v1 exception](specs/system/gateway-management-api/spec.md) to the [Te
 | `/check` relative to a bot or connection         | POST for shared checks on a bot or shared plus pair-specific checks on a connection.                                                    |
 | `/discoveries` relative to a connection          | Start detection, then read or cancel by challenge ID. Confirm through the same connection's PATCH.                                      |
 
-Use distinct schemas for stored snapshots, public accounts, connections and assignment summaries. Accept only `token` for registration and `revision` plus `token` for replacement. Remove `enabled` from account reads and reject it on account writes, including token rotation. Derive agent lists from the current bot rows so no second copy of policy can drift. The client and HTTP dispatcher must bind `agentId`, `botId` and `discoveryId` by name. Publish operation-specific errors and parameters for both route families in OpenAPI. Remove the bot-scoped connection batch and discovery routes from the server, client and reference together.
+Use distinct schemas for stored snapshots, public accounts, connections and assignment summaries. Accept only `token` for registration and `revision` plus `token` for replacement. Remove `enabled` from account reads and reject it on account writes, including token rotation. Derive agent lists from the current bot rows so no second copy of policy can drift. The client and HTTP dispatcher must bind `agentId`, `botId` and `discoveryId` by name. Publish operation-specific errors and parameters for the account, connection and directory routes in OpenAPI. Remove the bot-scoped connection batch and discovery routes from the server, client and reference together.
 
 #### Save or move an assignment
 
@@ -114,16 +116,16 @@ A connection PATCH can send just `{"revision":4,"enabled":true}`. For a move, PA
 3. Validate final ownership across all pairs before committing. Return a typed `error.conflict` with kind, relevant location IDs, `ownerId` and competing `agentId`. Never echo settings, tokens or challenge secrets in errors.
 4. Persist the candidate, advance the shared revision once and reconcile affected routes in the same transaction. Notify the reader only after commit. Separate disconnect and reconnect requests would briefly expose a restricted topic to All topics.
 
-#### Scope checks and detection
+#### Scope checks and connection discovery
 
-Run shared checks once per request. A connection check adds only the selected agent's location and steering checks. Bind discovery creation, lookup, cancellation and confirmation to both path IDs. A confirmation permits only the observed change on the original revision. Validate its kind and scope and consume it in the same transaction as the settings update. Reject transfers and enablement during confirmation. A saved connection can request detection before activation.
+Run shared checks once per request. A connection check adds only the selected agent's location and steering checks. For the existing connection API, bind discovery creation, lookup, cancellation and confirmation to both path IDs. A confirmation permits only the observed change on the original revision. Validate its kind and scope and consume it in the same transaction as the settings update. Reject transfers and enablement during confirmation. A saved connection can request detection before activation. Keep this contract for clients. The dashboard uses the directory flow in decision 9 for all new entries so that confirming an identity never submits a rule.
 
 ### 4. Preserve route identity and isolate delayed work
 
 Derive ordinary polling from `connections.some(connection => connection.enabled)` at startup and after committed edits. A separate account flag could disagree with the connection settings. Share one reader, cursor and receipt log per bot because multiple readers would compete for the same updates.
 
 - When the first connection is enabled, start the reader or reuse the setup reader. Report `connecting` until ready, then `polling`. Refresh the policy after edits and discard stale results without resetting the cursor.
-- When the last enabled connection is disabled or removed, stop ordinary input and output and report `idle`. With no enabled connections, run the reader only for waiting discovery challenges. Match setup commands without dispatching messages, reactions or reviews. Stop when no challenge awaits a match.
+- When the last enabled connection is disabled or removed, stop ordinary input and output and report `idle`. With no enabled connections, run the reader only for waiting directory or connection challenges, including on bots without an agent. Match setup commands without dispatching messages, reactions or reviews. Stop when no challenge awaits a match.
 - Report polling failures as `error` with a safe diagnostic. If the credential key cannot be read, stop processing until credentials are restored. Determine polling from the saved connections after recovery.
 
 Record a fresh activation time for each connection on enable or re-enable. Reject input sent before the selected connection's activation even if another connection kept the reader running. Preserve activation times across unrelated edits, token rotation and restarts. Polling status never grants access.
@@ -158,15 +160,51 @@ Use the existing agent and conversation reads. Request recent conversations by a
 
 Keep the current agent fixed. Use the UI kit `Select` for **Connect bot** and `DropdownMenu` for action menus. List registered bots by username and numeric ID, excluding only those already connected to this agent. If no bot is available, link to **Add bot** and provide a return path to the agent. Registration never connects a bot implicitly. Require an available agent for a new connection.
 
-Build cards from the agent's connection list and match each `botId` to its account for the verified identity, status and link. Show shared polling status, connection state and private user, group and topic coverage separately. Put settings, detection, readiness, enable, disable and disconnect on the card. Reuse the Telegram editor with one draft per selected pair. Bind drafts, checks and confirmations to both IDs and the saved bot revision. Discard late results after navigation and require fresh review after a stale edit.
+Build cards from the agent's connection list and match each `botId` to its account for the verified identity, status and link. Show shared polling status, connection state and private user, group and topic coverage separately. Put settings, readiness, enable, disable and disconnect on the card. Open directory discovery from the relevant settings dropdown. Reuse the Telegram editor with one draft per selected pair. Bind drafts, checks and confirmations to both IDs and the saved bot revision. Discard late results after navigation and require fresh review after a stale edit.
 
 Fetch the read-only assignment summary when reviewing a change. Before enabling a connection, show its agent, effective audience and topic exceptions. Confirmation activates that connection in one PATCH. Match its revision to the draft and overlay the proposed claims for this pair only. Use the same scope keys as the server. Label inheritance with the actual connection or group. Preview exact exceptions on All topics rows, including disabled or unavailable owners. Show conflicting owners and review both sides of a move before one atomic save. Before releasing an exception, including on disconnect, show the successor and audience or that access ends. Refresh affected reads after a write.
 
-### 7. Keep Telegram focused on the bot account
+### 7. Separate bot accounts and the shared directory
 
-Preserve `#/gateways/telegram` and `#/gateways/telegram/{botId}`. Support token-only registration without agents, token replacement, removal and shared health. Show **Idle** when there are no enabled connections and direct operators to **Integrations** for activation. Keep **Connected agents** as compact links by name and ID to the matching agent cards. Link to Agents when empty.
+Keep `#/gateways/telegram` for the bot list and `#/gateways/telegram/{botId}` for account details. Add **Users & Groups** beneath **Gateways > Telegram** in the shared desktop and mobile sidebar. Resolve `#/gateways/telegram/users-groups` before parsing a bot ID so reload and browser history restore the right page.
+
+List users and groups with nested topics and show names alongside IDs. Offer **Add user**, **Add group** and **Add topic**. Let the operator choose a registered bot for the command. From a group row, scope **Add topic** to that group. With no bots, retain the list and offer **Add bot**. Account controls stay on the bot pages.
+
+Support token-only registration without agents, token replacement, removal and shared health. Show **Idle** when there are no enabled connections and direct operators to **Integrations** for activation. Keep **Connected agents** as compact links by name and ID to the matching agent cards. Link to Agents when empty.
 
 Call the bot check from Telegram and the pair check from its agent card. If an agent is unavailable, keep its page accessible for repair. If the agent lookup returns `agent_not_found` and the individual pair GET succeeds, open a limited view for disable or reviewed disconnect. A network failure alone is insufficient evidence of deletion. Never recreate the agent or release an assignment on navigation.
+
+### 8. Persist one directory per gateway
+
+Create three independent SQLite tables in the gateway database. Store canonical Telegram IDs as text, using the existing policy validators. Keep a nullable display name on each row. Neither the bot nor the agent belongs in these keys because a second bot must find the same identity.
+
+| Entry | Primary key         | Display name                                |
+| ----- | ------------------- | ------------------------------------------- |
+| User  | `userId`            | Private sender's available name or username |
+| Group | `chatId`            | Group title                                 |
+| Topic | `(chatId, topicId)` | Topic title or General                      |
+
+Reference the parent group from each topic. Store the existing `general` marker for General. A threadless group root, a reply chain and **All topics** never create topic rows. On confirmation, insert or update by key, retaining a known name when Telegram omits it. Save a topic and its group together. Never collect the group sender as a side effect.
+
+Keep connection settings as IDs. Join labels for display only. Renaming a person, disconnecting an agent or removing the bot used for detection leaves directory identities and unrelated assignments intact. The policy resolver never needs to read the directory.
+
+### 9. Use the same command flow on the directory page and in dropdowns
+
+Use the [directory API](specs/system/telegram-management-api/spec.md) for both entry points. Load `GET /api/v1/gateways/telegram/directory` independently from account and connection reads. Use `/directory/bots/{botId}/discoveries` relative to `/api/v1/gateways/telegram` for start, read, cancel and confirm. A separate challenge table allows the existing connection table to keep requiring an agent. Never create a temporary agent, connection or placeholder rule.
+
+1. Start a five-minute challenge for the current bot revision, kind and optional group constraint. Reuse the one-time command generator, digest storage, attempt limits and per-bot challenge limit across both flows. Return the command once. Send `/connect CODE` privately or `/connect@bot CODE` in the intended group or topic.
+2. Share the existing reader and receipt transaction. Check both kinds of waiting challenge without requiring an agent for directory discovery. Match only the first valid sender or location for the bot, revision, kind and requested group. Stop setup-only polling as soon as neither flow is waiting. Cancel stale challenges when the bot revision changes and remove its challenges when the bot is removed.
+3. **Check for match** shows the observed IDs and available names. On **Save**, recheck the bot, revision, expiry, state and scope in a transaction. Save only the stored candidate and consume the challenge once. Keep directory and connection challenge IDs isolated. Cancellation, expiry or failure cannot write a partial entry or rule.
+4. Return the saved identity to the caller. Refresh the directory without reloading the connection or advancing its revision. Reusing the connection PATCH here would commit a draft prematurely and could grant private access.
+
+### 10. Select saved entries while editing a rule
+
+Replace comma-separated user fields, raw group and topic inputs and standalone connection detection buttons in `telegram-settings.tsx`. Compose the shared UI kit `Select` in a Telegram field. Use the available name as the label and the ID as detail. Render each chosen user with a remove action and offer the remaining entries for repeated selection. Apply this to private users, selected audiences and selected approvers at every level. Keep inherited values and explicit empty lists distinct.
+
+- Offer the relevant add action inside every dropdown, even with no saved choices. Treat it as a local instruction to open the shared detection dialog. Never put an action value in the draft or API payload. Keep the dialog mounted outside the popup and restore focus to the originating field.
+- Select a group before offering its topics. A new group starts with no selected topics or users. Keep **All topics** as a separate scope. Switching groups clears the old group's topics and overrides. Adding a topic from a rule locks the challenge to the selected chat.
+- Preserve the draft during discovery. Remember the agent, bot, revision, field and parent group. On success merge the saved entry by ID and select it once in that field. Ignore late results for a changed target. On cancellation, timeout or error retain the original selections. A later discard drops only rule edits.
+- Keep an existing ID with no directory match visible and removable in its original field. It does not become a reusable choice until confirmed. Save IDs through the normal settings PATCH, retaining assignment previews, move and release confirmation, revision checks and separate enablement.
 
 ## Risks / Trade-offs
 
@@ -174,8 +212,18 @@ Call the bot check from Telegram and the pair check from its agent card. If an a
 - A legacy group can supply inherited values to several destination agents. Copy its effective defaults into each destination's local group rule and compare decisions before and after migration. Later edits intentionally stop propagating across agents.
 - One shared revision can reject a concurrent independent edit. Show the conflict and reload without automatically overwriting the other operator's changes.
 - A pre-release client can submit outdated settings. Reject the old shape explicitly and publish the dashboard, reference and client migration examples together.
+- A directory entry observed through one bot says nothing about another bot's group membership. Keep readiness checks and access validation on the destination connection.
+- Display names can repeat or change. Show stable IDs at selection and confirmation and scope topics by group.
 
 ## Migration Plan
+
+### Shared directory
+
+Create the empty directory and challenge tables at startup for both new and existing databases. No data migration or policy version change is needed for this feature. Leave existing rules, histories and connection challenges in place. Never populate the directory by scanning them. An installation with existing IDs can add their names later through the normal command flow.
+
+### Earlier connection policy upgrade
+
+The following conversion belongs to the original connection refactor. It does not populate the directory.
 
 1. Stop the gateway, back up the database and protect the matching `telegram.key` separately. Ship the dashboard and server together. Update external management clients before resuming automation.
 2. Inside the SQLite startup transaction in `store.ts`, identify the stored policy version before strict reads or polling. Parse both prior formats with migration-only schemas. For a single legacy policy, create one connection per distinct default, group or topic target. Give each the old bot's enabled state and, if enabled, its activation time.

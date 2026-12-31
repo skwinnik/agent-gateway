@@ -174,6 +174,18 @@ the last enabled connection returns the bot to idle. While idle, the reader
 runs only for pending discovery codes. Each connection rejects messages
 sent before its latest activation, even when another connection kept polling.
 
+The gateway stores a shared Telegram directory in SQLite. Users and groups
+have separate ID keys. A topic belongs to a group and uses the pair of chat
+and topic IDs. The directory starts empty, including on an existing gateway.
+Rules store IDs independently and the gateway checks permissions on each
+connection. Names are display labels.
+
+The same bot reader matches both kinds of setup command. Directory
+discovery works before any agent exists. Confirmation saves the observed
+identity and consumes the code in one transaction without advancing the bot
+revision. Connection discovery uses a separate challenge bound to the bot
+and agent. Only the matching connection PATCH can consume that challenge.
+
 One active SQLite mapping binds a bot, chat and actual topic to a
 conversation and its original agent snapshot. General and the threadless root
 have separate keys. Each group topic shares one queue and session, with numeric sender

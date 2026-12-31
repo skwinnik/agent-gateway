@@ -49,19 +49,19 @@
 
 ### Requirement: Detect identities before granting access
 
-Operators SHALL be able to open a saved connection under the agent's **Integrations** tab and enter a user, group or topic ID manually or choose **Detect from Telegram**. A short-lived code MUST identify the intended bot, agent and kind of target. Show the observed identity, destination agent and scope for operator confirmation. Detection alone MUST never grant access, activate ordinary processing or create agent history.
+Operators SHALL be able to start **Detect from Telegram** in **Gateways > Telegram > Users & Groups** or from a rule dropdown. A short-lived command MUST identify the selected bot and target kind. Show the observed identity and scope for confirmation. Confirming a directory entry MUST only save that identity and, when launched from a rule, select it in the draft. Detection MUST NOT grant access, activate ordinary processing or create agent history.
 
 #### Scenario: Detect a group topic
 
 - **WHEN** an operator requests topic detection and a participant sends `/connect@this_bot CODE` in Engineering's Builds topic
 - **THEN** the dashboard shows the group and topic names when available and both numeric IDs
-- **AND** only an explicit operator confirmation can apply the detected topic, with no automatic grant to the entire group or sender
+- **AND** confirming saves Builds under Engineering, including the parent group if missing, without adding the sender or assigning the group or topic to an agent
 
 #### Scenario: Detect an unlisted private user
 
 - **WHEN** a user sends the matching private `/connect CODE` before having chat access
 - **THEN** the operator can review that sender's ID and available display identity
-- **AND** cancellation or expiry leaves the existing rules intact and the user cannot prompt the agent through detection
+- **AND** cancellation or expiry leaves the directory and existing rules intact and the user cannot prompt the agent through detection
 
 ### Requirement: Grant private access independently
 
@@ -182,6 +182,61 @@ Operators SHALL set **While agent is busy** to Queue or Steer on each connection
 - **AND** the same pending decision remains available through Chats and the management API
 
 ## ADDED Requirements
+
+### Requirement: Save Telegram users, groups and topics once
+
+**Gateways > Telegram > Users & Groups** SHALL list saved users and groups with their topics across all bots and agents on the gateway. Show available names alongside Telegram IDs, falling back to IDs when names are missing. Operators MUST be able to add each kind through a registered bot without an agent or connection. The directory MUST survive restarts and removal of the originating connection or bot.
+
+#### Scenario: Add a user before creating an agent
+
+- **WHEN** an operator opens **Users & Groups**, chooses **Add user** and selects a registered bot
+- **THEN** the dashboard shows the command to send in private and lets the operator review the first matching sender before saving
+- **AND** after confirmation and restart that user is selectable on a different bot without repeating the command
+- **AND** if no bot is registered the page still lists saved entries and offers **Add bot** to start detection
+
+#### Scenario: Add a group without collecting its members
+
+- **WHEN** an operator chooses **Add group** and confirms a command received in Engineering
+- **THEN** Engineering appears once with its chat ID and available title
+- **AND** no member, topic or All topics assignment is added by that confirmation
+
+#### Scenario: Recognize a renamed entry
+
+- **WHEN** the operator confirms the same Telegram identity with a new name through another bot
+- **THEN** the existing entry displays the updated name and retains its ID and all existing rule references
+- **AND** two different IDs with the same name remain distinguishable
+
+### Requirement: Choose Telegram identities from rule dropdowns
+
+Connection settings SHALL use dropdowns for private users, selected group and topic audiences, selected approvers at every level, groups and explicit topics. The dashboard MUST offer no manual ID entry. Only the current group's topics are eligible. Each dropdown MUST offer the relevant **Add user**, **Add group** or **Add topic** action even when empty. Selections MUST remain local to the draft until the operator saves the rule.
+
+#### Scenario: Reuse saved users in several rules
+
+- **WHEN** an operator selects two saved users for private access, one for a group audience and one as a topic approver
+- **THEN** each list shows the selected names and IDs, allows removal and prevents duplicates within that list
+- **AND** the same person can appear independently in several lists without inheriting access or approval rights from another rule
+
+#### Scenario: Select a topic within its group
+
+- **WHEN** Engineering and Support both have a topic numbered 8 and the operator selects Engineering
+- **THEN** only Engineering's saved topics are offered, with General distinct from the **All topics** scope
+- **AND** replacing the group cannot carry any of its topic selections or overrides into Support
+- **AND** selecting a reserved entry still requires the existing conflict and move review before reassignment
+
+#### Scenario: Add an entry without leaving an unfinished rule
+
+- **WHEN** an operator with unsaved edits starts an add action inside a dropdown
+- **THEN** the matching command flow opens for that kind and connection's bot, limited to the selected group for a topic
+- **AND** confirmation saves the entry and selects it once in the originating field while preserving other selections and edits
+- **AND** cancelling or letting the command expire changes neither the draft nor the directory
+- **AND** discarding the draft after confirmation keeps the directory entry and leaves the saved rule unchanged
+
+#### Scenario: Open a rule whose IDs are absent from the directory
+
+- **WHEN** a saved rule contains a user, group or topic that has no directory entry
+- **THEN** the existing selection displays its ID and can be retained or removed without typing an ID
+- **AND** opening or saving the rule never imports entries or silently clears selections
+- **AND** confirming the same identity later supplies its display name without adding a duplicate selection
 
 ### Requirement: Manage connections independently
 

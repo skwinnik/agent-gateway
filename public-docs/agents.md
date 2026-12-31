@@ -81,10 +81,18 @@ environment details and restoring an archived conversation.
 
 Register each [Telegram bot](telegram.md#connect-a-bot) once with its token.
 Open the agent's **Integrations** tab, choose **Connect bot** and select
-the verified username and numeric ID. Choose **Connect**. Open **Settings**,
-configure access and save. Choose **Enable** on the connection, review the
-audience and topic exceptions, then confirm. The first enabled connection
-starts polling. Each connection has its own permissions.
+the verified username and numeric ID. Choose **Connect**. In **Settings**,
+choose users, groups and topics from the [shared directory](telegram.md#save-users-groups-and-topics).
+You can select a user saved through a different bot without asking them
+to repeat the setup command. Check the ID when names match.
+
+If a topic is missing, select the group and open **Choose topic**.
+Choose **Add topic**, send the displayed command in that topic and choose
+**Check for match**. Verify the group and topic, then choose **Save topic**.
+The topic is selected in your draft. Set its audience and choose **Save settings**.
+Choose **Check readiness**, then **Enable** on the connection. Review the
+audience and topic exceptions before confirming. Each connection has its
+own permissions.
 
 For example, give Anna private access to Developer. All her private topics
 reach Developer, each with a separate history. Give Developer **All topics**

@@ -385,7 +385,7 @@ curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"archived":false}' "
 
 Register each bot once. Connect it separately to each agent that needs it. The former bot-relative paths `/connections`, `/discoveries` and `/discoveries/{discoveryId}` now return 404. Remove default and nested agent IDs from your requests.
 
-### Register and connect
+### Register a bot
 
 POST to `/api/v1/gateways/telegram/bots` with a token to register an idle bot (201). Replace the placeholder locally. Tokens are write-only. See [Telegram setup](telegram.md) for key recovery.
 
@@ -395,6 +395,28 @@ POST to `/api/v1/gateways/telegram/bots` with a token to register an idle bot (2
 
 GET the collection for `bots` or append `/{botId}` for the verified identity, polling status, revision and `connectedAgentIds`. The bot reports `idle`, `connecting`, `polling` or `error`. Read `enabled` on each agent connection. Every successful account PATCH or connection write advances the same bot revision once. Always use the current value.
 
+### Save a reusable Telegram identity
+
+Use the shared directory to save a user before creating an agent. The directory starts empty, including on gateways with existing rules. It never imports IDs from rules or chats.
+
+POST to `/api/v1/gateways/telegram/directory/bots/{botId}/discoveries` with the bot's revision. The response (201) contains a five-minute command. Show it only to the intended user and ask them to send it to the bot in private.
+
+```json
+{ "kind": "user", "revision": 1 }
+```
+
+For a group or topic, use `group` or `topic` and send the returned bot-addressed command in that location. For a topic you can include a negative `chatId` string to restrict detection to one group.
+
+GET `/api/v1/gateways/telegram/directory/bots/{botId}/discoveries/{discoveryId}`. Check the first matched candidate's name and IDs. DELETE the same URL to cancel a wrong match (204). If the match is correct, POST the original revision to `/api/v1/gateways/telegram/directory/bots/{botId}/discoveries/{discoveryId}/confirm`.
+
+```json
+{ "revision": 1 }
+```
+
+Confirmation returns the saved entry (200) and leaves the bot revision and permissions unchanged. GET `/api/v1/gateways/telegram/directory` to list `users` and `groups` with nested `topics`. You can reuse these IDs on any bot. A topic includes its parent group. The same topic number in another group identifies a different topic.
+
+### Connect an agent and choose a saved user
+
 POST to `/api/v1/agents/{agentId}/telegram/connections` for an available agent. Replace the sample bot ID with the saved ID.
 
 ```json
@@ -403,7 +425,24 @@ POST to `/api/v1/agents/{agentId}/telegram/connections` for an available agent. 
 
 The response (201) contains the pair's IDs, revision, disabled state and empty settings. GET the same collection for `connections`. Append `/{botId}` to read or PATCH one connection (200). PATCH takes a revision and either `enabled`, complete `settings` or both. Omitted fields keep their saved values.
 
-### Confirm a detected user
+If the directory returned user ID 12, PATCH `/api/v1/agents/{agentId}/telegram/connections/{botId}` with the following settings for a new connection. On an existing connection, preserve other settings. The connection stays disabled until you enable it separately.
+
+```json
+{
+  "revision": 2,
+  "settings": {
+    "busy": "steer",
+    "steering": { "who": "author", "triggers": ["mention", "original"] },
+    "whoCanApprove": { "kind": "everyone" },
+    "private": { "enabled": true, "users": ["12"] },
+    "groups": []
+  }
+}
+```
+
+### Detect directly for one connection
+
+This alternative starts from an empty connection at revision 2. Use it only to change a specific connection. It does not save a directory entry. The two kinds of discovery ID cannot be exchanged.
 
 POST to `/api/v1/agents/{agentId}/telegram/connections/{botId}/discoveries` for a single-use command (201). Choose `user`, `group` or `topic`.
 
@@ -438,7 +477,7 @@ POST without a body to either check endpoint.
 
 Compare the returned revision with the saved bot. Each result includes a check ID, scope, explanation and status of `ready`, `warning`, `blocked` or `unknown`.
 
-GET `/api/v1/gateways/telegram/bots/{botId}/assignments` and review each owner, audience and exception, including disabled reservations. Enable the connection by sending this PATCH to `/api/v1/agents/{agentId}/telegram/connections/{botId}` at the reviewed revision.
+GET `/api/v1/gateways/telegram/bots/{botId}/assignments` and review each owner, audience and exception, including disabled reservations. Enable the connection by sending this PATCH to `/api/v1/agents/{agentId}/telegram/connections/{botId}` at the reviewed revision. The direct detection example reaches revision 4. Use revision 3 after the directory example.
 
 ```json
 { "revision": 4, "enabled": true }
@@ -450,7 +489,7 @@ Disabling preserves reservations. Removing a topic exception can expose it to **
 
 ### Replace a token
 
-PATCH `/api/v1/gateways/telegram/bots/{botId}` with the current revision and a replacement token for the same Telegram account. The bot endpoint rejects `enabled` with HTTP 400. Rotation preserves every connection's settings and enabled state.
+PATCH `/api/v1/gateways/telegram/bots/{botId}` with the current revision and a replacement token for the same Telegram account. The bot endpoint rejects `enabled` with HTTP 400. Rotation preserves every connection's settings and enabled state. This example follows the activation at revision 4.
 
 ```json
 { "revision": 5, "token": "REDACTED" }

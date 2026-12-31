@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const numericId = z.string().regex(/^[1-9][0-9]{0,19}$/);
-const groupId = z.string().regex(/^-[1-9][0-9]{0,19}$/);
+export const groupId = z.string().regex(/^-[1-9][0-9]{0,19}$/);
 export const topicId = z.union([z.literal("general"), numericId]);
 const unique = (values: string[]) => new Set(values).size === values.length;
 const users = z.array(numericId).refine(unique);

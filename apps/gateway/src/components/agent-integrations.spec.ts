@@ -172,6 +172,7 @@ test("unavailable agents keep access to their saved connections but cannot add a
 });
 
 function selectedCard() {
+  vi.spyOn(client, "getDirectory").mockResolvedValue({ users: [], groups: [] });
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
   vi.spyOn(client, "getAssignments").mockResolvedValue({ botId, revision: 1, assignments: [] });
   vi.spyOn(client, "listBots").mockResolvedValue({ bots: [bot] });
@@ -186,57 +187,85 @@ function selectedCard() {
   return screen.findByText("Connection defaults");
 }
 test.each(["topic", "user", "group"] as const)(
-  "shows and confirms only a detected %s after preview",
+  "adds a missing %s in the draft and saves only IDs after a separate edit",
   async (kind) => {
-    const d = {
+    const challenge = {
       id: crypto.randomUUID(),
-      agentId,
       botId,
-      command: "/connect test",
-      expires: Date.now() + 10000,
       kind,
       revision: 1,
+      chatId: kind === "topic" ? "-5" : null,
+      expires: Date.now() + 300000,
+      command: "/connect test",
       candidate: null,
       state: "waiting" as const,
     };
-    vi.spyOn(client, "startDiscovery").mockResolvedValue(d);
-    const cancel = vi.spyOn(client, "cancelDiscovery").mockResolvedValue(undefined);
-    vi.spyOn(client, "getDiscovery").mockResolvedValue({
-      ...d,
+    const candidate =
+      kind === "user"
+        ? { kind, userId: "12", name: "Observed" }
+        : kind === "group"
+          ? { kind, chatId: "-5", name: "Observed" }
+          : { kind, chatId: "-5", groupName: "Team", topicId: "17", name: "Observed" };
+    vi.spyOn(client, "startDirectoryDiscovery").mockResolvedValue(challenge);
+    const cancel = vi.spyOn(client, "cancelDirectoryDiscovery").mockResolvedValue();
+    vi.spyOn(client, "getDirectoryDiscovery").mockResolvedValue({
+      ...challenge,
       state: "matched",
-      candidate: {
-        id: kind === "user" ? "12" : "-5",
-        name: "Observed",
-        ...(kind === "topic" && { topicId: "17" }),
-      },
+      candidate,
     });
+    vi.spyOn(client, "confirmDirectoryDiscovery").mockResolvedValue(candidate);
     const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
     await selectedCard();
-    const detect = "Detect " + kind + " from Telegram";
-    click(detect);
-    await screen.findByText(d.command);
+    const directory = vi.mocked(client.getDirectory);
+    fireEvent.click(screen.getByText("Enable private chats"));
+    async function pick(label: string, option: string) {
+      const trigger = screen.getByRole("combobox", { name: label });
+      fireEvent.keyDown(trigger, { key: "ArrowDown" });
+      fireEvent.keyDown(await screen.findByRole("option", { name: option }), { key: "Enter" });
+      return trigger;
+    }
+    if (kind === "topic") {
+      directory.mockResolvedValue({
+        users: [],
+        groups: [{ chatId: "-5", name: "Team", topics: [] }],
+      });
+      fireEvent.focus(window);
+      await pick("Choose group", "Team · -5");
+    }
+    const label =
+      kind === "topic" ? "Choose topic" : kind === "user" ? "Private users" : "Choose group";
+    const trigger = await pick(label, "Add " + kind);
+    await screen.findByText(challenge.command);
     click("Cancel");
-    expect(cancel).toHaveBeenCalledWith(agentId, botId, d.id);
-    click(detect);
-    await screen.findByText(d.command);
+    expect(cancel).toHaveBeenCalledWith(botId, challenge.id);
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(screen.getByText("Save settings")).toBeTruthy();
+    await pick(label, "Add " + kind);
+    await screen.findByText(challenge.command);
+    expect(client.startDirectoryDiscovery).toHaveBeenLastCalledWith(botId, {
+      kind,
+      revision: 1,
+      ...(kind === "topic" && { chatId: "-5" }),
+    });
     click("Check for match");
     await screen.findByText(/Observed/);
-    expect(screen.queryByText(d.command)).toBeNull();
+    click("Save " + kind);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
     expect(edit).not.toHaveBeenCalled();
-    click("Confirm " + kind);
+    click("Save settings");
     await waitFor(() => expect(edit).toHaveBeenCalledOnce());
-    const [agent, bot, input] = edit.mock.calls[0];
-    expect([agent, bot]).toEqual([agentId, botId]);
-    expect(input.discoveryId).toBe(d.id);
-    expect(client.startDiscovery).toHaveBeenCalledWith(agentId, botId, kind, 1);
-    const change = input;
-    expect(change.moves).toBeUndefined();
-    if (kind === "topic")
-      expect(change.settings?.groups[0]).toMatchObject({
+    const [a, b, input] = edit.mock.calls[0];
+    expect([a, b]).toEqual([agentId, botId]);
+    expect(Object.keys(input).sort()).toEqual(["revision", "settings"]);
+    expect(input.settings?.private.enabled).toBe(true);
+    if (kind === "user") expect(input.settings?.private.users).toEqual(["12"]);
+    else
+      expect(input.settings?.groups[0]).toMatchObject({
+        chatId: "-5",
         topicScope: "selected",
-        topics: [{ topicId: "17" }],
+        topics: kind === "topic" ? [{ topicId: "17" }] : [],
       });
-    if (kind === "user") expect(change.settings?.private.users).toEqual(["12"]);
   },
 );
 test("filters readiness to the selected pair and shared bot checks", async () => {

@@ -1636,7 +1636,10 @@ test("published Telegram request examples use the current OpenAPI inputs", async
   const { createBot, createConnection, startDiscovery, editConnection, editBot } = resources;
   const routes = [
     createBot,
+    resources.startDirectoryDiscovery,
+    resources.confirmDirectoryDiscovery,
     createConnection,
+    editConnection,
     startDiscovery,
     editConnection,
     editConnection,
@@ -1647,6 +1650,10 @@ test("published Telegram request examples use the current OpenAPI inputs", async
     createBot,
     createConnection,
     startDiscovery,
+    resources.startDirectoryDiscovery,
+    resources.confirmDirectoryDiscovery,
+    resources.getDirectory,
+    resources.getDirectoryDiscovery,
     resources.checkConnection,
     resources.checkBot,
     resources.getAssignments,
@@ -1655,4 +1662,92 @@ test("published Telegram request examples use the current OpenAPI inputs", async
     expect(section).toContain(route.path);
   expect(bodies).toHaveLength(routes.length);
   routes.forEach((route, i) => expect(route.input.parse(bodies[i])).toEqual(bodies[i]));
+});
+
+test("directory API uses only observed identities and keeps the connection API independent", async () => {
+  connectClient();
+  fakeTelegram();
+  await verifyPublished([
+    "getDirectory",
+    "startDirectoryDiscovery",
+    "getDirectoryDiscovery",
+    "cancelDirectoryDiscovery",
+    "confirmDirectoryDiscovery",
+  ]);
+  const { botId, revision } = await client.createBot("100:example");
+  const path = "gateways/telegram/directory/bots/" + botId + "/discoveries";
+  const list = await fetch(resources.getDirectory.path);
+  expect(list.headers.get("cache-control")).toBe("no-store");
+  expect(await list.json()).toEqual({ users: [], groups: [] });
+  const spec = await (await fetch("/api/v1/openapi.json")).json();
+  expect(
+    spec.paths[resources.startDirectoryDiscovery.path].post.responses[409].description,
+  ).toContain("telegram_bot_changed");
+  expect(
+    spec.paths[resources.confirmDirectoryDiscovery.path].post.responses[409].description,
+  ).toContain("telegram_discovery_invalid");
+  for (const body of [
+    { kind: "group", chatId: "-1" },
+    { kind: "topic", chatId: "5" },
+    { kind: "user", agentId: crypto.randomUUID() },
+    { kind: "person" },
+  ])
+    await failure(await write(path, { revision, ...body }), 400, "invalid_request");
+  await failure(await write(path, { kind: "user", revision: 2 }), 409, "telegram_bot_changed");
+  await expect(
+    client.startDirectoryDiscovery(crypto.randomUUID(), { kind: "user", revision }),
+  ).rejects.toMatchObject({ code: "telegram_bot_not_found" });
+  const cancelled = await client.startDirectoryDiscovery(botId, { kind: "group", revision });
+  await client.cancelDirectoryDiscovery(botId, cancelled.id);
+  await expect(
+    client.confirmDirectoryDiscovery(botId, cancelled.id, revision),
+  ).rejects.toMatchObject({ code: "telegram_discovery_invalid" });
+  for (const kind of ["user", "group", "topic"] as const) {
+    const c = await client.startDirectoryDiscovery(
+      botId,
+      kind === "topic" ? { kind, revision, chatId: "-12" } : { kind, revision },
+    );
+    expect(c.state).toBe("waiting");
+    const text = c.command;
+    const m = normalize(
+      {
+        message_id: 7,
+        date: 1,
+        chat:
+          kind === "user"
+            ? { id: 12, type: "private" }
+            : { id: -12, type: "supergroup", is_forum: true, title: "Team" },
+        from: { id: 12, first_name: "Anna", is_bot: false },
+        text,
+        entities: [{ type: "bot_command", offset: 0, length: text.indexOf(" ") }],
+      },
+      store.bots.get(botId).identity,
+    )!;
+    store.bots.discovery.observe(store.bots.get(botId), m);
+    const match = await client.getDirectoryDiscovery(botId, c.id);
+    expect(JSON.stringify(match)).not.toContain(text.split(" ")[1]);
+    const confirm = path + "/" + c.id + "/confirm";
+    await failure(await write(confirm, { revision, name: "Other" }), 400, "invalid_request");
+    expect(await client.confirmDirectoryDiscovery(botId, c.id, revision)).toEqual(match.candidate);
+    await failure(await write(confirm, { revision }), 409, "telegram_discovery_invalid");
+  }
+  const directory = {
+    users: [{ userId: "12", name: "Anna" }],
+    groups: [{ chatId: "-12", name: "Team", topics: [{ topicId: "general", name: "General" }] }],
+  };
+  expect(await client.getDirectory()).toEqual(directory);
+  expect(await client.getBot(botId)).toMatchObject({
+    revision,
+    status: "idle",
+    connectedAgentIds: [],
+  });
+  const { agentId } = store.history.createAgent(binding());
+  const pair = await client.createConnection(agentId, botId, revision);
+  const settings = { ...defaults(), private: { enabled: true, users: ["12", "99"] } };
+  expect(
+    await client.editConnection(agentId, botId, { revision: pair.revision, settings }),
+  ).toMatchObject({ settings, enabled: false });
+  expect(await client.getDirectory()).toEqual(directory);
+  await client.deleteBot(botId);
+  expect(await client.getDirectory()).toEqual(directory);
 });

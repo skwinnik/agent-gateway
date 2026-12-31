@@ -127,6 +127,29 @@ function connectionPath(template: string, agentId: string, botId = "", discovery
 export const client = {
   telegramAudit: (id: string) =>
     request(resources.telegramAudit, path(resources.telegramAudit.path, id)),
+  getDirectory: () => request(resources.getDirectory, resources.getDirectory.path),
+  startDirectoryDiscovery: (botId: string, input: import("./resources").DirectoryRequest) =>
+    request(
+      resources.startDirectoryDiscovery,
+      connectionPath(resources.startDirectoryDiscovery.path, "", botId),
+      input,
+    ),
+  getDirectoryDiscovery: (botId: string, id: string) =>
+    request(
+      resources.getDirectoryDiscovery,
+      connectionPath(resources.getDirectoryDiscovery.path, "", botId, id),
+    ),
+  cancelDirectoryDiscovery: (botId: string, id: string) =>
+    request(
+      resources.cancelDirectoryDiscovery,
+      connectionPath(resources.cancelDirectoryDiscovery.path, "", botId, id),
+    ),
+  confirmDirectoryDiscovery: (botId: string, id: string, revision: number) =>
+    request(
+      resources.confirmDirectoryDiscovery,
+      connectionPath(resources.confirmDirectoryDiscovery.path, "", botId, id),
+      { revision },
+    ),
   startDiscovery: (
     agentId: string,
     botId: string,

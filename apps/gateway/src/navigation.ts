@@ -12,11 +12,14 @@ export function useNavigation() {
   const [, section, item, botId] = path.split("/");
   const telegram = section === "gateways" && item === "telegram";
   const id = telegram ? botId : item;
-  const page = telegram
-    ? "telegram"
-    : section === "agents" || section === "chats"
-      ? section
-      : "daemons";
+  const page =
+    telegram && botId === "users-groups"
+      ? "telegram-directory"
+      : telegram
+        ? "telegram"
+        : section === "agents" || section === "chats"
+          ? section
+          : "daemons";
   const search = new URLSearchParams(query);
   const values = filters.safeParse(page === "chats" ? Object.fromEntries(search) : {});
   const configuration = page === "agents" && search.get("tab") === "config";

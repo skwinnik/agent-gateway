@@ -57,3 +57,24 @@
 ## 8. Verify connection activation end to end
 
 - [x] 8.1 Run `pnpm check`, `pnpm test` and `pnpm build`. On fresh and migrated fixtures with simulated Telegram updates, verify that the dashboard and API agree on idle bots, activation of one of two connections, last disconnect and restart without replay or new access.
+
+## 9. Shared Telegram directory and discovery API
+
+- [x] 9.1 Add SQLite tables and directory reads and writes in `apps/gateway/src/telegram`. In colocated tests open fresh and populated databases, verify the directory starts empty without a data migration, then check persistence after restart, name updates, duplicate names, General, identical topic IDs in different groups and preservation after bot removal.
+- [x] 9.2 Implement directory challenges and transactional confirmation alongside `telegram/discovery.ts`. Test first match, five-minute expiry, cancellation, limits, wrong bot or group, stale revisions, cross-use with connection challenges, competing confirmations and rollback. Verify topic and group save together without adding the sender or changing the bot revision.
+- [x] 9.3 Extend `telegram/polling.ts` and bot cleanup to handle both challenge types on one reader. In `polling.spec.ts` verify setup before any agent exists, concurrent ordinary traffic, duplicate updates, token rotation, last challenge teardown and no prompts, reactions, decisions, history or grants from setup.
+- [x] 9.4 Publish the directory read and start, inspect, cancel and confirm operations in `resources.ts`, `management.ts`, `client.ts` and `openapi.ts`. Verify paths, schemas, statuses, error codes, no-store responses and secret redaction in management tests. Check that the existing connection API accepts IDs independently and retired paths still return 404.
+- [x] 9.5 Update `docs/architecture.md` and use the public-docs skill for `public-docs/management-api.md`. Verify the documented directory example against OpenAPI from bot registration through confirmation, read and a separate connection edit. Explain the two discovery scopes and the absence of automatic imports.
+
+## 10. Users & Groups and Telegram rule dropdowns
+
+- [x] 10.1 Add **Gateways > Telegram > Users & Groups** in `components/app-sidebar.tsx`, `navigation.ts` and `dashboard.tsx`. Test direct links, reload, browser history and existing bot links. Verify users, nested group topics, ID fallbacks, loading and retry states, empty lists and Add bot on desktop and mobile.
+- [x] 10.2 Adapt the detection dialog in `components/telegram-checks.tsx` for directory discovery. Test bot and kind selection, group-scoped topic commands, candidate review, confirmation, cancellation, timeout, failure and retry. Verify confirmation refreshes the list without a connection PATCH.
+- [x] 10.3 Replace all user ID inputs in `components/telegram-settings.tsx` with shared UI kit dropdowns and removable selections. Test private users, selected audiences and approvers at every level, including duplicate display names, repeated selection, empty lists, inheritance and existing IDs absent from the directory.
+- [x] 10.4 Replace raw group and topic fields with saved choices. Test group filtering, General versus All topics, resetting topics on group change, disabled reservations and the existing move and release reviews. Verify no Telegram rule field accepts manual ID entry.
+- [x] 10.5 Wire **Add user**, **Add group** and **Add topic** inside each dropdown, even when empty. Test keyboard operation, focus return, an unsaved draft, successful selection in the originating field, cancellation, stale results, navigation and discarding the draft after confirmation. Check that only a separate save sends the intended IDs to the connection.
+- [x] 10.6 Use the public-docs skill for `public-docs/overview.md`, `public-docs/telegram.md` and `public-docs/agents.md`. Walk through adding an identity before agent creation, reusing it on another bot and adding a missing topic from a draft. Replace manual entry instructions and verify the examples distinguish directory confirmation, rule save and enablement.
+
+## 11. Verify directory reuse end to end
+
+- [x] 11.1 Run `pnpm check`, `pnpm test` and `pnpm build` from the repository root. Using simulated Telegram updates, verify that one bot can save entries before any agent exists and a new agent on a second bot can select them after restart. Add an entry from an empty dropdown mid-edit, discard the rule, then reuse the entry and save. Compare the dashboard and API after each step and confirm no access changed before the rule was saved and enabled.

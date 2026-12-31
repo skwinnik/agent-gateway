@@ -291,6 +291,7 @@ for (const [operationId, route] of Object.entries(resources)) {
         route === resources.createConnection ||
         route === resources.deleteConnection ||
         route === resources.checkConnection ||
+        route === resources.startDirectoryDiscovery ||
         route === resources.startDiscovery ||
         route === resources.checkBot) && {
         telegram_bot_changed: telegramFailures.telegram_bot_changed,

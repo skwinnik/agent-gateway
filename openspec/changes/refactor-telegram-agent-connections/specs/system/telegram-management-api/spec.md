@@ -128,6 +128,63 @@ Under `/api/v1/agents/{agentId}/telegram/connections/{botId}/discoveries`, POST 
 
 ## ADDED Requirements
 
+### Requirement: Read the shared Telegram directory
+
+`GET /api/v1/gateways/telegram/directory` SHALL return 200 with `users` and `groups` arrays. Each user has a `userId`, each group a `chatId` and a `topics` array, and each topic a `topicId` within that group. Entries MUST include the available display `name` or null. Use the same ID strings and General marker as connection settings. Apply the same management access, non-cacheable responses and error rules as for bot operations.
+
+#### Scenario: Start with no saved entries
+
+- **WHEN** a gateway first supports the directory, even with existing connections and chat history
+- **THEN** a directory read returns empty arrays without importing identities or changing connection settings
+- **AND** subsequent reads return only confirmed directory entries, with no secrets, challenge data, assignments or message content
+
+#### Scenario: Reuse an identity from another client
+
+- **WHEN** a client saves a user and two groups with the same topic number, and another client reads the directory after restart
+- **THEN** both clients see one user and two distinct topics under their own groups, independently of the bot used to add them
+- **AND** clients can submit the corresponding IDs through existing connection settings without sending directory labels or keys
+- **AND** valid IDs absent from the directory remain valid settings and do not create directory entries
+
+### Requirement: Discover an entry without an agent
+
+Under `/api/v1/gateways/telegram/directory/bots/{botId}/discoveries`, POST SHALL accept `revision`, `kind` (user, group or topic) and an optional `chatId` only for topics. Return 201 with the challenge ID, bot, kind, requested scope, revision, state, expiry and one-time command. GET on `/{discoveryId}` MUST return 200 with the challenge and nullable candidate without the command. DELETE on that path MUST cancel a live challenge with 204.
+
+#### Scenario: Inspect a match before saving
+
+- **WHEN** a client starts detection with the current revision of a registered bot without any agent or connection
+- **THEN** it receives a private or bot-addressed command valid for five minutes and can read the waiting state with no candidate
+- **AND** the first valid match fixes the observed user ID, group ID or group and topic IDs and available names until confirmation, cancellation or expiry
+- **AND** no later read, error, diagnostic, log or agent input exposes the command secret
+
+#### Scenario: Reject an invalid scope
+
+- **WHEN** a client supplies an agent, settings, an invalid kind or ID, or a group restriction for a non-topic challenge
+- **THEN** the API returns 400 `invalid_request` without starting discovery
+- **AND** a missing bot returns 404 `telegram_bot_not_found` and starting at a stale revision returns 409 `telegram_bot_changed`
+
+### Requirement: Confirm only the matched directory entry
+
+POST on `/{discoveryId}/confirm` under the directory discovery collection SHALL accept only the original `revision` and return 200 with the saved entry, including its parent group for a topic. It MUST consume the match and save the observed identity atomically. Directory operations MUST leave bot revisions, connections, permissions, routing and history unchanged. A directory challenge MUST never authorize a connection PATCH.
+
+#### Scenario: Save an entry twice through different bots
+
+- **WHEN** two valid directory discoveries identify the same user ID, chat ID or pair of chat and topic IDs
+- **THEN** successful confirmations leave one entry per identity and update available names without erasing a known name when the new observation lacks one
+- **AND** saving a topic also saves its parent group, with no implicit user, sibling topic or All topics assignment
+
+#### Scenario: Keep both discovery contracts separate
+
+- **WHEN** a client reads, cancels or confirms a discovery through another bot or the other discovery contract, including use of a directory ID on connection PATCH
+- **THEN** the operation returns 409 `telegram_discovery_invalid` without exposing or consuming the original candidate or changing either resource
+- **AND** an ordinary connection discovery confirmation updates only the connection under its existing contract
+
+#### Scenario: Refuse stale or repeated confirmation
+
+- **WHEN** a client confirms a waiting, expired, cancelled or consumed directory challenge, one from an obsolete bot revision or a match outside the requested scope
+- **THEN** the response is 409 `telegram_discovery_invalid` with no directory or rule change
+- **AND** client-supplied names, replacement IDs, moves or settings in confirmation return 400 `invalid_request`
+- **AND** competing confirmations of a single match can succeed at most once and a failed storage transaction leaves no partial group, topic or consumed match
+
 ### Requirement: Manage Telegram connections under an agent
 
 Under `/api/v1/agents/{agentId}/telegram/connections`, the API SHALL support GET (200 with `connections`) and POST (201). On `/{botId}` it MUST support GET and PATCH (200) and DELETE (204). Each connection record MUST contain `agentId`, `botId`, the shared bot `revision`, connection `enabled` and complete `settings`. POST and PATCH return the saved record. Each successful connection write checks and advances the bot revision once.

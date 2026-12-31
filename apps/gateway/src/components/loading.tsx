@@ -19,7 +19,11 @@ function Loading({
   );
 }
 
-export function TableSkeleton({ label }: { label: "daemons" | "agents" | "runtimes" | "bots" }) {
+export function TableSkeleton({
+  label,
+}: {
+  label: "daemons" | "agents" | "runtimes" | "bots" | "users and groups";
+}) {
   const runtimes = label === "runtimes";
   const agents = label === "agents";
   return (

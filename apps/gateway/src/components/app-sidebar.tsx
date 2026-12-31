@@ -1,4 +1,13 @@
-import { Send, ArrowUpRight, BookOpen, Layers, Server, Bot, MessagesSquare } from "lucide-react";
+import {
+  Send,
+  UsersRound,
+  ArrowUpRight,
+  BookOpen,
+  Layers,
+  Server,
+  Bot,
+  MessagesSquare,
+} from "lucide-react";
 import { useNavigation } from "../navigation";
 import { version } from "../../package.json";
 import { Sheet, SheetContent, SheetTitle } from "@agent-gateway/ui-kit";
@@ -51,6 +60,16 @@ function Navigation({ close }: { close: () => void }) {
         <Send className="size-[17px]" />
         Telegram
       </a>
+      <div className="ml-5 border-l pl-2">
+        <a
+          href="#/gateways/telegram/users-groups"
+          aria-current={page === "telegram-directory" ? "page" : undefined}
+          onClick={close}
+          className="flex items-center gap-2 rounded-lg px-2 py-2 text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-secondary-foreground"
+        >
+          <UsersRound size={16} /> Users &amp; Groups
+        </a>
+      </div>
       <div className="mt-auto border-t px-3 py-5 text-xs font-normal text-muted-foreground">
         Gateway <span className="font-mono">v{version}</span>
       </div>

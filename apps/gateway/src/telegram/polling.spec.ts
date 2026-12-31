@@ -1,3 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Store } from "../store";
+import { Coordinator } from "../coordinator";
+import { readDirectory } from "./directory";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { Telegram } from "./polling";
 import { setup } from "./fixture";
@@ -410,4 +416,84 @@ it("fences delayed batches at each activation and deduplicates across edits and 
   await next.consume(released, update(12, { date: boundary + 31 }), new AbortController().signal);
   expect(f.store.bots.row(botId).offset).toBe(14);
   expect(f.store.history.conversations()).toHaveLength(2);
+});
+
+function directoryMessage(id: number, text: string) {
+  return update(id, {
+    text,
+    entities: [{ type: "bot_command", offset: 0, length: text.indexOf(" ") }],
+  });
+}
+it("listens for setup before any agent exists and stops after the last directory match", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "directory-"));
+  const store = new Store(join(folder, "test.db")),
+    sessions = new Coordinator(store, () => true),
+    { bots } = store;
+  const calls: string[] = [];
+  const batches: unknown[][] = [];
+  bots.api = new TelegramApi(async (url) => {
+    const method = (url as string).split("/").at(-1)!;
+    calls.push(method);
+    return Response.json({
+      ok: true,
+      result:
+        method === "getMe"
+          ? { is_bot: true, id: 1, username: "test_bot" }
+          : method === "getWebhookInfo"
+            ? { url: "" }
+            : (batches.shift() ?? []),
+    });
+  });
+  const telegram = new Telegram(store, sessions);
+  onTestFinished(() => {
+    telegram.close();
+    sessions.close();
+    store.close();
+    rmSync(folder, { recursive: true });
+  });
+  const { botId, revision } = await bots.create("1:token");
+  const d = bots.discovery.startDirectory(botId, { kind: "group", revision });
+  const m = directoryMessage(3, d.command);
+  batches.push([update(1), { update_id: 2, callback_query: { data: "ignored" } }, m, m]);
+  await expect.poll(() => bots.discovery.getDirectory(botId, d.id).state).toBe("matched");
+  const count = calls.length;
+  await delay(150);
+  expect(calls).toHaveLength(count);
+  expect(new Set(calls)).toEqual(new Set(["getMe", "getWebhookInfo", "getUpdates"]));
+  expect(bots.get(botId)).toMatchObject({ connections: [], status: "idle", revision });
+  expect(store.history.conversations()).toEqual([]);
+  expect(readDirectory(bots.db)).toEqual({ users: [], groups: [] });
+  expect(bots.discovery.confirmDirectory(botId, d.id, revision)).toEqual({
+    kind: "group",
+    chatId: "-5",
+    name: null,
+  });
+  const another = bots.discovery.startDirectory(botId, { kind: "user", revision });
+  bots.discovery.cancelDirectory(botId, another.id);
+  expect(bots.discovery.waiting(botId)).toBe(false);
+});
+it("shares active polling with both setup flows and invalidates directory codes on rotation or removal", async () => {
+  const { f, consume, calls } = await harness(),
+    { bots } = f.store,
+    { botId, revision } = f.b;
+  await expect.poll(() => bots.get(botId).status).toBe("polling");
+  const a = bots.discovery.startDirectory(botId, { kind: "topic", revision });
+  const b = bots.discovery.start(botId, { kind: "topic", revision, agentId: f.agent.agentId });
+  await consume(directoryMessage(1, a.command));
+  await consume(directoryMessage(1, b.command));
+  expect(bots.discovery.getDirectory(botId, a.id).state).toBe("matched");
+  expect(bots.discovery.get(f.agent.agentId, botId, b.id).state).toBe("waiting");
+  await consume(directoryMessage(2, b.command));
+  expect(bots.discovery.get(f.agent.agentId, botId, b.id).state).toBe("matched");
+  expect(f.store.history.conversations()).toEqual([]);
+  expect(f.send).not.toHaveBeenCalled();
+  expect(bots.db.prepare("SELECT * FROM telegramDecisions").all()).toEqual([]);
+  expect(bots.db.prepare("SELECT * FROM telegramDelivery").all()).toEqual([]);
+  await consume(update(3));
+  expect(f.store.history.conversations()).toHaveLength(1);
+  expect(calls.filter((c) => c.method === "getWebhookInfo")).toHaveLength(1);
+  await bots.edit(botId, { revision, token: "1:rotated" });
+  expect(bots.discovery.getDirectory(botId, a.id).state).toBe("cancelled");
+  bots.remove(botId);
+  expect(bots.db.prepare("SELECT * FROM telegramDirectoryDiscoveries").all()).toEqual([]);
 });

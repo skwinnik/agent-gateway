@@ -1,3 +1,4 @@
+import { readDirectory } from "./telegram/directory";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIPv4 } from "node:net";
 import { ZodError } from "zod";
@@ -141,6 +142,33 @@ export function management(
         switch (operation) {
           case "telegramAudit":
             return json(res, 200, store.routes.audit(id));
+          case "getDirectory":
+            return json(res, 200, readDirectory(store.bots.db));
+          case "startDirectoryDiscovery":
+            return json(
+              res,
+              201,
+              store.bots.discovery.startDirectory(
+                botId,
+                resources.startDirectoryDiscovery.input.parse(body),
+              ),
+            );
+          case "getDirectoryDiscovery":
+            return json(res, 200, store.bots.discovery.getDirectory(botId, discoveryId));
+          case "cancelDirectoryDiscovery":
+            store.bots.discovery.cancelDirectory(botId, discoveryId);
+            res.writeHead(204).end();
+            return;
+          case "confirmDirectoryDiscovery":
+            return json(
+              res,
+              200,
+              store.bots.discovery.confirmDirectory(
+                botId,
+                discoveryId,
+                resources.confirmDirectoryDiscovery.input.parse(body).revision,
+              ),
+            );
           case "startDiscovery":
             return json(
               res,

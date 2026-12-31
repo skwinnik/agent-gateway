@@ -42,6 +42,13 @@ An agent's page SHALL open **Integrations** by default and offer **Configuration
 - **THEN** the empty Integrations tab offers bot setup and still shows the agent's recent chats
 - **AND** Configuration and New chat remain available without a Telegram connection
 
+#### Scenario: Set up Telegram for a new agent
+
+- **WHEN** an operator creates an agent, connects a registered bot under **Integrations** and opens its settings
+- **THEN** the new connection offers the saved users, groups and group topics from `domain/telegram-gateway` without requiring another command for an existing entry
+- **AND** the operator can add a missing entry from the corresponding dropdown without leaving the agent
+- **AND** creating the agent and connecting the bot leave all audiences empty and the connection disabled
+
 #### Scenario: Edit the environment from Configuration
 
 - **WHEN** an operator reloads a link to Configuration and chooses Edit

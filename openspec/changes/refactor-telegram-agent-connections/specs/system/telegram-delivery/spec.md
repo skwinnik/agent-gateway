@@ -38,7 +38,26 @@ The gateway SHALL use one shared outbound HTTPS long poller per bot for ordinary
 
 ### Requirement: Handle setup commands without granting agent access
 
-The receiving bot SHALL match `/connect CODE` from the actual private user or `/connect@bot CODE` in the actual group or topic to a live challenge in `system/telegram-management-api`. With no enabled connections, the bot MUST poll only while a challenge awaits a match. Setup traffic MUST stay separate from prompts, conversation admission, reactions and decision callbacks.
+The receiving bot SHALL match `/connect CODE` from the actual private user or `/connect@bot CODE` in the actual group or topic to a live directory or connection challenge in `system/telegram-management-api`. With no enabled connections, even before the first agent exists, the bot MUST poll only while a challenge awaits a match. Setup traffic MUST stay separate from prompts, conversation admission, reactions and decision callbacks.
+
+#### Scenario: Collect a directory candidate without a connection
+
+- **WHEN** an operator starts directory discovery on an idle bot with no connections and a private user sends the matching command
+- **THEN** the bot accepts the actual sender as a candidate, leaves the directory unchanged until confirmation and stays idle for ordinary work
+- **AND** ordinary messages, reactions and decision callbacks cannot create entries or conversations
+- **AND** polling stops when the last waiting challenge matches, expires or is cancelled unless ordinary polling is needed
+
+#### Scenario: Keep topic discovery within the selected group
+
+- **WHEN** an operator requests a topic for Engineering and the bot receives the code in Support, in a non-forum chat or on an ordinary reply chain outside the intended forum
+- **THEN** none consumes the challenge or creates a candidate, even if a thread number matches
+- **AND** a subsequent valid command in Engineering identifies its actual forum topic, including General, and cannot select All topics
+
+#### Scenario: Share a reader across both discovery flows
+
+- **WHEN** a bot serving an enabled connection has both a directory challenge and a connection challenge waiting
+- **THEN** each command matches only its own challenge and never reaches the agent, even from a sender with access
+- **AND** repeated delivery cannot replace a match or duplicate a save, and ordinary traffic continues on the same reader
 
 #### Scenario: Detect a location with no existing access
 
