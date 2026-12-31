@@ -1,6 +1,7 @@
+import { Skeleton } from "@agent-gateway/ui-kit";
 import type { ReactNode } from "react";
 import { MessagesSquare } from "lucide-react";
-import { ChatListSkeleton, HistorySkeleton, Skeleton } from "./loading";
+import { ChatListSkeleton, HistorySkeleton } from "./loading";
 
 export function ChatLayout({ thread, children }: { thread?: ReactNode; children: ReactNode }) {
   return (

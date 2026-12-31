@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { Copy, Info, LockKeyhole } from "lucide-react";
 import type { Conversation, Summary, Audit } from "../resources";
-import { Button } from "./ui/button";
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./ui/sheet";
+import { Button, Sheet, SheetContent, SheetTitle, SheetTrigger } from "@agent-gateway/ui-kit";
 
 const reasons = {
   agent_deleted: "The agent was deleted.",

@@ -586,6 +586,12 @@ test("row rename, thread archive and manual restoration keep the title and lock"
     });
     fireEvent.click(await screen.findByRole("menuitem", { name: option }));
   }
+  const actions = await list.findByLabelText("Chat actions");
+  fireEvent.keyDown(actions, { key: "Enter" });
+  fireEvent.keyDown(await screen.findByRole("menu"), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(actions));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(update).not.toHaveBeenCalled();
   await choose(list, "Rename");
   fireEvent.change(await screen.findByLabelText("Chat title"), { target: { value: "Manual" } });
   fireEvent.click(screen.getByText("Save title"));

@@ -1,7 +1,7 @@
 import { Send, ArrowUpRight, BookOpen, Layers, Server, Bot, MessagesSquare } from "lucide-react";
 import { useNavigation } from "../navigation";
 import { version } from "../../package.json";
-import { Sheet, SheetContent, SheetTitle } from "./ui/sheet";
+import { Sheet, SheetContent, SheetTitle } from "@agent-gateway/ui-kit";
 
 function Navigation({ close }: { close: () => void }) {
   const { page } = useNavigation();

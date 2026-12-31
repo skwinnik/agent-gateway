@@ -3,15 +3,16 @@ import { Activity, ScanSearch } from "lucide-react";
 import { client, ManagementError } from "../client";
 import type { Discovery, Readiness } from "../resources";
 import type { Bot, Settings, Group } from "../telegram/policy";
-import { Button } from "./ui/button";
 import {
+  Alert,
+  Button,
   Dialog,
   DialogContent,
-  DialogHeader,
-  DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "./ui/dialog";
+  DialogHeader,
+  DialogTitle,
+} from "@agent-gateway/ui-kit";
 
 export function ReadinessPanel({ bot }: { bot: Bot }) {
   const [report, set] = useState<Readiness>();
@@ -39,9 +40,7 @@ export function ReadinessPanel({ bot }: { bot: Bot }) {
           {state === "checking" ? "Checking…" : state === "error" ? "Retry" : "Check readiness"}
         </Button>
       </div>
-      {state === "error" && (
-        <p role="alert">Could not verify the saved settings. Refresh and retry.</p>
-      )}
+      {state === "error" && <Alert>Could not verify the saved settings. Refresh and retry.</Alert>}
       {report && (
         <>
           <p className="text-xs text-muted-foreground">
@@ -259,7 +258,7 @@ export function Detect({
               </div>
             )}
             {match && !plan && <p role="status">Detection · {match.state}</p>}
-            {error && <p role="alert">{error}</p>}
+            {error && <Alert>{error}</Alert>}
             <DialogFooter>
               <Button variant="outline" disabled={busy} onClick={close}>
                 Cancel

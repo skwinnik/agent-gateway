@@ -2,7 +2,7 @@ import { Check, ChevronDown } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
 import { Button } from "./button";
 
-type Option<T> = { value: T; label: string; detail?: string };
+export type SelectOption<T extends string> = { value: T; label: string; detail?: string };
 
 export function Select<T extends string>({
   label,
@@ -16,7 +16,7 @@ export function Select<T extends string>({
   placeholder?: string;
   disabled?: boolean;
   value?: T;
-  options: Option<T>[];
+  options: SelectOption<T>[];
   onChange: (value: T) => void;
 }) {
   const selected = options.find((option) => option.value === value);

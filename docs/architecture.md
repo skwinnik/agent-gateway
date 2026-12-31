@@ -32,10 +32,24 @@ the gateway.
 | `apps/gateway`      | Runs channel adapters, resolves routes, checks access, stores conversations, tracks connected daemons, and connects to external MCP servers. |
 | `apps/daemon`       | Runs in the foreground or as a background service, manages runtimes, launches ACP programs and provides session tools.                       |
 | `packages/protocol` | Defines the shared, versioned contract for messages between the gateway and daemon.                                                          |
+| `packages/ui-kit`   | Provides shared React controls and the dashboard theme.                                                                                      |
 
 The gateway acts as the client from the user's perspective. The daemon is the
 [Agent Client Protocol (ACP) client](https://agentclientprotocol.com/protocol/v1/transports)
 that launches each local ACP program and communicates with it over stdio.
+
+### Dashboard UI
+
+Import controls from the private workspace package, for example
+`import { Button, Select } from "@agent-gateway/ui-kit"`. The gateway owns
+routing, data, interaction state and chat highlighting. See the
+[UI Kit examples](../packages/ui-kit/README.md) for controlled fields.
+
+In the application's Tailwind entry, load Tailwind, tw-animate-css and
+Geist once, then add `@import "@agent-gateway/ui-kit/theme.css";`. The theme
+registers the component sources with Tailwind relative to the stylesheet.
+Both entry points resolve to source during development and tests. Vite
+bundles the UI and generated CSS with the gateway dashboard for release.
 
 ### Daemon CLI
 

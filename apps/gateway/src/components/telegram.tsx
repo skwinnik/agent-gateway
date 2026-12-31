@@ -4,17 +4,19 @@ import { client, ManagementError } from "../client";
 import type { Bot } from "../telegram/policy";
 import { useResource } from "../hooks/use-resource";
 import { SettingsEditor } from "./telegram-settings";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Select } from "./ui/select";
 import {
+  Alert,
+  Button,
   Dialog,
   DialogContent,
-  DialogHeader,
-  DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "./ui/dialog";
+  DialogHeader,
+  DialogTitle,
+  EmptyState,
+  Input,
+  Select,
+} from "@agent-gateway/ui-kit";
 
 const href = "#/gateways/telegram";
 function Status({ bot }: { bot: Bot }) {
@@ -108,7 +110,7 @@ export function Telegram({ id }: { id?: string }) {
         </a>
       )}
       {failed || agents.failed ? (
-        <p role="alert">
+        <Alert>
           Could not load connections.{" "}
           <Button
             variant="outline"
@@ -119,7 +121,7 @@ export function Telegram({ id }: { id?: string }) {
           >
             Retry
           </Button>
-        </p>
+        </Alert>
       ) : !data || !agents.data ? (
         <p role="status">Loading Telegram…</p>
       ) : !id ? (
@@ -137,14 +139,13 @@ export function Telegram({ id }: { id?: string }) {
             </Button>
           </div>
           {!data.bots.length ? (
-            <div className="grid min-h-72 place-content-center justify-items-center gap-3 rounded-xl border p-5 text-center">
-              <Send className="size-10 text-primary" />
-              <h2 className="text-lg font-semibold">No Telegram bots yet</h2>
-              <p className="max-w-sm text-muted-foreground">
-                Add a bot with a token from BotFather and an available agent. Access starts
-                disabled.
-              </p>
-            </div>
+            <EmptyState
+              title="No Telegram bots yet"
+              className="min-h-72"
+              icon={<Send className="size-10 text-primary" />}
+            >
+              Add a bot with a token from BotFather and an available agent. Access starts disabled.
+            </EmptyState>
           ) : (
             <div className="divide-y overflow-hidden rounded-xl border shadow-xs">
               {data.bots.map((b) => (
@@ -192,11 +193,7 @@ export function Telegram({ id }: { id?: string }) {
               </Button>
             </div>
           </div>
-          {bot.diagnostic && (
-            <p role="alert" className="rounded-lg bg-amber-50 p-3 text-amber-950">
-              {bot.diagnostic}
-            </p>
-          )}
+          {bot.diagnostic && <Alert tone="warning">{bot.diagnostic}</Alert>}
           <SettingsEditor bot={bot} agents={all} reload={reload} />
           <Button
             variant="destructive"
@@ -294,11 +291,7 @@ export function Telegram({ id }: { id?: string }) {
                 ))}
               </div>
             )}
-            {error && (
-              <p role="alert" className="text-destructive">
-                {error}
-              </p>
-            )}
+            {error && <Alert tone="danger">{error}</Alert>}
             <DialogFooter>
               <Button variant="outline" disabled={pending} onClick={close}>
                 Cancel

@@ -9,7 +9,7 @@ import { DataTable } from "./components/data-table";
 import { Runtimes } from "./components/runtimes";
 import { SiteHeader } from "./components/site-header";
 import { AddDaemon } from "./components/add-daemon";
-import { Button } from "./components/ui/button";
+import { Alert, Button, EmptyState } from "@agent-gateway/ui-kit";
 import { useIsMobile } from "./hooks/use-mobile";
 import { useNavigation } from "./navigation";
 
@@ -19,18 +19,20 @@ const Chats = lazy(async () => ({ default: (await import("./components/chats")).
 
 function Empty() {
   return (
-    <div className="grid min-h-84 place-content-center justify-items-center gap-2 rounded-xl border px-5 text-center shadow-xs">
-      <div className="relative mb-4 grid h-20 w-52 place-items-center" aria-hidden="true">
-        <div className="absolute inset-0 mask-radial-from-20% mask-radial-to-75% bg-[radial-gradient(#bbc9e9_1px,transparent_1px)] bg-size-[10px_10px]" />
-        <span className="relative grid size-15 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-md shadow-blue-100">
-          <Server className="size-7" strokeWidth={1.6} />
-        </span>
-      </div>
-      <h2 className="text-lg font-semibold tracking-tight">No daemons yet</h2>
-      <p className="max-w-75 text-sm leading-6 text-muted-foreground">
-        Add your first daemon to connect a macOS or Linux host to this gateway.
-      </p>
-    </div>
+    <EmptyState
+      title="No daemons yet"
+      className="min-h-84"
+      icon={
+        <div className="relative mb-4 grid h-20 w-52 place-items-center" aria-hidden="true">
+          <div className="absolute inset-0 mask-radial-from-20% mask-radial-to-75% bg-[radial-gradient(#bbc9e9_1px,transparent_1px)] bg-size-[10px_10px]" />
+          <span className="relative grid size-15 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-md shadow-blue-100">
+            <Server className="size-7" strokeWidth={1.6} />
+          </span>
+        </div>
+      }
+    >
+      Add your first daemon to connect a macOS or Linux host to this gateway.
+    </EmptyState>
   );
 }
 
@@ -114,9 +116,9 @@ export function Dashboard() {
                 />
               </div>
               {live === false && (
-                <div
-                  role="alert"
-                  className="mb-5 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+                <Alert
+                  tone="warning"
+                  className="mb-5 flex items-center gap-3 border border-amber-200 text-sm"
                 >
                   <CircleAlert className="size-4 shrink-0" />
                   {daemons
@@ -125,7 +127,7 @@ export function Dashboard() {
                   <Button className="ml-auto" variant="outline" size="sm" onClick={refresh}>
                     Retry
                   </Button>
-                </div>
+                </Alert>
               )}
               {daemons ? (
                 daemons.length ? (

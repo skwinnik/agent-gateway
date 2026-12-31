@@ -1,7 +1,7 @@
 import { ShieldQuestion, Wrench } from "lucide-react";
 import { runtimeFailures, type Permission } from "@agent-gateway/protocol";
 import type { Turn } from "../resources";
-import { Button } from "./ui/button";
+import { Button } from "@agent-gateway/ui-kit";
 
 export function visible(value: string) {
   return value.replace(

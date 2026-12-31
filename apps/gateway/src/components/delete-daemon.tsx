@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { client, DaemonNotFound } from "../client";
-import { Button } from "./ui/button";
 import {
+  Alert,
+  Button,
   Dialog,
   DialogClose,
   DialogContent,
@@ -11,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "./ui/dialog";
+} from "@agent-gateway/ui-kit";
 
 type Props = {
   daemonId: string;
@@ -81,9 +82,9 @@ export function DeleteDaemon({ daemonId, name, live, refresh }: Props) {
           <code className="text-xs break-all text-muted-foreground">{daemonId}</code>
         </div>
         {state === "failed" && (
-          <p role="alert" className="text-destructive">
+          <Alert tone="danger">
             Could not confirm deletion. Check the daemon list before trying again.
-          </p>
+          </Alert>
         )}
         <DialogFooter className="-mx-6 -mb-6 px-6">
           <DialogClose asChild>

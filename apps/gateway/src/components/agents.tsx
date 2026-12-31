@@ -1,14 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, LoaderCircle, MessageSquarePlus, Search, Plus, Pencil, Trash2 } from "lucide-react";
+import { Bot, LoaderCircle, MessageSquarePlus, Plus, Pencil, Trash2 } from "lucide-react";
 import { AgentDialog, type AgentAction } from "./agent-dialog";
 import { TableSkeleton } from "./loading";
 import { client } from "../client";
 import { chatLink } from "../navigation";
 import type { Daemon } from "../contract";
 import { useResource } from "../hooks/use-resource";
-import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "./ui/table";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import {
+  Alert,
+  Badge,
+  Button,
+  EmptyState,
+  SearchInput,
+  SegmentedControl,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@agent-gateway/ui-kit";
 
 export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
   const { data, failed, reload } = useResource(client.listAgents);
@@ -88,55 +99,46 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
         />
       )}
       {error && (
-        <p role="alert" className="mb-4 text-sm text-destructive">
+        <Alert tone="danger" className="mb-4 text-sm">
           {error}
-        </p>
+        </Alert>
       )}
       {failed ? (
-        <p role="alert" className="flex items-center gap-3 text-sm">
+        <Alert className="flex items-center gap-3 text-sm">
           Could not load agents.{" "}
           <Button variant="outline" onClick={reload}>
             Retry
           </Button>
-        </p>
+        </Alert>
       ) : !data ? (
         <TableSkeleton label="agents" />
       ) : !data.agents.length ? (
-        <div className="grid min-h-80 place-content-center justify-items-center gap-2 rounded-xl border p-5 text-center shadow-xs">
-          <span className="mb-3 grid size-14 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-md shadow-blue-100">
-            <Bot className="size-7" />
-          </span>
-          <h2 className="text-lg font-semibold">No agents yet</h2>
-          <p className="max-w-80 text-sm leading-6 text-muted-foreground">
-            Add an agent with a configured runtime and a workspace on its daemon.
-          </p>
-        </div>
+        <EmptyState
+          title="No agents yet"
+          icon={
+            <span className="mb-3 grid size-14 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-md shadow-blue-100">
+              <Bot className="size-7" />
+            </span>
+          }
+        >
+          Add an agent with a configured runtime and a workspace on its daemon.
+        </EmptyState>
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex gap-1 rounded-lg bg-muted p-1 text-[13px]">
-              {["all", "available", "unavailable"].map((option) => (
-                <button
-                  key={option}
-                  aria-pressed={status === option}
-                  onClick={() => setStatus(option)}
-                  className="rounded-md px-2 py-1 font-medium text-muted-foreground capitalize hover:text-foreground aria-pressed:bg-white aria-pressed:text-foreground aria-pressed:shadow-xs sm:px-3"
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
-            <label className="relative w-full sm:w-60">
-              <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
-              <Input
-                type="search"
-                aria-label="Search agents"
-                placeholder="Search agents"
-                className="h-9 pl-9"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
+            <SegmentedControl
+              label="Agent status"
+              options={["all", "available", "unavailable"]}
+              value={status}
+              onChange={setStatus}
+            />
+            <SearchInput
+              className="w-full sm:w-60"
+              label="Search agents"
+              placeholder="Search agents"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
           </div>
           <div className="@container overflow-hidden rounded-xl border shadow-xs">
             <Table aria-label="Agents" className="table-fixed @max-4xl:block">
@@ -175,11 +177,9 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset before:size-1.5 before:rounded-full ${a.available ? "bg-emerald-50 text-emerald-800 ring-emerald-200 before:bg-emerald-500" : "bg-amber-50 text-amber-800 ring-amber-200 before:bg-amber-500"}`}
-                      >
+                      <Badge tone={a.available ? "success" : "warning"}>
                         {a.available ? "Available" : "Unavailable"}
-                      </span>
+                      </Badge>
                     </TableCell>
                     <TableCell className="@max-4xl:text-right">
                       <a

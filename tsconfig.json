@@ -1,5 +1,10 @@
 {
   "extends": "./tsconfig.base.json",
-  "compilerOptions": { "allowImportingTsExtensions": true },
-  "include": ["vite.config.ts", "commitlint.config.ts", "scripts/release/**/*.ts"]
+  "compilerOptions": { "allowImportingTsExtensions": true, "jsx": "react-jsx" },
+  "include": [
+    "vite.config.ts",
+    "commitlint.config.ts",
+    "scripts/release/**/*.ts",
+    "scripts/lint/**/*.ts"
+  ]
 }

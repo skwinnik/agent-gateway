@@ -33,3 +33,18 @@ and remove them before verifying the lockfile.
 OpenSpec is a local dev dependency. Run `pnpm install --frozen-lockfile` on
 a fresh checkout. For each `openspec` command in the skills, use
 `pnpm exec openspec` with the same arguments.
+
+## Dashboard controls
+
+Import shared controls directly from `@agent-gateway/ui-kit` and load
+`@agent-gateway/ui-kit/theme.css` once in the application stylesheet.
+Use `Select` for choosing a value and `DropdownMenu` for actions. Keep
+native control implementations, Radix imports and component generation
+inside `packages/ui-kit`. Avoid application barrels and local copies.
+
+Use a distinctly named feature wrapper to map domain values, permissions,
+validation or events to kit props. Keep layout and feature state in the
+application. For missing reusable behavior, extend the kit or add a shared
+control there with a colocated test. Export it at the package root, update
+the reserved names in `scripts/lint/ui-kit.ts` and run `pnpm check` and
+`pnpm test`. See [the examples](packages/ui-kit/README.md).
