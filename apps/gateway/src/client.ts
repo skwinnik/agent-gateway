@@ -1,4 +1,5 @@
-import { assignmentConflict, type AssignmentConflict } from "./telegram/policy";
+import { assignmentConflict } from "./telegram/policy";
+import { ManagementError, DaemonNotFound } from "./client-errors";
 import {
   resources,
   snapshot,
@@ -28,16 +29,7 @@ import {
   type RuntimeParams,
 } from "@agent-gateway/protocol";
 
-export class ManagementError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly conflict?: AssignmentConflict,
-  ) {
-    super(message);
-  }
-}
-export class DaemonNotFound extends Error {}
+export { ManagementError, DaemonNotFound };
 
 async function request<T>(
   route: { method: string; status: number; result: { parse(value: unknown): T } },

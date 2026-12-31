@@ -51,6 +51,46 @@ registers the component sources with Tailwind relative to the stylesheet.
 Both entry points resolve to source during development and tests. Vite
 bundles the UI and generated CSS with the gateway dashboard for release.
 
+### Dashboard previews
+
+Run `pnpm storybook` to review the dashboard without services. Storybook
+replaces the management client with a [local session](../apps/gateway/src/catalog/session.ts)
+and serves no management API. Each visit creates fresh data from typed
+[fixtures](../apps/gateway/src/catalog/fixtures.ts) shared with the component
+tests. An unsupported action fails locally. Switching stories discards edits.
+
+Choose **Backend (story default)** in the toolbar to use each story's starting
+connection. In **Pages / Daemons / Loading**, select **Disconnected** to
+see a failure before any records arrive. Switch to **Connected**, filter
+to online hosts and disconnect again. The last rows stay visible with a
+stale data warning. Reconnect to restore updates without clearing the filter.
+Backend overrides and the viewport persist when you switch stories.
+
+Add a `*.stories.tsx` beside the page and use the [page helper](../apps/gateway/src/catalog/page.tsx)
+to mount the real dashboard. The [Daemons stories](../apps/gateway/src/dashboard.stories.tsx)
+reuse one data builder for several starting states.
+
+```tsx
+import { page } from "./catalog/page";
+import { daemonFixtures } from "./catalog/fixtures";
+
+export default { title: "Pages/Daemons" };
+
+function data() {
+  const { online, pending, offline } = daemonFixtures();
+  return { daemons: [online, pending, offline] };
+}
+
+export const Populated = page({ data });
+export const Loading = page({ data, backend: "Connecting" });
+```
+
+For another screen, supply its hash in `route`. Return typed client
+`responses` from `data` for the reads and actions the example uses.
+Use `prepare` to open a dialog or wait for a loaded conversation before
+applying a connection override. Change shared records in `src/catalog`
+under the gateway workspace and keep one-off examples in their story file.
+
 ### Daemon CLI
 
 Start with the [command registry](../apps/daemon/src/commands/index.ts).

@@ -2,6 +2,36 @@
 
 Use the [shared theme setup](../../docs/architecture.md#dashboard-ui) once per application. Import controls through the package root. The kit handles presentation, focus and keyboard interaction. Features own requests, IDs, validation, messages and persistence.
 
+## Add a control story
+
+Run `pnpm storybook` from the repository root and open **UI Kit**. Put
+examples beside the control in `src/components/*.stories.tsx`. Group related
+parts in one example, such as [Select inside Dialog](src/components/select.stories.tsx).
+Keep example data local to the kit and exercise the public API.
+
+For a new control, start with a typed default and the states that change
+its appearance or interaction. For example, [Button](src/components/button.stories.tsx)
+uses the following pattern.
+
+```tsx
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Button } from "@agent-gateway/ui-kit";
+
+const meta = {
+  title: "UI Kit/Button",
+  component: Button,
+  args: { children: "Save changes" },
+} satisfies Meta<typeof Button>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Primary: Story = {};
+export const Disabled: Story = { args: { disabled: true } };
+```
+
+Change the story's args for a new variant. Use a render function for
+controlled inputs, keyboard interactions or a combination of controls.
+
 ## Filter and select
 
 The caller keeps the query, status and selected ID. Set `value` to a stable, nonempty ID and use `detail` to distinguish duplicate names. A feature decides which options to include, how to encode inheritance and when a missing value blocks submission.

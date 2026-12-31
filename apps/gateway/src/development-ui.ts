@@ -2,7 +2,7 @@ import { request } from "node:http";
 import type { Plugin } from "vite-plus";
 import { activeGateway, worktree } from "@agent-gateway/development";
 
-export function developmentUI(root: string, target?: string): Plugin {
+function dashboardFiles(target?: string): Plugin {
   return {
     name: "worktree-dashboard",
     apply: "serve",
@@ -30,6 +30,24 @@ export function developmentUI(root: string, target?: string): Plugin {
     load(id) {
       if (id.split("?", 1)[0].includes("/.dev/")) throw Error("Private development state.");
     },
+  };
+}
+
+export function catalogUI(): Plugin {
+  return {
+    ...dashboardFiles(),
+    name: "isolated-catalog",
+    configureServer(server) {
+      server.middlewares.use("/api", (_req, res) => {
+        res.writeHead(404).end("No management API in Storybook.");
+      });
+    },
+  };
+}
+
+export function developmentUI(root: string, target?: string): Plugin {
+  return {
+    ...dashboardFiles(target),
     configureServer(server) {
       if (server.config.server.middlewareMode || target) return;
       // Resolve per request so a restart never leaves a fixed fallback on port 8080.

@@ -1,0 +1,55 @@
+import { Alert, Badge, Button, EmptyState, FieldSkeleton, Skeleton } from "@agent-gateway/ui-kit";
+import { useState } from "react";
+
+export default { title: "UI Kit/Feedback" };
+
+export const Alerts = {
+  render: () => (
+    <div className="grid gap-3 text-sm">
+      <Alert>Changes saved.</Alert>
+      <Alert tone="warning">Updates have been interrupted.</Alert>
+      <Alert tone="danger">Unable to save changes.</Alert>
+    </div>
+  ),
+};
+
+export const Badges = {
+  render: () => (
+    <div className="flex flex-wrap gap-2">
+      <Badge>Offline</Badge>
+      <Badge tone="info">Checking</Badge>
+      <Badge tone="success">Online</Badge>
+      <Badge tone="warning">Pending</Badge>
+      <Badge tone="danger">Failed</Badge>
+    </div>
+  ),
+};
+
+export const Loading = {
+  render: () => (
+    <div className="grid w-64 gap-3">
+      <Skeleton className="h-4 w-24" />
+      <FieldSkeleton label="options" />
+    </div>
+  ),
+};
+
+export const Empty = {
+  render: function Results() {
+    const [filtered, setFiltered] = useState(true);
+    return filtered ? (
+      <EmptyState
+        title="No matches"
+        action={
+          <Button variant="outline" onClick={() => setFiltered(false)}>
+            Clear filters
+          </Button>
+        }
+      >
+        Try another name or clear the current filters.
+      </EmptyState>
+    ) : (
+      <Button onClick={() => setFiltered(true)}>Apply filters</Button>
+    );
+  },
+};

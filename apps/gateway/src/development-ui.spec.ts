@@ -4,9 +4,9 @@ import { createServer as http } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, dirname } from "node:path";
 import { createServer } from "vite-plus";
-import { expect, onTestFinished, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { worktree } from "@agent-gateway/development";
-import { developmentUI } from "./development-ui";
+import { catalogUI, developmentUI } from "./development-ui";
 
 function fixture() {
   const root = mkdtempSync("/tmp/dev-ui-");
@@ -17,11 +17,11 @@ function fixture() {
   return tree;
 }
 
-async function start(root: string, embedded = false, target?: string) {
+async function start(root: string, embedded = false, plugin = developmentUI(root)) {
   const vite = await createServer({
     root,
     configFile: false,
-    plugins: [developmentUI(root, target)],
+    plugins: [plugin],
     logLevel: "silent",
     optimizeDeps: { noDiscovery: true },
     server: { host: "127.0.0.1", port: 0, middlewareMode: embedded, hmr: false },
@@ -92,6 +92,33 @@ test("standalone UI follows live gateway ports, stops without a target and honor
   expect(await (await fetch(endpoint)).text()).toBe("a");
   managementPort = b;
   expect(await (await fetch(endpoint)).text()).toBe("b");
-  const explicit = await start(tree.root, false, "http://127.0.0.1:" + a);
+  const explicit = await start(tree.root, false, developmentUI(tree.root, "http://127.0.0.1:" + a));
   expect(await (await fetch(explicit + "/api/v1/daemons")).text()).toBe("a");
+});
+
+test("the Storybook server rejects management traffic and keeps worktree files private", async () => {
+  const tree = fixture();
+  const received = vi.fn();
+  const target = http((_req, res) => {
+    received();
+    res.end();
+  }).listen(0, "127.0.0.1");
+  await once(target, "listening");
+  onTestFinished(() => {
+    target.close();
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv(
+    "GATEWAY_MANAGEMENT_URL",
+    "http://127.0.0.1:" + (target.address() as AddressInfo).port,
+  );
+  const file = join(tree.gateway, "config.json");
+  writeFileSync(file, "private-sentinel");
+  const base = await start(tree.root, true, catalogUI());
+  expect((await fetch(base + "/api/v1/events")).status).toBe(404);
+  expect((await fetch(base + "/api/unhandled", { method: "POST" })).status).toBe(404);
+  expect(received).not.toHaveBeenCalled();
+  for (const path of ["/.dev/gateway/config.json", "/@fs/" + file + "?raw"]) {
+    expect(await (await fetch(base + path)).text()).not.toContain("private-sentinel");
+  }
 });

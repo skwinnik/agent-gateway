@@ -4,36 +4,11 @@ import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-li
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { client } from "../client";
 import type { Agent, Conversation } from "../resources";
-import type { Daemon } from "../contract";
+import { agentFixtures } from "../catalog/fixtures";
 import { Agents } from "./agents";
 
-const host: Daemon = {
-  name: "Mac",
-  daemonId: crypto.randomUUID(),
-  os: "darwin",
-  version: "1",
-  state: "online",
-};
-const agent: Agent = {
-  name: "Developer",
-  agentId: crypto.randomUUID(),
-  daemonId: host.daemonId,
-  runtimeId: "work",
-  workspace: "/app",
-  environmentRevision: 1,
-  available: true,
-  unavailableReason: null,
-  createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
-  chatCount: 3,
-  writableChatCount: 2,
-};
-const other: Agent = {
-  ...agent,
-  agentId: crypto.randomUUID(),
-  available: false,
-  unavailableReason: "runtime_deleted",
-};
+const { host, agent: developer, other } = agentFixtures();
+const agent = { ...developer, chatCount: 3, writableChatCount: 2 };
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
