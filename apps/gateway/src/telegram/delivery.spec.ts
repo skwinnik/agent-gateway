@@ -25,8 +25,7 @@ it.each(["ok", "lost", "forbidden", "limit", "revoked", "restart", "interrupted"
         });
       return Response.json({ ok: true, result: { message_id: bodies.length } });
     });
-    if (mode === "revoked")
-      await f.store.bots.edit(f.b.botId, { revision: 2, settings: { ...f.settings, groups: [] } });
+    if (mode === "revoked") f.update({ ...f.settings, groups: [] });
     f.store.bots.api = new TelegramApi(send);
     const drain = () =>
       f.store.outbox.drain(f.store.bots.get(f.b.botId), new AbortController().signal);
@@ -109,10 +108,50 @@ it("suppresses unsent status notices across disable and re-enable", async () => 
   const f = await setup();
   const { bots, outbox } = f.store;
   outbox.queue(f.b.botId, f.message(), "Idle", "command");
-  const disabled = await bots.edit(f.b.botId, { revision: 2, enabled: false });
+  const disabled = await bots.edit(f.b.botId, { revision: f.b.revision, enabled: false });
   const enabled = await bots.edit(f.b.botId, { revision: disabled.revision, enabled: true });
   const send = vi.fn<typeof fetch>();
   bots.api = new TelegramApi(send);
   await outbox.drain(enabled, new AbortController().signal);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("suppresses unsent commands, notices, reactions and replies across reassignment", async () => {
+  const f = await setup(),
+    { bots, outbox } = f.store,
+    { botId } = f.b;
+  outbox.queue(botId, f.message(), "Idle", "command");
+  outbox.queue(botId, f.message(), "Unavailable", "notice");
+  const id = f.start();
+  f.ready(id);
+  f.progress(id, { kind: "text", text: "private" });
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  const agentId = f.another();
+  f.connectAgent(agentId);
+  const { revision } = f.exception(agentId);
+  const back = bots.disconnect(agentId, botId, revision);
+  f.reopen();
+  const send = vi.fn<typeof fetch>();
+  f.store.bots.api = new TelegramApi(send);
+  const signal = new AbortController().signal;
+  await f.store.outbox.react(back, signal);
+  await f.store.outbox.drain(back, signal);
+  expect(send).not.toHaveBeenCalled();
+  expect(
+    f.store.bots.db.prepare("SELECT kind,state FROM telegramDelivery ORDER BY position").all(),
+  ).toEqual(["command", "notice", "answer"].map((kind) => ({ kind, state: "suppressed" })));
+});
+it("keeps a revoked sender's pending output suppressed after access returns", async () => {
+  const f = await setup(),
+    { outbox, bots } = f.store;
+  outbox.queue(f.b.botId, f.message({ senderId: "20" }), "Waiting", "command");
+  f.update({
+    ...f.settings,
+    groups: [{ ...f.settings.groups[0], audience: { kind: "selected", users: ["10"] } }],
+  });
+  const b = f.update(f.settings);
+  const send = vi.fn<typeof fetch>();
+  bots.api = new TelegramApi(send);
+  await outbox.drain(b, new AbortController().signal);
   expect(send).not.toHaveBeenCalled();
 });

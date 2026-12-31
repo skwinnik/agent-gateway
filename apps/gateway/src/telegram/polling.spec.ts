@@ -60,13 +60,12 @@ async function harness() {
 it("polls independently, skips old messages and stale credentials, and stops on conflict", async () => {
   const { f, service, calls, batches, conflict } = await harness();
   batches.set(1, [[update(1, { date: 1 }), update(2)]]);
-  const other = await f.store.bots.create("2:example", f.agent.agentId);
   batches.set(2, [[update(2)]]);
-  await f.store.bots.edit(other.botId, { revision: 1, enabled: true, settings: f.settings });
+  await f.addBot("2:example");
   await expect.poll(() => f.store.history.conversations().length).toBe(2);
   expect(f.store.bots.row(f.b.botId).offset).toBe(3);
   expect(f.store.turns.pending()).toHaveLength(2);
-  const disabled = await f.store.bots.edit(f.b.botId, { revision: 2, enabled: false });
+  const disabled = await f.store.bots.edit(f.b.botId, { revision: f.b.revision, enabled: false });
   batches.set(1, [[update(3, { date: 1 })]]);
   await f.store.bots.edit(f.b.botId, { revision: disabled.revision, enabled: true });
   await expect.poll(() => f.store.bots.row(f.b.botId).offset).toBe(4);
@@ -97,7 +96,7 @@ it("fences an old poll after rotation and honors rate limits", async () => {
   const service = new Telegram(f.store, f.sessions);
   onTestFinished(() => service.close());
   await expect.poll(() => calls.mock.calls.length).toBe(3);
-  await f.store.bots.edit(f.b.botId, { revision: 2, token: "1:rotated" });
+  await f.store.bots.edit(f.b.botId, { revision: f.b.revision, token: "1:rotated" });
   resolve(Response.json({ ok: true, result: [update(5)] }));
   await expect.poll(() => f.store.bots.get(f.b.botId).diagnostic).toContain("Rate limited");
   expect(f.store.history.conversations()).toEqual([]);
@@ -135,11 +134,18 @@ it("commits admission, receipts and position together before any dispatch", asyn
     { requestId: null },
     { requestId: null },
   ]);
-  const settings = {
-    ...f.settings,
-    agentId: f.store.history.createAgent({ ...f.agent, name: "replacement" }).agentId,
-  };
-  const b = await f.store.bots.edit(f.b.botId, { revision: 2, settings });
+  const agentId = f.another();
+  const pair = f.connectAgent(agentId);
+  const b = f.store.bots.update(agentId, f.b.botId, {
+    revision: pair.revision,
+    enabled: true,
+    settings: f.settings,
+    moves: [
+      { kind: "all", chatId: "-5", fromAgentId: f.agent.agentId },
+      { kind: "private", userId: "10", fromAgentId: f.agent.agentId },
+      { kind: "private", userId: "20", fromAgentId: f.agent.agentId },
+    ],
+  });
   await consume(update(1), b);
   expect(f.store.history.conversations()).toHaveLength(1);
   expect(JSON.stringify(db.prepare("SELECT * FROM telegramInputs").all())).not.toContain("denied");
@@ -181,8 +187,12 @@ it.each(["user", "group", "topic"] as const)(
   "limits disabled polling to %s discovery and stops after the first candidate",
   async (kind) => {
     const { f, batches, calls } = await harness();
-    const b = await f.store.bots.edit(f.b.botId, { revision: 2, enabled: false });
-    const d = f.store.bots.discovery.start(b.botId, { revision: b.revision, kind });
+    const b = await f.store.bots.edit(f.b.botId, { revision: f.b.revision, enabled: false });
+    const d = f.store.bots.discovery.start(b.botId, {
+      revision: b.revision,
+      kind,
+      agentId: f.agent.agentId,
+    });
     const code = (id: number, text = d.command) =>
       update(id, {
         chat:
@@ -203,8 +213,10 @@ it.each(["user", "group", "topic"] as const)(
         code(5),
       ],
     ]);
-    await expect.poll(() => f.store.bots.discovery.get(b.botId, d.id).state).toBe("matched");
-    const found = f.store.bots.discovery.get(b.botId, d.id);
+    await expect
+      .poll(() => f.store.bots.discovery.get(f.agent.agentId, b.botId, d.id).state)
+      .toBe("matched");
+    const found = f.store.bots.discovery.get(f.agent.agentId, b.botId, d.id);
     expect(found.candidate?.id).toBe(kind === "user" ? "4" : "-4");
     if (kind === "topic") expect(found.candidate?.topicId).toBe("22");
     const n = calls.length;
@@ -212,7 +224,11 @@ it.each(["user", "group", "topic"] as const)(
     expect(calls).toHaveLength(n);
     expect(f.store.history.conversations()).toEqual([]);
     expect(f.store.bots.get(b.botId).enabled).toBe(false);
-    const expired = f.store.bots.discovery.start(b.botId, { revision: b.revision, kind });
+    const expired = f.store.bots.discovery.start(b.botId, {
+      revision: b.revision,
+      kind,
+      agentId: f.agent.agentId,
+    });
     f.store.bots.db.prepare("UPDATE telegramDiscoveries SET expires=0 WHERE id=?").run(expired.id);
     expect(f.store.bots.discovery.waiting(b.botId)).toBe(false);
   },
@@ -221,13 +237,10 @@ it.each(["private", "group", "topic"])(
   "keeps local commands scoped, idempotent and available with no approvals in %s",
   async (scope) => {
     const { f, consume } = await harness();
-    const b = await f.store.bots.edit(f.b.botId, {
-      revision: 2,
-      settings: {
-        ...f.settings,
-        whoCanApprove: { kind: "nobody" },
-        groups: [{ ...f.settings.groups[0], response: "addressed" }],
-      },
+    const b = f.update({
+      ...f.settings,
+      whoCanApprove: { kind: "nobody" },
+      groups: [{ ...f.settings.groups[0], response: "addressed" }],
     });
     const loc =
       scope === "private"
@@ -271,7 +284,7 @@ it("disables a bot with an unreadable key on restart and permits verified recove
   const failed = bots.get(id);
   expect(failed).toMatchObject({
     enabled: false,
-    revision: 3,
+    revision: f.b.revision + 1,
     status: "error",
     diagnostic: expect.stringContaining("telegram.key"),
   });
@@ -280,4 +293,48 @@ it("disables a bot with an unreadable key on restart and permits verified recove
   const recovered = await bots.edit(id, { revision: failed.revision, token: "1:replacement" });
   expect(recovered).toMatchObject({ enabled: false, status: "disabled", diagnostic: null });
   expect(bots.token(id)).toBe("1:replacement");
+});
+
+it("fences delayed batches at each activation and deduplicates across edits and restarts", async () => {
+  const { f, consume, service } = await harness();
+  const { bots } = f.store,
+    { botId } = f.b;
+  const agentId = f.another();
+  f.connectAgent(agentId);
+  const settings = {
+    ...f.settings,
+    private: { enabled: false, users: [] },
+    groups: [
+      {
+        ...f.settings.groups[0],
+        topicScope: "selected" as const,
+        topics: [{ topicId: "general" }],
+      },
+    ],
+  };
+  const boundary = Math.ceil(Date.now() / 1000) + 20;
+  const clock = vi.spyOn(bots, "now").mockReturnValue(boundary * 1000 - 1);
+  const on = f.update(settings, agentId, botId, true);
+  await consume(update(10, { date: boundary - 1 }), on);
+  await consume(
+    update(11, { date: boundary - 1, message_thread_id: 55, is_topic_message: true }),
+    on,
+  );
+  expect(f.store.history.conversations().map((c) => c.agentId)).toEqual([f.agent.agentId]);
+  await consume(update(12, { date: boundary }), on);
+  expect(f.store.history.conversations()).toHaveLength(2);
+  f.update(settings, agentId, botId, false);
+  clock.mockReturnValue((boundary + 30) * 1000);
+  const resumed = f.update(settings, agentId, botId, true);
+  await consume(update(13, { date: boundary + 10 }), resumed);
+  expect(bots.db.prepare("SELECT count(*) n FROM telegramInputs").get()?.n).toBe(2);
+  service.close();
+  clock.mockRestore();
+  const released = bots.disconnect(agentId, botId, resumed.revision);
+  f.reopen();
+  const next = new Telegram(f.store, f.sessions);
+  next.close();
+  await next.consume(released, update(12, { date: boundary + 31 }), new AbortController().signal);
+  expect(f.store.bots.row(botId).offset).toBe(14);
+  expect(f.store.history.conversations()).toHaveLength(2);
 });

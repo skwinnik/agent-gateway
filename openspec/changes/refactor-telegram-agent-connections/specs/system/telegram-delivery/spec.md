@@ -1,0 +1,120 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Receive updates independently per bot
+
+The gateway SHALL use outbound HTTPS long polling with a single reader per enabled bot shared by all its agent connections. Conflicting webhooks or pollers MUST produce a visible conflict without taking over another consumer. Disabling, removing or replacing credentials MUST prevent stale poll results from admitting work. A failure on one bot MUST leave other bots and Web chats available.
+
+#### Scenario: Another consumer owns a bot
+
+- **WHEN** a configured bot has a webhook or Telegram reports a polling conflict
+- **THEN** the gateway reports a safe diagnostic for that bot, leaves the webhook intact and continues independent connections
+
+#### Scenario: Replace a token during polling
+
+- **WHEN** a request using old credentials completes after a replacement commits
+- **THEN** it cannot advance the current reader's position, execute work or send replies through the old credentials
+
+#### Scenario: Consume one update for several connected agents
+
+- **WHEN** a bot serves three agents including an explicit exception to All topics
+- **THEN** the bot consumes the update once and uses one polling position and one deduplication history across all connections
+- **AND** changing one connection cannot reset the position or replay earlier updates
+
+### Requirement: Deduplicate and revalidate before execution
+
+Each bot update SHALL have at most one durable disposition across delivery retries, restarts and route edits. Confirm receipt only after durable handling. Recheck the original connection, access, routing and environment before dispatching delayed work or accepting a decision. A denied update MUST retain no message content. Revocation MUST prevent new work and queued or pending actions from using obsolete authority.
+
+#### Scenario: Crash after admission
+
+- **WHEN** Telegram repeats an update after the gateway committed a start, queue entry, steering attempt or decision but before confirming receipt
+- **THEN** no second action occurs, including after a change of target agent
+- **AND** another bot receiving the same update number remains independent
+
+#### Scenario: Remove access while waiting
+
+- **WHEN** a waiting user's access is revoked or the route is disabled before dispatch
+- **THEN** the pending input cannot execute or move to a new agent
+- **AND** unrelated eligible requests retain their relative order
+
+#### Scenario: Recheck the originating group during private review
+
+- **WHEN** Anna follows a protected review link for a DevOps group topic while her private messages go to Developer
+- **THEN** current membership and review rights in the originating DevOps topic determine her eligibility
+- **AND** neither the review nor its contents enter Developer's conversation or grant any private access
+
+#### Scenario: Revoke a sender on one connection
+
+- **WHEN** Anna loses access on one connection while requests on two connections wait
+- **THEN** her revoked input cannot be promoted, resumed or used to steer and she cannot act on revoked decisions
+- **AND** independently eligible work and review on the other connection remain usable
+
+### Requirement: Keep the route bound to its conversation
+
+The first admitted request SHALL establish a Telegram conversation with the selected connection and a snapshot of the agent's environment. Losing the assignment, changing the owner or permanently locking the environment MUST preserve history, retire the previous mapping and invalidate its pending work. A later eligible message for a valid new target MUST start fresh. A token rotation for the same bot or a change to busy preferences alone MUST preserve context.
+
+#### Scenario: Change one topic's agent
+
+- **WHEN** Reviews moves to Reviewer while Builds continues to inherit Developer
+- **THEN** Reviews cannot reuse the previous session or transfer its queue, decisions or prior transcript
+- **AND** Builds resumes its existing conversation even after gateway restart
+
+#### Scenario: Pause one connection and resume safely
+
+- **WHEN** an operator disables DevOps during a turn with queued input and a pending decision
+- **THEN** the gateway blocks new work, requests cancellation, discards pending input, invalidates the decision and suppresses unsent replies on that connection
+- **AND** the reserved topics cannot reach another agent and other connections keep working
+- **AND** enabling DevOps again can resume eligible history without replaying disabled traffic or abandoned work
+
+#### Scenario: Disconnect and reconnect the same agent
+
+- **WHEN** an operator disconnects an agent and later connects the same agent again
+- **THEN** its prior mappings stay retired and the new connection cannot reuse their queues, handles, sessions or grants
+- **AND** the original transcripts and delivery outcomes remain inspectable in Chats
+
+#### Scenario: Remove a topic exception during delivery
+
+- **WHEN** a topic moves to the All topics agent with old commands, reactions, review prompts or answers still pending
+- **THEN** no stale operation can post content or affect work on the replacement route
+- **AND** the next eligible request starts a fresh conversation when the owner changed, even if the same sender has access to both
+
+## ADDED Requirements
+
+### Requirement: Resolve one connection for each operation
+
+The gateway SHALL apply the ownership rules in `domain/telegram-gateway` consistently to messages, local conversation commands, queues, steering, reviews and delivery. A disabled or missing target MUST NOT release an assignment. Discovery and protected review actions MUST retain their original scope. Delivery to an unverified replacement is forbidden.
+
+#### Scenario: Deny an exception without consulting the wider audience
+
+- **WHEN** a sender allowed by All topics lacks access to a more specific assignment and sends a mention, a reply to the active request or a conversation command
+- **THEN** the update starts no work, creates no history, reveals no state and receives no acknowledgement
+- **AND** an eligible sender encountering an offline target receives only the existing unavailability behavior under `system/turn-api`
+
+#### Scenario: Use the actual Telegram location
+
+- **WHEN** the same topic number occurs in two groups and a private thread
+- **THEN** each group resolves the number within that bot and group and the private thread uses its user's assignment
+- **AND** the histories, queues and author checks remain separate
+
+### Requirement: Upgrade saved policies without changing access
+
+Before accepting Telegram work the gateway SHALL convert existing bot policies to independent connections with equivalent effective targets, audiences, response rules, busy behavior, steering and decision rights. The upgrade MUST be atomic and repeatable without duplicating grants, resetting polling, losing history or replaying operations. A failed conversion MUST leave the original data intact and prevent use of partially converted rules.
+
+#### Scenario: Split a group across agents
+
+- **WHEN** a legacy bot uses Developer for private chats, DevOps for All topics in Team and Reviewer for Reviews with an inherited group audience and an explicit denial of approvals
+- **THEN** all three assignments retain their previous permissions, including the inherited audience and denial in Reviews
+- **AND** later DevOps edits cannot change Reviewer permissions or grant Reviewer access to other topics
+
+#### Scenario: Keep restrictive and unavailable assignments
+
+- **WHEN** saved settings include disabled private users, selected topics only, an empty audience, a General exception or an unavailable explicit agent
+- **THEN** none of those restrictions is lost, no new topic becomes eligible and no unavailable target falls through to a broader assignment
+
+#### Scenario: Restart twice after conversion
+
+- **WHEN** the gateway reopens the converted database with unchanged owners and environments
+- **THEN** bot IDs, credentials, activation state, polling progress, receipts, eligible mappings, conversation IDs and history remain intact
+- **AND** existing eligible queued work and decisions remain bound to their original conversation under normal restart rules
+- **AND** a second restart creates no extra connection or execution

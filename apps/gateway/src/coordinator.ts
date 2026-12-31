@@ -113,7 +113,7 @@ export class Coordinator implements SessionListener {
       if (
         !current ||
         !this.turns.steering(current) ||
-        !this.store.routes.allowed(row.conversationId, inputId) ||
+        !this.store.routes.canSteer(row.conversationId, inputId, row.turnId) ||
         this.peers.get(row.daemonId) !== peer ||
         !this.deliver(row, {
           ...request(),
@@ -147,7 +147,7 @@ export class Coordinator implements SessionListener {
     }
   }
   resumeQueue(id: string, requestId: string) {
-    this.store.history.control(id);
+    this.store.history.control(id, requestId);
     const head = this.turns.head(id);
     if (head?.requestId !== requestId) throw new HistoryError("turn_conflict");
     return this.admit(id, head.requestId, head.text, true).turn;

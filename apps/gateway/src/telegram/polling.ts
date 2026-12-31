@@ -6,7 +6,7 @@ import type { Store } from "../store";
 import { HistoryError } from "../history";
 import { TelegramFailure } from "./api";
 import { normalize } from "./normalize";
-import type { Bot } from "./policy";
+import { access, type Bot } from "./policy";
 
 const packet = z.object({
   update_id: z.int().nonnegative(),
@@ -165,12 +165,13 @@ export class Telegram {
         .run(id, update_id).changes;
       if (fresh) {
         const row = bots.row(id);
+        const policy = m && access(b, m, m.senderId);
         if (review) review();
         else if (m?.command === "connect") bots.discovery.observe(b, m);
         else if (
-          b.enabled &&
+          policy &&
           m &&
-          m.date >= Math.ceil((row.activated ?? 0) / 1000) &&
+          m.date >= Math.ceil(bots.activated(row, policy.agentId) / 1000) &&
           promptText.safeParse(m.text).success
         ) {
           if (m.command) {
@@ -192,9 +193,15 @@ export class Telegram {
           }
         }
       }
-      bots.db
-        .prepare("UPDATE telegramBots SET offset=?,lastUpdate=? WHERE botId=?")
-        .run(update_id + 1, bots.now(), id);
+      const { offset, lastUpdate } = bots.row(id);
+      if (
+        offset === null ||
+        update_id >= offset ||
+        (lastUpdate && bots.now() - lastUpdate > 6 * 86400000)
+      )
+        bots.db
+          .prepare("UPDATE telegramBots SET offset=?,lastUpdate=? WHERE botId=?")
+          .run(update_id + 1, bots.now(), id);
     });
   }
 }

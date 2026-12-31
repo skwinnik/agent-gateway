@@ -20,7 +20,7 @@ export const steering = z.strictObject({
   who: z.enum(["author", "everyone"]),
   triggers: z.union([z.literal("any"), z.array(trigger).min(1).max(3).refine(unique)]),
 });
-const base = z.strictObject({ agentId: z.uuidv4(), busy, steering, whoCanApprove: reviewers });
+const base = z.strictObject({ busy, steering, whoCanApprove: reviewers });
 const responding = { audience, response: z.enum(["all", "addressed"]) };
 const topic = base.extend(responding).partial().extend({ topicId });
 export const group = base.partial().extend({
@@ -45,10 +45,16 @@ export const identity = z.strictObject({
   privateTopics: z.boolean().nullable(),
   canJoin: z.boolean().nullable(),
 });
+export const connection = z.strictObject({
+  agentId: z.uuidv4(),
+  enabled: z.boolean(),
+  settings,
+});
+export type Connection = z.infer<typeof connection>;
 export const bot = z.strictObject({
   botId: z.uuidv4(),
   identity,
-  settings,
+  connections: z.array(connection).refine((list) => unique(list.map((c) => c.agentId))),
   enabled: z.boolean(),
   revision: z.int().positive(),
   status: z.enum(["disabled", "connecting", "polling", "error"]),
@@ -59,9 +65,11 @@ export type Settings = z.infer<typeof settings>;
 export type Group = z.infer<typeof group>;
 export type Topic = Group["topics"][number];
 export type Reviewers = z.infer<typeof reviewers>;
-export function defaults(agentId: string): Settings {
+export function newConnection(agentId: string): Connection {
+  return { agentId, enabled: false, settings: defaults() };
+}
+export function defaults(): Settings {
   return {
-    agentId,
     busy: "steer",
     steering: { who: "author", triggers: ["mention", "original"] },
     whoCanApprove: { kind: "everyone" },
@@ -71,10 +79,100 @@ export function defaults(agentId: string): Settings {
 }
 import type { Incoming, Location } from "./normalize";
 
-type Effective = Pick<Settings, "agentId" | "busy" | "steering" | "whoCanApprove"> &
+const privateScope = z.strictObject({ kind: z.literal("private"), userId: numericId });
+const allScope = z.strictObject({ kind: z.literal("all"), chatId: groupId });
+const topicScope = z.strictObject({ kind: z.literal("topic"), chatId: groupId, topicId });
+const agents = { ownerId: z.uuidv4(), agentId: z.uuidv4() };
+export const assignmentConflict = z.discriminatedUnion("kind", [
+  privateScope.extend(agents),
+  allScope.extend(agents),
+  topicScope.extend(agents),
+]);
+export type AssignmentConflict = z.infer<typeof assignmentConflict>;
+const state = { ownerId: z.uuidv4(), enabled: z.boolean(), audience };
+export const assignment = z.discriminatedUnion("kind", [
+  privateScope.extend({ ...state, privateEnabled: z.boolean() }),
+  allScope.extend(state),
+  topicScope.extend(state),
+]);
+export type Assignment = z.infer<typeof assignment>;
+const source = { fromAgentId: z.uuidv4() };
+export const move = z.discriminatedUnion("kind", [
+  privateScope.extend(source),
+  allScope.extend(source),
+  topicScope.extend(source),
+]);
+export type Move = z.infer<typeof move>;
+type Scope = z.infer<typeof privateScope | typeof allScope | typeof topicScope>;
+
+export function scopeKey(scope: Scope) {
+  if (scope.kind === "private") return "user/" + scope.userId;
+  return scope.chatId + "/" + (scope.kind === "all" ? "all" : scope.topicId);
+}
+export function claims({ agentId: ownerId, enabled, settings }: Connection): Assignment[] {
+  const result: Assignment[] = settings.private.users.map((userId) => ({
+    kind: "private",
+    userId,
+    ownerId,
+    enabled,
+    privateEnabled: settings.private.enabled,
+    audience: { kind: "selected", users: [userId] },
+  }));
+  for (const g of settings.groups) {
+    const base = { ownerId, enabled, chatId: g.chatId };
+    if (g.topicScope === "all") result.push({ ...base, kind: "all", audience: g.audience });
+    for (const t of g.topics)
+      result.push({
+        ...base,
+        kind: "topic",
+        topicId: t.topicId,
+        audience: t.audience ?? g.audience,
+      });
+  }
+  return result;
+}
+
+export function assignments(connections: Connection[]) {
+  const users = new Map<string, Connection>();
+  const groups = new Map<string, Connection>();
+  const topics = new Map<string, Connection>();
+  const conflicts: AssignmentConflict[] = [];
+  for (const c of connections) {
+    const { agentId, settings } = c;
+    for (const userId of settings.private.users) {
+      const ownerId = users.get(userId)?.agentId;
+      if (ownerId) conflicts.push({ kind: "private", userId, ownerId, agentId });
+      else users.set(userId, c);
+    }
+    for (const { chatId, topicScope, topics: rules } of settings.groups) {
+      if (topicScope === "all") {
+        const ownerId = groups.get(chatId)?.agentId;
+        if (ownerId) conflicts.push({ kind: "all", chatId, ownerId, agentId });
+        else groups.set(chatId, c);
+      }
+      for (const { topicId } of rules) {
+        const key = chatId + "/" + topicId;
+        const ownerId = topics.get(key)?.agentId;
+        if (ownerId) conflicts.push({ kind: "topic", chatId, topicId, ownerId, agentId });
+        else topics.set(key, c);
+      }
+    }
+  }
+  function owner(w: Location) {
+    if (w.private) return users.get(w.chatId);
+    return topics.get(w.chatId + "/" + w.topicId) ?? groups.get(w.chatId);
+  }
+  return { owner, conflicts };
+}
+
+type Effective = Pick<Connection, "agentId"> &
+  Pick<Settings, "busy" | "steering" | "whoCanApprove"> &
   Pick<Group, "audience" | "response">;
-export function effective(s: Settings, where: Location): Effective | undefined {
-  const { agentId, busy, steering, whoCanApprove } = s;
+export function effective(b: Pick<Bot, "connections">, where: Location): Effective | undefined {
+  const c = assignments(b.connections).owner(where);
+  if (!c?.enabled) return;
+  const { agentId, settings: s } = c;
+  const { busy, steering, whoCanApprove } = s;
   if (where.private) {
     if (!s.private.enabled) return;
     return {
@@ -91,7 +189,7 @@ export function effective(s: Settings, where: Location): Effective | undefined {
   const t = g.topics.find((t) => t.topicId === where.topicId);
   if (g.topicScope === "selected" && !t) return;
   return {
-    agentId: t?.agentId ?? g.agentId ?? agentId,
+    agentId,
     busy: t?.busy ?? g.busy ?? busy,
     steering: t?.steering ?? g.steering ?? steering,
     whoCanApprove: t?.whoCanApprove ?? g.whoCanApprove ?? whoCanApprove,
@@ -101,7 +199,7 @@ export function effective(s: Settings, where: Location): Effective | undefined {
 }
 export function access(b: Bot, w: Location, senderId: string) {
   if (!b.enabled || (w.private && w.chatId !== senderId)) return;
-  const p = effective(b.settings, w);
+  const p = effective(b, w);
   if (p && (p.audience.kind === "everyone" || p.audience.users.includes(senderId))) return p;
 }
 export function addressed(p: Effective, m: Incoming) {

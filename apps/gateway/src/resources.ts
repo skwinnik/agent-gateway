@@ -8,7 +8,7 @@ import {
   promptText,
 } from "@agent-gateway/protocol";
 import { z } from "zod";
-import { bot, settings } from "./telegram/policy";
+import { assignment, bot, connection, move, settings } from "./telegram/policy";
 import { name } from "./contract";
 
 export const telegramFailures = {
@@ -19,8 +19,11 @@ export const telegramFailures = {
     503,
     "Restore the private telegram.key file or replace the bot token.",
   ],
-  telegram_bot_exists: [409, "That Telegram bot already has a connection."],
+  telegram_bot_exists: [409, "That Telegram bot is already registered."],
   telegram_identity_mismatch: [409, "Use a token for the same Telegram account."],
+  telegram_connection_not_found: [404, "This agent is not connected to the bot."],
+  telegram_connection_exists: [409, "This agent is already connected to the bot."],
+  telegram_assignment_conflict: [409, "Another connection owns this location."],
   telegram_bot_changed: [409, "The bot changed. Reload and review your settings."],
   telegram_discovery_invalid: [409, "Detection expired or changed. Start detection again."],
 } as const;
@@ -168,16 +171,45 @@ const exampleId = "ea447384-1458-43b1-8c8a-6642f5ab770c";
 const exampleBinding = { daemonId: exampleId, runtimeId: "work", workspace: "/srv/app" };
 const bots = "/api/v1/gateways/telegram/bots",
   byBot = bots + "/{botId}";
+export const botAccount = bot
+  .omit({ connections: true })
+  .extend({ connectedAgentIds: z.array(resourceId) });
+export const connectionRecord = connection.extend({
+  botId: resourceId,
+  revision: bot.shape.revision,
+});
+export const assignmentSummary = connectionRecord.pick({ botId: true, revision: true }).extend({
+  assignments: z.array(assignment),
+});
+export type BotAccount = z.infer<typeof botAccount>;
+export type ConnectionRecord = z.infer<typeof connectionRecord>;
+export type AssignmentSummary = z.infer<typeof assignmentSummary>;
 const token = z.string().max(256).meta({ writeOnly: true });
 const editBot = z
   .strictObject({
     revision: z.int().positive(),
     token: token.optional(),
     enabled: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 1)
+  .meta({ minProperties: 2 });
+export const editConnection = z
+  .strictObject({
+    revision: bot.shape.revision,
+    enabled: z.boolean().optional(),
     settings: settings.optional(),
+    moves: z.array(move).min(1).optional(),
     discoveryId: resourceId.optional(),
   })
-  .refine((v) => Object.keys(v).length > 1);
+  .refine((v) => !!v.settings || (v.enabled !== undefined && !v.moves && !v.discoveryId))
+  .meta({
+    anyOf: [{ required: ["settings"] }, { required: ["enabled"] }],
+    dependentRequired: { moves: ["settings"], discoveryId: ["settings"] },
+    not: {
+      anyOf: [{ required: ["moves", "discoveryId"] }, { required: ["enabled", "discoveryId"] }],
+    },
+  });
+export type ConnectionEdit = z.infer<typeof editConnection>;
 export type BotEdit = z.infer<typeof editBot>;
 const readiness = z.strictObject({
   revision: z.int(),
@@ -186,6 +218,7 @@ const readiness = z.strictObject({
     z.strictObject({
       checkId: z.string(),
       scope: z.string(),
+      agentId: resourceId.optional(),
       status: z.enum(["ready", "warning", "blocked", "unknown"]),
       message: z.string(),
     }),
@@ -200,6 +233,8 @@ const candidate = z.strictObject({
   topicName: z.string().optional(),
 });
 const discovery = z.strictObject({
+  botId: resourceId,
+  agentId: resourceId,
   id: resourceId,
   kind,
   revision: z.int(),
@@ -208,7 +243,9 @@ const discovery = z.strictObject({
   candidate: candidate.nullable(),
 });
 export type Discovery = z.infer<typeof discovery>;
-const discoveries = byBot + "/discoveries",
+const connections = byAgent + "/telegram/connections",
+  byConnection = connections + "/{botId}",
+  discoveries = byConnection + "/discoveries",
   byDiscovery = discoveries + "/{discoveryId}";
 const audit = z.strictObject({
   botId: resourceId,
@@ -268,8 +305,8 @@ export const resources = {
     method: "POST",
     status: 201,
     summary: "Create a five-minute detection command",
-    input: z.strictObject({ kind, revision: z.int().positive() }),
-    example: { kind: "topic", revision: 1 },
+    input: z.strictObject({ kind, revision: bot.shape.revision }),
+    example: { kind: "topic", revision: 2 },
     result: discovery.extend({ command: z.string() }),
   },
   getDiscovery: {
@@ -297,34 +334,90 @@ export const resources = {
     path: bots,
     method: "GET",
     status: 200,
-    summary: "List Telegram bot connections",
-    result: z.strictObject({ bots: z.array(bot) }),
+    summary: "List Telegram bot accounts",
+    result: z.strictObject({ bots: z.array(botAccount) }),
   },
   getBot: {
     path: byBot,
     method: "GET",
     status: 200,
-    summary: "Inspect Telegram settings and health",
-    result: bot,
+    summary: "Inspect Telegram bot identity and health",
+    result: botAccount,
   },
   createBot: {
     path: bots,
     method: "POST",
     status: 201,
     summary: "Verify and save a disabled Telegram bot",
-    input: z.strictObject({ token, agentId: resourceId }),
-    example: { token: "REDACTED", agentId: exampleId },
-    result: bot,
+    input: z.strictObject({ token }),
+    example: { token: "REDACTED" },
+    result: botAccount,
   },
   editBot: {
     path: byBot,
     method: "PATCH",
     status: 200,
-    summary: "Replace settings, change activation or rotate a token at the given revision",
+    summary: "Change activation or rotate a token at the given revision",
     input: editBot,
     maxBytes: 262144,
     example: { revision: 1, enabled: false },
-    result: bot,
+    result: botAccount,
+  },
+  getAssignments: {
+    path: byBot + "/assignments",
+    method: "GET",
+    status: 200,
+    summary:
+      "Review reserved assignments and their effective audiences, including disabled connections",
+    result: assignmentSummary,
+  },
+  listConnections: {
+    path: connections,
+    method: "GET",
+    status: 200,
+    summary: "List one agent's Telegram connections",
+    result: z.strictObject({ connections: z.array(connectionRecord) }),
+  },
+  createConnection: {
+    path: connections,
+    method: "POST",
+    status: 201,
+    summary: "Connect a registered bot to this agent without enabling access",
+    input: connectionRecord.pick({ botId: true, revision: true }),
+    example: { botId: exampleId, revision: 1 },
+    result: connectionRecord,
+  },
+  getConnection: {
+    path: byConnection,
+    method: "GET",
+    status: 200,
+    summary: "Inspect one saved Telegram connection",
+    result: connectionRecord,
+  },
+  editConnection: {
+    path: byConnection,
+    method: "PATCH",
+    status: 200,
+    summary:
+      "Update one connection at the shared bot revision. Settings may include confirmed moves or a discovery ID. Confirm discoveries without changing enablement.",
+    input: editConnection,
+    maxBytes: 262144,
+    example: { revision: 2, enabled: true },
+    result: connectionRecord,
+  },
+  deleteConnection: {
+    path: byConnection,
+    method: "DELETE",
+    status: 204,
+    summary: "Disconnect this agent at the current bot revision",
+    result: z.void(),
+  },
+  checkConnection: {
+    path: byConnection + "/check",
+    method: "POST",
+    status: 200,
+    summary: "Check shared bot health and this connection's readiness",
+    result: readiness,
   },
   deleteBot: {
     path: byBot,

@@ -48,6 +48,9 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
   render(createElement(Agents, { daemons: [host] }));
   const row = async (id: string) => within((await screen.findByText(id)).closest("tr")!);
   const unavailable = await row(other.agentId);
+  expect(unavailable.getByRole("link", { name: agent.name }).getAttribute("href")).toBe(
+    "#/agents/" + other.agentId,
+  );
   expect(unavailable.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(true);
   expect(unavailable.getByText("Unavailable")).toBeTruthy();
   fireEvent.click(screen.getByText("available"));
@@ -56,7 +59,12 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
   expect(screen.getByText("No matching agents")).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "DEV" } });
   const active = await row(agent.agentId);
-  expect(active.getByRole("link").getAttribute("href")).toBe("#/chats?agentId=" + agent.agentId);
+  expect(active.getByRole("link", { name: agent.name }).getAttribute("href")).toBe(
+    "#/agents/" + agent.agentId,
+  );
+  expect(active.getByRole("link", { name: /3/ }).getAttribute("href")).toBe(
+    "#/chats?agentId=" + agent.agentId,
+  );
   const newChat = active.getByRole("button", { name: "New chat" });
   expect(newChat.textContent).toBe("");
   expect(newChat.title).toBe("New chat");

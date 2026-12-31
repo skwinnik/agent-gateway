@@ -383,40 +383,105 @@ curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"archived":false}' "
 
 ## Manage Telegram bots
 
-Use the management listener and JSON request bodies. POST to `/api/v1/gateways/telegram/bots` to verify a token and create a disabled connection (201). Replace the redacted value and example agent ID locally.
+Register each bot once. Connect it separately to each agent that needs it. The former bot-relative paths `/connections`, `/discoveries` and `/discoveries/{discoveryId}` now return 404. Remove default and nested agent IDs from your requests.
+
+### Register and connect
+
+POST to `/api/v1/gateways/telegram/bots` with a token to create a disabled account (201). Replace the placeholder locally. Tokens are write-only. See [Telegram setup](telegram.md) for key recovery.
 
 ```json
-{ "token": "REDACTED", "agentId": "ea447384-1458-43b1-8c8a-6642f5ab770c" }
+{ "token": "REDACTED" }
 ```
 
-GET the collection for `bots` or append `/{botId}` to read one connection. PATCH that resource with its current revision and any of `enabled`, a same-account replacement `token`, or complete `settings`. DELETE returns 204. Tokens are write-only. See [Telegram setup](telegram.md) for key recovery. On `telegram_bot_changed` reload before editing. Check credentials on `invalid_bot_token` and connectivity on `telegram_unavailable`.
+GET the collection for `bots` or append `/{botId}` for the verified identity, polling status, revision and `connectedAgentIds`. Every successful account PATCH or connection write advances the same bot revision once. Always use the current value.
 
-POST to the bot's `/check` without a body for the revision, check time and scoped results. Each lists a check ID, a message and a status of `ready`, `warning`, `blocked` or `unknown`.
-
-POST to the bot's `/discoveries` for a single-use command (201). Choose `user`, `group` or `topic`.
+POST to `/api/v1/agents/{agentId}/telegram/connections` for an available agent. Replace the sample bot ID with the saved ID.
 
 ```json
-{ "kind": "user", "revision": 1 }
+{ "botId": "247947ea-e7fd-49ab-a463-f2026236fc19", "revision": 1 }
 ```
 
-Show the command once. GET `/discoveries/{discoveryId}` to inspect the candidate or DELETE it to cancel. After confirming the candidate, PATCH the bot with its discovery ID. This example adds private user 12 and preserves the other defaults.
+The response (201) contains the pair's IDs, revision, disabled state and empty settings. GET the same collection for `connections`. Append `/{botId}` to read or PATCH one connection (200). PATCH takes a revision and either `enabled`, complete `settings` or both. Omitted fields keep their saved values.
+
+### Confirm a detected user
+
+POST to `/api/v1/agents/{agentId}/telegram/connections/{botId}/discoveries` for a single-use command (201). Choose `user`, `group` or `topic`.
+
+```json
+{ "kind": "user", "revision": 2 }
+```
+
+Show the command once. Append `/{discoveryId}` to that URL and GET the candidate or DELETE to cancel. Check both endpoints and the observed identity. To confirm user 12, PATCH the same connection at the original revision with the returned discovery ID. This example starts from empty settings. Private chats stay disabled.
 
 ```json
 {
-  "revision": 1,
+  "revision": 2,
   "discoveryId": "9b01577e-e8d9-4eba-ad9c-9c5572300918",
   "settings": {
-    "agentId": "ea447384-1458-43b1-8c8a-6642f5ab770c",
     "busy": "steer",
     "steering": { "who": "author", "triggers": ["mention", "original"] },
     "whoCanApprove": { "kind": "everyone" },
-    "private": { "enabled": true, "users": ["12"] },
+    "private": { "enabled": false, "users": ["12"] },
     "groups": []
   }
 }
 ```
 
-Confirm only the observed scope. A new detected topic needs `topicScope` set to `selected` and only that topic in `topics`. Start again on `telegram_discovery_invalid`.
+Limit confirmation to the observed change. For a new topic in an unlisted group, select only that topic. Restart detection on `telegram_discovery_invalid`. To allow the user, PATCH the connection again at revision 3 with the complete settings, changing `private.enabled` to true and adding top-level `enabled` set to true.
+
+### Check and enable
+
+POST without a body to either check endpoint.
+
+- `/api/v1/gateways/telegram/bots/{botId}/check` reports identity, polling and private topics.
+- `/api/v1/agents/{agentId}/telegram/connections/{botId}/check` adds this agent's group delivery, reviewer, reaction and steering results.
+
+Compare the returned revision with the saved bot. Each result includes a check ID, scope, explanation and status of `ready`, `warning`, `blocked` or `unknown`.
+
+Before enabling the bot, GET `/api/v1/gateways/telegram/bots/{botId}/assignments`. Review each owner, audience and exception, including disabled reservations. PATCH the bot account at that revision with `enabled`, a same-account replacement `token` or both.
+
+```json
+{ "revision": 4, "enabled": true }
+```
+
+Disabling preserves reservations. Removing a topic exception can expose it to **All topics**. Review the assignments before sending DELETE to `/api/v1/agents/{agentId}/telegram/connections/{botId}?revision={revision}` without a body (204). For a deleted agent you can still read, disable or delete the individual connection. Deleting the bot account removes its credentials and all connections.
+
+### Move a topic in one edit
+
+PATCH the receiving connection once. This separate example moves topic 8 in group -5 to an empty connection. Use the existing owner's ID for `fromAgentId` and preserve all other destination rules in `settings`. The gateway removes just the specified claim from the source.
+
+```json
+{
+  "revision": 10,
+  "settings": {
+    "busy": "steer",
+    "steering": { "who": "author", "triggers": ["mention", "original"] },
+    "whoCanApprove": { "kind": "everyone" },
+    "private": { "enabled": false, "users": [] },
+    "groups": [
+      {
+        "chatId": "-5",
+        "topicScope": "selected",
+        "audience": { "kind": "selected", "users": ["12"] },
+        "response": "addressed",
+        "topics": [{ "topicId": "8" }]
+      }
+    ]
+  },
+  "moves": [
+    {
+      "kind": "topic",
+      "fromAgentId": "ea447384-1458-43b1-8c8a-6642f5ab770c",
+      "chatId": "-5",
+      "topicId": "8"
+    }
+  ]
+}
+```
+
+Use `private` with `userId` to move one private user or `all` with `chatId` to transfer the group default. Explicit topics stay with their owners.
+
+On HTTP 409 with `telegram_assignment_conflict`, inspect `error.conflict` for the kind, location IDs, current `ownerId` and competing `agentId`. On `telegram_bot_changed`, reload the connection and assignments and review the new owners before resubmitting. A failed edit leaves all assignments intact.
 
 ## Inspect Telegram conversations
 

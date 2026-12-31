@@ -17,10 +17,18 @@ export function useNavigation() {
     : section === "agents" || section === "chats"
       ? section
       : "daemons";
-  const values = filters.safeParse(Object.fromEntries(new URLSearchParams(query)));
+  const search = new URLSearchParams(query);
+  const values = filters.safeParse(page === "chats" ? Object.fromEntries(search) : {});
+  const configuration = page === "agents" && search.get("tab") === "config";
   const { archived, ...rest } = values.data ?? {};
   return {
     page,
+    configuration,
+    connectionId:
+      page === "agents" && !configuration
+        ? resourceId.safeParse(search.get("bot")).data
+        : undefined,
+    returnAgentId: telegram ? resourceId.safeParse(search.get("agent")).data : undefined,
     id: resourceId.safeParse(id).data,
     filters: { ...rest, archived: archived === "true" },
   };
@@ -30,4 +38,8 @@ export function chatLink(id?: string, filters: Filters = {}) {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) if (value) search.set(key, String(value));
   return "#/chats" + (id ? "/" + id : "") + (search.size ? "?" + search : "");
+}
+
+export function agentLink(agentId: string, botId?: string) {
+  return "#/agents/" + agentId + (botId ? "?bot=" + botId : "");
 }

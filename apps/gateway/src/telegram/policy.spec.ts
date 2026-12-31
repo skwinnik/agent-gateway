@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { settings, defaults, type Group } from "./policy";
-const base = defaults(crypto.randomUUID());
+import {
+  assignments,
+  bot,
+  newConnection,
+  settings,
+  defaults,
+  type Group,
+  type Settings,
+} from "./policy";
+const agentId = crypto.randomUUID();
+const base = defaults();
 const group: Group = {
   chatId: "-100123456789012345",
   topicScope: "all",
@@ -10,6 +19,21 @@ const group: Group = {
 };
 const config = { ...base, groups: [group] };
 describe("Telegram rules", () => {
+  it("creates independent disabled pairs and rejects nested selectors", () => {
+    const first = newConnection(agentId);
+    const second = newConnection(crypto.randomUUID());
+    expect(first).toEqual({ agentId, enabled: false, settings: base });
+    first.settings.private.users.push("1");
+    expect(second.settings.private).toEqual({ enabled: false, users: [] });
+    expect(bot.parse({ ...b, connections: [first, second] }).connections).toEqual([first, second]);
+    expect(bot.safeParse({ ...b, connections: [first, first] }).success).toBe(false);
+    for (const invalid of [
+      { agentId },
+      { groups: [{ ...group, agentId }] },
+      { groups: [{ ...group, topics: [{ topicId: "general", agentId }] }] },
+    ])
+      expect(settings.safeParse({ ...config, ...invalid }).success).toBe(false);
+  });
   it("preserves decimal identifiers, General, inheritance and empty selections", () => {
     const edit = { ...config, private: { enabled: true, users: ["9223372036854775807"] } };
     expect(settings.parse(edit)).toEqual(edit);
@@ -36,10 +60,13 @@ const b: Bot = {
   enabled: true,
   revision: 1,
   identity: { id: "9", usernames: ["bot"], privacy: true, privateTopics: false, canJoin: true },
-  settings: config,
+  connections: [{ agentId, enabled: true, settings: config }],
   status: "polling",
   diagnostic: null,
 };
+function configured(settings: Settings): Bot {
+  return { ...b, connections: [{ agentId, enabled: true, settings }] };
+}
 const m: Incoming = {
   chatId: group.chatId,
   topicId: "general",
@@ -73,7 +100,7 @@ it("checks all audience and address combinations at each location", () => {
                 ? { ...group, ...rule, topics: [] }
                 : { ...group, topics: [{ topicId, ...rule }] };
             const message = { ...m, topicId, senderId, mention };
-            const p = access({ ...b, settings: { ...base, groups: [g] } }, message, senderId);
+            const p = access(configured({ ...base, groups: [g] }), message, senderId);
             expect(!!p && addressed(p, message)).toBe(
               (senderId === "1" || kind === "everyone") && (mention || response === "all"),
             );
@@ -81,7 +108,7 @@ it("checks all audience and address combinations at each location", () => {
 });
 it("fails closed without falling back to parent grants", () => {
   const dm = { ...m, private: true, chatId: "1" };
-  for (const where of [m, dm]) expect(access({ ...b, settings: base }, where, "1")).toBeUndefined();
+  for (const where of [m, dm]) expect(access(configured(base), where, "1")).toBeUndefined();
   expect(access({ ...b, enabled: false }, m, "1")).toBeUndefined();
   expect(access(b, { ...m, topicId: "99" }, "1")).toBeUndefined();
   const s = {
@@ -91,39 +118,37 @@ it("fails closed without falling back to parent grants", () => {
       {
         ...group,
         topicScope: "selected" as const,
-        agentId: "group",
+
         topics: [
           {
             topicId: "99",
-            agentId: "topic",
+
             audience: { kind: "selected" as const, users: ["3"] },
           },
         ],
       },
     ],
   };
-  const bot = { ...b, settings: s };
-  expect(access(bot, dm, "1")?.agentId).toBe(base.agentId);
+  const bot = configured(s);
+  expect(access(bot, dm, "1")?.agentId).toBe(agentId);
   expect(access(bot, { ...dm, chatId: "3" }, "3")).toBeUndefined();
   expect(access(bot, m, "3")).toBeUndefined();
   expect(access(bot, { ...m, topicId: "99" }, "1")).toBeUndefined();
-  expect(access(bot, { ...m, topicId: "99" }, "3")?.agentId).toBe("topic");
+  expect(access(bot, { ...m, topicId: "99" }, "3")?.agentId).toBe(agentId);
   expect(
-    effective({ ...s, groups: [{ ...group, topicScope: "selected", topics: [] }] }, m),
+    effective(configured({ ...s, groups: [{ ...group, topicScope: "selected", topics: [] }] }), m),
   ).toBeUndefined();
 });
 import { disposition, canReview, type Reviewers } from "./policy";
 const active = { senderId: "1", messageId: "10" };
-const override = (values: Partial<Group>): Bot => ({
-  ...b,
-  settings: { ...config, groups: [{ ...group, ...values }] },
-});
+const override = (values: Partial<Group>): Bot =>
+  configured({ ...config, groups: [{ ...group, ...values }] });
 it("resolves busy modes and triggers independently of decisions", () => {
   const dm = { ...m, private: true, chatId: "1" };
-  const direct = { ...b, settings: { ...base, private: { enabled: true, users: ["1"] } } };
+  const direct = configured({ ...base, private: { enabled: true, users: ["1"] } });
   expect(disposition(direct, dm, active)).toBe("steer");
   expect(
-    disposition({ ...direct, settings: { ...direct.settings, busy: "queue" } }, dm, active),
+    disposition(configured({ ...direct.connections[0].settings, busy: "queue" }), dm, active),
   ).toBe("queue");
   const follow = { ...m, replyBot: true, senderId: "2" };
   const topic = override({
@@ -229,5 +254,70 @@ it("compares Anna and Boris before and after ownership and trigger changes", () 
       expect(run({ audience: { kind: "selected", users: [] } }, active)).toEqual(
         inputs.map(() => "ignore"),
       );
+    }
+});
+
+it("indexes all reservations per bot, including disabled private chats and topic overrides", () => {
+  const a = newConnection(agentId),
+    other = newConnection(crypto.randomUUID());
+  a.settings.private.users = ["1"];
+  other.settings.private.users = ["2"];
+  a.settings.groups = [{ ...group, topics: [{ topicId: "99" }] }];
+  other.settings.groups = [{ ...group, topicScope: "selected", topics: [{ topicId: "general" }] }];
+  const index = assignments([a, other]);
+  expect(index.conflicts).toEqual([]);
+  for (const topicId of ["root", "99", "777"]) {
+    expect(index.owner({ ...m, topicId })).toBe(a);
+    expect(index.owner({ private: true, chatId: "1", topicId })).toBe(a);
+    expect(index.owner({ private: true, chatId: "2", topicId })).toBe(other);
+  }
+  expect(index.owner(m)).toBe(other);
+  expect(index.owner({ ...m, chatId: "-1" })).toBeUndefined();
+  const secondBot = { ...other, settings: a.settings };
+  expect(assignments([secondBot]).owner(m)).toBe(secondBot);
+  expect(assignments([a, secondBot]).conflicts).toEqual(
+    ["private", "all", "topic"].map((kind) => ({
+      kind,
+      ownerId: agentId,
+      agentId: other.agentId,
+      ...(kind === "private" ? { userId: "1" } : { chatId: m.chatId }),
+      ...(kind === "topic" ? { topicId: "99" } : {}),
+    })),
+  );
+});
+
+it("never retries an open group after a restricted exception fails", () => {
+  const wide = override({ response: "all", topics: [] });
+  const restricted = newConnection(crypto.randomUUID());
+  restricted.settings.groups = [
+    {
+      ...group,
+      topicScope: "selected",
+      audience: { kind: "selected", users: ["1"] },
+      topics: [{ topicId: "general" }],
+    },
+  ];
+  wide.connections.push(restricted);
+  for (const enabled of [false, true])
+    for (const busy of ["steer", "queue"] as const) {
+      restricted.enabled = enabled;
+      restricted.settings.busy = busy;
+      restricted.settings.whoCanApprove = { kind: "nobody" };
+      for (const senderId of ["1", "2"]) {
+        const allowed = enabled && senderId === "1";
+        const message = { ...m, senderId };
+        expect(access(wide, message, senderId)?.agentId).toBe(
+          allowed ? restricted.agentId : undefined,
+        );
+        expect(disposition(wide, message)).toBe("ignore");
+        expect(disposition(wide, { ...message, mention: true }, active)).toBe(
+          allowed ? busy : "ignore",
+        );
+        expect(disposition(wide, { ...message, replyId: "10" }, active)).toBe(
+          allowed && busy === "steer" ? "steer" : "ignore",
+        );
+        expect(canReview(wide, message, senderId, "1")).toBe(false);
+        expect(canReview(wide, { ...message, topicId: "777" }, senderId, "1")).toBe(true);
+      }
     }
 });

@@ -133,7 +133,7 @@ export class Reviews {
       this.revoke(d.id);
       const m = this.routes.input(row.requestId);
       this.db.prepare("UPDATE telegramDecisions SET announced=1 WHERE id=?").run(d.id);
-      if (b.enabled && m)
+      if (b.enabled && m && this.routes.allowed(id, row.requestId))
         this.outbox.queue(
           r.botId,
           m,
@@ -161,7 +161,7 @@ export class Reviews {
       const d = this.get(key)!;
       const m = this.routes.input(row.requestId);
       if (!m || !b.enabled || d.state !== "pending") continue;
-      const policy = effective(b.settings, m)?.whoCanApprove;
+      const policy = effective(b, m)?.whoCanApprove;
       if (
         !policy ||
         policy.kind === "nobody" ||
@@ -184,7 +184,7 @@ export class Reviews {
       .all(key)) {
       this.db
         .prepare(
-          `INSERT OR IGNORE INTO telegramDelivery(id,botId,conversationId,chatId,topicId,senderId,kind,body,state) VALUES(?,?,?,?,?,?,'clear',?,'pending')`,
+          `INSERT OR IGNORE INTO telegramDelivery(id,botId,conversationId,chatId,topicId,senderId,agentId,kind,body,state) VALUES(?,?,?,?,?,?,?,'clear',?,'pending')`,
         )
         .run(
           "clear-" + String(sent.id),
@@ -193,6 +193,7 @@ export class Reviews {
           sent.chatId,
           sent.topicId,
           sent.senderId,
+          sent.agentId,
           JSON.stringify({
             chat_id: sent.chatId,
             message_id: Number(sent.messageId),
@@ -341,7 +342,8 @@ export class Reviews {
       if (!handle || handle.expires <= this.now || (handle.actor && handle.actor !== actor)) return;
       const d = this.get(handle.decisionId);
       const r = d && this.routes.route(d.conversationId);
-      if (!r || !d || !this.eligible(b, r, d, actor)) return;
+      if (!r || !d || signal.aborted || r.retired || !this.eligible(bots.get(b.botId), r, d, actor))
+        return;
       const delivery = this.db
         .prepare("SELECT * FROM telegramDelivery WHERE id=? AND botId=? AND state='sent'")
         .get(handle.deliveryId, b.botId);
@@ -365,6 +367,7 @@ export class Reviews {
     const initial = lookup();
     if (!initial || !(await this.member(b, initial.r, actor, signal))) return () => answer();
     return () => {
+      if (signal.aborted) return;
       const current = lookup();
       if (!current) return answer();
       const { handle, r, d } = current;

@@ -14,6 +14,9 @@ import { useIsMobile } from "./hooks/use-mobile";
 import { useNavigation } from "./navigation";
 
 const Telegram = lazy(async () => ({ default: (await import("./components/telegram")).Telegram }));
+const AgentDetail = lazy(async () => ({
+  default: (await import("./components/agent-detail")).AgentDetail,
+}));
 const Agents = lazy(async () => ({ default: (await import("./components/agents")).Agents }));
 const Chats = lazy(async () => ({ default: (await import("./components/chats")).Chats }));
 
@@ -75,11 +78,25 @@ export function Dashboard() {
         >
           {route.page === "telegram" ? (
             <Suspense fallback={<TableSkeleton label="bots" />}>
-              <Telegram key={route.id} id={route.id} />
+              <Telegram
+                key={[route.id, route.returnAgentId].join("/")}
+                id={route.id}
+                returnAgentId={route.returnAgentId}
+              />
             </Suspense>
           ) : route.page === "agents" ? (
             <Suspense fallback={<TableSkeleton label="agents" />}>
-              <Agents daemons={daemons} />
+              {route.id ? (
+                <AgentDetail
+                  key={route.id}
+                  agentId={route.id}
+                  botId={route.connectionId}
+                  configuration={route.configuration}
+                  daemons={daemons}
+                />
+              ) : (
+                <Agents daemons={daemons} />
+              )}
             </Suspense>
           ) : route.page === "chats" ? (
             <Suspense fallback={<ChatsSkeleton hasThread={!!route.id} />}>

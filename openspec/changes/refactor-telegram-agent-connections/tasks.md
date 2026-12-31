@@ -1,0 +1,45 @@
+# Tasks
+
+## 1. Connection policy and assignment rules
+
+- [x] 1.1 Define the bot, connection and settings schemas in `apps/gateway/src/telegram/policy.ts`. Cover empty disabled defaults, independent pairs, explicit denials, inherited fields and rejection of nested agent IDs in `policy.spec.ts`.
+- [x] 1.2 Implement per-bot private user, group default and exact topic lookups. Test disjoint users, reserved disabled claims, duplicate ownership, General, threadless groups, future topics and identical IDs on other bots in the policy and normalization suites.
+- [x] 1.3 Apply the selected connection to access, addressing, Queue, Steer and reviewer checks. Extend the existing behavior matrices with an explicit restricted topic over an open group and assert no fallback on any failed check.
+- [x] 1.4 Update `docs/architecture.md` and use the public-docs skill for `public-docs/agents.md`. Verify that examples distinguish bot credentials, per-pair grants and per-location history and agree with the policy tests.
+
+## 2. Storage and upgrade
+
+- [x] 2.1 Update `telegram/schema.ts`, `store.ts` and bot persistence for versioned connection snapshots, activation times, scoped challenges and delayed work. Verify a fresh database and a reopened one retain the same public settings without exposing internal fields.
+- [x] 2.2 Convert legacy bot policies within the startup transaction before polling. In colocated migration tests compare the old and new effective rules for private users, selected and all topics, cross-agent inheritance, empty lists, disabled bots and missing agents.
+- [x] 2.3 Test rollback on a failed conversion and two successive opens of a populated fixture. Verify credential identity, polling cursor, receipts, pending work, retained histories and eligible conversation IDs. Check that obsolete challenges cannot grant access.
+- [x] 2.4 Use the public-docs skill to add upgrade and recovery guidance to `public-docs/telegram.md`. Verify it covers the stopped database and key backup, automatic conversion, post-upgrade access checks and rollback after new traffic.
+
+## 3. Bot accounts and agent connection API
+
+- [x] 3.1 Separate public bot accounts, agent connection records and read-only assignment summaries from stored snapshots in `telegram/bots.ts` and `resources.ts`. Adapt `telegram/fixture.ts` and test token-only registration, rotation, shared bots, multiple bots per agent, disabled reservations and absence of unrelated settings and secrets.
+- [x] 3.2 Apply revision-checked creation, edits and removal to one pair. Derive source removals from the receiving agent's `moves` and commit once. Test duplicate pairs, unavailable and deleted agents, last disconnect, concurrent claims, wrong owners and rollback on any failed move. Verify transfers of a user, All topics and an exact topic preserve unrelated grants and expose no intermediate owner.
+- [x] 3.3 Replace bot batch and discovery routes in `management.ts`, `client.ts`, `resources.ts` and `openapi.ts` with agent connection operations and add the bot assignments read. In `management.spec.ts` check path IDs, DELETE revision, response shapes, strict inputs, typed conflicts, no-store headers, unchanged conversation audit and 404 for retired routes. Verify the reference omits them.
+- [x] 3.4 Split shared and connection checks in `telegram/readiness.ts`. Bind every discovery operation in `telegram/discovery.ts` to both path IDs. Test shared groups, empty bots, mismatched reads and cancellations, revoked challenges, stale checks, setup-only polling and rejection of moves during confirmation without consuming the challenge.
+- [x] 3.5 Use the public-docs skill to rewrite the Telegram examples in `public-docs/management-api.md`. Verify bot registration, agent connection operations, revision handling, assignments, destination PATCH with moves, discovery, both checks and conflict recovery against OpenAPI. Identify retired paths and remove examples using them.
+
+## 4. Delivery and history
+
+- [x] 4.1 Adapt `telegram/polling.ts` to refresh connection policy while sharing one bot reader. Test delayed batches, activation boundaries, credential rotation and duplicate updates across route edits and restarts in `polling.spec.ts`.
+- [x] 4.2 Reconcile ownership changes in `telegram/routes.ts`. Test private reassignment across threads, explicit topic moves, disabled reservations, release to All topics, agent deletion and reconnection. Verify unaffected chats retain their sessions and retired routes remain auditable.
+- [x] 4.3 Revalidate commands, queued and steering inputs, management resumes and cancellation against the originating connection. Extend the route and turn tests to prove no transfer, replay or unintended change to unrelated queues.
+- [x] 4.4 Update Telegram reviews and delivery. Test private review links originating in a group assigned to another agent, stale buttons, independent approvals, revoked senders and unsent commands, reactions and replies after reassignment. Verify dashboard decisions still work under Nobody.
+
+## 5. Agent detail and Telegram dashboard
+
+- [x] 5.1 Link agent names in `components/agents.tsx` to the detail page through `navigation.ts` and `dashboard.tsx`. Test same-name agents, table actions, direct links, reload and browser history for Integrations, Configuration and a specific bot connection.
+- [x] 5.2 Build the agent header and Configuration cards. Reuse the edit and delete dialogs. In colocated tests verify chat count, New chat, rename, environment warnings, repair and deletion for the selected agent, including when Telegram fails to load.
+- [x] 5.3 Build the default Integrations tab with bot cards and Recent chats. Test agent-specific conversations, links to Chats and empty states. Check the two-column layout at 1280 px and stacked layout at 390 px.
+- [x] 5.4 Populate bot cards from the agent's connections and bot identities. Wire shared UI kit controls to the agent routes. Test Connect bot with no registered bots, return from registration, reuse across agents, duplicate prevention, unavailable agents, disabled defaults and independent enable, disable and disconnect.
+- [x] 5.5 Mount `telegram-settings.tsx` and `telegram-checks.tsx` on the selected card. Adapt `telegram-assignments.ts` to preview a matching revision and send only the receiving pair's settings and confirmed moves. Test inherited rules, scoped checks and detection, reservation previews, release warnings, cancellation, stale drafts and conflict recovery after switching agents or bots in component tests and `dashboard.spec.ts`.
+- [x] 5.6 Simplify `components/telegram.tsx` to account controls, shared checks and agent links. In `telegram.spec.ts` and agent page tests verify token-only setup, rotation, global controls, enable previews from the assignments read, removal, no connection editor on Telegram, correct links and safe cleanup for deleted agents.
+- [x] 5.7 Use the public-docs skill to update `public-docs/agents.md`, `public-docs/overview.md` and `public-docs/telegram.md`. Walk through agent configuration, bot registration, Connect bot, detection, readiness and upgrade checks. Verify the examples for two private users, All topics with exceptions, approvals and disable versus disconnect against the dashboard.
+
+## 6. Integration verification
+
+- [x] 6.1 Run `pnpm check`, `pnpm test` and `pnpm build` from the repository root and verify all three pass.
+- [x] 6.2 Exercise the dashboard and public API on an isolated migrated fixture with simulated Telegram updates. Follow a shared bot's links to both agents. Confirm the dashboard uses the published agent routes for edits, discovery and checks. Verify a move changes both owners in one request, a stale attempt changes neither and both clients agree on conflicts, explicit topic precedence and safe fallback after removal. Restart and confirm unchanged access and history.

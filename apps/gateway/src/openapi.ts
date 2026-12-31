@@ -1,3 +1,4 @@
+import { assignmentConflict } from "./telegram/policy";
 import {
   daemonId,
   runtimeId,
@@ -256,6 +257,13 @@ for (const [operationId, route] of Object.entries(resources)) {
   const key = path.match(/\{(\w+)\}/)?.[1];
   for (const [, name] of path.matchAll(/\{(\w+)\}/g))
     parameters.push({ name, in: "path", required: true, schema: z.toJSONSchema(resourceId) });
+  if (route === resources.deleteConnection)
+    parameters.push({
+      name: "revision",
+      in: "query",
+      required: true,
+      schema: z.toJSONSchema(z.int().positive()),
+    });
   const saving = route === resources.createAgent || route === resources.editAgent;
   if (route === resources.listConversations)
     for (const [name, schema] of Object.entries(filters.shape))
@@ -266,10 +274,42 @@ for (const [operationId, route] of Object.entries(resources)) {
         schema: z.toJSONSchema(schema.unwrap()),
       });
   const codes: Record<string, readonly [number, string]> = {
-    ...(path.includes("/gateways/telegram/") && {
-      ...telegramFailures,
-      agent_not_found: historyFailures.agent_not_found,
-      agent_unavailable: historyFailures.agent_unavailable,
+    ...(path.includes("/telegram/") && {
+      ...((path.includes("{botId}") || route === resources.createConnection) && {
+        telegram_bot_not_found: telegramFailures.telegram_bot_not_found,
+      }),
+      ...((route === resources.createBot || route === resources.editBot) && {
+        invalid_bot_token: telegramFailures.invalid_bot_token,
+        telegram_unavailable: telegramFailures.telegram_unavailable,
+        telegram_key_unavailable: telegramFailures.telegram_key_unavailable,
+        ...(route === resources.createBot
+          ? { telegram_bot_exists: telegramFailures.telegram_bot_exists }
+          : { telegram_identity_mismatch: telegramFailures.telegram_identity_mismatch }),
+      }),
+      ...((route === resources.editBot ||
+        route === resources.editConnection ||
+        route === resources.createConnection ||
+        route === resources.deleteConnection ||
+        route === resources.checkConnection ||
+        route === resources.startDiscovery ||
+        route === resources.checkBot) && {
+        telegram_bot_changed: telegramFailures.telegram_bot_changed,
+      }),
+      ...((route === resources.editConnection || path.includes("/discoveries")) && {
+        telegram_discovery_invalid: telegramFailures.telegram_discovery_invalid,
+      }),
+      ...(path.includes("/connections/{botId}") &&
+        !path.includes("{discoveryId}") && {
+          telegram_connection_not_found: telegramFailures.telegram_connection_not_found,
+        }),
+      ...(route === resources.editConnection && {
+        telegram_assignment_conflict: telegramFailures.telegram_assignment_conflict,
+      }),
+      ...(route === resources.createConnection && {
+        telegram_connection_exists: telegramFailures.telegram_connection_exists,
+        agent_not_found: historyFailures.agent_not_found,
+        agent_unavailable: historyFailures.agent_unavailable,
+      }),
     }),
     ...(saving && runtimeFailures),
     ...(path.includes("/queue") && {
@@ -307,7 +347,9 @@ for (const [operationId, route] of Object.entries(resources)) {
     }),
     invalid_request: [400, "Check the ID, query and JSON fields."],
     ...(saving && { daemon_not_found: [404, failures[404].message] }),
-    ...(key === "agentId" && { agent_not_found: historyFailures.agent_not_found }),
+    ...(key === "agentId" &&
+      route !== resources.getConnection &&
+      route !== resources.deleteConnection && { agent_not_found: historyFailures.agent_not_found }),
     ...(route === resources.editAgent && { agent_changed: historyFailures.agent_changed }),
     ...(route === resources.createConversation && {
       agent_not_found: historyFailures.agent_not_found,
@@ -358,10 +400,27 @@ for (const [operationId, route] of Object.entries(resources)) {
       description: entries.map(([code, [, message]]) => code + " — " + message).join(" "),
       content: json(
         z.strictObject({
-          error: z.strictObject({
-            code: z.enum(entries.map(([code]) => code)),
-            message: z.string(),
-          }),
+          error:
+            route === resources.editConnection && errorStatus === 409
+              ? z.union([
+                  z.strictObject({
+                    code: z.literal("telegram_assignment_conflict"),
+                    message: z.string(),
+                    conflict: assignmentConflict,
+                  }),
+                  z.strictObject({
+                    code: z.enum(
+                      entries
+                        .map(([code]) => code)
+                        .filter((code) => code !== "telegram_assignment_conflict"),
+                    ),
+                    message: z.string(),
+                  }),
+                ])
+              : z.strictObject({
+                  code: z.enum(entries.map(([code]) => code)),
+                  message: z.string(),
+                }),
         }),
       ),
     };

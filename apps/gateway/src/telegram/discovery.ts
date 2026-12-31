@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { HistoryError } from "../history";
 import type { Discovery } from "../resources";
-import type { Bot, Settings } from "./policy";
+import type { Bot, Connection, Settings } from "./policy";
 import type { Bots } from "./bots";
 import type { Incoming } from "./normalize";
 const digest = (code: string) => createHash("sha256").update(code).digest("hex");
@@ -12,8 +12,14 @@ function invalid(): never {
 export class Discoveries {
   private attempts = new Map<string, { until: number; count: number }>();
   constructor(private bots: Bots) {}
-  start(botId: string, { kind, revision }: Pick<Discovery, "kind" | "revision">) {
+  start(
+    botId: string,
+    { agentId, kind, revision }: Pick<Discovery, "agentId" | "kind" | "revision">,
+  ) {
+    this.bots.history.agent(agentId);
     const b = this.bots.get(botId, revision);
+    if (!b.connections.some((c) => c.agentId === agentId))
+      throw new HistoryError("telegram_connection_not_found");
     const id = randomUUID(),
       code = randomBytes(18).toString("base64url"),
       expires = this.bots.now() + 300000;
@@ -26,26 +32,29 @@ export class Discoveries {
     )
       invalid();
     this.bots.db
-      .prepare("INSERT INTO telegramDiscoveries VALUES(?,?,?,?,?,?,NULL,'waiting')")
-      .run(id, botId, revision, kind, digest(code), expires);
+      .prepare("INSERT INTO telegramDiscoveries VALUES(?,?,?,?,?,?,NULL,'waiting',?)")
+      .run(id, botId, revision, kind, digest(code), expires, agentId);
     this.bots.changed?.(botId);
     return {
-      ...this.get(botId, id),
+      ...this.get(agentId, botId, id),
       command: "/connect" + (kind === "user" ? "" : "@" + b.identity.usernames[0]) + " " + code,
     };
   }
   waiting(botId: string) {
     return !!this.bots.db
-      .prepare("SELECT 1 FROM telegramDiscoveries WHERE botId=? AND state='waiting' AND expires>?")
+      .prepare(
+        "SELECT 1 FROM telegramDiscoveries JOIN agents USING(agentId) WHERE deletedAt IS NULL AND botId=? AND state='waiting' AND expires>?",
+      )
       .get(botId, this.bots.now());
   }
-  get(botId: string, id: string): Discovery {
+  get(agentId: string, botId: string, id: string): Discovery {
+    this.bots.history.agent(agentId);
     this.bots.get(botId);
     const row = this.bots.db
       .prepare(
-        "SELECT id,kind,revision,expires,state,candidate FROM telegramDiscoveries WHERE botId=? AND id=?",
+        "SELECT id,botId,agentId,kind,revision,expires,state,candidate FROM telegramDiscoveries WHERE agentId=? AND botId=? AND id=?",
       )
-      .get(botId, id);
+      .get(agentId, botId, id);
     if (!row) invalid();
     if (
       Number(row.expires) <= this.bots.now() &&
@@ -57,8 +66,8 @@ export class Discoveries {
       candidate: row.candidate ? JSON.parse(String(row.candidate)) : null,
     } as Discovery;
   }
-  cancel(botId: string, id: string) {
-    const d = this.get(botId, id);
+  cancel(agentId: string, botId: string, id: string) {
+    const d = this.get(agentId, botId, id);
     if (!["matched", "waiting"].includes(d.state)) invalid();
     this.bots.db
       .prepare("UPDATE telegramDiscoveries SET state='cancelled',digest=NULL WHERE id=?")
@@ -76,7 +85,7 @@ export class Discoveries {
     if (++limit.count > 10) return;
     const row = this.bots.db
       .prepare(
-        "SELECT id,kind FROM telegramDiscoveries WHERE botId=? AND revision=? AND digest=? AND expires>? AND state='waiting'",
+        "SELECT id,kind FROM telegramDiscoveries JOIN agents USING(agentId) WHERE deletedAt IS NULL AND botId=? AND revision=? AND digest=? AND expires>? AND state='waiting'",
       )
       .get(b.botId, b.revision, digest(m.argument), now);
     if (
@@ -96,15 +105,19 @@ export class Discoveries {
       .prepare("UPDATE telegramDiscoveries SET candidate=?,state='matched',digest=NULL WHERE id=?")
       .run(JSON.stringify(value), row.id);
   }
-  confirm(old: Bot, s: Settings, id: string) {
-    const d = this.get(old.botId, id),
+  confirm(old: Bot, { agentId, settings: s }: Connection, id: string) {
+    const d = this.get(agentId, old.botId, id),
       c = d.candidate;
     if (d.revision !== old.revision || d.state !== "matched" || !c) invalid();
-    const prior = old.settings;
+    const prior = old.connections.find((c) => c.agentId === agentId)?.settings;
+    if (!prior) invalid();
     if (d.kind === "user") {
       if (
         !s.private.users.includes(c.id) ||
-        !isDeepStrictEqual({ ...s, private: prior.private }, prior) ||
+        !isDeepStrictEqual(
+          { ...s, private: { ...s.private, users: prior.private.users } },
+          prior,
+        ) ||
         !isDeepStrictEqual(
           s.private.users.filter((u) => u !== c.id),
           prior.private.users.filter((u) => u !== c.id),
@@ -115,8 +128,9 @@ export class Discoveries {
       const others = (v: Settings) => ({ ...v, groups: v.groups.filter((g) => g.chatId !== c.id) });
       const group = s.groups.find((g) => g.chatId === c.id);
       if (!group || !isDeepStrictEqual(others(prior), others(s))) invalid();
+      const before = prior.groups.find((g) => g.chatId === c.id);
+      if (d.kind === "group" && !isDeepStrictEqual(group.topics, before?.topics ?? [])) invalid();
       if (d.kind === "topic") {
-        const before = prior.groups.find((g) => g.chatId === c.id);
         const rest = group.topics.filter((t) => t.topicId !== c.topicId);
         if (
           rest.length === group.topics.length ||

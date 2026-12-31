@@ -25,8 +25,9 @@ A successful check confirms ACP v1 compatibility. The daemon closes the
 program without opening a session or checking provider access.
 
 [Configure an agent](agents.md) to use a runtime and workspace on that host.
-Open [Agents](http://127.0.0.1:8080/#/agents) to manage bindings and start
-independent Web chats. **Sending now runs the configured program on the host.**
+Open [Agents](http://127.0.0.1:8080/#/agents) and select an agent by name.
+Use **Configuration** to manage its environment and **Integrations** to
+see its bots and recent chats. Choose **New chat** for an independent Web chat. **Sending now runs the configured program on the host.**
 It can change files and incur provider charges. Back up the stopped gateway's
 database before upgrading. Upgrade the dashboard and gateway together, then
 upgrade daemons for live sends. Older daemons can still connect.
@@ -44,6 +45,14 @@ manage interruptions and find earlier Demo replies.
 
 ## Connect Telegram
 
-Open **Gateways > Telegram** in the sidebar or the mobile navigation drawer. [Connect a bot](telegram.md), check readiness and confirm detected IDs before enabling access. People in a group topic share history and can stop each other's requests. Review the audience and approval policy before enabling the bot.
+[Register a bot](telegram.md#connect-a-bot) with its token under **Gateways > Telegram**.
+Open an agent's **Integrations** tab and choose **Connect bot**. Set private
+users, groups, topics and approval rights separately for each connection.
+Check readiness and review the audience before enabling the connection and the bot.
+
+If you're [upgrading from a default agent](telegram.md#upgrade-from-a-default-agent),
+back up the stopped database and its matching key separately before upgrading.
+
+People in a group topic share history and can stop each other's requests. A topic assigned to a different agent stays reserved even if that connection is disabled.
 
 In [Chats](chats.md), choose **Read-only** to inspect live Telegram conversations and act on pending decisions.

@@ -1,3 +1,4 @@
+import { assignmentConflict, type AssignmentConflict } from "./telegram/policy";
 import {
   resources,
   snapshot,
@@ -31,6 +32,7 @@ export class ManagementError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly conflict?: AssignmentConflict,
   ) {
     super(message);
   }
@@ -48,11 +50,18 @@ async function request<T>(
     ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   if (response.status !== route.status && response.status !== duplicateStatus) {
-    const code = (await response.json()).error?.code;
+    const error = (await response.json()).error;
+    const code = error?.code;
     if (response.status === 404 && code === failures[404].code)
       throw new DaemonNotFound(failures[404].message);
     if (typeof code === "string" && Object.hasOwn(historyFailures, code))
-      throw new ManagementError(code, historyFailures[code as keyof typeof historyFailures][1]);
+      throw new ManagementError(
+        code,
+        historyFailures[code as keyof typeof historyFailures][1],
+        code === "telegram_assignment_conflict"
+          ? assignmentConflict.safeParse(error.conflict).data
+          : undefined,
+      );
     const runtime = runtimeCode.safeParse(code);
     if (runtime.success) throw new RuntimeError(runtime.data);
     throw new ManagementError("internal_error", "Management request failed.");
@@ -104,28 +113,74 @@ async function runtimes<M extends RuntimeMethod>(
 function path(template: string, id: string, itemId = "", permissionId = "") {
   return template
     .replace("{botId}", encodeURIComponent(id))
-    .replace("{discoveryId}", encodeURIComponent(itemId))
     .replace("{conversationId}", encodeURIComponent(id))
     .replace("{turnId}", encodeURIComponent(itemId))
     .replace("{requestId}", encodeURIComponent(itemId))
     .replace("{permissionId}", encodeURIComponent(permissionId));
 }
+function connectionPath(template: string, agentId: string, botId = "", discoveryId = "") {
+  return template
+    .replace("{agentId}", encodeURIComponent(agentId))
+    .replace("{botId}", encodeURIComponent(botId))
+    .replace("{discoveryId}", encodeURIComponent(discoveryId));
+}
 export const client = {
   telegramAudit: (id: string) =>
     request(resources.telegramAudit, path(resources.telegramAudit.path, id)),
-  startDiscovery: (id: string, kind: import("./resources").Discovery["kind"], revision: number) =>
-    request(resources.startDiscovery, path(resources.startDiscovery.path, id), { kind, revision }),
-  getDiscovery: (id: string, key: string) =>
-    request(resources.getDiscovery, path(resources.getDiscovery.path, id, key)),
-  cancelDiscovery: (id: string, key: string) =>
-    request(resources.cancelDiscovery, path(resources.cancelDiscovery.path, id, key)),
+  startDiscovery: (
+    agentId: string,
+    botId: string,
+    kind: import("./resources").Discovery["kind"],
+    revision: number,
+  ) =>
+    request(
+      resources.startDiscovery,
+      connectionPath(resources.startDiscovery.path, agentId, botId),
+      { kind, revision },
+    ),
+  getDiscovery: (agentId: string, botId: string, id: string) =>
+    request(
+      resources.getDiscovery,
+      connectionPath(resources.getDiscovery.path, agentId, botId, id),
+    ),
+  cancelDiscovery: (agentId: string, botId: string, id: string) =>
+    request(
+      resources.cancelDiscovery,
+      connectionPath(resources.cancelDiscovery.path, agentId, botId, id),
+    ),
   checkBot: (id: string) => request(resources.checkBot, path(resources.checkBot.path, id)),
   listBots: () => request(resources.listBots, resources.listBots.path),
   getBot: (id: string) => request(resources.getBot, path(resources.getBot.path, id)),
-  createBot: (token: string, agentId: string) =>
-    request(resources.createBot, resources.createBot.path, { token, agentId }),
+  createBot: (token: string) => request(resources.createBot, resources.createBot.path, { token }),
   editBot: (id: string, input: import("./resources").BotEdit) =>
     request(resources.editBot, path(resources.editBot.path, id), input),
+  getAssignments: (botId: string) =>
+    request(resources.getAssignments, path(resources.getAssignments.path, botId)),
+  listConnections: (agentId: string) =>
+    request(resources.listConnections, connectionPath(resources.listConnections.path, agentId)),
+  createConnection: (agentId: string, botId: string, revision: number) =>
+    request(resources.createConnection, connectionPath(resources.createConnection.path, agentId), {
+      botId,
+      revision,
+    }),
+  getConnection: (agentId: string, botId: string) =>
+    request(resources.getConnection, connectionPath(resources.getConnection.path, agentId, botId)),
+  editConnection: (agentId: string, botId: string, input: import("./resources").ConnectionEdit) =>
+    request(
+      resources.editConnection,
+      connectionPath(resources.editConnection.path, agentId, botId),
+      input,
+    ),
+  deleteConnection: (agentId: string, botId: string, revision: number) =>
+    request(
+      resources.deleteConnection,
+      connectionPath(resources.deleteConnection.path, agentId, botId) + "?revision=" + revision,
+    ),
+  checkConnection: (agentId: string, botId: string) =>
+    request(
+      resources.checkConnection,
+      connectionPath(resources.checkConnection.path, agentId, botId),
+    ),
   deleteBot: (id: string) => request(resources.deleteBot, path(resources.deleteBot.path, id)),
   enqueueMessage: (id: string, message: QueuedMessage) =>
     request(resources.enqueueMessage, path(resources.enqueueMessage.path, id), message),

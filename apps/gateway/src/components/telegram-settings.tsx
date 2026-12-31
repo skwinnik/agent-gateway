@@ -1,10 +1,23 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { client, ManagementError } from "../client";
-import type { Agent } from "../resources";
-import { settings, type Bot, type Group, type Settings, type Topic } from "../telegram/policy";
-import { ReadinessPanel, Detect } from "./telegram-checks";
-import { Alert, Button, Checkbox, Input, Select } from "@agent-gateway/ui-kit";
+import type { Agent, BotAccount, ConnectionRecord, AssignmentSummary } from "../resources";
+import { settings, type Group, type Settings, type Topic } from "../telegram/policy";
+import { agentLabel, conflictLabel, exceptions, planSettings } from "./telegram-assignments";
+import { Detect } from "./telegram-checks";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Input,
+  Select,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@agent-gateway/ui-kit";
 
 const panel = "grid min-w-0 gap-4 rounded-xl border p-4 shadow-xs sm:p-6";
 const grid = "grid min-w-0 gap-4 md:grid-cols-2";
@@ -24,7 +37,7 @@ const triggers = {
   bot: "Reply to this bot",
 };
 type Trigger = keyof typeof triggers;
-type Common = Pick<Settings, "agentId" | "busy" | "whoCanApprove" | "steering">;
+type Common = Pick<Settings, "busy" | "whoCanApprove" | "steering">;
 function list(ids: string[]) {
   return ids.join(", ") || "Nobody";
 }
@@ -81,39 +94,21 @@ function Rules({
   rule,
   parent,
   direct,
-  agents,
   set,
 }: {
   rule: Partial<Common>;
   parent?: Common;
   direct?: boolean;
-  agents: Agent[];
   set: (changes: Partial<Common>) => void;
 }) {
   const busy = rule.busy ?? parent!.busy,
     steer = rule.steering ?? parent?.steering;
   const who = rule.whoCanApprove ?? parent!.whoCanApprove;
   const reviewer = parent?.whoCanApprove;
-  const owner = parent && ("chatId" in parent ? "group" : "bot");
-  const options = Object.fromEntries(
-    agents
-      .filter((a) => a.available)
-      .map((a) => [a.agentId, a.name + " · " + a.agentId.slice(0, 8)]),
-  );
-  if (rule.agentId && !options[rule.agentId])
-    options[rule.agentId] = "Unavailable · " + rule.agentId;
+  const owner = parent && ("chatId" in parent ? "group" : "connection");
   return (
     <>
       <div className={grid}>
-        {!direct && (
-          <Choice
-            label={parent ? "Agent" : "Default agent"}
-            value={rule.agentId}
-            options={options}
-            inherit={parent && owner + " · " + (options[parent.agentId] ?? "Unavailable")}
-            setOverride={(agentId) => set({ agentId })}
-          />
-        )}
         <Choice
           label="While agent is busy"
           value={rule.busy}
@@ -273,9 +268,21 @@ function Audience({
         />
       )}
       <p className={a.kind === "everyone" ? "rounded-lg bg-amber-50 p-3 text-amber-900" : note}>
-        Effective audience ·{" "}
-        {a.kind === "everyone" ? "Everyone in this location can request work." : list(a.users)}{" "}
-        Anyone with access can stop another participant’s request and reset idle history.
+        {"topicScope" in rule && rule.topicScope === "selected" ? (
+          <>
+            Default audience for selected topics ·{" "}
+            {a.kind === "everyone" ? "Everyone" : list(a.users)}. Only listed topics can grant
+            access. Check each topic’s overrides.
+          </>
+        ) : (
+          <>
+            Effective audience ·{" "}
+            {a.kind === "everyone"
+              ? "Everyone in this location can request work."
+              : list(a.users) + "."}{" "}
+            Anyone with access can stop another participant’s request and reset idle history.
+          </>
+        )}
       </p>
     </>
   );
@@ -296,63 +303,117 @@ function replace<T>(items: T[], index: number, value?: T) {
 }
 export function SettingsEditor({
   bot,
+  connection,
+  summary,
   agents,
   reload,
 }: {
-  bot: Bot;
+  bot: BotAccount;
+  connection: ConnectionRecord;
+  summary: AssignmentSummary;
   agents: Agent[];
   reload: () => Promise<void>;
 }) {
   const [draft, update] = useState<{ revision: number; settings: Settings }>();
   const [saving, pending] = useState(false),
     [error, fail] = useState("");
-  const s = draft?.settings ?? bot.settings,
+  const s = draft?.settings ?? connection.settings,
     privateRule = s.private;
-  const stale = !!draft && draft.revision !== bot.revision;
+  const [review, showReview] = useState(false);
+  const [blocked, block] = useState(false);
+  const stale =
+    bot.botId !== connection.botId ||
+    summary.botId !== connection.botId ||
+    bot.revision !== connection.revision ||
+    summary.revision !== connection.revision ||
+    (!!draft && draft.revision !== connection.revision);
+  const parsed = settings.safeParse(s);
+  const plan =
+    draft && parsed.success && !stale
+      ? planSettings(summary.assignments, connection, parsed.data, agents)
+      : undefined;
+  const confirm = plan && (plan.moves.length > 0 || plan.released.length > 0);
   const set = (change: Partial<Settings>) => {
+    if (blocked) return;
     fail("");
-    update({ revision: draft?.revision ?? bot.revision, settings: { ...s, ...change } });
+    update({ revision: draft?.revision ?? connection.revision, settings: { ...s, ...change } });
   };
   async function save() {
-    if (!draft || stale || saving) return;
-    const parsed = settings.safeParse(s);
-    if (!parsed.success) {
+    if (!draft || stale || saving || blocked) return;
+    if (!plan) {
       fail(
         "Check IDs and duplicate rules. Use positive user and topic IDs, negative group IDs and at least one selected steering trigger.",
       );
       return;
     }
+    if (confirm && !review) {
+      showReview(true);
+      return;
+    }
     pending(true);
     try {
-      await client.editBot(bot.botId, { revision: draft.revision, settings: parsed.data });
+      await client.editConnection(connection.agentId, bot.botId, {
+        revision: draft.revision,
+        settings: draft.settings,
+        ...(plan.moves.length && { moves: plan.moves }),
+      });
       await reload();
       update(undefined);
     } catch (e) {
+      if (
+        e instanceof ManagementError &&
+        [
+          "telegram_assignment_conflict",
+          "telegram_bot_changed",
+          "telegram_connection_not_found",
+        ].includes(e.code)
+      ) {
+        block(true);
+        fail(
+          (e.conflict ? conflictLabel(e.conflict, agents) : e.message.replace(/\.$/, "")) +
+            ". Discard edits and reload to review the saved assignments.",
+        );
+        return;
+      }
       fail(
         e instanceof ManagementError
           ? e.message
           : "Save failed. Refresh to check the current revision.",
       );
     } finally {
+      showReview(false);
       pending(false);
     }
   }
   const detect = (kind: "group" | "user" | "topic") => (
     <Detect
-      key={kind + bot.revision}
+      key={kind + connection.revision}
       bot={bot}
+      connection={connection}
+      agents={agents}
       make={newGroup}
       kind={kind}
-      disabled={!!draft}
+      disabled={!!draft || stale}
       reload={reload}
     />
   );
   return (
     <fieldset disabled={saving} className="grid min-w-0 gap-5">
-      <ReadinessPanel key={bot.revision} bot={bot} />
+      <header className="grid gap-1">
+        <h2 className="text-xl font-semibold">Settings · @{bot.identity.usernames[0]}</h2>
+        <p className="wrap-anywhere">{agentLabel(agents, connection.agentId)}</p>
+      </header>
+      {stale && !draft && (
+        <Alert tone="warning">
+          This bot changed.{" "}
+          <Button variant="link" onClick={reload}>
+            Reload assignments
+          </Button>
+        </Alert>
+      )}
       <section className={panel}>
-        <h2 className="text-lg font-semibold">Bot defaults</h2>
-        <Rules rule={s} agents={agents} set={set} />
+        <h2 className="text-lg font-semibold">Connection defaults</h2>
+        <Rules rule={s} set={set} />
       </section>
       <section className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -367,19 +428,21 @@ export function SettingsEditor({
         </div>
         <p className={note}>
           Private topics · {bot.identity.privateTopics ? "Supported" : "Check BotFather settings"}.
-          Each user and topic has separate history with the default agent.
+          Each user and topic has separate history on this connection.
         </p>
         <Users
           label="Allowed users"
           ids={privateRule.users}
           set={(users) => set({ private: { ...privateRule, users } })}
         />
+        <p className={note}>
+          Private audience · {privateRule.enabled ? list(privateRule.users) : "Disabled"}
+        </p>
         {detect("user")}
         <Rules
           rule={privateRule}
           parent={s}
           direct
-          agents={agents}
           set={(changes) => set({ private: { ...privateRule, ...changes } })}
         />
       </section>
@@ -437,8 +500,16 @@ export function SettingsEditor({
                   set={(topicScope) => change({ topicScope })}
                 />
               </div>
+              {g.topicScope === "all" &&
+                exceptions(plan?.assignments ?? summary.assignments, g.chatId, agents).map(
+                  (line) => (
+                    <p className="wrap-anywhere text-amber-900" key={line}>
+                      Reserved exception · {line}
+                    </p>
+                  ),
+                )}
               <Audience rule={g} set={change} />
-              <Rules rule={g} parent={s} agents={agents} set={change} />
+              <Rules rule={g} parent={s} set={change} />
               {g.topics.map((t, j) => {
                 const edit = (values: Partial<Topic>) =>
                   change({ topics: replace(g.topics, j, { ...t, ...values }) });
@@ -476,12 +547,10 @@ export function SettingsEditor({
                       parent={{
                         ...s,
                         ...g,
-                        agentId: g.agentId ?? s.agentId,
                         busy: g.busy ?? s.busy,
                         steering: g.steering ?? s.steering,
                         whoCanApprove: g.whoCanApprove ?? s.whoCanApprove,
                       }}
-                      agents={agents}
                       set={edit}
                     />
                   </div>
@@ -499,6 +568,54 @@ export function SettingsEditor({
           );
         })}
       </section>
+      {plan && confirm && (
+        <Alert tone="warning">
+          {plan.warnings.map((line) => (
+            <p className="wrap-anywhere" key={line}>
+              {line}
+            </p>
+          ))}
+          {plan.released.map((line) => (
+            <p className="wrap-anywhere" key={line}>
+              After release · {line}
+            </p>
+          ))}
+        </Alert>
+      )}
+      {review && plan && (
+        <Dialog
+          open
+          onOpenChange={(v) => {
+            if (!saving) showReview(v);
+          }}
+        >
+          <DialogContent
+            className="max-h-[90svh] grid-cols-1 overflow-y-auto p-6"
+            showCloseButton={!saving}
+          >
+            <DialogHeader>
+              <DialogTitle>{plan.moves.length ? "Move assignments" : "Release topics"}</DialogTitle>
+              <DialogDescription>
+                Review the resulting access before saving. Changing agents stops affected work and
+                starts a fresh conversation.
+              </DialogDescription>
+            </DialogHeader>
+            {[...plan.warnings, ...plan.released].map((line) => (
+              <p className="rounded-lg bg-muted p-3 text-sm wrap-anywhere" key={line}>
+                {line}
+              </p>
+            ))}
+            <DialogFooter>
+              <Button disabled={saving} variant="outline" onClick={() => showReview(false)}>
+                Cancel
+              </Button>
+              <Button disabled={saving} onClick={save}>
+                {plan.moves.length ? "Confirm move" : "Confirm release"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {draft && (
         <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-end gap-3 rounded-xl border bg-background p-3 shadow-lg">
           {(error || stale) && (
@@ -510,14 +627,22 @@ export function SettingsEditor({
             variant="outline"
             onClick={() => {
               update(undefined);
+              block(false);
+              showReview(false);
               fail("");
               void reload();
             }}
           >
             Discard edits
           </Button>
-          <Button disabled={stale} onClick={save}>
-            {saving ? "Saving…" : "Save settings"}
+          <Button disabled={stale || blocked} onClick={save}>
+            {saving
+              ? "Saving…"
+              : plan?.moves.length
+                ? "Review move"
+                : plan?.released.length
+                  ? "Review release"
+                  : "Save settings"}
           </Button>
         </div>
       )}

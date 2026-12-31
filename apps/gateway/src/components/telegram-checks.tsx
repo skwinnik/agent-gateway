@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, ScanSearch } from "lucide-react";
 import { client, ManagementError } from "../client";
-import type { Discovery, Readiness } from "../resources";
-import type { Bot, Settings, Group } from "../telegram/policy";
+import type { Agent, Discovery, Readiness, BotAccount } from "../resources";
+import { agentLabel, conflictLabel } from "./telegram-assignments";
+import type { Connection, Settings, Group } from "../telegram/policy";
 import {
   Alert,
   Button,
@@ -14,14 +15,16 @@ import {
   DialogTitle,
 } from "@agent-gateway/ui-kit";
 
-export function ReadinessPanel({ bot }: { bot: Bot }) {
+export function ReadinessPanel({ bot, agentId }: { bot: BotAccount; agentId?: string }) {
   const [report, set] = useState<Readiness>();
   const [state, status] = useState<"idle" | "checking" | "error">("idle");
   async function run() {
     status("checking");
     set(undefined);
     try {
-      const result = await client.checkBot(bot.botId);
+      const result = agentId
+        ? await client.checkConnection(agentId, bot.botId)
+        : await client.checkBot(bot.botId);
       if (result.revision !== bot.revision) throw Error();
       set(result);
       status("idle");
@@ -34,7 +37,7 @@ export function ReadinessPanel({ bot }: { bot: Bot }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 font-semibold">
           <Activity size={17} className="text-primary" />
-          Connection readiness
+          {agentId ? "Connection readiness" : "Bot readiness"}
         </h2>
         <Button variant="outline" disabled={state === "checking"} onClick={run}>
           {state === "checking" ? "Checking…" : state === "error" ? "Retry" : "Check readiness"}
@@ -47,32 +50,37 @@ export function ReadinessPanel({ bot }: { bot: Bot }) {
             Revision {report.revision} · {new Date(report.checkedAt).toLocaleString()}
           </p>
           <dl className="divide-y">
-            {report.results.map((r) => (
-              <div
-                key={r.checkId + r.scope}
-                className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-[10rem_1fr]"
-              >
-                <dt className="font-medium capitalize">
-                  {r.checkId.replaceAll("_", " ")}
-                  <span
-                    className={
-                      "block text-xs " +
-                      (r.status === "ready"
-                        ? "text-emerald-700"
-                        : r.status === "blocked"
-                          ? "text-destructive"
-                          : "text-amber-900")
-                    }
-                  >
-                    {r.status}
-                  </span>
-                </dt>
-                <dd className="wrap-anywhere">
-                  {r.message}
-                  <code className="block text-xs text-muted-foreground">{r.scope}</code>
-                </dd>
-              </div>
-            ))}
+            {report.results
+              .filter((r) => !agentId || !r.agentId || r.agentId === agentId)
+              .map((r) => (
+                <div
+                  key={r.checkId + r.scope + r.agentId}
+                  className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-[10rem_1fr]"
+                >
+                  <dt className="font-medium capitalize">
+                    {r.checkId.replaceAll("_", " ")}
+                    <span
+                      className={
+                        "block text-xs " +
+                        (r.status === "ready"
+                          ? "text-emerald-700"
+                          : r.status === "blocked"
+                            ? "text-destructive"
+                            : "text-amber-900")
+                      }
+                    >
+                      {r.status}
+                    </span>
+                  </dt>
+                  <dd className="wrap-anywhere">
+                    {r.message}
+                    <code className="block text-xs text-muted-foreground">
+                      {r.agentId && r.agentId !== r.scope ? r.agentId + " · " : ""}
+                      {r.scope}
+                    </code>
+                  </dd>
+                </div>
+              ))}
           </dl>
         </>
       )}
@@ -81,8 +89,8 @@ export function ReadinessPanel({ bot }: { bot: Bot }) {
 }
 
 type Kind = Discovery["kind"];
-function preview(bot: Bot, match: Discovery, make: (id: string) => Group) {
-  const s: Settings = structuredClone(bot.settings),
+function preview(connection: Connection, match: Discovery, make: (id: string) => Group) {
+  const s: Settings = structuredClone(connection.settings),
     c = match.candidate!;
   if (match.kind === "user") {
     if (!s.private.users.includes(c.id)) s.private.users.push(c.id);
@@ -113,12 +121,16 @@ function preview(bot: Bot, match: Discovery, make: (id: string) => Group) {
 }
 export function Detect({
   bot,
+  connection,
+  agents,
   kind,
   disabled,
   reload,
   make,
 }: {
-  bot: Bot;
+  bot: BotAccount;
+  connection: Connection;
+  agents: Agent[];
   kind: Kind;
   disabled: boolean;
   reload: () => Promise<void>;
@@ -130,11 +142,16 @@ export function Detect({
     [command, display] = useState(""),
     [error, fail] = useState("");
   const order = useRef(0);
+  const live = useRef<string | undefined>(undefined);
   useEffect(
     () => () => {
       order.current++;
+      if (live.current)
+        void client
+          .cancelDiscovery(connection.agentId, bot.botId, live.current)
+          .catch(() => undefined);
     },
-    [],
+    [connection.agentId, bot.botId],
   );
   async function begin() {
     const n = ++order.current;
@@ -142,11 +159,26 @@ export function Detect({
     fail("");
     pending(true);
     try {
-      const challenge = await client.startDiscovery(bot.botId, kind, bot.revision);
+      const challenge = await client.startDiscovery(
+        connection.agentId,
+        bot.botId,
+        kind,
+        bot.revision,
+      );
       if (n !== order.current) {
-        void client.cancelDiscovery(bot.botId, challenge.id).catch(() => undefined);
+        void client
+          .cancelDiscovery(connection.agentId, bot.botId, challenge.id)
+          .catch(() => undefined);
         return;
       }
+      if (
+        challenge.botId !== bot.botId ||
+        challenge.agentId !== connection.agentId ||
+        challenge.kind !== kind ||
+        challenge.revision !== bot.revision
+      )
+        throw Error();
+      live.current = challenge.id;
       display(challenge.command);
       found(challenge);
     } catch {
@@ -161,10 +193,17 @@ export function Detect({
     pending(true);
     fail("");
     try {
-      const result = await client.getDiscovery(bot.botId, match.id);
+      const result = await client.getDiscovery(connection.agentId, bot.botId, match.id);
       if (n !== order.current) return;
-      if (result.id !== match.id || result.revision !== bot.revision || result.kind !== kind)
+      if (
+        result.botId !== bot.botId ||
+        result.agentId !== connection.agentId ||
+        result.id !== match.id ||
+        result.revision !== bot.revision ||
+        result.kind !== kind
+      )
         throw Error();
+      if (result.state !== "matched" && result.state !== "waiting") live.current = undefined;
       found(result);
       if (result.state !== "waiting") display("");
     } catch {
@@ -176,23 +215,25 @@ export function Detect({
   function close() {
     order.current++;
     if (match && ["waiting", "matched"].includes(match.state))
-      void client.cancelDiscovery(bot.botId, match.id).catch(() => undefined);
+      void client.cancelDiscovery(connection.agentId, bot.botId, match.id).catch(() => undefined);
+    live.current = undefined;
     show(false);
     found(undefined);
     display("");
     fail("");
   }
   const plan =
-    match?.candidate && match.state === "matched" ? preview(bot, match, make) : undefined;
+    match?.candidate && match.state === "matched" ? preview(connection, match, make) : undefined;
   async function apply() {
     if (!plan || !match) return;
     pending(true);
     try {
-      await client.editBot(bot.botId, {
+      await client.editConnection(connection.agentId, bot.botId, {
         revision: match.revision,
         settings: plan.settings,
         discoveryId: match.id,
       });
+      live.current = undefined;
       display("");
       found(undefined);
       show(false);
@@ -200,7 +241,9 @@ export function Detect({
     } catch (e) {
       fail(
         e instanceof ManagementError
-          ? e.message
+          ? e.conflict
+            ? conflictLabel(e.conflict, agents)
+            : e.message
           : "Cannot confirm this candidate. Check the latest settings.",
       );
     } finally {
@@ -232,7 +275,8 @@ export function Detect({
             <DialogHeader>
               <DialogTitle>Detect {kind} from Telegram</DialogTitle>
               <DialogDescription>
-                Use @{bot.identity.usernames[0]} in the intended{" "}
+                Destination · {agentLabel(agents, connection.agentId)}. Use @
+                {bot.identity.usernames[0]} in the intended{" "}
                 {kind === "user" ? "private chat" : kind}. Only confirm an identity you recognize.
               </DialogDescription>
             </DialogHeader>

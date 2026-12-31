@@ -161,16 +161,23 @@ between successful lists is invisible to the gateway.
 
 ## Telegram channels and routes
 
-One active SQLite mapping binds a bot connection, chat and actual topic to a
+Each bot owns one encrypted credential, polling cursor and receipt log. Each
+bot and agent pair owns its access, response, steering and review rules. The
+gateway first selects a private user's connection across all private threads,
+or the exact group topic before the group's All topics assignment. Disabled
+and unavailable owners keep their assignments. Authorization then uses only
+the selected connection, including for commands and delayed work.
+
+One active SQLite mapping binds a bot, chat and actual topic to a
 conversation and its original agent snapshot. General and the threadless root
-have separate keys. A group shares one queue and session, with numeric sender
+have separate keys. Each group topic shares one queue and session, with numeric sender
 IDs on prompts. The receipt, input and routing decision commit together before
 dispatch. Promotion checks the original sender and binding again. Control
 requests use the live binding while external text submission remains Web-only.
 
 Reassignment, permanent locks, removal and idle reset retire a mapping.
 Pending decisions and queued work cannot cross into a replacement. Disabling
-a bot abandons work while retaining eligible history. Rotating a token for the
+a bot or connection abandons affected work while retaining eligible history. Rotating a token for the
 same bot preserves the mapping and polling position.
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
