@@ -3,7 +3,7 @@
 Agent Gateway connects to daemons on remote hosts. Each daemon manages
 **Runtimes**, saved definitions for launching ACP programs. Operators can
 configure runtimes, check ACP compatibility, bind gateway **Agents** and
-test them in durable Web conversations with simulated replies.
+run them in durable Web conversations.
 
 The gateway will handle channel routing and access to integrations.
 Telegram is the first planned external channel. The diagram and component
@@ -109,8 +109,7 @@ file revision. Each check releases its process
 group without starting a session or establishing provider access. The daemon
 keeps the most recent result per runtime in a private `runtime-checks.json`
 file keyed by a fingerprint of the ID and launch definition. The dashboard
-and CLI read these results with the runtime list. Session workflows below
-describe the target architecture.
+and CLI read these results with the runtime list. Live sessions initialize independently of these checks.
 
 ## Gateway agents and conversations
 
@@ -124,9 +123,9 @@ A **Conversation** stores its own ID, source, title and ordered messages in
 runtime ID, workspace and agent environment revision. The display name comes
 from the agent, whose last name survives deletion. A Web send requires an
 available, live agent at the original revision and no permanent lock. The
-gateway checks this in the transaction that appends the user message and
-simulated reply, assigns the initial title and updates activity. Demo mode
-runs entirely in the gateway. Other sources allow inspection only.
+gateway checks this when it commits a live turn and its user message,
+assigns the initial title and updates activity. Only the legacy messages
+endpoint adds a simulated pair. Other sources allow inspection only.
 
 | Event                                                        | Agent availability and revision | Existing conversations                     |
 | ------------------------------------------------------------ | ------------------------------- | ------------------------------------------ |
@@ -171,32 +170,30 @@ The daemon resolves a runtime ID to a command, arguments and environment.
 Several IDs can launch the same program with different settings. Provider
 credentials stay on the host.
 
-## Planned session execution
+## Session execution
 
-Live execution will add execution records to a conversation.
-For Telegram, the gateway will look up the
-active conversation by channel, chat, topic (if present), and agent. The two
-Developer routes above share agent configuration and keep separate histories.
+SQLite adds execution records on startup. Existing messages keep their IDs
+and Demo flags. A migration creates no session for old history. A unique
+request ID per conversation makes an identical submission return the stored
+turn. One unfinished turn and one current session are allowed per conversation.
 
-An **AgentSession** binds a conversation to the agent's execution context on
-a particular daemon and workspace. The gateway records the binding, the
-daemon manages the live session, and the ACP program maintains its internal context.
-A **Turn** tracks one user request through completion, failure, or cancellation.
+| Event                   | Conversation and session behavior                                                                                                                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First live send         | Commit the user message and turn before dispatch. Create a session in the original workspace with no MCP servers.                                                                                   |
+| Next send               | Recheck the local runtime and reuse the conversation's process. After eviction, prefer native resume, then load if resume is unavailable. Ignore replay during setup.                               |
+| Definitive context loss | Wait up to five minutes for a decision. A confirmed replacement retires the old session and records a boundary before the pending message in one commit. Only that message goes to the new session. |
+| Temporary setup failure | Preserve the saved binding. Record the failure without sending the prompt.                                                                                                                          |
+| Stop or permanent lock  | Invalidate choices in the transaction. Cancel the original work after commit. Before readiness the turn stays unsent. After readiness wait for the real result or record uncertainty.               |
+| Prompt result           | Retain the exact stop reason, ordered message references and tool patches, even for an empty answer.                                                                                                |
 
-### From message to reply
-
-1. The channel adapter normalizes an incoming message and retains its origin
-   and sender. The gateway resolves the route and checks the sender's access.
-   An unmatched or unauthorized message never reaches an agent.
-2. The gateway finds or creates the conversation, records the message and
-   turn, and resolves the agent's runtime, workspace, and allowed tools.
-3. To start a session, the gateway sends an absolute `cwd`. The daemon checks
-   that the directory exists and is accessible. It creates or reuses the
-   conversation's ACP session and runs one turn at a time.
-4. The daemon streams ACP updates and permission requests to the gateway.
-   The gateway records progress and sends replies through the originating
-   channel to the original chat and topic. Permission decisions and
-   cancellations travel back to the daemon.
+The daemon keeps the definition fingerprint and a random binding ID in
+owner-only storage. Only the ID crosses WSS. Each process belongs to one
+conversation. The daemon keeps up to four live processes, evicts idle ones
+first and retires them after 15 minutes. Setup has 90 seconds and a turn
+has 30 minutes. Each ACP frame is limited to 1 MiB. The daemon caps stdout at 16 MiB
+per setup or turn, including ignored notifications, and stderr at 1 MiB.
+Stop allows five seconds
+for a final response before the daemon reaps the process group.
 
 ## Planned tools provided by the gateway
 
@@ -241,8 +238,7 @@ service that starts at boot under the installing user's account.
 
 The gateway provisions a stable daemon ID. Foreground `run` and service
 `setup` share one per-user configuration and the same JSON-RPC 2.0 protocol.
-Both support the base protocol and the runtime management extension over
-outbound WSS. The host applies local proxy headers to each opening handshake, including reconnects.
+Both use outbound WSS. The host applies local proxy headers to each opening handshake, including reconnects.
 
 For direct loopback development, the gateway shares its public leaf certificate
 through its owner-only directory. The daemon under the same OS account reads
@@ -257,13 +253,36 @@ key (`daemon.auth`) and registers the daemon version and OS (`daemon.register`).
 Only a live, acknowledged registration counts as online. Setup and registration
 require no runtimes or workspaces.
 
-Future session commands, streamed updates, permission decisions and tool calls
-will share the registered connection. Their methods and replay limits remain open.
+Enrollment offers only `agent-gateway.v1`. Registration offers the following
+protocols in order. The gateway chooses the first one both peers support.
 
-The initial recovery design distinguishes three failures.
+| Protocol                    | Available after registration                                                        |
+| --------------------------- | ----------------------------------------------------------------------------------- |
+| `agent-gateway.v1.sessions` | Runtime management and live execution                                               |
+| `agent-gateway.v1.runtimes` | Runtime management when either peer lacks sessions                                  |
+| `agent-gateway.v1`          | Registration and heartbeats, including peers with only the retired agents extension |
+
+The daemon installs its dispatcher synchronously on the registration reply.
+For sessions, the gateway sends `sessions.hello` with the credential generation
+and the daemon returns `sessions.instance` with its process ID (a random UUID).
+Only the current socket can deliver execution events. Short session requests
+use a separate ID space from runtime calls. Neither waits for a prompt result
+or holds up heartbeats.
+
+Each turn belongs to a daemon ID, credential generation, process instance,
+conversation, environment revision and turn ID. The gateway commits readiness
+before authorizing that exact session to prompt. A progress acknowledgement
+alone never authorizes a prompt. Permission claims are single-use, even when
+the reply is lost. No decision or runtime management RPC is replayed.
+
+The daemon retains up to 4 MiB of unacknowledged progress per turn. On
+reconnection within 60 seconds the same owner reconciles from the last
+contiguous committed sequence, including results produced while the gateway
+was down. The gateway requests missing events on gaps. Expiry, overflow or
+ownership changes end recovery. A new process cannot take over an active turn.
 
 | Failure                                                      | Expected behavior                                                                                                                                                                                           |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| WSS disconnects during a turn                                | The daemon keeps the turn alive and buffers unacknowledged events for replay. Gateway tools are unavailable until reconnection. The daemon uses stable turn IDs to detect duplicate requests.               |
+| WSS disconnects during a turn                                | The daemon buffers events and keeps the turn alive within the recovery limits. Setup waits for authorization. No new permission is granted offline.                                                         |
 | The ACP process exits                                        | The gateway retains the conversation. The daemon can restore session context only when the ACP program supports [session loading or resumption](https://agentclientprotocol.com/protocol/v1/session-setup). |
 | A turn or tool call may have executed but its result is lost | Report an unknown outcome. Do not automatically repeat an operation that may have had side effects.                                                                                                         |

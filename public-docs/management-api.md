@@ -246,16 +246,121 @@ The gateway retains the agent's last name and all history.
 
 Supply only the agent ID. Each request creates an independent conversation.
 If creation returns HTTP 409 with `agent_unavailable`, repair the binding first.
-Use sample text without secrets. The gateway saves the user message and a
-simulated reply together. It never sends the text to a daemon or provider.
-Send nonblank text up to 16,384 characters within 65,536 bytes of JSON.
+Creating or reading the thread runs no program. Keep secrets out of messages.
+Both send endpoints accept nonblank text up to 16,384 characters within 65,536 bytes of JSON.
 
 ```sh
 body=$(jq -nc --arg agent "$agent" '{agentId:$agent}')
 chat=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$api/conversations" | jq -r .conversationId)
 thread="$api/conversations/$chat"
-curl -fsS -H 'Content-Type: application/json' -d '{"text":"Review the build"}' "$thread/messages" | jq .messages
 curl -fsS "$thread" | jq '{snapshot, source, canSend, readOnlyReason, messages}'
+```
+
+### Run a live turn
+
+**A live send can incur provider charges and change files on the host.** Check
+the original workspace and [provider setup](runtimes.md#prepare-a-runtime-for-live-chats).
+Anyone with management access can read the thread, authorize tools or stop work.
+
+In another terminal with the same thread URL, follow committed changes.
+Each connection starts with a `snapshot`. Apply each `turn` event by replacing
+your copy of the conversation and turns. Check the conversation ID, ignore
+duplicate cursors and reconnect on a gap. Closing the stream leaves work running.
+
+```sh
+curl -fsSN "$thread/events"
+```
+
+Create one UUIDv4 per intended message. Save it before sending.
+
+```sh
+request=$(uuidgen | tr '[:upper:]' '[:lower:]')
+body=$(jq -nc --arg id "$request" '{requestId:$id,text:"Review the build"}')
+turn=$(curl -fsS -H 'Content-Type: application/json' -d "$body" "$thread/turns" | jq -r .turnId)
+job="$thread/turns/$turn"
+curl -fsS "$job" | jq .
+```
+
+HTTP 202 means the gateway saved the message. An identical request returns
+the current turn with HTTP 200. Changed text under that ID gives HTTP 409
+`request_conflict`. Wait for the active turn on `turn_in_progress`. If a response
+is lost, **look up the request before doing anything else**. Never automatically
+resubmit. Read the thread to resolve ordered message IDs.
+
+```sh
+curl -fsS "$thread/turns" | jq --arg id "$request" '{availability, match: [.turns[] | select(.requestId == $id)]}'
+curl -fsS "$thread" | jq .messages
+```
+
+For HTTP 503, reconnect an offline host or upgrade an unsupported daemon.
+A failed turn reports a safe failure code. A stopped turn records the ACP
+stop reason. For `outcome_unknown`, inspect the workspace and provider
+before proceeding. The operation may have run even if no reply arrived.
+
+### Queue a follow-up
+
+To send a follow-up when the current turn completes, post a new request ID
+and text to the conversation's queue. The gateway saves the message and
+returns HTTP 204. It starts the first waiting message after a normal reply,
+including when the reply finished just before the request arrived.
+
+```sh
+next=$(uuidgen | tr '[:upper:]' '[:lower:]')
+followup=$(jq -nc --arg id "$next" '{requestId:$id,text:"Check the tests next"}')
+curl -fsS -H 'Content-Type: application/json' -d "$followup" "$thread/queue"
+curl -fsS "$thread/turns" | jq '.queue // []'
+```
+
+The turn list and conversation events include `queue` when messages are
+waiting. Each item retains its `requestId` when it starts. To remove an item,
+send DELETE to `/api/v1/conversations/{conversationId}/queue/{requestId}`.
+Removing an item that already started leaves its turn running.
+
+After cancellation, failure, a limit or an uncertain result, check the
+workspace before continuing. To resume, send POST with an empty body to
+`/api/v1/conversations/{conversationId}/queue/{requestId}/resume` using
+the first waiting ID. A changed head or an active turn returns HTTP 409.
+
+### Answer a pending choice or stop
+
+Inspect each permission's command, paths, expiry in Unix milliseconds
+and options. Choose one offered ID deliberately. Replace both example
+IDs with values from the same pending request. Never select by position.
+
+```sh
+curl -fsS "$job" | jq .permissions
+permission='replace-with-permission-uuid'
+option='replace-with-offered-option-id'
+decision=$(jq -nc --arg id "$option" '{optionId:$id}')
+curl -fsS -H 'Content-Type: application/json' -d "$decision" "$job/permissions/$permission" | jq .state
+```
+
+HTTP 202 accepts the decision without guaranteeing tool success. A stale
+choice returns HTTP 409. Never repeat an approval after a lost reply.
+
+Only for `awaiting_context`, confirm if you want a new session to receive
+**only the pending message**. Earlier history stays visible in the same chat.
+The choice expires after five minutes.
+
+```sh
+curl -fsS -H 'Content-Type: application/json' -d '{"freshContext":true}' "$job/continue" | jq .state
+```
+
+To decline or stop an outstanding turn, send an empty POST. Check the actual
+result afterward. Stop cannot undo earlier file changes.
+
+```sh
+curl -fsS -X POST "$job/cancel" | jq .state
+curl -fsS "$job" | jq '{state, stopReason, failure, promptAuthorized}'
+```
+
+### Save a simulated pair
+
+The legacy messages endpoint saves both messages locally. It never starts
+a live turn or forwards this pair to the provider.
+
+```sh
+curl -fsS -H 'Content-Type: application/json' -d '{"text":"Review the build"}' "$thread/messages" | jq .messages
 ```
 
 The HTTP 201 pair has `simulated` set to false for the user and true for
@@ -263,6 +368,8 @@ the assistant. If a reply is lost, read the thread before deciding whether
 to send again. Never automatically repeat a send. HTTP 409 with
 `conversation_read_only` means you need a new chat. With `source_read_only`,
 the source allows inspection only through this API.
+
+### Organize history
 
 Rename and archive the chat, find it by title and agent, then restore it.
 Use `status=read-only` for permanently locked history. Archiving changes

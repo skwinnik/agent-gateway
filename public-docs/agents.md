@@ -2,7 +2,9 @@
 
 An agent gives a name to a daemon, one of its configured runtimes and an
 absolute workspace path on that host. Several agents can share a runtime.
-Demo chats use the gateway alone. You can try them without provider access.
+Each chat has its own context. Creating an agent or opening a chat sends no
+prompt. A live message can change files and consume paid provider resources.
+[Set up provider access](runtimes.md#prepare-a-runtime-for-live-chats) on the host.
 
 ## Add an agent
 
@@ -33,7 +35,9 @@ all chats without changing titles or permissions.
 including archived chats. Returning to the original settings cannot reopen
 them. Choose **Change environment**, edit the fields and review the number
 of affected chats. Choose **Cancel** to discard changes or **Save changes**
-to commit them. Start a new chat for the new environment.
+to commit them. The gateway cancels pending choices and asks the original
+host to stop active work. Check for changes the program already made.
+Start a new chat for the new environment.
 
 ## Repair an unavailable agent
 
@@ -57,5 +61,5 @@ Choose **Delete agent** on the row. Check the name, ID and affected chat
 count. Choose **Cancel** to keep the agent or **Delete agent** to confirm.
 Open **Chats** and select **Read-only** or **Archived** to review the retained history.
 
-See [Test and review chats](chats.md) for message permissions, original
+See [Run and review chats](chats.md) for message permissions, original
 environment details and restoring an archived conversation.

@@ -6,6 +6,7 @@ import { name as nameRule } from "../contract";
 import { type Agent, changedBinding, workspace as pathRule } from "../resources";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Select } from "./ui/select";
 import { FieldSkeleton } from "./loading";
 import {
   Dialog,
@@ -18,9 +19,7 @@ import {
 
 export type AgentAction = { kind: "add" } | { kind: "edit" | "delete"; agent: Agent };
 type Props = { action: AgentAction; daemons?: Daemon[]; refresh: () => void; close: () => void };
-const select =
-  "h-9 w-full min-w-0 rounded-lg border border-input bg-white px-2 font-normal disabled:bg-muted";
-const field = "grid min-w-0 gap-1.5 font-medium";
+const field = "grid grid-cols-1 gap-1.5 font-medium";
 export function AgentDialog({ action, daemons, refresh, close }: Props) {
   const agent = action.kind === "add" ? undefined : action.agent;
   const deleting = action.kind === "delete";
@@ -101,7 +100,7 @@ export function AgentDialog({ action, daemons, refresh, close }: Props) {
       }}
     >
       <DialogContent
-        className="max-h-[92svh] overflow-y-auto p-6 sm:max-w-md"
+        className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6 sm:max-w-md"
         showCloseButton={!pending}
       >
         <DialogHeader>
@@ -118,7 +117,7 @@ export function AgentDialog({ action, daemons, refresh, close }: Props) {
           </DialogDescription>
         </DialogHeader>
         <form
-          className="grid min-w-0 gap-4"
+          className="grid grid-cols-1 gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
@@ -184,23 +183,22 @@ export function AgentDialog({ action, daemons, refresh, close }: Props) {
                     {!daemons ? (
                       <FieldSkeleton label="daemons" />
                     ) : (
-                      <select
-                        aria-label="Daemon"
-                        className={select}
+                      <Select
+                        label="Daemon"
+                        placeholder="Select a daemon"
+                        disabled={pending}
                         value={daemonId}
-                        onChange={(e) => {
-                          setHost(e.target.value);
+                        options={daemons.map((d) => ({
+                          value: d.daemonId,
+                          label: `${d.name} (${d.state})`,
+                          detail: d.daemonId,
+                        }))}
+                        onChange={(next) => {
+                          setHost(next);
                           setRuntimes(undefined);
                           setRuntime("");
                         }}
-                      >
-                        <option value="">Select a daemon</option>
-                        {daemons.map((d) => (
-                          <option value={d.daemonId} key={d.daemonId}>
-                            {d.name} · {d.daemonId} ({d.state})
-                          </option>
-                        ))}
-                      </select>
+                      />
                     )}
                   </label>
                   <label className={field}>
@@ -208,18 +206,14 @@ export function AgentDialog({ action, daemons, refresh, close }: Props) {
                     {host?.state === "online" && !runtimes && !loadError ? (
                       <FieldSkeleton label="runtimes" />
                     ) : (
-                      <select
-                        className={select}
-                        aria-label="Runtime"
-                        disabled={!runtimes?.length}
+                      <Select
+                        label="Runtime"
+                        placeholder="Select a runtime"
+                        disabled={pending}
                         value={runtimeId}
-                        onChange={(e) => setRuntime(e.target.value)}
-                      >
-                        <option value="">Select a runtime</option>
-                        {runtimes?.map((id) => (
-                          <option key={id}>{id}</option>
-                        ))}
-                      </select>
+                        options={(runtimes ?? []).map((id) => ({ value: id, label: id }))}
+                        onChange={setRuntime}
+                      />
                     )}
                   </label>
                   <div className="empty:hidden text-sm text-muted-foreground">

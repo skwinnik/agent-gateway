@@ -74,6 +74,17 @@ An explicit package pin takes precedence. Otherwise the entry version supplies t
 
 The daemon checks a supplied SHA-256 digest before unpacking. Without a digest, you rely on the download source. Each installation gets a private directory under `~/.agent-gateway/runtimes/`. Later checks use the saved executable. Removing a runtime keeps installed software and runner caches. Check for other runtimes using the same files before deleting them yourself.
 
+## Prepare a runtime for live chats
+
+A live send can use paid provider resources and modify files with the daemon account's permissions. Only run programs you trust. ACP permission requests cover operations the program asks you to review. The program can also act without asking.
+
+1. Install the ACP v1 program and configure provider access under the account that runs the daemon. Use the provider's host login or service configuration. Keep secrets out of chat messages.
+2. Run **Check** to test initialization. A program that only answers initialization can pass this check and still fail to open a session.
+3. Give the daemon account read and traversal access to the agent's absolute workspace directory. Grant write access only where needed. Check the directory inside the container if the daemon runs in one.
+4. Open [Chats](chats.md), verify the target and send a short message. If you see `auth_required`, finish provider setup on the host. The dashboard cannot sign in for you.
+
+Each chat uses a separate process while active. The daemon keeps up to four live processes and retires idle ones after 15 minutes or sooner to free capacity. It tries native session recovery on the next send. Changing a runtime's launch settings or losing its private binding file can require a fresh context. Check the pending message before confirming.
+
 ## Interpret a check
 
 Each runtime shows **Unchecked** until the daemon has a result for its current settings. The daemon keeps the last **Passed** or **Failed** result across page reloads and restarts in the account's private `~/.agent-gateway/runtime-checks.json`. Changes to other runtimes leave that result intact. Run **Check** again after updating the program or its execution environment.

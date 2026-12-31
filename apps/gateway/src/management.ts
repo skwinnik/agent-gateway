@@ -2,7 +2,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { isIPv4 } from "node:net";
 import { ZodError } from "zod";
 import { asset } from "./assets";
-import { snapshots } from "./events";
+import { Coordinator } from "./coordinator";
+import { snapshots, conversationStreams } from "./events";
 import { openapi } from "./openapi";
 import { api, failures, maxBodyBytes, runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import {
@@ -77,7 +78,7 @@ const resourceRoutes = (Object.keys(resources) as (keyof typeof resources)[]).ma
   return {
     operation,
     route,
-    pattern: new RegExp("^" + route.path.replace(/\{\w+\}/, "([^/]+)") + "$"),
+    pattern: new RegExp("^" + route.path.replace(/\{\w+\}/g, "([^/]+)") + "$"),
   };
 });
 
@@ -86,10 +87,22 @@ function demoReply(text: string) {
   return `**Simulated reply**\n\nReceived ${count} character${count === 1 ? "" : "s"}. This demo saved your message without contacting the daemon or running a model.`;
 }
 
-export function management(daemons: Daemons, store: Store, remote: RemoteCall) {
+export function management(
+  daemons: Daemons,
+  store: Store,
+  remote: RemoteCall,
+  sessions = new Coordinator(store, (id) => !!daemons.registration(id)),
+) {
   const { history } = store;
   const bindings = new Bindings(daemons, store.history, remote);
   const streams = snapshots(daemons);
+  const chats = conversationStreams(store, sessions);
+  const daemonChanged = daemons.onChange;
+  daemons.onChange = () => {
+    daemonChanged?.();
+    chats.refresh();
+  };
+  sessions.changed = () => chats.refresh();
   const server = createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -116,7 +129,52 @@ export function management(daemons: Daemons, store: Store, remote: RemoteCall) {
           "input" in route
             ? await readJson(req, "maxBytes" in route ? route.maxBytes : maxBodyBytes)
             : undefined;
+        const turnId = route.path.includes("{turnId}") ? resourceId.parse(match[2]) : "";
         switch (operation) {
+          case "enqueueMessage":
+            sessions.enqueue(id, resources.enqueueMessage.input.parse(body));
+            res.writeHead(204).end();
+            return;
+          case "removeQueuedMessage":
+            store.turns.removeQueued(id, resourceId.parse(match[2]));
+            res.writeHead(204).end();
+            return;
+          case "resumeQueue":
+            return json(res, 202, sessions.resumeQueue(id, resourceId.parse(match[2])));
+          case "submitTurn": {
+            const { requestId, text } = resources.submitTurn.input.parse(body);
+            const { created, turn } = sessions.submit(id, requestId, text);
+            return json(res, created ? 202 : 200, turn);
+          }
+          case "listTurns": {
+            const { snapshot } = history.conversation(id);
+            const queue = store.turns.queue(id);
+            return json(res, 200, {
+              ...(queue.length && { queue }),
+              turns: store.turns.list(id),
+              availability: sessions.availability(snapshot.daemonId),
+            });
+          }
+          case "getTurn":
+            return json(res, 200, store.turns.view(store.turns.scoped(id, turnId)));
+          case "continueTurn":
+            resources.continueTurn.input.parse(body);
+            return json(res, 202, sessions.confirm(id, turnId));
+          case "decidePermission":
+            return json(
+              res,
+              202,
+              sessions.decide(
+                id,
+                turnId,
+                resourceId.parse(match[3]),
+                resources.decidePermission.input.parse(body).optionId,
+              ),
+            );
+          case "cancelTurn":
+            return json(res, 202, store.turns.cancel(id, turnId));
+          case "conversationEvents":
+            return chats.subscribe(id, res);
           case "sendMessage":
             return json(
               res,
@@ -231,5 +289,14 @@ export function management(daemons: Daemons, store: Store, remote: RemoteCall) {
       fail(500);
     }
   });
-  return Object.assign(server, { endStreams: () => streams.close() });
+  let closed = false;
+  function endStreams() {
+    if (closed) return;
+    closed = true;
+    streams.close();
+    chats.close();
+    sessions.close();
+  }
+  server.once("close", endStreams);
+  return Object.assign(server, { endStreams });
 }

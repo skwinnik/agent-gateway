@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 import type { ServerResponse } from "node:http";
 import { expect, test, vi } from "vite-plus/test";
 import { Daemons } from "./daemons";
-import { snapshots } from "./events";
+import { Coordinator } from "./coordinator";
+import { snapshots, conversationStreams } from "./events";
 import { Store } from "./store";
 
 test("two subscribers see one snapshot per delete, including the last pending record", ({
@@ -83,4 +84,39 @@ test("slow consumers are dropped independently and shutdown clears keepalives", 
   streams.close();
   expect(last.end).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
+});
+test("conversation subscriptions register before the first write and drop slow observers", () => {
+  const store = new Store(":memory:");
+  const host = store.create("Work");
+  const agent = store.history.createAgent({
+    daemonId: host.daemonId,
+    name: "A",
+    runtimeId: "work",
+    workspace: "/app",
+  });
+  const { conversationId: id } = store.history.createConversation(agent.agentId);
+  const sessions = new Coordinator(store, () => false);
+  const streams = conversationStreams(store, sessions);
+  const sub = () =>
+    Object.assign(new EventEmitter(), {
+      writeHead: vi.fn(),
+      write: vi.fn(),
+      end: vi.fn(),
+      destroy: vi.fn(),
+      writableNeedDrain: false,
+    });
+  const slow = sub(),
+    fast = sub();
+  slow.write.mockImplementationOnce(() => store.history.send(id, "concurrent", () => "demo"));
+  streams.subscribe(id, slow as unknown as ServerResponse);
+  expect(slow.write).toHaveBeenCalledTimes(2);
+  streams.subscribe(id, fast as unknown as ServerResponse);
+  slow.writableNeedDrain = true;
+  store.history.send(id, "next", () => "demo");
+  expect(slow.destroy).toHaveBeenCalledOnce();
+  expect(fast.write).toHaveBeenCalledTimes(2);
+  streams.close();
+  expect(fast.end).toHaveBeenCalledOnce();
+  sessions.close();
+  store.close();
 });

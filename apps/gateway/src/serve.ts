@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { administer } from "./admin";
+import { Coordinator } from "./coordinator";
 import { attach } from "./endpoint";
 import { management, loopback } from "./management";
 import { shareCertificate } from "./certificate";
@@ -73,10 +74,15 @@ export async function serve(dir: string, config: ReturnType<typeof options>) {
     (id) => connections.registration(id),
     config.localDaemon,
   );
+  const sessions: Coordinator = new Coordinator(
+    admin.store,
+    (id) => !!connections.registration(id),
+  );
   const connections = attach(wss, new URL(config.url).pathname, admin.store, {
+    sessions,
     changed: () => admin.daemons.onChange?.(),
   });
-  const http = management(admin.daemons, admin.store, connections.call);
+  const http = management(admin.daemons, admin.store, connections.call, sessions);
   let local: ReturnType<typeof shareCertificate>;
   function close() {
     http.endStreams();

@@ -6,6 +6,21 @@ Give the dashboard and external management clients the same durable, observable 
 
 ## ADDED Requirements
 
+### Requirement: Queue follow-up messages
+
+The gateway SHALL persist each conversation's waiting messages in order, identify them by request ID and expose them in turn lists and conversation events. After a successful completion it MUST admit only the first waiting message, check normal live turn access and remove it atomically with admission. Stop, failure and uncertain outcomes MUST pause automatic dispatch. A permanent conversation lock MUST discard waiting messages.
+
+#### Scenario: Queue follow-ups and leave the chat
+
+- **WHEN** the operator posts two messages to `/queue` during a live turn and closes the dashboard
+- **THEN** the gateway sends each once, in order, as the preceding turn completes normally
+
+#### Scenario: Review the queue after stopping
+
+- **WHEN** the operator stops a turn with waiting messages
+- **THEN** the operator can delete a waiting request or explicitly resume from the current first request
+- **AND** a stale resume request cannot start a removed message or its successor
+
 ### Requirement: Accept a live Web turn
 
 Under `/api/v1/conversations/{conversationId}`, `POST /turns` SHALL accept exactly a client-generated UUIDv4 `requestId` and `text` with the limits of `system/conversation-api`. It MUST check Web access, the original revision, agent availability, permanent locks and daemon execution support. Acceptance SHALL atomically save the user message, initial title if needed, activity and pending turn before dispatch, returning HTTP 202 with the turn.

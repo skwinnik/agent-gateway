@@ -12,7 +12,13 @@
 
 ### Requirement: Send live messages from Web chats
 
-The thread SHALL identify the agent and source, make the execution host, runtime and workspace visible before sending and explain that the agent can use provider resources and modify files. Enter MUST send one text turn through `system/turn-api` and Shift+Enter MUST insert a line break. Creating, browsing or reopening a chat MUST NOT start a program or send history.
+The thread SHALL identify the agent and source, make the execution host, runtime and workspace visible before sending and explain that the agent can use provider resources and modify files. Enter MUST submit one message through `system/turn-api`, queuing it when a turn is active or messages are waiting. Shift+Enter MUST insert a line break. Creating, browsing or reopening a chat MUST NOT start a program or send history.
+
+#### Scenario: Write while the agent is working
+
+- **WHEN** the operator types during a turn and presses Enter
+- **THEN** the message appears in that chat's ordered queue and the input clears for the next draft
+- **AND** the operator can remove a waiting message, stop the current turn or keep editing a new draft without interrupting the reply
 
 #### Scenario: First real send in an older chat
 

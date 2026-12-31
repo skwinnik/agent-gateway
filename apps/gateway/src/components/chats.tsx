@@ -3,13 +3,13 @@ import { ArrowLeft, LockKeyhole, Plus, Search } from "lucide-react";
 import { client } from "../client";
 import { chatLink, useNavigation } from "../navigation";
 import { useResource } from "../hooks/use-resource";
-import type { Agent, Filters, Summary, Conversation } from "../resources";
-import { ChatFilter } from "./chat-filter";
+import type { Snapshot, Agent, Filters, Summary, Conversation } from "../resources";
 import { ChatLayout } from "./chat-layout";
 import { Transcript } from "./transcript";
 import { ChatMenu } from "./chat-menu";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Select } from "./ui/select";
 import { ChatListSkeleton, FieldSkeleton, HistorySkeleton, Skeleton } from "./loading";
 import { Details, isWritable, Locked, sourceLabel } from "./chat-details";
 import {
@@ -21,7 +21,6 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 
-const select = "h-9 min-w-0 rounded-lg border border-input bg-white px-2 text-sm";
 const emptyList = {
   active: "No current chats",
   "read-only": "No read-only chats",
@@ -81,12 +80,15 @@ function NewChat({
       }}
     >
       <DialogContent
-        className="max-h-[92svh] overflow-y-auto p-6 sm:max-w-md"
+        className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6 sm:max-w-md"
         showCloseButton={!pending}
       >
         <DialogHeader>
           <DialogTitle className="text-xl font-semibold">New chat</DialogTitle>
-          <DialogDescription>Start a Web chat with simulated replies.</DialogDescription>
+          <DialogDescription>
+            Creating a chat runs nothing. Sending a message runs the agent on its host and may
+            change files or incur provider charges.
+          </DialogDescription>
         </DialogHeader>
         {failed ? (
           <p role="alert">
@@ -110,21 +112,20 @@ function NewChat({
           </p>
         ) : (
           <>
-            <label className="grid min-w-0 gap-2 font-medium">
+            <label className="grid grid-cols-1 gap-2 font-medium">
               Agent
-              <select
-                aria-label="Agent"
-                className={select}
-                value={id}
-                onChange={(e) => setId(e.target.value)}
-              >
-                <option value="">Select an agent</option>
-                {choices.map((a) => (
-                  <option key={a.agentId} value={a.agentId}>
-                    {a.name} · {a.agentId.slice(0, 8)} · {a.runtimeId} · {a.workspace}
-                  </option>
-                ))}
-              </select>
+              <Select
+                label="Agent"
+                placeholder="Select an agent"
+                disabled={pending}
+                value={agent?.agentId}
+                options={choices.map((a) => ({
+                  value: a.agentId,
+                  label: a.name,
+                  detail: `${a.agentId.slice(0, 8)} · ${a.runtimeId} · ${a.workspace}`,
+                }))}
+                onChange={setId}
+              />
             </label>
             {agent && (
               <div className="grid gap-1 rounded-lg border bg-muted/50 p-3 text-xs wrap-anywhere">
@@ -203,7 +204,7 @@ function ChatRow({
 }
 
 function Thread({
-  chat,
+  chat: initial,
   failed,
   reload,
   changed,
@@ -219,6 +220,30 @@ function Thread({
   refresh: () => void;
   start: (agentId: string) => void;
 }) {
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [disconnected, setDisconnected] = useState(false);
+  const [epoch, setEpoch] = useState(0);
+  const id = initial?.conversationId;
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    const stop = client.watchConversation(
+      id,
+      (data) => {
+        if (!active || data.conversationId !== id) return;
+        setSnapshot(data);
+        setDisconnected(false);
+      },
+      () => {
+        if (active) setDisconnected(true);
+      },
+    );
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [id, epoch]);
+  const chat = snapshot?.conversation ?? initial;
   return (
     <section aria-label="Conversation" className="flex h-full min-w-0 flex-1 flex-col">
       <div className="flex min-h-17 items-center gap-3 border-b px-4 py-3 sm:px-6">
@@ -245,7 +270,7 @@ function Thread({
         {chat && <Details chat={chat} />}
         {chat && <ChatMenu chat={chat} changed={changed} />}
       </div>
-      {failed ? (
+      {failed && !chat ? (
         <p className="p-5" role="alert">
           Could not open this chat.{" "}
           <Button onClick={reload} variant="outline">
@@ -256,7 +281,16 @@ function Thread({
         <HistorySkeleton />
       ) : (
         <>
-          <Transcript chat={chat} reload={reload} refresh={refresh} />
+          <Transcript
+            chat={chat}
+            snapshot={snapshot}
+            disconnected={disconnected}
+            reload={async () => {
+              setEpoch((n) => n + 1);
+              await reload();
+            }}
+            refresh={refresh}
+          />
           {!isWritable(chat) && <Locked chat={chat} start={() => start(chat.agentId)} />}
         </>
       )}
@@ -349,18 +383,20 @@ export function Chats() {
             />
           </label>
           <div className="-mt-2 grid grid-cols-2 gap-2">
-            <ChatFilter
+            <Select
               label="Filter by agent"
-              all="All agents"
-              value={agentId}
-              options={Array.from(names, ([value, label]) => ({
-                value,
-                label,
-                detail: value.slice(0, 8),
-              }))}
-              onChange={(agentId) => change({ agentId })}
+              value={agentId ?? "all"}
+              options={[
+                { value: "all", label: "All agents" },
+                ...Array.from(names, ([value, label]) => ({
+                  value,
+                  label,
+                  detail: value.slice(0, 8),
+                })),
+              ]}
+              onChange={(next) => change({ agentId: next === "all" ? undefined : next })}
             />
-            <ChatFilter
+            <Select
               label="Filter by status"
               value={view}
               options={[

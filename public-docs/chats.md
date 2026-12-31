@@ -1,24 +1,70 @@
-# Test and review chats
+# Run and review chats
 
-Open [Chats](http://127.0.0.1:8080/#/chats) to review history or test a
-[gateway agent](agents.md). **Demo replies are simulated.** The gateway
-stores messages and workspace paths, and anyone with management access can
-read them. Use sample text without secrets.
+Open [Chats](http://127.0.0.1:8080/#/chats) to work with a [gateway agent](agents.md).
+**Sending a message runs the configured program on the host.** It can change
+files with the daemon account's permissions and incur provider charges.
+Anyone with management access can read messages, paths and tool requests
+and make decisions. Keep secrets out of the conversation.
 
 ## Start a Web chat
 
-1. Choose **New chat**. Select an available agent and check the daemon ID,
-   runtime and workspace. If none are available, [add or repair an agent](agents.md).
-2. Choose **Start chat**. Each chat has a separate history, even for the same
-   agent. The gateway assigns **Web** as its source.
-3. Type a message. Use Shift+Enter for a line break and Enter or **Send message**
-   to submit. The gateway saves your message and the complete simulated reply
-   together, then displays the reply progressively. No program or model runs.
+1. Choose **New chat** or use the icon on an agent's row. Select an available
+   agent and check the daemon ID, runtime and workspace.
+2. Choose **Start chat**. Creating or opening a chat runs nothing. Each chat
+   has separate history and agent context, even for the same agent.
+3. Check **Web**, the original host, runtime and workspace above the messages.
+   After an upgrade, earlier **Demo** replies stay labeled. The next send is
+   live. The agent receives only the new message.
+4. Type a message. Use Shift+Enter for a line break and Enter or **Send message**
+   to submit. Watch the reply and tool activity.
 
-You can also select the **New chat** icon on an available agent's row.
-A temporary disconnect does not prevent demo messages. If a send fails or
-you lose the reply, reopen the chat and check the latest messages before
-sending again.
+## Queue follow-up messages
+
+While the agent is working, press Enter or choose **Queue message** to save
+the next message. The gateway sends one message at a time in the order shown
+above the input. It continues even if you switch chats or close the tab.
+Use the **×** beside a waiting message to remove it before it starts.
+
+After **Stop**, a failure, a refusal or a limit, review the result and choose
+**Resume queue** when ready. If a chat becomes permanently read-only, the
+gateway discards its waiting messages.
+
+## Review a tool or stop work
+
+Read each permission request separately. Check the operation, full command
+and paths. Invisible control characters appear as Unicode escapes. Check
+the scope before choosing. **Allow once** and **Reject once** apply to this
+request. **Always allow** and **Always reject** can affect later requests.
+The agent controls how it remembers a persistent choice. If you cannot
+verify the request, reject it or stop the turn. Choices expire after five
+minutes. A permission prompt does not sandbox the agent.
+
+Choose **Stop** while the agent is working or waiting. This closes open
+decisions. Wait for the actual result. A normal completion can arrive while
+the turn is stopping. Stop cannot undo earlier changes. A refusal or limit
+ends that turn without an automatic retry.
+
+## Recover after an interruption
+
+Closing a tab or leaving a chat keeps the turn running. Reopen it for the
+latest saved text and result. If a submission response was lost, check
+the thread before sending again.
+
+- **Host offline** — reconnect the daemon. If the host lacks live support,
+  upgrade the daemon. No message is queued while the host is unavailable.
+- **Provider authentication required** — [configure access on the host](runtimes.md#prepare-a-runtime-for-live-chats).
+  A passed runtime check alone cannot establish provider access.
+- **Reconnecting** — allow up to a minute for the original daemon to restore
+  progress. For **Outcome unknown**, check the workspace and provider records.
+  The agent might have acted even if the reply is incomplete.
+- **Start with fresh context?** — the program cannot restore its previous
+  session. The pending message is still unsent. Choose **Start fresh and send**
+  to send only that message. The chat marks where the new context begins.
+  Older messages stay visible here. They are never forwarded or summarized.
+  Choose **Cancel** or let the choice expire to leave the message unsent.
+
+See [live API operations](management-api.md#run-a-live-turn) to observe the
+same chat from another client.
 
 ## Find a conversation
 

@@ -251,3 +251,30 @@ test("rotation and failed chat invalidation preserve the host binding and creden
   expect(store.authenticate(credentials).daemonId).toBe(daemonId);
   expect(store.redeem(pending).daemonId).toBe(daemonId);
 });
+test("execution migration preserves locked archived Demo history and never invents sessions", () => {
+  const { token, daemonId } = store.create("Host");
+  const credentials = store.redeem(token);
+  const agent = store.history.createAgent({
+    daemonId,
+    name: "A",
+    runtimeId: "work",
+    workspace: "/app",
+  });
+  const { conversationId } = store.history.createConversation(agent.agentId);
+  store.history.send(conversationId, "first", () => "demo");
+  store.history.updateConversation(conversationId, { archived: true });
+  store.history.deleteAgent(agent.agentId);
+  const original = store.history.conversation(conversationId);
+  store.close();
+  db.exec(
+    "DROP TABLE turnPermissions; DROP TABLE turnTools; DROP TABLE turnMessages; DROP TABLE turns; DROP TABLE agentSessions; DROP TABLE conversationCursors;",
+  );
+  for (let i = 0; i < 3; i++) {
+    store = new Store(path, () => now);
+    expect(store.authenticate(credentials)).toMatchObject({ daemonId });
+    expect(store.history.conversation(conversationId)).toEqual(original);
+    expect(db.prepare("SELECT * FROM agentSessions").all()).toEqual([]);
+    expect(db.prepare("SELECT * FROM turns").all()).toEqual([]);
+    if (i < 2) store.close();
+  }
+});

@@ -4,7 +4,14 @@ import { createServer } from "node:https";
 import { once, EventEmitter } from "node:events";
 import { join } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
-import { runtimeProtocol, subprotocol, codes, type Request } from "@agent-gateway/protocol";
+import {
+  sessionsProtocol,
+  supportsRuntimes,
+  runtimeProtocol,
+  subprotocol,
+  codes,
+  type Request,
+} from "@agent-gateway/protocol";
 import { testHost } from "./runtimes/test-host";
 import { listenForRuntimes, register } from "./daemon-loop";
 import { expect, test, vi } from "vite-plus/test";
@@ -85,7 +92,7 @@ test("diagnostics use only local messages for gateway and unexpected errors", as
   await expect(reply({ error })).rejects.toEqual(new Rejection("invalidToken"));
   expect(diagnostic(new Error("private token"))).not.toContain("private");
 });
-test.each(["early", "legacy", "extended"])(
+test.each(["early", "legacy", "extended", "sessions", "earlySession", "enroll"])(
   "real WSS %s peer, including requests adjacent to the acknowledgment",
   async (scenario) => {
     const host = testHost();
@@ -115,7 +122,10 @@ test.each(["early", "legacy", "extended"])(
     const wss = new WebSocketServer({
       server,
       handleProtocols: (offers) => {
-        expect([...offers]).toEqual([runtimeProtocol, subprotocol]);
+        expect([...offers]).toEqual(
+          scenario === "enroll" ? [subprotocol] : [sessionsProtocol, runtimeProtocol, subprotocol],
+        );
+        if (scenario.includes("Session") || scenario === "sessions") return sessionsProtocol;
         const supported = scenario === "legacy" ? "agent-gateway.v1.agents" : runtimeProtocol;
         return offers.has(supported) ? supported : subprotocol;
       },
@@ -142,7 +152,15 @@ test.each(["early", "legacy", "extended"])(
           result: { daemonId: credentials.daemonId },
         });
         if (rpc.method === "daemon.auth") return ws.send(ack);
-        if (scenario !== "early") ws.send(ack);
+        if (scenario !== "early" && scenario !== "earlySession") ws.send(ack);
+        if (ws.protocol === sessionsProtocol)
+          ws.send(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              method: "sessions.hello",
+              params: { daemonId: credentials.daemonId, generation: 1 },
+            }),
+          );
         if (scenario !== "legacy") ws.send(JSON.stringify(runtime));
       }),
     );
@@ -155,23 +173,35 @@ test.each(["early", "legacy", "extended"])(
       { url: "wss://localhost:" + address.port, headers: [] },
       signal,
       ca,
-      true,
+      scenario !== "enroll",
     );
     try {
-      expect(ws.protocol).toBe(scenario === "legacy" ? subprotocol : runtimeProtocol);
+      if (scenario === "enroll") {
+        expect(ws.protocol).toBe(subprotocol);
+        return;
+      }
+      expect(ws.protocol).toBe(
+        scenario === "sessions" || scenario === "earlySession"
+          ? sessionsProtocol
+          : scenario === "legacy"
+            ? subprotocol
+            : runtimeProtocol,
+      );
       writeFileSync(host.runtimes, "invalid", { mode: 0o600 });
+      const receive = vi.fn();
       const ready = vi.fn(() => {
-        if (ws.protocol === runtimeProtocol) listenForRuntimes(ws, host, signal);
+        if (supportsRuntimes(ws.protocol)) listenForRuntimes(ws, host, signal, receive);
       });
-      if (scenario === "early") {
+      if (scenario === "early" || scenario === "earlySession") {
         await expect(register(ws, credentials, ready)).rejects.toThrow("lost");
         expect(ready).not.toHaveBeenCalled();
       } else await register(ws, credentials, ready);
-      if (scenario === "extended")
+      if (scenario === "extended" || scenario === "sessions")
         await expect
           .poll(() => observed[0])
           .toMatchObject({ id: runtime.id, error: { data: "invalid_config" } });
       else expect(observed).toEqual([]);
+      expect(receive).toHaveBeenCalledTimes(scenario === "sessions" ? 1 : 0);
     } finally {
       ws.terminate();
       wss.close();

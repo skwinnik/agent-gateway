@@ -58,16 +58,46 @@ export class History {
     private now: () => number,
   ) {}
 
+  private notices = new Map<string, string | undefined>();
+  onChange?: (id: string, turnId?: string) => void;
+  onLock?: (id: string) => void;
+  onCancel?: (turnId: string) => void;
+  private cancellations = new Set<string>();
+  cancelAfterCommit(turnId: string) {
+    this.cancellations.add(turnId);
+  }
+  cursor(id: string) {
+    return Number(
+      this.db.prepare("SELECT cursor FROM conversationCursors WHERE conversationId=?").get(id)
+        ?.cursor ?? 0,
+    );
+  }
+  changed(id: string, turnId?: string) {
+    // Coalesce metadata and execution changes in the same transaction.
+    if (!this.notices.has(id))
+      this.db
+        .prepare(`INSERT INTO conversationCursors VALUES(?,1)
+      ON CONFLICT(conversationId) DO UPDATE SET cursor=cursor+1`)
+        .run(id);
+    this.notices.set(id, turnId);
+  }
   transaction<T>(write: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
+    let result: T;
+    this.notices.clear();
+    this.cancellations.clear();
     try {
-      const result = write();
+      result = write();
       this.db.exec("COMMIT");
-      return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    const notices = [...this.notices],
+      cancel = [...this.cancellations];
+    for (const turn of cancel) this.onCancel?.(turn);
+    for (const [id, turn] of notices) this.onChange?.(id, turn);
+    return result;
   }
 
   private timestamp() {
@@ -110,6 +140,15 @@ export class History {
   }
 
   private lock(id: string, reason: Lock) {
+    for (const chat of this.db
+      .prepare(
+        "SELECT conversationId FROM conversations WHERE agentId=? AND readOnlyReason IS NULL",
+      )
+      .all(id)) {
+      const key = String(chat.conversationId);
+      this.onLock?.(key);
+      this.changed(key);
+    }
     this.db
       .prepare(
         "UPDATE conversations SET readOnlyReason = ? WHERE agentId = ? AND readOnlyReason IS NULL",
@@ -143,6 +182,10 @@ export class History {
           this.timestamp(),
           a.agentId,
         );
+      for (const row of this.db
+        .prepare("SELECT conversationId FROM conversations WHERE agentId=?")
+        .all(a.agentId))
+        this.changed(String(row.conversationId));
       return this.agent(a.agentId);
     });
   }
@@ -275,51 +318,51 @@ export class History {
           this.timestamp(),
           id,
         );
-      return this.conversation(id);
+      const chat = this.conversation(id);
+      this.changed(id);
+      return chat;
     });
+  }
+
+  writable(id: string) {
+    const chat = this.db
+      .prepare(`SELECT c.source, (${writable}) AS canSend, c.daemonId,c.environmentRevision,c.runtimeId,c.workspace
+      ${joinAgents} WHERE c.conversationId=?`)
+      .get(id);
+    if (!chat) throw new HistoryError("conversation_not_found");
+    if (chat.source !== "web") throw new HistoryError("source_read_only");
+    if (!chat.canSend) throw new HistoryError("conversation_read_only");
+    return chat as Binding & { environmentRevision: number };
+  }
+
+  append(id: string, role: Message["role"], text: string, simulated = false): Message {
+    const message = { messageId: randomUUID(), role, text, simulated, createdAt: this.timestamp() };
+    this.db
+      .prepare(`INSERT INTO messages(messageId,conversationId,sequence,role,text,simulated,createdAt)
+      SELECT ?,?,coalesce(max(sequence),0)+1,?,?,?,? FROM messages WHERE conversationId=?`)
+      .run(message.messageId, id, role, text, Number(simulated), message.createdAt, id);
+    const title =
+      role === "user"
+        ? Array.from(text.replace(/[\s\p{Cc}]+/gu, " ").trim())
+            .slice(0, 64)
+            .join("")
+        : null;
+    this.db
+      .prepare(
+        "UPDATE conversations SET title=coalesce(title,?),lastActivityAt=? WHERE conversationId=?",
+      )
+      .run(title, message.createdAt, id);
+    return message;
   }
 
   send(id: string, text: string, respond: (text: string) => string) {
     return this.transaction(() => {
-      const chat = this.db
-        .prepare(`SELECT c.source, (${writable}) AS canSend,
-        (SELECT coalesce(max(sequence),0) FROM messages WHERE conversationId=c.conversationId) AS last
-        ${joinAgents} WHERE c.conversationId=?`)
-        .get(id);
-      if (!chat) throw new HistoryError("conversation_not_found");
-      if (chat.source !== "web") throw new HistoryError("source_read_only");
-      if (!chat.canSend) throw new HistoryError("conversation_read_only");
-      const createdAt = this.timestamp();
+      this.writable(id);
       const messages: [Message, Message] = [
-        { messageId: randomUUID(), role: "user", text, simulated: false, createdAt },
-        {
-          messageId: randomUUID(),
-          role: "assistant",
-          text: respond(text),
-          simulated: true,
-          createdAt,
-        },
+        this.append(id, "user", text),
+        this.append(id, "assistant", respond(text), true),
       ];
-      const insert = this.db.prepare(`INSERT INTO messages
-        (messageId,conversationId,sequence,role,text,simulated,createdAt) VALUES (?,?,?,?,?,?,?)`);
-      for (const [index, m] of messages.entries())
-        insert.run(
-          m.messageId,
-          id,
-          Number(chat.last) + index + 1,
-          m.role,
-          m.text,
-          Number(m.simulated),
-          createdAt,
-        );
-      const title = Array.from(text.replace(/[\s\p{Cc}]+/gu, " ").trim())
-        .slice(0, 64)
-        .join("");
-      this.db
-        .prepare(
-          "UPDATE conversations SET title=coalesce(title,?),lastActivityAt=? WHERE conversationId=?",
-        )
-        .run(title, createdAt, id);
+      this.changed(id);
       return { messages };
     });
   }

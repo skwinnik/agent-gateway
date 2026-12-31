@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { client, ManagementError } from "../client";
-import type { Agent, Conversation } from "../resources";
+import type { Agent, Conversation, Turn, Snapshot } from "../resources";
 import { Chats } from "./chats";
 import { chatLink } from "../navigation";
 
@@ -58,7 +58,46 @@ function open(id?: string) {
   navigate(chatLink(id));
   render(createElement(Chats));
 }
+const watchers = new Map<string, (data: Snapshot) => void>();
+function publish(
+  conversation: Conversation,
+  turns: Turn[] = [],
+  availability: Snapshot["availability"] = "available",
+  queue: Snapshot["queue"] = [],
+) {
+  const conversationId = conversation.conversationId;
+  act(() =>
+    watchers.get(conversationId)?.({
+      conversationId,
+      conversation,
+      turns,
+      queue,
+      availability,
+      cursor: 1,
+    }),
+  );
+}
 beforeEach(() => {
+  watchers.clear();
+  vi.spyOn(client, "watchConversation").mockImplementation((id, receive) => {
+    watchers.set(id, receive);
+    void vi
+      .mocked(client.getConversation)
+      .mock.results.at(-1)
+      ?.value.then((conversation: Conversation) =>
+        receive({
+          conversationId: id,
+          conversation,
+          turns: [],
+          availability: "available",
+          cursor: 0,
+        }),
+      );
+    return () => {
+      watchers.delete(id);
+    };
+  });
+  vi.spyOn(client, "listTurns").mockResolvedValue({ availability: "available", turns: [] });
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
   vi.spyOn(client, "listConversations").mockResolvedValue({ conversations: [chat, other] });
   vi.spyOn(client, "getConversation").mockImplementation(async (id) =>
@@ -196,8 +235,14 @@ test("New chat offers available agents only and starts independent threads", asy
   for (const record of [chat, other]) {
     fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getAllByRole("option")).toHaveLength(2);
-    fireEvent.change(dialog.getByLabelText("Agent"), { target: { value: agent.agentId } });
+    expect(dialog.getByText(/provider charges/)).toBeTruthy();
+    const picker = dialog.getByRole("combobox", { name: "Agent" });
+    expect(picker.textContent).toBe("Select an agent");
+    fireEvent.pointerDown(picker, { button: 0, pointerType: "mouse" });
+    const list = within(await screen.findByRole("listbox"));
+    expect(list.getAllByRole("option")).toHaveLength(1);
+    fireEvent.click(list.getByRole("option", { name: /Developer.*work · \/app/ }));
+    expect(picker.textContent).toBe(agent.name);
     expect(dialog.getByText("work · /app")).toBeTruthy();
     fireEvent.click(dialog.getByText("Start chat"));
     await waitFor(() => expect(location.hash).toContain(record.conversationId));
@@ -237,30 +282,198 @@ function submit(input: HTMLElement) {
   fireEvent.keyDown(input, { key: "Enter" });
 }
 
-test("Shift+Enter retains input, Enter sends once and switching cancels the demo reveal", async () => {
-  const send = vi.spyOn(client, "sendMessage").mockImplementation(async () => {
-    vi.mocked(client.getConversation).mockImplementation(async (id) =>
-      id === chat.conversationId ? saved : other,
-    );
-    return { messages: [...pair] };
-  });
+const turn: Turn = {
+  turnId: crypto.randomUUID(),
+  requestId: crypto.randomUUID(),
+  conversationId: chat.conversationId,
+  userMessageId: pair[0].messageId,
+  messageIds: pair.map((m) => m.messageId),
+  state: "running",
+  stopReason: null,
+  failure: null,
+  createdAt: now,
+  updatedAt: now,
+  finishedAt: null,
+  permissions: [],
+  tools: [],
+  freshContext: false,
+  choiceBy: null,
+  reconnecting: false,
+  promptAuthorized: true,
+};
+test("the composer takes focus on open, after a reply and when switching chats", async () => {
   open(chat.conversationId);
   const input = await screen.findByLabelText("Message");
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  publish(saved, [turn]);
+  expect(screen.getByLabelText("Message")).toBe(input);
+  expect(document.activeElement).toBe(input);
+  publish(saved, [{ ...turn, state: "stopped", finishedAt: now }]);
+  const next = await screen.findByLabelText("Message");
+  await waitFor(() => expect(document.activeElement).toBe(next));
+  expect(next.getAttribute("placeholder")).toBe("Message the live agent…");
+  screen.getByRole("link", { name: /Build/ }).focus();
+  navigate(chatLink(other.conversationId));
+  await screen.findByRole("heading", { name: "Build" });
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Message")));
+});
+
+test("typing during submission and streaming keeps the draft until an explicit send", async () => {
+  let accept!: (turn: Turn) => void;
+  const response = new Promise<Turn>((resolve) => {
+    accept = resolve;
+  });
+  const send = vi.spyOn(client, "submitTurn").mockReturnValueOnce(response).mockResolvedValue(turn);
+  const stop = vi.spyOn(client, "cancelTurn").mockResolvedValue(turn);
+  open(chat.conversationId);
+  const input = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await waitFor(() => expect(input.disabled).toBe(false));
+  submit(input);
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  expect(input.disabled).toBe(false);
+  fireEvent.change(input, { target: { value: "next" } });
+  expect(input.value).toBe("next");
+  await act(async () => accept(turn));
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+  publish({ ...saved, messages: [pair[0]], messageCount: 1 }, [turn]);
+  fireEvent.change(input, { target: { value: "next\nquestion" } });
+  input.setSelectionRange(4, 4);
+  publish(saved, [turn]);
+  expect(input.selectionStart).toBe(4);
+  expect(stop).not.toHaveBeenCalled();
+  publish(saved, [{ ...turn, state: "stopped", stopReason: "end_turn", finishedAt: now }]);
+  expect(screen.getByLabelText("Message")).toBe(input);
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("next\nquestion");
+  expect(input.selectionStart).toBe(4);
+  expect(send).toHaveBeenCalledOnce();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send).toHaveBeenLastCalledWith(chat.conversationId, expect.any(String), "next\nquestion");
+});
+
+test("Enter queues messages in order while the agent runs and Shift+Enter stays in the draft", async () => {
+  const post = vi.spyOn(client, "enqueueMessage").mockResolvedValue();
+  const resume = vi.spyOn(client, "resumeQueue").mockResolvedValue(turn);
+  const remove = vi.spyOn(client, "removeQueuedMessage").mockResolvedValue();
+  const send = vi.spyOn(client, "submitTurn").mockResolvedValue(turn);
+  const stop = vi.spyOn(client, "cancelTurn");
+  open(chat.conversationId);
+  const input = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  publish(saved, [turn]);
+  fireEvent.change(input, { target: { value: "one" } });
+  expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(true);
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(input.value).toBe("one");
+  expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.change(input, { target: { value: "two\nmore" } });
+  fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  const queue = post.mock.calls.map(([, message]) => message);
+  expect(queue.map((m) => m.text)).toEqual(["one", "two\nmore"]);
+  expect(queue[0].requestId).not.toBe(queue[1].requestId);
+  expect(send).not.toHaveBeenCalled();
+  expect(stop).not.toHaveBeenCalled();
+  publish(saved, [turn], "available", queue);
+  const list = within(screen.getByRole("region", { name: "Message queue" }));
+  expect(list.getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.click(list.getByRole("button", { name: "Remove queued message 1" }));
+  await waitFor(() =>
+    expect(remove).toHaveBeenCalledExactlyOnceWith(chat.conversationId, queue[0].requestId),
+  );
+  publish(saved, [{ ...turn, state: "failed", finishedAt: now }], "available", [queue[1]]);
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Resume queue" }));
+  await waitFor(() =>
+    expect(resume).toHaveBeenCalledExactlyOnceWith(chat.conversationId, queue[1].requestId),
+  );
+});
+
+test("stopping an active turn does not send or discard the next message", async () => {
+  const send = vi.spyOn(client, "submitTurn");
+  const stop = vi.spyOn(client, "cancelTurn").mockResolvedValue(turn);
+  open(chat.conversationId);
+  const input = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  publish(saved, [turn]);
+  fireEvent.change(input, { target: { value: "keep me" } });
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  await waitFor(() =>
+    expect(stop).toHaveBeenCalledExactlyOnceWith(chat.conversationId, turn.turnId),
+  );
+  publish(saved, [{ ...turn, state: "cancelling" }]);
+  expect(input.disabled).toBe(false);
+  fireEvent.change(input, { target: { value: "keep me too" } });
+  publish(saved, [{ ...turn, state: "stopped", stopReason: "cancelled", finishedAt: now }]);
+  expect(input.value).toBe("keep me too");
+  expect(screen.getByLabelText("Send message").hasAttribute("disabled")).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("typing returns to the composer without interrupting search or shortcuts", async () => {
+  open(chat.conversationId);
+  const input = await screen.findByLabelText("Message");
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  input.blur();
+  fireEvent.keyDown(document.body, { key: "f", metaKey: true });
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(document.activeElement).toBe(input);
+  input.blur();
+  fireEvent.focus(window);
+  expect(document.activeElement).toBe(input);
+  const search = screen.getByLabelText("Search chats");
+  search.focus();
+  fireEvent.keyDown(search, { key: "a" });
+  publish(chat, [], "daemon_unavailable");
+  publish(chat);
+  expect(document.activeElement).toBe(search);
+});
+
+test("Shift+Enter retains input, Enter sends once and switching fences late progress", async () => {
+  const send = vi.spyOn(client, "submitTurn").mockResolvedValue(turn);
+  open(chat.conversationId);
+  const input = await screen.findByLabelText("Message");
+  await waitFor(() => expect(input.hasAttribute("disabled")).toBe(false));
   fireEvent.change(input, { target: { value: "first" } });
   expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(true);
   expect(send).not.toHaveBeenCalled();
   submit(input);
-  await screen.findByText("You");
-  expect(send).toHaveBeenCalledExactlyOnceWith(chat.conversationId, "first\nsecond");
-  expect(screen.getByText("Demo")).toBeTruthy();
-  expect(screen.queryByText(/distinctive ending/)).toBeNull();
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      chat.conversationId,
+      expect.any(String),
+      "first\nsecond",
+    ),
+  );
+  const live = { ...saved, messages: [pair[0], { ...pair[1], simulated: false, text: "partial" }] };
+  publish(live, [
+    { ...turn, tools: [{ toolCallId: "a", title: "Read", status: "in_progress", position: 2 }] },
+  ]);
+  await screen.findByText("partial");
+  expect(screen.getByText("Read")).toBeTruthy();
+  expect(screen.queryByText("Demo")).toBeNull();
+  const late = watchers.get(chat.conversationId)!;
   navigate(chatLink(other.conversationId));
   await screen.findByRole("heading", { name: "Build" });
-  expect(screen.queryByText("You")).toBeNull();
+  act(() =>
+    late({
+      conversationId: chat.conversationId,
+      conversation: live,
+      turns: [turn],
+      cursor: 2,
+      availability: "available",
+    }),
+  );
+  expect(screen.queryByText("partial")).toBeNull();
+  vi.mocked(client.getConversation).mockResolvedValue(saved);
   navigate(chatLink(chat.conversationId));
   await screen.findByText(/distinctive ending/);
+  expect(screen.getByText("Demo")).toBeTruthy();
   expect(screen.getAllByText("You")).toHaveLength(1);
-  expect(document.querySelectorAll("time[datetime]").length).toBeGreaterThanOrEqual(4);
   expect(send).toHaveBeenCalledOnce();
 });
 
@@ -280,16 +493,16 @@ test("Markdown preserves code and breaks without raw HTML, script links or exter
 });
 
 test("uncertain delivery refetches history and never resubmits", async () => {
-  const send = vi.spyOn(client, "sendMessage").mockRejectedValue(Error());
+  const send = vi.spyOn(client, "submitTurn").mockRejectedValue(Error());
   open(chat.conversationId);
   submit(await screen.findByLabelText("Message"));
   await screen.findByText(/Could not confirm delivery/);
-  expect(client.getConversation).toHaveBeenCalledTimes(2);
+  expect(client.listTurns).toHaveBeenCalledWith(chat.conversationId);
   expect(send).toHaveBeenCalledOnce();
 });
 
 test("a stale Web send refreshes into a locked thread with the original environment", async () => {
-  const send = vi.spyOn(client, "sendMessage").mockImplementation(async () => {
+  const send = vi.spyOn(client, "submitTurn").mockImplementation(async () => {
     vi.mocked(client.getConversation).mockResolvedValue({
       ...saved,
       agentName: "Renamed",
@@ -360,6 +573,7 @@ test("row rename, thread archive and manual restoration keep the title and lock"
       title: "title" in edit ? edit.title : record.title,
       archivedAt: edit.archived ? now : null,
     };
+    publish(record);
     return record;
   });
   open(chat.conversationId);
@@ -379,9 +593,10 @@ test("row rename, thread archive and manual restoration keep the title and lock"
   await choose(thread, "Archive");
   await list.findByText("No current chats");
   expect(list.getByLabelText("Filter by status").textContent).toBe("Current");
-  vi.spyOn(client, "sendMessage").mockImplementation(async () => {
+  vi.spyOn(client, "submitTurn").mockImplementation(async () => {
     record = { ...record, messages: [...pair], messageCount: 2 };
-    return { messages: [...pair] };
+    publish(record, [turn]);
+    return turn;
   });
   submit(await thread.findByLabelText("Message"));
   await thread.findByText("You");
@@ -410,3 +625,119 @@ test("row rename, thread archive and manual restoration keep the title and lock"
     { archived: false },
   ]);
 });
+test("browsing is local and distinguishes offline, unsupported and provider failures", async () => {
+  const submit = vi.spyOn(client, "submitTurn");
+  open(chat.conversationId);
+  await screen.findByText("Studio");
+  expect(screen.getByText("work")).toBeTruthy();
+  expect(screen.getByText("/app")).toBeTruthy();
+  expect(screen.queryByText(/provider charges/)).toBeNull();
+  publish(chat, [], "daemon_unavailable");
+  expect(screen.getByText(/Host offline/)).toBeTruthy();
+  publish(chat, [], "unsupported_daemon");
+  expect(screen.getByText(/Upgrade the daemon/)).toBeTruthy();
+  publish(saved, [
+    {
+      ...turn,
+      state: "failed",
+      failure: "auth_required",
+      promptAuthorized: false,
+      finishedAt: now,
+    },
+  ]);
+  await screen.findByText(/Provider authentication required/);
+  fireEvent.click(screen.getByLabelText("Chat details"));
+  expect(within(screen.getByRole("dialog")).getByText(/provider charges/)).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+});
+test("permissions show untruncated inert commands and scope and close on Stop in another tab", async () => {
+  const decide = vi.spyOn(client, "decidePermission").mockResolvedValue(turn);
+  open(chat.conversationId);
+  await screen.findByLabelText("Message");
+  const command = "echo " + "x".repeat(3000) + " \u202eend";
+  const permissions: Turn["permissions"] = [1, 2].map((n) => ({
+    permissionId: crypto.randomUUID(),
+    expiresAt: Date.now() + 10000,
+    tool: {
+      toolCallId: "tool" + n,
+      title: "<script>run()</script>",
+      command,
+      paths: ["![load](https://bad.example)"],
+    },
+    options: [
+      { name: "OK", kind: "allow_always", optionId: "yes" + n },
+      { name: "No", kind: "reject_once", optionId: "no" + n },
+    ],
+  }));
+  publish(saved, [{ ...turn, state: "awaiting_permission", permissions }]);
+  expect(screen.getAllByRole("group", { name: "Permission requested" })).toHaveLength(2);
+  expect(screen.getAllByText(/\\u\{202E\}end/)[0].textContent).toContain("x".repeat(3000));
+  expect(document.querySelector("fieldset img,fieldset script")).toBeNull();
+  expect(screen.getAllByText("Always allow")).toHaveLength(2);
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.click(screen.getAllByText("Reject once")[1]);
+  await waitFor(() =>
+    expect(decide).toHaveBeenCalledExactlyOnceWith(
+      chat.conversationId,
+      turn.turnId,
+      permissions[1].permissionId,
+      "no2",
+    ),
+  );
+  publish(saved, [{ ...turn, state: "cancelling" }]);
+  expect(screen.queryByText("Always allow")).toBeNull();
+  expect(screen.getByRole("button", { name: "Stopping…" }).hasAttribute("disabled")).toBe(true);
+  publish(saved, [{ ...turn, state: "outcome_unknown", finishedAt: now }]);
+  expect(await screen.findByText(/Outcome unknown/)).toBeTruthy();
+  for (const [reason, description] of [
+    ["refusal", "Agent refused"],
+    ["max_tokens", "Token limit"],
+    ["max_turn_requests", "Request limit"],
+    ["cancelled", "Cancelled by"],
+  ] as const) {
+    publish(saved, [{ ...turn, state: "stopped", finishedAt: now, stopReason: reason }]);
+    await screen.findByText(new RegExp(description));
+  }
+});
+test.each(["confirm", "cancel", "lock"])(
+  "a fresh context decision can %s without duplicate bubbles",
+  async (action) => {
+    const confirm = vi.spyOn(client, "continueTurn").mockResolvedValue(turn);
+    const cancel = vi.spyOn(client, "cancelTurn").mockResolvedValue(turn);
+    open(chat.conversationId);
+    await screen.findByLabelText("Message");
+    const pending = { ...pair[0], messageId: crypto.randomUUID(), text: "New request" };
+    const history = { ...saved, messages: [...saved.messages, pending], messageCount: 3 };
+    const waiting: Turn = {
+      ...turn,
+      state: "awaiting_context",
+      promptAuthorized: false,
+      messageIds: [pending.messageId],
+      userMessageId: pending.messageId,
+    };
+    publish(history, [waiting]);
+    await screen.findByText(/only your pending message/);
+    if (action === "lock") {
+      publish(
+        { ...history, canSend: false, status: "read-only", readOnlyReason: "runtime_deleted" },
+        [{ ...waiting, state: "cancelled_before_send", finishedAt: now }],
+      );
+      expect(screen.queryByText("Start fresh and send")).toBeNull();
+      expect(confirm).not.toHaveBeenCalled();
+    } else if (action === "cancel") {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+      publish(history, [{ ...waiting, state: "cancelled_before_send", finishedAt: now }]);
+      expect(await screen.findByText(/not sent to the agent/)).toBeTruthy();
+    } else {
+      fireEvent.click(screen.getByText("Start fresh and send"));
+      await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+      publish(history, [
+        { ...waiting, state: "running", freshContext: true, promptAuthorized: true },
+      ]);
+      expect(await screen.findByText("Fresh context starts here")).toBeTruthy();
+    }
+    expect(screen.getAllByText("New request")).toHaveLength(1);
+    expect(screen.getByText("Demo")).toBeTruthy();
+  },
+);

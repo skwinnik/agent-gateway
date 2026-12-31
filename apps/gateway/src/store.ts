@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { Credentials, Failure } from "@agent-gateway/protocol";
+import { Turns } from "./turns";
 import { History } from "./history";
 
 export class GatewayError extends Error {
@@ -19,6 +20,7 @@ export type RecordInfo = { daemonId: string; name: string; firstRegistration: nu
 export class Store {
   private db: DatabaseSync;
   readonly history: History;
+  readonly turns: Turns;
   onInvalidate?: (id: string, reason: "credentials" | "deleted") => void;
 
   constructor(
@@ -27,6 +29,7 @@ export class Store {
   ) {
     this.db = new DatabaseSync(path);
     this.history = new History(this.db, now);
+    this.turns = new Turns(this.db, this.history, now);
     try {
       this.db.exec(`
       PRAGMA busy_timeout = 5000;
@@ -64,6 +67,44 @@ export class Store {
         sequence INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('user','assistant')),
         text TEXT NOT NULL, simulated INTEGER NOT NULL, createdAt TEXT NOT NULL,
         UNIQUE(conversationId, sequence)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS agentSessions (
+        id TEXT PRIMARY KEY, conversationId TEXT NOT NULL REFERENCES conversations,
+        daemonId TEXT NOT NULL, environmentRevision INTEGER NOT NULL,
+        bindingId TEXT NOT NULL, sessionId TEXT NOT NULL, createdAt TEXT NOT NULL, retiredAt TEXT
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS current_session ON agentSessions(conversationId) WHERE retiredAt IS NULL;
+      CREATE TABLE IF NOT EXISTS turns (
+        turnId TEXT PRIMARY KEY, conversationId TEXT NOT NULL REFERENCES conversations,
+        requestId TEXT NOT NULL, userMessageId TEXT NOT NULL UNIQUE REFERENCES messages,
+        sessionRef TEXT REFERENCES agentSessions, daemonId TEXT NOT NULL, generation INTEGER NOT NULL,
+        instanceId TEXT NOT NULL, environmentRevision INTEGER NOT NULL, state TEXT NOT NULL,
+        sequence INTEGER NOT NULL DEFAULT 0, readySequence INTEGER,
+        deadline INTEGER NOT NULL, recoverBy INTEGER, choiceBy INTEGER,
+        lostBinding TEXT, confirmed INTEGER NOT NULL DEFAULT 0, freshContext INTEGER NOT NULL DEFAULT 0,
+        createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, finishedAt TEXT,
+        stopReason TEXT, failure TEXT, UNIQUE(conversationId,requestId)
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS outstanding_turn ON turns(conversationId) WHERE finishedAt IS NULL;
+      CREATE TABLE IF NOT EXISTS queuedMessages (
+        position INTEGER PRIMARY KEY, conversationId TEXT NOT NULL REFERENCES conversations,
+        requestId TEXT NOT NULL, text TEXT NOT NULL, UNIQUE(conversationId,requestId)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS turnMessages (
+        messageId TEXT PRIMARY KEY REFERENCES messages, turnId TEXT NOT NULL REFERENCES turns,
+        part TEXT NOT NULL, UNIQUE(turnId,part)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS turnTools (
+        turnId TEXT NOT NULL REFERENCES turns, toolCallId TEXT NOT NULL, data TEXT NOT NULL,
+        position INTEGER NOT NULL, PRIMARY KEY(turnId,toolCallId)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS turnPermissions (
+        permissionId TEXT PRIMARY KEY, turnId TEXT NOT NULL REFERENCES turns,
+        data TEXT NOT NULL, expiresAt INTEGER NOT NULL, resolution TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS turn_permissions ON turnPermissions(turnId);
+      CREATE TABLE IF NOT EXISTS conversationCursors (
+        conversationId TEXT PRIMARY KEY REFERENCES conversations, cursor INTEGER NOT NULL
       ) STRICT;
       COMMIT;
     `);

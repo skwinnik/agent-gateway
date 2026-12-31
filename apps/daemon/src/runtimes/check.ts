@@ -1,7 +1,7 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { launch } from "./process";
 import {
   methods,
   ndJsonStream,
@@ -12,7 +12,6 @@ import { RuntimeError, type Definition, type Check } from "@agent-gateway/protoc
 import { z } from "zod";
 import { version } from "../../package.json";
 import type { Host } from "../local";
-import { searchPath } from "./discovery";
 
 const maxOutput = 1024 * 1024;
 const envelope = { jsonrpc: z.literal("2.0"), id: z.literal(1) };
@@ -150,29 +149,6 @@ async function initialize(child: ChildProcessWithoutNullStreams, signal: AbortSi
 }
 const envelopeValue = { jsonrpc: "2.0", id: 1 } as const;
 
-async function closeGroup(child: ChildProcessWithoutNullStreams, exited: Promise<void>) {
-  child.stdin.end();
-  const pid = child.pid;
-  if (pid) {
-    const group = (signal: NodeJS.Signals | 0) => {
-      try {
-        process.kill(-pid, signal);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-      for (let i = 0; i < 10 && group(0); i++) await delay(15);
-      if (!group(signal)) break;
-    }
-  }
-  child.stdin.destroy();
-  child.stdout.destroy();
-  child.stderr.destroy();
-  if (pid) await exited;
-}
-
 export async function check(
   host: Host,
   definition: Definition,
@@ -181,14 +157,7 @@ export async function check(
   signal.throwIfAborted();
   const cwd = mkdtempSync(join(host.dir, "check-"));
   try {
-    const child = spawn(definition.command, definition.args ?? [], {
-      cwd,
-      detached: true,
-      shell: false,
-      stdio: "pipe",
-      env: { ...process.env, HOME: host.home, PATH: searchPath(host).join(":"), ...definition.env },
-    });
-    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    const { child, close } = launch(host, definition, cwd);
     try {
       return project(await initialize(child, signal), definition);
     } catch (error) {
@@ -197,7 +166,7 @@ export async function check(
       if (error instanceof RuntimeError) throw error;
       throw new RuntimeError("protocol_error");
     } finally {
-      await closeGroup(child, exited);
+      await close();
     }
   } catch (error) {
     if (error instanceof RuntimeError) throw error;

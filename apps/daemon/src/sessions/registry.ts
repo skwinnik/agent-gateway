@@ -1,0 +1,253 @@
+import { randomUUID } from "node:crypto";
+import {
+  sameInstance,
+  sameOwner,
+  sessionLimits,
+  type SessionReply,
+  type SessionCommand,
+  type Instance,
+  type StartTurn,
+  type Progress,
+  type TurnEvent,
+} from "@agent-gateway/protocol";
+import type { Host } from "../local";
+import { fingerprint } from "../runtimes/store";
+import { Pool, LostContext, type Prepared } from "./pool";
+import { Prompt } from "./prompt";
+import { failure } from "./client";
+
+type Sender = (reply: SessionReply) => void;
+type Status = Extract<SessionReply, { result: unknown }>["result"]["status"];
+type Work = {
+  start: StartTurn;
+  abort: AbortController;
+  sequence: number;
+  acked: number;
+  bytes: number;
+  backlog: Map<number, { frame: TurnEvent; size: number }>;
+  timer: NodeJS.Timeout;
+  lease?: NodeJS.Timeout;
+  choice?: NodeJS.Timeout;
+  ready?: Prepared;
+  prompt?: Prompt;
+  lost?: string;
+  done: boolean;
+};
+const rpc = { jsonrpc: "2.0" } as const;
+export class Registry {
+  private pool: Pool;
+  private instanceId = randomUUID();
+  private instance?: Instance;
+  private send?: Sender;
+  private work = new Map<string, Work>();
+  private seen = new Map<string, { hash: string; until: number }>();
+  constructor(
+    host: Host,
+    private daemonId: string,
+    private limits = sessionLimits,
+  ) {
+    this.pool = new Pool(host, limits);
+  }
+  receive = (command: SessionCommand, send: Sender) => {
+    if (command.method === "sessions.hello") {
+      if (command.params.daemonId !== this.daemonId || this.send) return;
+      if (this.instance && this.instance.generation !== command.params.generation) {
+        void this.close();
+        return;
+      }
+      this.instance = { ...command.params, instanceId: this.instanceId };
+      this.send = send;
+      send({ ...rpc, method: "sessions.instance", params: this.instance });
+      return;
+    }
+    const { owner } = command.params;
+    if (!this.send || !this.instance || !sameInstance(this.instance, owner)) return;
+    const work = this.work.get(owner.turnId);
+    const respond = (status: Status) => {
+      if ("id" in command) send({ ...rpc, id: command.id, result: { owner, status } });
+    };
+    if (work && !sameOwner(work.start.owner, owner)) return respond("rejected");
+    if (command.method === "sessions.start") {
+      const start = command.params,
+        hash = fingerprint(JSON.stringify(start)),
+        now = Date.now();
+      for (const [id, value] of this.seen) if (value.until <= now) this.seen.delete(id);
+      const seen = this.seen.get(owner.turnId);
+      if (seen || work) return respond(seen?.hash === hash ? "known" : "rejected");
+      if (
+        start.deadline <= now ||
+        this.seen.size >= 10000 ||
+        this.work.size >= 128 ||
+        [...this.work.values()].some(
+          (w) => !w.done && w.start.owner.conversationId === owner.conversationId,
+        )
+      )
+        return respond("rejected");
+      const lifetime = Math.min(start.deadline - now, this.limits.turn);
+      const next: Work = {
+        start,
+        abort: new AbortController(),
+        backlog: new Map(),
+        sequence: 0,
+        acked: 0,
+        bytes: 0,
+        done: false,
+        timer: setTimeout(() => this.expire(next), lifetime),
+      };
+      this.work.set(owner.turnId, next);
+      this.seen.set(owner.turnId, { hash, until: now + this.limits.turn + this.limits.recovery });
+      respond("accepted");
+      void this.prepare(next);
+      return;
+    }
+    if (!work) return respond("missing");
+    switch (command.method) {
+      case "sessions.reconcile": {
+        const { sequence } = command.params;
+        if (sequence < work.acked || sequence > work.sequence) return respond("missing");
+        clearTimeout(work.lease);
+        work.lease = undefined;
+        this.ack(work, sequence);
+        respond("known");
+        for (const { frame } of work.backlog.values())
+          send({ ...rpc, method: "sessions.progress", params: frame });
+        return;
+      }
+      case "sessions.ack":
+        this.ack(work, command.params.sequence);
+        return;
+      case "sessions.cancel":
+        if (!work.done) {
+          if (work.prompt) work.prompt.cancel();
+          else this.drop(work);
+        }
+        return respond("accepted");
+    }
+    if (work.done || work.lease || Date.now() >= work.start.deadline) return respond("rejected");
+    switch (command.method) {
+      case "sessions.decide":
+        return respond(
+          work.prompt?.decide(command.params.permissionId, command.params.optionId)
+            ? "accepted"
+            : "rejected",
+        );
+      case "sessions.continue":
+        if (!work.lost || command.params.bindingId !== work.lost) return respond("rejected");
+        clearTimeout(work.choice);
+        work.lost = undefined;
+        respond("accepted");
+        void this.prepare(work, command.params.bindingId);
+        return;
+      case "sessions.prompt": {
+        const { session, sequence } = command.params;
+        const ready = work.ready;
+        if (
+          !ready ||
+          work.prompt ||
+          sequence !== work.sequence ||
+          session.bindingId !== ready.binding.bindingId ||
+          session.sessionId !== ready.binding.sessionId
+        )
+          return;
+        this.ack(work, sequence);
+        const prompt = new Prompt(ready, (event) => this.publish(work, event), this.limits);
+        work.prompt = prompt;
+        void prompt.run(work.start.text).then((result) => {
+          if (work.done) return;
+          this.pool.release(owner.conversationId, result.kind !== "stopped");
+          work.ready = undefined;
+          this.finish(work, result);
+        });
+      }
+    }
+  };
+  private async prepare(work: Work, fresh?: string) {
+    try {
+      const ready = await this.pool.prepare(work.start, work.abort.signal, fresh);
+      if (work.done) {
+        this.pool.release(work.start.owner.conversationId, true);
+        return;
+      }
+      work.ready = ready;
+      this.publish(work, { kind: "ready", session: ready.binding });
+    } catch (error) {
+      if (work.done) return;
+      if (error instanceof LostContext && !fresh) {
+        work.lost = error.bindingId;
+        work.choice = setTimeout(() => this.expire(work, "context_expired"), this.limits.choice);
+        this.publish(work, { kind: "lost", bindingId: error.bindingId });
+      } else this.finish(work, { kind: "failed", code: failure(error) });
+    }
+  }
+  private ack(work: Work, sequence: number) {
+    if (sequence < work.acked || sequence > work.sequence) return;
+    work.acked = sequence;
+    for (const [n, entry] of work.backlog) {
+      if (n > sequence) break;
+      work.backlog.delete(n);
+      work.bytes -= entry.size;
+    }
+    if (work.done && sequence === work.sequence) this.drop(work);
+  }
+  private publish(work: Work, event: Progress) {
+    if (work.done) return;
+    const frame = { owner: work.start.owner, sequence: work.sequence + 1, event };
+    const message = { ...rpc, method: "sessions.progress" as const, params: frame };
+    const size = Buffer.byteLength(JSON.stringify(message));
+    // Even when progress fills the queue, retain the final accounting event.
+    const terminal =
+      event.kind === "unknown" || event.kind === "failed" || event.kind === "stopped";
+    const limit = terminal ? this.limits.buffer : this.limits.buffer - 1024;
+    if (size > this.limits.frame || work.bytes + size > limit) {
+      if (terminal) {
+        this.drop(work);
+        return;
+      }
+      this.expire(work, "output_limit");
+      return;
+    }
+    work.sequence++;
+    work.bytes += size;
+    work.backlog.set(frame.sequence, { frame, size });
+    if (!work.lease) this.send?.(message);
+  }
+  private finish(work: Work, event: Progress) {
+    if (work.done) return;
+    this.publish(work, event);
+    if (work.done) return;
+    work.done = true;
+    clearTimeout(work.timer);
+    clearTimeout(work.choice);
+    work.timer = setTimeout(() => this.drop(work), this.limits.recovery);
+  }
+  private expire(work: Work, code: "timeout" | "output_limit" | "context_expired" = "timeout") {
+    if (work.done) return;
+    this.finish(work, work.prompt ? { kind: "unknown" } : { kind: "failed", code });
+    this.stop(work);
+  }
+  private stop(work: Work) {
+    work.abort.abort();
+    work.prompt?.cancel();
+    if (work.ready) this.pool.release(work.start.owner.conversationId, true);
+    work.ready = undefined;
+  }
+  private drop(work: Work) {
+    clearTimeout(work.timer);
+    clearTimeout(work.choice);
+    clearTimeout(work.lease);
+    work.done = true;
+    this.work.delete(work.start.owner.turnId);
+    this.stop(work);
+  }
+  disconnect() {
+    this.send = undefined;
+    for (const work of this.work.values()) {
+      work.lease ??= setTimeout(() => this.drop(work), this.limits.recovery);
+    }
+  }
+  async close() {
+    this.send = undefined;
+    for (const work of this.work.values()) this.drop(work);
+    await this.pool.close();
+  }
+}

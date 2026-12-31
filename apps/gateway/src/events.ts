@@ -1,3 +1,5 @@
+import type { Store } from "./store";
+import type { Coordinator } from "./coordinator";
 import type { ServerResponse } from "node:http";
 import type { Daemons } from "./daemons";
 import { api } from "./contract";
@@ -50,6 +52,70 @@ export function snapshots(daemons: Daemons) {
       daemons.onChange = undefined;
       clearInterval(keepalive);
       for (const res of subscribers) res.end();
+      subscribers.clear();
+    },
+  };
+}
+
+export function conversationStreams(store: Store, sessions: Coordinator) {
+  const subscribers = new Map<string, Set<ServerResponse>>();
+  const { history } = store;
+  function frame(id: string, turnId?: string) {
+    const conversation = history.conversation(id);
+    const queue = store.turns.queue(id);
+    const data = {
+      ...(queue.length && { queue }),
+      conversationId: id,
+      conversation,
+      turnId,
+      cursor: history.cursor(id),
+      turns: store.turns.list(id),
+      availability: sessions.availability(conversation.snapshot.daemonId),
+    };
+    return "event: " + (turnId ? "turn" : "snapshot") + "\ndata: " + JSON.stringify(data) + "\n\n";
+  }
+  function write(set: Set<ServerResponse>, data: string) {
+    for (const res of set) {
+      if (res.writableNeedDrain || res.destroyed) {
+        set.delete(res);
+        res.destroy();
+      } else res.write(data);
+    }
+  }
+  history.onChange = (id, turnId) => {
+    const set = subscribers.get(id);
+    if (!set?.size) return;
+    try {
+      write(set, frame(id, turnId));
+    } catch {
+      for (const res of set) res.destroy();
+    }
+  };
+  const keepalive = setInterval(() => {
+    for (const set of subscribers.values()) write(set, ": keepalive\n\n");
+  }, 15000);
+  keepalive.unref();
+  return {
+    subscribe(id: string, res: ServerResponse) {
+      const initial = frame(id);
+      const set = subscribers.get(id) ?? new Set<ServerResponse>();
+      subscribers.set(id, set);
+      set.add(res);
+      res.once("close", () => {
+        set.delete(res);
+        if (!set.size) subscribers.delete(id);
+      });
+      res.writeHead(200, { "Content-Type": "text/event-stream", "X-Accel-Buffering": "no" });
+      res.write(initial);
+    },
+    refresh() {
+      for (const id of subscribers.keys()) history.onChange?.(id);
+    },
+    close() {
+      clearInterval(keepalive);
+      history.onChange = undefined;
+      sessions.changed = undefined;
+      for (const set of subscribers.values()) for (const res of set) res.end();
       subscribers.clear();
     },
   };
