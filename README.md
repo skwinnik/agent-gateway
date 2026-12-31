@@ -33,3 +33,14 @@ private `.dev/` directory. Press Ctrl+C in each terminal to stop the pair.
 The original `dev` script is an alias for `dev:gateway`. See the
 [worktree guide](public-docs/daemon-setup.md#use-the-local-daemon-build)
 for manual enrollment through **Add daemon**, the standalone UI and reset instructions.
+
+## Preview the dashboard
+
+After installing dependencies, run `pnpm storybook` from the repository root.
+Open the printed local URL. No application build, gateway or daemon is needed.
+Choose a state under **Pages** or a shared control under **UI Kit**. Copy the
+address bar URL to reopen that state, for example
+[Button disabled](http://127.0.0.1:6006/?path=/story/ui-kit-button--disabled)
+on the default port. Reloading starts the example again with synthetic data.
+Use **Backend** on page stories to interrupt or restore updates and the viewport
+menu to compare screen sizes.

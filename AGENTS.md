@@ -34,6 +34,15 @@ OpenSpec is a local dev dependency. Run `pnpm install --frozen-lockfile` on
 a fresh checkout. For each `openspec` command in the skills, use
 `pnpm exec openspec` with the same arguments.
 
+When writing or revising an OpenSpec plan that changes dashboard or UI Kit
+appearance or behavior, include a separate Storybook task alongside any
+operator documentation task. Name the affected pages or controls, the states
+to add, update or retire, and how to verify them. Include changes such as
+disabled options or removed dialogs. Skip this task for work with no UI effect.
+
+- [ ] Update the Chats failure story in Storybook. Check the error message
+      and retry action at mobile width and after reconnecting.
+
 ## Dashboard controls
 
 Import shared controls directly from `@agent-gateway/ui-kit` and load

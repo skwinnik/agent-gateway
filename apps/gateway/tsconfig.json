@@ -3,7 +3,8 @@
   "compilerOptions": {
     "types": ["node", "vite-plus/client"],
     "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "vite.config.ts", ".storybook/**/*.ts", ".storybook/**/*.tsx"]
 }

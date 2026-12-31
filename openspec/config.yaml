@@ -33,6 +33,12 @@ rules:
       the relevant pages in public-docs/ using the public-docs skill. Name the
       target pages and the behavior, instructions, or examples to cover.
       Omit this task for internal changes with no user-visible effect.
+    - >-
+      When creating or revising tasks for changes that add, alter or remove
+      dashboard or UI Kit appearance or behavior, include a dedicated Storybook
+      checkbox. Name the affected pages or controls, the story states to add,
+      update or retire, and how to verify them. Keep it separate from the
+      public documentation task. Omit it for changes with no UI effect.
 
 # Per-operation guidance (optional)
 # Add advisory guidance for how apply and archive work should be conducted.

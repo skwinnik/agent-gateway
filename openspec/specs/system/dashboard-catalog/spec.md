@@ -1,0 +1,98 @@
+# system/dashboard-catalog Specification
+
+## Purpose
+
+Let developers inspect repeatable dashboard states without running backend services and keep the catalog current as the interface evolves.
+
+## Requirements
+
+### Requirement: Run an isolated local catalog
+
+After dependency installation, `pnpm storybook` from the repository root SHALL serve the catalog without a prior application build, gateway, daemon or external account. Preview data and actions MUST stay local to the preview. The catalog MUST never contact a real management API or expose private worktree state.
+
+#### Scenario: Start from a fresh checkout
+
+- **WHEN** a developer starts the catalog with no gateway or daemon running and no local data
+- **THEN** page and UI Kit stories render from the checkout using synthetic examples
+- **AND** opening a chat or a Telegram settings view requires no credentials
+
+#### Scenario: Preview a destructive action alongside a running gateway
+
+- **WHEN** a developer has a gateway running or a management URL configured and confirms deletion in a preview
+- **THEN** no request reaches the gateway and no real record changes
+- **AND** an operation without a simulated response fails locally
+
+### Requirement: Open a specific page state directly
+
+The Pages section SHALL offer individually linkable states for Daemons, Runtimes, Agents, Chats and Telegram. Each story MUST show the dashboard's own layout, navigation, header, styles and feature controls. Opening a story directly or returning to it MUST reproduce its initial state under the selected global settings without relying on earlier interactions.
+
+#### Scenario: Inspect a pending permission
+
+- **WHEN** a developer follows a link to the chat permission story with the simulated backend connected
+- **THEN** the selected chat, its history and the pending permission prompt are visible without starting a conversation
+
+#### Scenario: Return to an open dialog
+
+- **WHEN** a developer closes the daemon deletion dialog, selects another story and reopens the confirmation story
+- **THEN** the original dialog is open for the same synthetic daemon and no edits from the previous visit remain
+
+### Requirement: Inspect shared controls independently
+
+The UI Kit section SHALL present each public control family with the dashboard theme and representative variants. Interactive examples MUST support the same keyboard, focus and disabled behavior as the controls in the application.
+
+#### Scenario: Inspect selection inside a dialog
+
+- **WHEN** a developer opens the selection example inside a dialog and presses Escape with the list open
+- **THEN** the list closes, the dialog remains open and focus returns to the trigger
+
+### Requirement: Vary connection and viewport independently
+
+Page stories SHALL support Connected, Connecting and Disconnected backend settings and desktop, tablet and mobile viewports. Switching the backend MUST drive the dashboard and active chat subscriptions without restarting the story. Connection loss MUST remain distinct from a daemon going offline. Global selections MUST carry across stories until changed.
+
+#### Scenario: Lose updates after loading data
+
+- **WHEN** a developer filters the populated Daemons page to online hosts and switches from Connected to Disconnected
+- **THEN** the header reports reconnection, the page warns about stale records and the filter and last known host states remain visible
+- **AND** switching back to Connected delivers a current snapshot and clears the warning without resetting the filter
+
+#### Scenario: Inspect the first connection
+
+- **WHEN** a developer opens Daemons in Connecting before any records have arrived
+- **THEN** the header indicates a pending connection and the page shows its loading state
+- **AND** switching to Disconnected before the first snapshot shows the initial load failure without stale records
+
+#### Scenario: Interrupt an active chat
+
+- **WHEN** a developer switches a loaded chat to Disconnected
+- **THEN** the header and conversation reflect the interruption while the existing history remains visible
+- **AND** restoring the connection resumes updates for the same conversation
+
+#### Scenario: Compare screen sizes
+
+- **WHEN** a developer changes the viewport to mobile while disconnected and selects another page story
+- **THEN** the new preview uses the mobile dashboard layout and retains the disconnected setting
+
+### Requirement: Plan Storybook maintenance for UI changes
+
+Every new or revised OpenSpec task list for a change that adds, alters or removes dashboard UI or shared UI Kit presentation or behavior SHALL include a dedicated Storybook checkbox. It MUST identify the affected pages or controls, the states to add, update or retire and how to verify them. Public documentation tasks MUST remain separate. Changes with no UI effect SHALL omit this checkbox.
+
+#### Scenario: Change a dashboard state
+
+- **WHEN** a change introduces a chat failure state visible to operators
+- **THEN** its tasks include a checkbox to add or update the Chats failure story and verify the message and available actions
+- **AND** the task to update operator documentation remains independent
+
+#### Scenario: Change a shared control
+
+- **WHEN** a change alters how a shared selector displays disabled options without adding a dashboard page
+- **THEN** its tasks include a checkbox to update and verify the affected UI Kit stories
+
+#### Scenario: Remove an obsolete state
+
+- **WHEN** an existing plan expands to remove a dashboard dialog
+- **THEN** its revised tasks include a checkbox to retire or update the dialog stories and verify the remaining examples
+
+#### Scenario: Plan work without a UI change
+
+- **WHEN** a change only revises daemon logging without affecting the dashboard or UI Kit
+- **THEN** its tasks omit Storybook maintenance

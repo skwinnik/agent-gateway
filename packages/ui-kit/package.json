@@ -17,6 +17,7 @@
     "radix-ui": "^1.10.1"
   },
   "devDependencies": {
+    "@storybook/react-vite": "^11.1.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.4",
@@ -24,6 +25,8 @@
     "happy-dom": "^21.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "storybook": "^11.1.0",
+    "vite": "catalog:",
     "vite-plus": "catalog:"
   },
   "peerDependencies": {

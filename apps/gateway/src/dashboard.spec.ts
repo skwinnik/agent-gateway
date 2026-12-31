@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Dashboard } from "./dashboard";
 import { RuntimeError } from "@agent-gateway/protocol";
 import { client, DaemonNotFound } from "./client";
-import type { Daemon } from "./contract";
+import { daemonFixtures } from "./catalog/fixtures";
 
 afterEach(() => {
   cleanup();
@@ -41,20 +41,7 @@ test("Daemons is home and chat deep links survive a dashboard reload", () => {
   expect(location.hash).toBe("#/chats/" + id);
 });
 
-const pending: Daemon = {
-  daemonId: crypto.randomUUID(),
-  name: "Build Mac",
-  state: "pending",
-  os: null,
-  version: null,
-};
-const online: Daemon = {
-  ...pending,
-  daemonId: crypto.randomUUID(),
-  state: "online",
-  os: "linux",
-  version: "0.2.3",
-};
+const { pending, online } = daemonFixtures();
 
 test("renders loading, failure, empty, live, stale and restored snapshots by ID", () => {
   const close = vi.fn();

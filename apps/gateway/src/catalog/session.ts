@@ -1,0 +1,164 @@
+import type { RuntimeResult } from "@agent-gateway/protocol";
+import type { client as management } from "../client";
+import { DaemonNotFound, ManagementError } from "../client-errors";
+import type { Daemon } from "../contract";
+import type { Snapshot } from "../resources";
+import { fixtureId } from "./fixtures";
+
+type Client = typeof management;
+type Operation = Exclude<keyof Client, "watch" | "watchConversation">;
+type Responses = {
+  [K in Operation]?: (...args: Parameters<Client[K]>) => Awaited<ReturnType<Client[K]>>;
+};
+export type Backend = "Connected" | "Connecting" | "Disconnected";
+export let client: Client;
+export function installSession(session: ReturnType<typeof createSession>) {
+  client = session.client;
+}
+export type Scenario = {
+  daemons?: Daemon[];
+  runtimes?: RuntimeResult<"runtimes.list">["runtimes"];
+  chat?: Snapshot;
+  replyChunks?: string[];
+  responses?: Responses;
+};
+
+export function createSession(scenario: Scenario, initial: Backend = "Connected") {
+  let backend = initial;
+  let closed = false;
+  const daemons = structuredClone(scenario.daemons ?? []);
+  const chat = structuredClone(scenario.chat);
+  const chunks = [...(scenario.replyChunks ?? [])];
+  const timers = new Set<ReturnType<typeof setInterval>>();
+  const streams = new Set<() => void>();
+  const pending = new Set<() => void>();
+  function subscribe(update: () => void, failed: () => void) {
+    let received = false;
+    function notify() {
+      if (closed) return;
+      if (backend === "Connected") {
+        received = true;
+        update();
+      } else if (backend === "Disconnected" || received) {
+        // A pending reconnect retains the last snapshot, unlike the initial load.
+        failed();
+      }
+    }
+    streams.add(notify);
+    notify();
+    return () => {
+      streams.delete(notify);
+    };
+  }
+  function publish() {
+    streams.forEach((notify) => notify());
+  }
+  const streamsClient: Pick<Client, "watch" | "watchConversation"> = {
+    watch(receive, failed) {
+      return subscribe(() => receive(structuredClone(daemons)), failed);
+    },
+    watchConversation(id, receive, failed) {
+      if (!chat || id !== chat.conversationId) return subscribe(failed, failed);
+      const stop = subscribe(() => receive(structuredClone(chat)), failed);
+      const reply = chat.conversation.messages.at(-1);
+      if (!chunks.length || reply?.role !== "assistant") return stop;
+      const timer = setInterval(() => {
+        if (backend !== "Connected") return;
+        reply.text += chunks.shift();
+        chat.cursor++;
+        receive(structuredClone(chat));
+        if (!chunks.length) clearInterval(timer);
+      }, 450);
+      timers.add(timer);
+      return () => {
+        stop();
+        clearInterval(timer);
+        timers.delete(timer);
+      };
+    },
+  };
+  function detail(id: string) {
+    const record = daemons.find((d) => d.daemonId === id);
+    if (!record) throw new DaemonNotFound();
+    return record;
+  }
+  let nextId = 100;
+  const responses: Responses = {
+    worktreeGateway: () => true,
+    list: () => ({ daemons }),
+    detail,
+    create({ name }) {
+      const daemonId = fixtureId(nextId++);
+      daemons.push({ daemonId, name, state: "pending", os: null, version: null });
+      publish();
+      return {
+        daemonId,
+        name,
+        state: "pending",
+        command: "echo 'Storybook preview only'",
+        expiresAt: new Date(Date.now() + 900_000).toISOString(),
+      };
+    },
+    delete(id) {
+      daemons.splice(daemons.indexOf(detail(id)), 1);
+      publish();
+    },
+    runtimes(id, method) {
+      detail(id);
+      if (method !== "runtimes.list") throw unsupported(method);
+      return { revision: "a".repeat(64), runtimes: scenario.runtimes ?? [] };
+    },
+    ...scenario.responses,
+  };
+  function unsupported(method: string) {
+    return new ManagementError("unsupported", "No Storybook response for " + method);
+  }
+  function request(method: Operation, args: unknown[]) {
+    const signal = args[0] instanceof AbortSignal ? args[0] : undefined;
+    return new Promise((resolve, reject) => {
+      function settle() {
+        if (!closed && !signal?.aborted && backend === "Connecting") return;
+        pending.delete(settle);
+        signal?.removeEventListener("abort", settle);
+        try {
+          if (closed || signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
+          if (backend === "Disconnected") throw new Error("Backend disconnected");
+          const respond = responses[method];
+          if (!respond) throw unsupported(method);
+          resolve(structuredClone(Reflect.apply(respond, undefined, args)));
+        } catch (error) {
+          reject(error);
+        }
+      }
+      pending.add(settle);
+      signal?.addEventListener("abort", settle);
+      settle();
+    });
+  }
+
+  // Keep method references stable for useResource, including unsupported operations.
+  const calls = new Map<string, (...args: unknown[]) => Promise<unknown>>();
+  const client = new Proxy(streamsClient as Client, {
+    get(target, key: keyof Client) {
+      if (key === "watch" || key === "watchConversation") return target[key];
+      if (!calls.has(key)) calls.set(key, (...args) => request(key, args));
+      return calls.get(key);
+    },
+  });
+  return {
+    client,
+    connect(next: Backend) {
+      if (closed || backend === next) return;
+      backend = next;
+      publish();
+      pending.forEach((settle) => settle());
+    },
+    close() {
+      closed = true;
+      timers.forEach((timer) => clearInterval(timer));
+      timers.clear();
+      streams.clear();
+      pending.forEach((settle) => settle());
+    },
+  };
+}
