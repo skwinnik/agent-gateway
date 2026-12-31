@@ -1,5 +1,10 @@
 import { readDirectory } from "./telegram/directory";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type RequestListener,
+  type ServerResponse,
+} from "node:http";
 import { isIPv4 } from "node:net";
 import { ZodError } from "zod";
 import { account } from "./telegram/bots";
@@ -95,6 +100,7 @@ export function management(
   store: Store,
   remote: RemoteCall,
   sessions = new Coordinator(store, (id) => !!daemons.registration(id)),
+  dashboard?: RequestListener,
 ) {
   const { history } = store;
   const bindings = new Bindings(daemons, store.history, remote);
@@ -116,6 +122,7 @@ export function management(
     try {
       if (!trusted(req)) return fail(403);
       const path = req.url?.split("?")[0] ?? "";
+      if (dashboard && path !== "/api" && !path.startsWith("/api/")) return dashboard(req, res);
       for (const { operation, route, pattern } of resourceRoutes) {
         if (req.method !== route.method) continue;
         const match = pattern.exec(path);

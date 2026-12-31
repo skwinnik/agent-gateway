@@ -38,6 +38,7 @@
     "react-markdown": "^10.1.0",
     "rehype-highlight": "^7.0.2",
     "remark-breaks": "^4.0.0",
+    "selfsigned": "5.5.0",
     "swagger-ui-dist": "^5.36.0",
     "tailwindcss": "^4.3.5",
     "tw-animate-css": "^1.5.0",

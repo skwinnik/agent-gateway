@@ -293,6 +293,12 @@ The gateway provisions a stable daemon ID. Foreground `run` and service
 `setup` share one per-user configuration and the same JSON-RPC 2.0 protocol.
 Both use outbound WSS. The host applies local proxy headers to each opening handshake, including reconnects.
 
+In a checkout, `pnpm dev` builds the daemon for later use and runs the
+gateway from TypeScript. Vite serves dashboard assets and hot updates
+on the management listener. The gateway handles API requests directly.
+Each start generates a new TLS key in memory and a self-signed certificate
+for the daemon listener on `127.0.0.1:8444`.
+
 For direct loopback development, the gateway shares its public leaf certificate
 through its owner-only directory. The daemon under the same OS account reads
 the file for the specific WSS host and port on each connection. TLS still
