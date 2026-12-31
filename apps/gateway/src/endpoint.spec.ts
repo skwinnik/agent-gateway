@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Server } from "node:https";
 import {
+  steeringProtocol,
   sessionsProtocol,
   subprotocol,
   runtimeProtocol,
@@ -15,6 +16,9 @@ import { Daemons } from "./daemons";
 import { Store } from "./store";
 
 test("registration selects the highest common protocol", () => {
+  expect(
+    negotiate(new Set([subprotocol, runtimeProtocol, sessionsProtocol, steeringProtocol])),
+  ).toBe(steeringProtocol);
   expect(negotiate(new Set([subprotocol, runtimeProtocol, sessionsProtocol]))).toBe(
     sessionsProtocol,
   );

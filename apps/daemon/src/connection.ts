@@ -6,6 +6,7 @@ import {
   endpoint,
   maxMessage,
   runtimeProtocol,
+  steeringProtocol,
   sessionsProtocol,
   supportsRuntimes,
   maxRuntimeMessage,
@@ -77,7 +78,7 @@ export async function connect(
   const tls = ca ? { ca } : localTLS(settings.url);
   const ws = new WebSocket(
     settings.url,
-    registration ? [sessionsProtocol, runtimeProtocol, subprotocol] : subprotocol,
+    registration ? [steeringProtocol, sessionsProtocol, runtimeProtocol, subprotocol] : subprotocol,
     {
       ...opts,
       ...tls,

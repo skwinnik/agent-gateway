@@ -8,9 +8,24 @@ import {
   promptText,
 } from "@agent-gateway/protocol";
 import { z } from "zod";
+import { bot, settings } from "./telegram/policy";
 import { name } from "./contract";
 
+export const telegramFailures = {
+  telegram_bot_not_found: [404, "No Telegram bot has that ID."],
+  invalid_bot_token: [400, "Telegram rejected the token. Check it in BotFather."],
+  telegram_unavailable: [503, "Cannot verify this bot. Check connectivity and retry."],
+  telegram_key_unavailable: [
+    503,
+    "Restore the private telegram.key file or replace the bot token.",
+  ],
+  telegram_bot_exists: [409, "That Telegram bot already has a connection."],
+  telegram_identity_mismatch: [409, "Use a token for the same Telegram account."],
+  telegram_bot_changed: [409, "The bot changed. Reload and review your settings."],
+  telegram_discovery_invalid: [409, "Detection expired or changed. Start detection again."],
+} as const;
 export const historyFailures = {
+  ...telegramFailures,
   turn_not_found: [404, "No turn in this conversation has that ID."],
   permission_not_found: [404, "No permission on this turn has that ID."],
   request_conflict: [409, "That request ID was used with different text."],
@@ -151,7 +166,173 @@ const agents = "/api/v1/agents";
 const byAgent = agents + "/{agentId}";
 const exampleId = "ea447384-1458-43b1-8c8a-6642f5ab770c";
 const exampleBinding = { daemonId: exampleId, runtimeId: "work", workspace: "/srv/app" };
+const bots = "/api/v1/gateways/telegram/bots",
+  byBot = bots + "/{botId}";
+const token = z.string().max(256).meta({ writeOnly: true });
+const editBot = z
+  .strictObject({
+    revision: z.int().positive(),
+    token: token.optional(),
+    enabled: z.boolean().optional(),
+    settings: settings.optional(),
+    discoveryId: resourceId.optional(),
+  })
+  .refine((v) => Object.keys(v).length > 1);
+export type BotEdit = z.infer<typeof editBot>;
+const readiness = z.strictObject({
+  revision: z.int(),
+  checkedAt: z.iso.datetime(),
+  results: z.array(
+    z.strictObject({
+      checkId: z.string(),
+      scope: z.string(),
+      status: z.enum(["ready", "warning", "blocked", "unknown"]),
+      message: z.string(),
+    }),
+  ),
+});
+export type Readiness = z.infer<typeof readiness>;
+const kind = z.enum(["user", "group", "topic"]);
+const candidate = z.strictObject({
+  id: z.string(),
+  name: z.string().optional(),
+  topicId: z.string().optional(),
+  topicName: z.string().optional(),
+});
+const discovery = z.strictObject({
+  id: resourceId,
+  kind,
+  revision: z.int(),
+  expires: z.int(),
+  state: z.enum(["waiting", "matched", "cancelled", "expired", "consumed"]),
+  candidate: candidate.nullable(),
+});
+export type Discovery = z.infer<typeof discovery>;
+const discoveries = byBot + "/discoveries",
+  byDiscovery = discoveries + "/{discoveryId}";
+const audit = z.strictObject({
+  botId: resourceId,
+  username: z.string(),
+  chatId: z.string(),
+  topicId: z.string(),
+  agentId: resourceId,
+  revision: z.int(),
+  retired: z.string().nullable(),
+  active: z.boolean(),
+  paused: z.boolean(),
+  conversationId: resourceId,
+  inputs: z.array(
+    z.strictObject({
+      requestId: resourceId,
+      senderId: z.string(),
+      sender: z.string(),
+      telegramMessageId: z.string(),
+      disposition: z.string(),
+      turnId: resourceId.nullable(),
+      messageId: resourceId.nullable(),
+      originalTurn: resourceId.nullable(),
+      text: z.string(),
+    }),
+  ),
+  deliveries: z.array(
+    z.strictObject({
+      kind: z.string(),
+      requestId: resourceId.nullable(),
+      state: z.string(),
+      messageId: z.string().nullable(),
+      diagnostic: z.string().nullable(),
+    }),
+  ),
+  decisions: z.array(
+    z.strictObject({
+      id: z.string(),
+      turnId: resourceId,
+      state: z.string(),
+      source: z.enum(["management", "telegram"]).nullable(),
+      actor: z.string().nullable(),
+      choice: z.string().nullable(),
+    }),
+  ),
+});
+export type Audit = z.infer<typeof audit>;
 export const resources = {
+  telegramAudit: {
+    method: "GET",
+    path: byChat + "/telegram",
+    status: 200,
+    summary: "Read Telegram route, authors, decisions and delivery outcomes",
+    result: audit,
+  },
+  startDiscovery: {
+    path: discoveries,
+    method: "POST",
+    status: 201,
+    summary: "Create a five-minute detection command",
+    input: z.strictObject({ kind, revision: z.int().positive() }),
+    example: { kind: "topic", revision: 1 },
+    result: discovery.extend({ command: z.string() }),
+  },
+  getDiscovery: {
+    path: byDiscovery,
+    method: "GET",
+    status: 200,
+    summary: "Inspect the candidate without the code",
+    result: discovery,
+  },
+  cancelDiscovery: {
+    path: byDiscovery,
+    method: "DELETE",
+    status: 204,
+    summary: "Cancel detection",
+    result: z.void(),
+  },
+  checkBot: {
+    path: byBot + "/check",
+    method: "POST",
+    status: 200,
+    summary: "Check Telegram readiness without consuming updates",
+    result: readiness,
+  },
+  listBots: {
+    path: bots,
+    method: "GET",
+    status: 200,
+    summary: "List Telegram bot connections",
+    result: z.strictObject({ bots: z.array(bot) }),
+  },
+  getBot: {
+    path: byBot,
+    method: "GET",
+    status: 200,
+    summary: "Inspect Telegram settings and health",
+    result: bot,
+  },
+  createBot: {
+    path: bots,
+    method: "POST",
+    status: 201,
+    summary: "Verify and save a disabled Telegram bot",
+    input: z.strictObject({ token, agentId: resourceId }),
+    example: { token: "REDACTED", agentId: exampleId },
+    result: bot,
+  },
+  editBot: {
+    path: byBot,
+    method: "PATCH",
+    status: 200,
+    summary: "Replace settings, change activation or rotate a token at the given revision",
+    input: editBot,
+    maxBytes: 262144,
+    example: { revision: 1, enabled: false },
+    result: bot,
+  },
+  deleteBot: {
+    path: byBot,
+    method: "DELETE",
+    status: 204,
+    summary: "Remove the Telegram bot and its credentials",
+    result: z.void(),
+  },
   enqueueMessage: {
     method: "POST",
     path: byChat + "/queue",

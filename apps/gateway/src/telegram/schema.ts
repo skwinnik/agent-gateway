@@ -1,0 +1,43 @@
+// Executed inside the gateway's existing migration transaction.
+export const telegramSchema = `
+CREATE TABLE IF NOT EXISTS telegramBots(
+ botId TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE, data TEXT NOT NULL,
+ secret TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER, activated INTEGER,
+ lastUpdate INTEGER
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramDiscoveries(
+ id TEXT PRIMARY KEY, botId TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL,
+ digest TEXT UNIQUE, expires INTEGER NOT NULL, candidate TEXT, state TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramRoutes(
+ conversationId TEXT PRIMARY KEY REFERENCES conversations, botId TEXT NOT NULL,
+ username TEXT NOT NULL, chatId TEXT NOT NULL, topicId TEXT NOT NULL, agentId TEXT NOT NULL,
+ revision INTEGER NOT NULL, retired TEXT, paused INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS active_location ON telegramRoutes(botId,chatId,topicId) WHERE retired IS NULL;
+CREATE TABLE IF NOT EXISTS telegramReceipts(
+ botId TEXT NOT NULL, updateId INTEGER NOT NULL, requestId TEXT, PRIMARY KEY(botId,updateId)
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramInputs(
+ position INTEGER PRIMARY KEY, requestId TEXT NOT NULL UNIQUE, conversationId TEXT NOT NULL REFERENCES telegramRoutes,
+ incoming TEXT NOT NULL, disposition TEXT NOT NULL, originalTurn TEXT, turnId TEXT, messageId TEXT, reaction TEXT, dispatched INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX IF NOT EXISTS telegram_inputs ON telegramInputs(conversationId,position);
+CREATE TABLE IF NOT EXISTS telegramDecisions(
+ id TEXT PRIMARY KEY, conversationId TEXT NOT NULL REFERENCES telegramRoutes, turnId TEXT NOT NULL,
+ expires INTEGER NOT NULL, state TEXT NOT NULL, source TEXT, actor TEXT, choice TEXT, revision INTEGER, announced INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramHandles(
+ handle TEXT PRIMARY KEY, decisionId TEXT NOT NULL REFERENCES telegramDecisions,
+ deliveryId TEXT NOT NULL, actor TEXT, choice TEXT, expires INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramDelivery(
+ position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, botId TEXT NOT NULL, conversationId TEXT,
+ chatId TEXT NOT NULL, topicId TEXT NOT NULL, senderId TEXT NOT NULL, requestId TEXT,
+ kind TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL, messageId TEXT, diagnostic TEXT,
+ retryAt INTEGER, decisionId TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramSteering(
+ turnId TEXT PRIMARY KEY REFERENCES turns, supported INTEGER NOT NULL
+) STRICT;
+`;

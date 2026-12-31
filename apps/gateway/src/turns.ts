@@ -1,3 +1,5 @@
+import { attributed } from "./telegram/routes";
+import type { Incoming } from "./telegram/normalize";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -143,7 +145,9 @@ export class Turns {
   }
   queue(id: string) {
     return this.db
-      .prepare("SELECT requestId,text FROM queuedMessages WHERE conversationId=? ORDER BY position")
+      .prepare(
+        "SELECT requestId,text FROM queuedMessages q WHERE conversationId=? AND NOT EXISTS(SELECT 1 FROM telegramInputs i WHERE i.requestId=q.requestId AND i.disposition='sent') ORDER BY position",
+      )
       .all(id) as QueuedMessage[];
   }
   head(id: string) {
@@ -160,11 +164,12 @@ export class Turns {
     if (row && this.text(row.userMessageId) !== text) throw new HistoryError("request_conflict");
     return row;
   }
-  enqueue(id: string, message: QueuedMessage) {
+  enqueue(id: string, message: QueuedMessage, internal = false) {
     return this.history.transaction(() => {
       const { requestId, text } = message;
+      if (internal) this.history.control(id, requestId);
+      else this.history.writable(id);
       if (this.existing(id, requestId, text)) return false;
-      this.history.writable(id);
       const idleQueue = !this.head(id);
       const duplicate = this.db
         .prepare("SELECT text FROM queuedMessages WHERE conversationId=? AND requestId=?")
@@ -186,18 +191,40 @@ export class Turns {
   }
   removeQueued(id: string, requestId: string) {
     this.history.transaction(() => {
-      this.history.writable(id);
+      this.history.control(id);
+      if (
+        this.db
+          .prepare("SELECT 1 FROM telegramInputs WHERE requestId=? AND disposition='sent'")
+          .get(requestId)
+      )
+        throw new HistoryError("turn_conflict");
       const { changes } = this.db
         .prepare("DELETE FROM queuedMessages WHERE conversationId=? AND requestId=?")
         .run(id, requestId);
-      if (changes) this.history.changed(id);
+      if (changes) {
+        this.db
+          .prepare(
+            "UPDATE telegramInputs SET disposition='discarded' WHERE conversationId=? AND requestId=? AND disposition='queued'",
+          )
+          .run(id, requestId);
+        this.history.changed(id);
+      }
     });
   }
-  submit(id: string, requestId: string, text: string, online: (daemonId: string) => Instance) {
+  submit(
+    id: string,
+    requestId: string,
+    text: string,
+    online: (daemonId: string) => Instance,
+    internal = false,
+  ) {
     return this.history.transaction(() => {
+      const { daemonId, environmentRevision } = internal
+        ? this.history.control(id, requestId)
+        : this.history.writable(id);
       const existing = this.existing(id, requestId, text);
       if (existing) return { turn: this.view(existing), created: false };
-      const { daemonId, environmentRevision } = this.history.writable(id);
+
       if (
         this.db.prepare("SELECT 1 FROM turns WHERE conversationId=? AND finishedAt IS NULL").get(id)
       )
@@ -233,19 +260,30 @@ export class Turns {
           user.createdAt,
         );
       this.db.prepare("INSERT INTO turnMessages VALUES(?,?,'user')").run(user.messageId, turnId);
+      this.db.prepare("UPDATE telegramRoutes SET paused=0 WHERE conversationId=?").run(id);
+      this.db
+        .prepare(
+          "UPDATE telegramInputs SET disposition='started',turnId=?,messageId=? WHERE requestId=? AND conversationId=?",
+        )
+        .run(turnId, user.messageId, requestId, id);
       this.history.changed(id, turnId);
       return { turn: this.view(this.row(turnId)!), created: true };
     });
   }
   start(row: Row): StartTurn {
-    const { workspace, runtimeId } = this.history.writable(row.conversationId);
+    const { workspace, runtimeId } = this.history.control(row.conversationId, row.requestId);
+    const source = this.db
+      .prepare("SELECT incoming FROM telegramInputs WHERE requestId=? AND conversationId=?")
+      .get(row.requestId, row.conversationId);
     const session = this.session(row.conversationId);
     return {
       owner: this.identity(row),
       workspace,
       runtimeId,
       deadline: row.deadline,
-      text: this.text(row.userMessageId),
+      text: source
+        ? attributed(JSON.parse(String(source.incoming)) as Incoming)
+        : this.text(row.userMessageId),
       session: session ? { bindingId: session.bindingId, sessionId: session.sessionId } : null,
     };
   }
@@ -281,15 +319,84 @@ export class Turns {
       )
       .run(row.turnId);
   }
+  steering(row: Row) {
+    return (
+      row.state === "running" &&
+      !row.recoverBy &&
+      row.deadline > this.now() &&
+      !!this.db.prepare("SELECT supported FROM telegramSteering WHERE turnId=?").get(row.turnId)
+        ?.supported
+    );
+  }
+  correction(row: Row, inputId: string, outcome: "injected" | "promptRequired" | "unknown") {
+    return this.history.transaction(() => {
+      const i = this.db
+        .prepare(
+          "SELECT incoming FROM telegramInputs WHERE requestId=? AND originalTurn=? AND disposition='sent'",
+        )
+        .get(inputId, row.turnId);
+      if (!i) return false;
+      const id = row.conversationId;
+      let messageId = null;
+      if (outcome !== "promptRequired")
+        this.db
+          .prepare("DELETE FROM queuedMessages WHERE conversationId=? AND requestId=?")
+          .run(id, inputId);
+      if (outcome === "injected") {
+        messageId = this.history.append(
+          id,
+          "user",
+          (JSON.parse(String(i.incoming)) as Incoming).text,
+        ).messageId;
+        this.db
+          .prepare("INSERT INTO turnMessages VALUES(?,?,?)")
+          .run(messageId, row.turnId, "steer:" + inputId);
+      }
+      if (outcome === "unknown") {
+        this.db.prepare("UPDATE telegramRoutes SET paused=1 WHERE conversationId=?").run(id);
+        this.db
+          .prepare("UPDATE agentSessions SET retiredAt=? WHERE id=?")
+          .run(this.stamp(), row.sessionRef);
+      }
+      this.db
+        .prepare("UPDATE telegramInputs SET disposition=?,messageId=?,turnId=? WHERE requestId=?")
+        .run(
+          outcome === "injected"
+            ? "steered"
+            : outcome === "promptRequired"
+              ? "queued"
+              : "uncertain",
+          messageId,
+          outcome === "promptRequired" ? null : row.turnId,
+          inputId,
+        );
+      this.history.changed(id, row.turnId);
+      return true;
+    });
+  }
   private finish(row: Row, state: Turn["state"], failure: ExecutionError | null = null) {
     this.invalidate(row);
+    for (const input of this.db
+      .prepare("SELECT requestId FROM telegramInputs WHERE originalTurn=? AND disposition='sent'")
+      .all(row.turnId)) {
+      // The daemon serializes a normal terminal event behind all accepted corrections.
+      this.correction(
+        row,
+        String(input.requestId),
+        state === "stopped" ? "promptRequired" : "unknown",
+      );
+    }
+    if (row.stopReason !== "end_turn" || row.state === "cancelling")
+      this.db
+        .prepare("UPDATE telegramRoutes SET paused=1 WHERE conversationId=?")
+        .run(row.conversationId);
     row.state = state;
     row.failure = failure;
     row.finishedAt = this.stamp();
     row.recoverBy = null;
   }
   private bind(row: Row, session: SessionBinding) {
-    this.history.writable(row.conversationId);
+    this.history.control(row.conversationId, row.requestId);
     const current = this.session(row.conversationId);
     if ((current?.id ?? null) !== row.sessionRef) throw new HistoryError("turn_conflict");
     if (row.confirmed) {
@@ -321,7 +428,12 @@ export class Turns {
     row.state = "running";
   }
   private append(row: Row, event: Extract<Progress, { kind: "text" }>) {
-    const part = event.messageId ? "id:" + event.messageId : "anonymous";
+    const segment = this.db
+      .prepare("SELECT count(*) n FROM turnMessages WHERE turnId=? AND part LIKE 'steer:%'")
+      .get(row.turnId)?.n;
+    const part =
+      (segment ? String(segment) + ":" : "") +
+      (event.messageId ? "id:" + event.messageId : "anonymous");
     const prior = this.db
       .prepare("SELECT messageId FROM turnMessages WHERE turnId=? AND part=?")
       .get(row.turnId, part);
@@ -360,8 +472,14 @@ export class Turns {
         event.kind === "stopped" && event.reason === "end_turn" && row.state !== "cancelling";
       row.sequence = sequence;
       switch (event.kind) {
+        case "steered":
+          this.correction(row, event.inputId, event.outcome);
+          break;
         case "ready":
           this.bind(row, event.session);
+          this.db
+            .prepare("INSERT INTO telegramSteering VALUES(?,?)")
+            .run(row.turnId, Number("steering" in event && event.steering));
           break;
         case "lost":
           if (!row.sessionRef || row.confirmed) return;
@@ -420,7 +538,8 @@ export class Turns {
     });
   }
 
-  confirm(id: string, turnId: string, check: (row: Row) => void) {
+  claim?: (id: string, key: string, choice: string, actor?: string) => void;
+  confirm(id: string, turnId: string, check: (row: Row) => void, actor?: string) {
     return this.history.transaction(() => {
       const row = this.scoped(id, turnId);
       if (
@@ -430,9 +549,10 @@ export class Turns {
         row.deadline <= this.now()
       )
         throw new HistoryError("turn_conflict");
-      this.history.writable(id);
+      this.history.control(id, row.requestId);
       check(row);
       row.state = "preparing";
+      this.claim?.(id, turnId, "continue", actor);
       row.confirmed = 1;
       row.choiceBy = null;
       this.update(row);
@@ -445,6 +565,7 @@ export class Turns {
     permissionId: string,
     optionId: string,
     check: (row: Row) => void,
+    actor?: string,
   ) {
     return this.history.transaction(() => {
       const row = this.scoped(id, turnId);
@@ -462,8 +583,9 @@ export class Turns {
       const data = JSON.parse(String(choice.data)) as Permission;
       if (!data.options.some((o) => o.optionId === optionId))
         throw new HistoryError("invalid_request");
-      this.history.writable(id);
+      this.history.control(id, row.requestId);
       check(row);
+      this.claim?.(id, permissionId, optionId, actor);
       this.db
         .prepare("UPDATE turnPermissions SET resolution='claimed' WHERE permissionId=?")
         .run(permissionId);
@@ -473,6 +595,9 @@ export class Turns {
     });
   }
   private cancelRow(row: Row) {
+    this.db
+      .prepare("UPDATE telegramRoutes SET paused=1 WHERE conversationId=?")
+      .run(row.conversationId);
     this.invalidate(row);
     if (!row.readySequence) this.finish(row, "cancelled_before_send");
     else {
@@ -482,10 +607,18 @@ export class Turns {
     this.update(row);
     this.history.cancelAfterCommit(row.turnId);
   }
-  cancel(id: string, turnId: string) {
+  cancel(id: string, turnId: string, actor?: string, invalidated = false) {
     return this.history.transaction(() => {
       const row = this.scoped(id, turnId);
       if (row.finishedAt || row.state === "cancelling") throw new HistoryError("turn_conflict");
+      if (
+        !invalidated &&
+        row.state === "awaiting_context" &&
+        row.choiceBy &&
+        row.choiceBy > this.now()
+      )
+        this.claim?.(id, turnId, "decline", actor);
+      else if (actor) throw new HistoryError("turn_conflict");
       this.cancelRow(row);
       return this.view(row);
     });

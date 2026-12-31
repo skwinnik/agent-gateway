@@ -56,3 +56,40 @@ test("progress, ready authorization and ordinary ACKs have distinct shapes", () 
     sessionCommand.safeParse({ ...rpc, method: "sessions.prompt", params: point }).success,
   ).toBe(false);
 });
+import { steeringCommand, steeringReply } from "./sessions";
+test("steering frames are scoped, bounded and exclusive to the negotiated extension", () => {
+  const inputId = crypto.randomUUID(),
+    session = { bindingId: crypto.randomUUID(), sessionId: "live" };
+  const steer = {
+    ...command,
+    method: "sessions.steer",
+    params: { owner, session, inputId, text: "adjust", deadline: 123 },
+  };
+  expect(sessionCommand.safeParse(steer).success).toBe(false);
+  expect(steeringCommand.parse(steer)).toEqual(steer);
+  for (const bad of [
+    { inputId: "s:1" },
+    { session: null },
+    { text: "x".repeat(16385) },
+    { owner: { ...owner, generation: 0 } },
+    { deadline: -1 },
+  ])
+    expect(
+      steeringCommand.safeParse({ ...steer, params: { ...steer.params, ...bad } }).success,
+    ).toBe(false);
+  for (const event of [
+    { kind: "ready", session, steering: true },
+    { kind: "steered", inputId, outcome: "injected" },
+  ]) {
+    const msg = {
+      jsonrpc: "2.0",
+      method: "sessions.progress",
+      params: { owner, sequence: 2, event },
+    };
+    expect(steeringReply.parse(msg)).toEqual(msg);
+    expect(sessionReply.safeParse(msg).success).toBe(false);
+  }
+  expect(() =>
+    sessionFrame(steeringCommand, JSON.stringify(steer) + " ".repeat(sessionLimits.frame)),
+  ).toThrow("large");
+});

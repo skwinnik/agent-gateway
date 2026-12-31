@@ -41,3 +41,9 @@ at desktop login without sudo. The Linux systemd service starts at boot.
 
 [Review chats](chats.md) to inspect original environments, review tool requests,
 manage interruptions and find earlier Demo replies.
+
+## Connect Telegram
+
+Open **Gateways > Telegram** in the sidebar or the mobile navigation drawer. [Connect a bot](telegram.md), check readiness and confirm detected IDs before enabling access. People in a group topic share history and can stop each other's requests. Review the audience and approval policy before enabling the bot.
+
+In [Chats](chats.md), choose **Read-only** to inspect live Telegram conversations and act on pending decisions.

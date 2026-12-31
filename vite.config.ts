@@ -16,6 +16,18 @@ export default defineConfig({
     ignorePatterns: [".agents/skills/**", "CHANGELOG.md", ".release-please-manifest.json"],
   },
   lint: {
+    overrides: [
+      {
+        files: ["apps/gateway/src/**/*.tsx"],
+        plugins: ["unicorn", "typescript", "oxc", "react"],
+        rules: {
+          "react/forbid-elements": [
+            "error",
+            { forbid: [{ element: "select", message: "Use Select from components/ui/select." }] },
+          ],
+        },
+      },
+    ],
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
       "vite-plus/vitest-matcher-types": "error",

@@ -20,9 +20,10 @@ export class HistoryError extends Error {
   }
 }
 
-const writable = `c.source = 'web' AND c.readOnlyReason IS NULL AND a.deletedAt IS NULL
+const environment = `c.readOnlyReason IS NULL AND a.deletedAt IS NULL
   AND a.unavailableReason IS NULL AND c.environmentRevision = a.environmentRevision`;
 
+const writable = `c.source='web' AND ${environment}`;
 type SummaryRow = Omit<Summary, "canSend"> & { canSend: number };
 type DetailRow = SummaryRow &
   Binding & {
@@ -36,7 +37,7 @@ type DetailRow = SummaryRow &
 
 const summaryQuery = `SELECT c.conversationId,c.agentId,a.name AS agentName,c.source,c.title,
   c.archivedAt,c.lastActivityAt,
-  CASE WHEN c.readOnlyReason IS NULL THEN 'active' ELSE 'read-only' END AS status,
+  CASE WHEN c.readOnlyReason IS NULL AND c.source!='telegram' THEN 'active' ELSE 'read-only' END AS status,
   (${writable}) AS canSend,
   (SELECT substr(text,1,160) FROM messages WHERE conversationId=c.conversationId
     ORDER BY sequence DESC LIMIT 1) AS preview`;
@@ -59,6 +60,7 @@ export class History {
   ) {}
 
   private notices = new Map<string, string | undefined>();
+  beforeCommit?: (id: string, turnId?: string) => void;
   onChange?: (id: string, turnId?: string) => void;
   onLock?: (id: string) => void;
   onCancel?: (turnId: string) => void;
@@ -81,22 +83,33 @@ export class History {
         .run(id);
     this.notices.set(id, turnId);
   }
+  private committed: (() => void)[] = [];
+  afterCommit(action: () => void) {
+    if (this.db.isTransaction) this.committed.push(action);
+    else action();
+  }
   transaction<T>(write: () => T): T {
+    // Synchronous nested operations share the update receipt's transaction.
+    if (this.db.isTransaction) return write();
+    this.committed = [];
     this.db.exec("BEGIN IMMEDIATE");
     let result: T;
     this.notices.clear();
     this.cancellations.clear();
     try {
       result = write();
+      for (const [id, turnId] of this.notices) this.beforeCommit?.(id, turnId);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    const notices = [...this.notices],
+    const actions = this.committed,
+      notices = [...this.notices],
       cancel = [...this.cancellations];
     for (const turn of cancel) this.onCancel?.(turn);
     for (const [id, turn] of notices) this.onChange?.(id, turn);
+    for (const action of actions) action();
     return result;
   }
 
@@ -228,7 +241,7 @@ export class History {
     this.lock(id, reason);
   }
 
-  createConversation(agentId: string) {
+  createConversation(agentId: string, source: "web" | "telegram" = "web") {
     return this.transaction(() => {
       const a = this.agent(agentId);
       if (!a.available) throw new HistoryError("agent_unavailable");
@@ -237,9 +250,9 @@ export class History {
       const inserted = this.db
         .prepare(`INSERT INTO conversations
         (conversationId,agentId,source,createdAt,lastActivityAt,daemonId,daemonName,runtimeId,workspace,environmentRevision)
-        SELECT ?,a.agentId,'web',?,?,a.daemonId,d.name,a.runtimeId,a.workspace,a.environmentRevision
+        SELECT ?,a.agentId,?,?,?,a.daemonId,d.name,a.runtimeId,a.workspace,a.environmentRevision
         FROM agents a JOIN daemons d ON d.daemonId=a.daemonId WHERE a.agentId=?`)
-        .run(id, now, now, agentId);
+        .run(id, source, now, now, agentId);
       if (!inserted.changes) throw new HistoryError("agent_unavailable");
       return this.conversation(id);
     });
@@ -324,13 +337,21 @@ export class History {
     });
   }
 
+  telegramAccess?: (id: string, requestId?: string) => boolean;
   writable(id: string) {
+    return this.control(id, undefined, true);
+  }
+  control(id: string, requestId?: string, webOnly = false) {
     const chat = this.db
-      .prepare(`SELECT c.source, (${writable}) AS canSend, c.daemonId,c.environmentRevision,c.runtimeId,c.workspace
+      .prepare(`SELECT c.source, (${environment}) AS canSend, c.daemonId,c.environmentRevision,c.runtimeId,c.workspace
       ${joinAgents} WHERE c.conversationId=?`)
       .get(id);
     if (!chat) throw new HistoryError("conversation_not_found");
-    if (chat.source !== "web") throw new HistoryError("source_read_only");
+    if (
+      chat.source !== "web" &&
+      (webOnly || chat.source !== "telegram" || !this.telegramAccess?.(id, requestId))
+    )
+      throw new HistoryError("source_read_only");
     if (!chat.canSend) throw new HistoryError("conversation_read_only");
     return chat as Binding & { environmentRevision: number };
   }

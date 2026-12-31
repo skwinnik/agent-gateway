@@ -90,7 +90,7 @@ The gateway SHALL serve the dashboard, reference and public API together without
 
 ### Requirement: Delete a daemon by ID
 
-`DELETE /api/v1/daemons/{daemonId}` SHALL perform the deletion defined in `domain/daemon-onboarding` using only the path ID. Removal of the record and invalidation of its key and outstanding setup token MUST be atomic. The gateway MUST close all authenticated connections for that ID before returning HTTP 204 with no response body.
+`DELETE /api/v1/daemons/{daemonId}` SHALL perform the deletion defined in `domain/daemon-onboarding` using only the path ID. Removal of the record, invalidation of its key and outstanding setup token, and the binding loss effects in `domain/gateway-agents` MUST commit atomically. The gateway MUST close all authenticated connections for that ID before returning HTTP 204 with no response body.
 
 #### Scenario: Delete a pending or offline daemon
 
@@ -107,8 +107,14 @@ The gateway SHALL serve the dashboard, reference and public API together without
 #### Scenario: Deletion cannot be committed
 
 - **WHEN** a storage error prevents deletion
-- **THEN** the gateway returns HTTP 500 with `internal_error` and leaves the record, credentials and connections unchanged
+- **THEN** the gateway returns HTTP 500 with `internal_error` and leaves the record, credentials, connections, agents and chat permissions unchanged
 - **AND** subscribers receive no deletion update
+
+#### Scenario: Retire a host with dependent agents
+
+- **WHEN** a client deletes one of two daemons that have the same display name and local runtime IDs
+- **THEN** before the HTTP 204 response, all remaining agents bound to that daemon ID become unavailable and their conversations become permanently read-only
+- **AND** the other daemon's agents and chats retain their state and no historical snapshot is removed
 
 ### Requirement: Report request failures consistently
 

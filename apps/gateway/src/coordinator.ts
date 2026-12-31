@@ -1,3 +1,4 @@
+import { attributed } from "./telegram/routes";
 import { randomUUID } from "node:crypto";
 import {
   RuntimeError,
@@ -21,7 +22,7 @@ export class Coordinator implements SessionListener {
   private peers = new Map<string, SessionPeer>();
   private calls = new Map<
     string,
-    { peer: SessionPeer; method: string; turnId: string; expires: number }
+    { peer: SessionPeer; method: string; turnId: string; expires: number; inputId?: string }
   >();
   private timer: NodeJS.Timeout;
   private turns: Turns;
@@ -76,12 +77,14 @@ export class Coordinator implements SessionListener {
       this.calls.set(command.id, {
         peer,
         method: command.method,
+        inputId: command.method === "sessions.steer" ? command.params.inputId : undefined,
         turnId: row.turnId,
         expires: this.now() + 10_000,
       });
     try {
       if (peer.send(command)) return true;
     } catch {
+      if (command.method === "sessions.steer") return true;
       // The socket may close after admission. Never replay a command.
     }
     if ("id" in command) this.calls.delete(command.id);
@@ -96,60 +99,106 @@ export class Coordinator implements SessionListener {
         : { ...request(), method, params: { owner, sequence: row.sequence } },
     );
   }
+  steer(row: Row, inputId: string) {
+    const peer = this.peers.get(row.daemonId);
+    if (!peer?.steering || !sameInstance(peer.identity, row) || !this.turns.steering(row)) return;
+    const { session, owner, deadline } = this.turns.start(row);
+    if (!session) return;
+    const text = attributed(this.store.routes.input(inputId)!);
+    this.store.bots.db
+      .prepare("UPDATE telegramInputs SET disposition='sent',turnId=? WHERE requestId=?")
+      .run(row.turnId, inputId);
+    this.store.history.afterCommit(() => {
+      const current = this.turns.row(row.turnId);
+      if (
+        !current ||
+        !this.turns.steering(current) ||
+        !this.store.routes.allowed(row.conversationId, inputId) ||
+        this.peers.get(row.daemonId) !== peer ||
+        !this.deliver(row, {
+          ...request(),
+          method: "sessions.steer",
+          params: { owner, session, deadline, text, inputId },
+        })
+      )
+        this.turns.correction(row, inputId, "promptRequired");
+    });
+  }
   enqueue(id: string, message: QueuedMessage) {
     if (this.turns.enqueue(id, message)) this.advanceQueue(id);
   }
   private advanceQueue(id: string) {
+    const route = this.store.routes.route(id);
+    if (route) {
+      if (route.paused || !this.store.routes.allowed(id)) return;
+      this.store.routes.prune(id);
+    }
     const head = this.turns.head(id);
     if (!head) return;
     try {
-      this.submit(id, head.requestId, head.text);
+      this.admit(id, head.requestId, head.text, true);
     } catch (error) {
+      if (route)
+        this.store.bots.db
+          .prepare("UPDATE telegramRoutes SET paused=1 WHERE conversationId=?")
+          .run(id);
       // Recheck the binding and host on every admission. Leave the queue paused on failure.
       if (!(error instanceof RuntimeError || error instanceof HistoryError)) throw error;
     }
   }
   resumeQueue(id: string, requestId: string) {
-    this.store.history.writable(id);
+    this.store.history.control(id);
     const head = this.turns.head(id);
     if (head?.requestId !== requestId) throw new HistoryError("turn_conflict");
-    return this.submit(id, head.requestId, head.text).turn;
+    return this.admit(id, head.requestId, head.text, true).turn;
   }
   submit(id: string, requestId: string, text: string) {
-    const admitted = this.turns.submit(id, requestId, text, this.online);
-    if (admitted.created) {
-      const row = this.turns.scoped(id, admitted.turn.turnId);
-      if (
-        row.state === "preparing" &&
-        !this.deliver(row, {
-          ...request(),
-          method: "sessions.start",
-          params: this.turns.start(row),
-        })
-      )
-        this.turns.abandon(row.turnId);
-    }
+    return this.admit(id, requestId, text, false);
+  }
+  admitTelegram(id: string, item: QueuedMessage) {
+    if (!this.store.routes.allowed(id, item.requestId)) throw new HistoryError("source_read_only");
+    return this.admit(id, item.requestId, item.text, true);
+  }
+  private admit(id: string, requestId: string, text: string, internal: boolean) {
+    const admitted = this.turns.submit(id, requestId, text, this.online, internal);
+    if (admitted.created)
+      this.store.history.afterCommit(() => {
+        this.start(this.turns.scoped(id, admitted.turn.turnId));
+      });
     return admitted;
   }
-  confirm(id: string, turnId: string) {
-    const row = this.turns.confirm(id, turnId, this.check);
-    if (
-      !this.deliver(row, {
-        ...request(),
-        method: "sessions.continue",
-        params: { owner: this.turns.identity(row), bindingId: row.lostBinding! },
-      })
-    )
-      this.turns.abandon(turnId);
+  private start(row: Row) {
+    if (row.state !== "preparing") return;
+    const params = this.turns.start(row);
+    this.store.bots.db
+      .prepare("UPDATE telegramInputs SET dispatched=1 WHERE requestId=? AND conversationId=?")
+      .run(row.requestId, row.conversationId);
+    if (!this.deliver(row, { ...request(), method: "sessions.start", params }))
+      this.turns.abandon(row.turnId);
+  }
+  confirm(id: string, turnId: string, actor?: string) {
+    const row = this.turns.confirm(id, turnId, this.check, actor);
+    this.store.history.afterCommit(() => {
+      if (
+        !this.deliver(row, {
+          ...request(),
+          method: "sessions.continue",
+          params: { owner: this.turns.identity(row), bindingId: row.lostBinding! },
+        })
+      )
+        this.turns.abandon(turnId);
+    });
     return this.turns.view(row);
   }
-  decide(id: string, turnId: string, permissionId: string, optionId: string) {
-    const row = this.turns.decide(id, turnId, permissionId, optionId, this.check);
-    this.deliver(row, {
-      ...request(),
-      method: "sessions.decide",
-      params: { owner: this.turns.identity(row), permissionId, optionId },
-    });
+  decide(id: string, turnId: string, permissionId: string, optionId: string, actor?: string) {
+    const row = this.turns.decide(id, turnId, permissionId, optionId, this.check, actor);
+    this.store.history.afterCommit(() =>
+      this.deliver(row, {
+        ...request(),
+        method: "sessions.decide",
+        params: { owner: this.turns.identity(row), permissionId, optionId },
+      }),
+    );
     return this.turns.view(row);
   }
   connected(peer: SessionPeer) {
@@ -158,6 +207,20 @@ export class Coordinator implements SessionListener {
     this.turns.expire();
     for (const row of this.turns.pending()) {
       if (row.daemonId !== daemonId) continue;
+      if (
+        sameInstance(row, peer.identity) &&
+        row.state === "preparing" &&
+        this.store.bots.db
+          .prepare(
+            "SELECT 1 FROM telegramInputs WHERE requestId=? AND conversationId=? AND dispatched=0",
+          )
+          .get(row.requestId, row.conversationId) &&
+        this.store.routes.allowed(row.conversationId, row.requestId)
+      ) {
+        this.turns.disconnected(row.turnId, null);
+        this.start(row);
+        continue;
+      }
       if (!sameInstance(row, peer.identity) || !this.control(row, "sessions.reconcile"))
         this.turns.abandon(row.turnId);
     }
@@ -206,6 +269,11 @@ export class Coordinator implements SessionListener {
         return;
       this.calls.delete(message.id);
       if (row.finishedAt) return;
+      if (call.inputId) {
+        if (status === "rejected" || status === "missing")
+          this.turns.correction(row, call.inputId, "promptRequired");
+        return;
+      }
       if (call.method === "sessions.decide" || call.method === "sessions.cancel") return;
       if (status === "missing" || status === "rejected") {
         this.turns.abandon(owner.turnId);

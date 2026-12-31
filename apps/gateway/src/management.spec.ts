@@ -11,7 +11,7 @@ import {
 import type { RemoteCall } from "./remote";
 import { runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -1091,4 +1091,277 @@ test("event schemas and live errors are published without exposing private data"
   const content = new TextDecoder().decode((await reader.read()).value);
   await reader.cancel();
   expect(content + (await invalid.text()) + JSON.stringify(log.mock.calls)).not.toContain(marker);
+});
+import { TelegramApi } from "./telegram/api";
+function fakeTelegram() {
+  const mock = vi.fn<typeof fetch>(async () =>
+    Response.json({
+      ok: true,
+      result: {
+        is_bot: true,
+        id: 100,
+        username: "test_bot",
+        can_join_groups: true,
+        can_read_all_group_messages: false,
+        has_topics_enabled: true,
+      },
+    }),
+  );
+  store.bots.api = new TelegramApi(mock);
+  return mock;
+}
+test("Telegram management publishes strict revisioned writes and never returns tokens", async () => {
+  connectClient();
+  fakeTelegram();
+  await verifyPublished(["listBots", "getBot", "editBot", "deleteBot", "createBot"]);
+  const agent = store.history.createAgent(binding()),
+    token = "100:test_secret";
+  const b = await client.createBot(token, agent.agentId);
+  expect(b.enabled).toBe(false);
+  expect(await client.listBots()).toEqual({ bots: [b] });
+  expect(JSON.stringify(b)).not.toContain(token);
+  await expect(client.createBot(token, agent.agentId)).rejects.toMatchObject({
+    code: "telegram_bot_exists",
+  });
+  const id = b.botId;
+  const updated = await client.editBot(id, { revision: 1, enabled: true });
+  await expect(client.editBot(id, { revision: 1, enabled: false })).rejects.toMatchObject({
+    code: "telegram_bot_changed",
+  });
+  await expect(
+    client.editBot(id, { revision: 2, settings: { ...b.settings, agentId: crypto.randomUUID() } }),
+  ).rejects.toMatchObject({ code: "agent_not_found" });
+  const other = store.history.createAgent(binding());
+  store.history.transaction(() => store.history.invalidate(other.agentId, "runtime_deleted"));
+  await expect(
+    client.editBot(id, { revision: 2, settings: { ...b.settings, agentId: other.agentId } }),
+  ).rejects.toMatchObject({ code: "agent_unavailable" });
+  for (const bad of [
+    { revision: 2, extra: true },
+    { revision: 2, settings: { ...b.settings, private: { enabled: true, users: ["01"] } } },
+  ])
+    await failure(
+      await fetch(resources.listBots.path + "/" + id, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(bad),
+      }),
+      400,
+      "invalid_request",
+    );
+  expect(await client.getBot(id)).toEqual(updated);
+  await client.deleteBot(id);
+  await expect(client.getBot(id)).rejects.toMatchObject({ code: "telegram_bot_not_found" });
+  expect(remote).not.toHaveBeenCalled();
+});
+test("readiness uses only safe reads and rejects obsolete findings", async () => {
+  connectClient();
+  const mock = fakeTelegram();
+  await verifyPublished(["checkBot"]);
+  const agent = store.history.createAgent(binding());
+  const b = await client.createBot("100:example", agent.agentId);
+  const id = b.botId;
+  await client.editBot(id, {
+    revision: 1,
+    settings: {
+      ...b.settings,
+      groups: [
+        {
+          chatId: "-5",
+          topicScope: "all",
+          topics: [],
+          audience: { kind: "everyone" },
+          response: "all",
+        },
+      ],
+    },
+  });
+  mock.mockResolvedValueOnce(
+    Response.json({
+      ok: true,
+      result: {
+        is_bot: true,
+        id: 100,
+        username: "bot",
+        can_read_all_group_messages: false,
+        has_topics_enabled: true,
+      },
+    }),
+  );
+  for (const result of [
+    { url: "https://private.example" },
+    { status: "member" },
+    { available_reactions: [] },
+  ])
+    mock.mockResolvedValueOnce(Response.json({ ok: true, result }));
+  const findings = await client.checkBot(id);
+  expect(findings.results.map((r) => r.status)).toEqual([
+    "ready",
+    "blocked",
+    "ready",
+    "warning",
+    "warning",
+    "warning",
+    "unknown",
+  ]);
+  expect(JSON.stringify(findings)).not.toContain("private.example");
+  expect(
+    mock.mock.calls.every(([url]) =>
+      /\/(getMe|getWebhookInfo|getChatMember|getChat)$/.test(url as string),
+    ),
+  ).toBe(true);
+  expect(store.bots.row(id).offset).toBeNull();
+  expect(remote).not.toHaveBeenCalled();
+  mock.mockImplementationOnce(async () => {
+    await store.bots.edit(id, { revision: 2, enabled: false });
+    return Response.json({ ok: false });
+  });
+  await expect(client.checkBot(id)).rejects.toMatchObject({ code: "telegram_bot_changed" });
+});
+test("readiness reports a lost key without mutating settings or contacting Telegram", async () => {
+  connectClient();
+  const mock = fakeTelegram();
+  const agent = store.history.createAgent(binding());
+  const b = await client.createBot("100:example", agent.agentId);
+  unlinkSync(join(dir, "telegram.key"));
+  mock.mockClear();
+  const findings = await client.checkBot(b.botId);
+  expect(findings.results[0]).toMatchObject({
+    checkId: "identity",
+    status: "blocked",
+    message: expect.stringContaining("telegram.key"),
+  });
+  expect(findings.results.slice(1).every((r) => r.status === "unknown")).toBe(true);
+  expect(await client.getBot(b.botId)).toEqual(b);
+  expect(mock).not.toHaveBeenCalled();
+});
+test("readiness reports the latest observed steering evidence", async () => {
+  connectClient();
+  fakeTelegram();
+  const agent = store.history.createAgent(binding()),
+    b = await client.createBot("100:example", agent.agentId);
+  const { conversationId } = store.history.createConversation(agent.agentId);
+  const { turn } = store.turns.submit(conversationId, crypto.randomUUID(), "test", (daemonId) => ({
+    daemonId,
+    generation: 1,
+    instanceId: crypto.randomUUID(),
+  }));
+  db.prepare("INSERT INTO telegramSteering VALUES(?,1)").run(turn.turnId);
+  expect((await client.checkBot(b.botId)).results.at(-1)?.status).toBe("ready");
+});
+import { normalize } from "./telegram/normalize";
+test("Telegram detection binds one actual sender or location to the displayed revision", async () => {
+  connectClient();
+  fakeTelegram();
+  await verifyPublished(["startDiscovery", "getDiscovery", "cancelDiscovery"]);
+  const b = await client.createBot("100:example", store.history.createAgent(binding()).agentId);
+  const id = b.botId;
+  for (const kind of ["user", "group", "topic"] as const) {
+    const bot = await client.getBot(id),
+      revision = bot.revision;
+    const d = await client.startDiscovery(id, kind, revision);
+    const text = d.command;
+    for (const sender of [12, 13]) {
+      const m = normalize(
+        {
+          message_id: 7,
+          date: 1,
+          chat:
+            kind === "user"
+              ? { id: sender, type: "private" }
+              : { id: -sender, type: "supergroup", is_forum: true },
+          ...(kind === "topic" && { message_thread_id: 8, is_topic_message: true }),
+          from: { id: sender, is_bot: false },
+          text,
+          entities: [{ type: "bot_command", offset: 0, length: text.indexOf(" ") }],
+        },
+        bot.identity,
+      )!;
+      store.bots.discovery.observe(bot, m);
+    }
+    const found = await client.getDiscovery(id, d.id);
+    expect(JSON.stringify(found)).not.toContain(text.split(" ")[1]);
+    expect(found.candidate?.id).toBe(kind === "user" ? "12" : "-12");
+    const settings = structuredClone(bot.settings);
+    if (kind === "user") settings.private.users = ["12"];
+    if (kind === "group")
+      settings.groups.push({
+        chatId: "-12",
+        topicScope: "selected",
+        topics: [],
+        audience: { kind: "selected", users: [] },
+        response: "addressed",
+      });
+    if (kind === "topic") settings.groups[0].topics.push({ topicId: "8" });
+    const edit = { revision, discoveryId: d.id, settings };
+    await expect(client.editBot(id, { ...edit, settings: b.settings })).rejects.toMatchObject({
+      code: "telegram_discovery_invalid",
+    });
+    await client.editBot(id, edit);
+    await expect(client.editBot(id, edit)).rejects.toMatchObject({
+      code: "telegram_discovery_invalid",
+    });
+  }
+  const d = await client.startDiscovery(id, "topic", 4);
+  await client.cancelDiscovery(id, d.id);
+  expect((await client.getDiscovery(id, d.id)).state).toBe("cancelled");
+  const e = await client.startDiscovery(id, "user", 4);
+  db.prepare("UPDATE telegramDiscoveries SET expires=? WHERE id=?").run(now, e.id);
+  expect((await client.getDiscovery(id, e.id)).state).toBe("expired");
+  expect(store.history.conversations()).toEqual([]);
+});
+test("known request IDs never bypass the Telegram source boundary", async () => {
+  const { connect, id, target, input, send } = live();
+  connect();
+  await failure(
+    await write("conversations", {
+      agentId: store.history.conversation(id).agentId,
+      source: "telegram",
+    }),
+    400,
+    "invalid_request",
+  );
+  await failure(await write(target, { ...input, senderId: "42" }), 400, "invalid_request");
+  expect((await write(target, input)).status).toBe(202);
+  db.exec("UPDATE conversations SET source='telegram'");
+  await failure(await write(target, input), 409, "source_read_only");
+  await failure(await write("conversations/" + id + "/queue", input), 409, "source_read_only");
+  await failure(
+    await write("conversations/" + id + "/messages", { text: "demo" }),
+    409,
+    "source_read_only",
+  );
+  expect(send).toHaveBeenCalledOnce();
+});
+test("scoped Telegram audit and committed cursor changes preserve strict conversation shapes", async () => {
+  connectClient();
+  fakeTelegram();
+  await verifyPublished(["telegramAudit"]);
+  const { id, connect, agent } = live();
+  connect();
+  await expect(client.telegramAudit(id)).rejects.toMatchObject({ code: "conversation_not_found" });
+  const b = await client.createBot("100:example", agent.agentId);
+  await client.editBot(b.botId, {
+    revision: 1,
+    enabled: true,
+    settings: { ...b.settings, private: { enabled: true, users: ["12"] } },
+  });
+  const message = {
+    date: 1,
+    message_id: 7,
+    chat: { type: "private", id: 12 },
+    from: { is_bot: false, id: 12 },
+    text: "Hello",
+  };
+  const incoming = normalize(message, b.identity)!;
+  const chat = store.routes.receive(b.botId, incoming, sessions)!.conversationId!;
+  const cursor = store.history.cursor(chat);
+  store.routes.receive(b.botId, { ...incoming, messageId: "8" }, sessions);
+  store.routes.receive(b.botId, { ...incoming, senderId: "13", text: "denied" }, sessions);
+  expect(store.history.cursor(chat)).toBeGreaterThan(cursor);
+  expect((await client.getConversation(chat)).canSend).toBe(false);
+  const value = await client.telegramAudit(chat);
+  expect(value.inputs.map((i) => i.disposition)).toEqual(["started", "queued"]);
+  expect(value.inputs[0].senderId).toBe("12");
+  expect(JSON.stringify(value)).not.toMatch(/denied|100:example/);
 });

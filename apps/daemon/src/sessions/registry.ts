@@ -39,6 +39,8 @@ export class Registry {
   private instanceId = randomUUID();
   private instance?: Instance;
   private send?: Sender;
+  private steering = false;
+  private inputs = new Map<string, number>();
   private work = new Map<string, Work>();
   private seen = new Map<string, { hash: string; until: number }>();
   constructor(
@@ -48,7 +50,7 @@ export class Registry {
   ) {
     this.pool = new Pool(host, limits);
   }
-  receive = (command: SessionCommand, send: Sender) => {
+  receive = (command: SessionCommand, send: Sender, steering = false) => {
     if (command.method === "sessions.hello") {
       if (command.params.daemonId !== this.daemonId || this.send) return;
       if (this.instance && this.instance.generation !== command.params.generation) {
@@ -56,6 +58,7 @@ export class Registry {
         return;
       }
       this.instance = { ...command.params, instanceId: this.instanceId };
+      this.steering = steering;
       this.send = send;
       send({ ...rpc, method: "sessions.instance", params: this.instance });
       return;
@@ -125,6 +128,25 @@ export class Registry {
     }
     if (work.done || work.lease || Date.now() >= work.start.deadline) return respond("rejected");
     switch (command.method) {
+      case "sessions.steer": {
+        const p = command.params;
+        const binding = work.ready?.binding;
+        for (const [id, until] of this.inputs) if (until <= Date.now()) this.inputs.delete(id);
+        if (
+          !this.steering ||
+          !work.prompt ||
+          !binding ||
+          p.session.bindingId !== binding.bindingId ||
+          p.session.sessionId !== binding.sessionId ||
+          p.deadline !== work.start.deadline ||
+          this.inputs.size >= 10000
+        )
+          return respond("rejected");
+        if (this.inputs.has(p.inputId)) return respond("known");
+        this.inputs.set(p.inputId, p.deadline + this.limits.recovery);
+        work.prompt.steer(p);
+        return respond("accepted");
+      }
       case "sessions.decide":
         return respond(
           work.prompt?.decide(command.params.permissionId, command.params.optionId)
@@ -169,7 +191,11 @@ export class Registry {
         return;
       }
       work.ready = ready;
-      this.publish(work, { kind: "ready", session: ready.binding });
+      this.publish(work, {
+        kind: "ready",
+        session: ready.binding,
+        ...(this.steering && { steering: ready.evidence.compatible }),
+      });
     } catch (error) {
       if (work.done) return;
       if (error instanceof LostContext && !fresh) {

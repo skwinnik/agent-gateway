@@ -1,0 +1,200 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
+import { promptText } from "@agent-gateway/protocol";
+import type { Coordinator } from "../coordinator";
+import type { Store } from "../store";
+import { HistoryError } from "../history";
+import { TelegramFailure } from "./api";
+import { normalize } from "./normalize";
+import type { Bot } from "./policy";
+
+const packet = z.object({
+  update_id: z.int().nonnegative(),
+  message: z.unknown().optional(),
+  callback_query: z.unknown().optional(),
+});
+export class Telegram {
+  private readers = new Map<string, AbortController>();
+  private closed = false;
+  constructor(
+    readonly store: Store,
+    readonly sessions: Coordinator,
+  ) {
+    const { bots } = store;
+    bots.changed = (id) => this.refresh(id);
+    for (const b of bots.list()) this.refresh(b.botId);
+  }
+  close() {
+    this.closed = true;
+    this.store.bots.changed = undefined;
+    for (const controller of this.readers.values()) controller.abort();
+    this.readers.clear();
+  }
+  private refresh(id: string) {
+    const { bots } = this.store;
+    const b = bots.list().find((b) => b.botId === id);
+    this.readers.get(id)?.abort();
+    this.readers.delete(id);
+    if (!b || this.closed || (!b.enabled && !bots.discovery.waiting(id))) return;
+    const controller = new AbortController();
+    this.readers.set(id, controller);
+    void this.poll(b, controller.signal);
+  }
+  private async feedback(b: Bot, signal: AbortSignal) {
+    while (!signal.aborted) {
+      try {
+        const retry = await this.store.outbox.react(b, signal);
+        await delay(retry, undefined, { signal });
+      } catch {
+        if (signal.aborted) return;
+        await delay(1000);
+      }
+    }
+  }
+  private async outgoing(b: Bot, signal: AbortSignal) {
+    while (!signal.aborted) {
+      try {
+        await this.store.outbox.drain(b, signal);
+      } catch {
+        if (signal.aborted) return;
+      }
+      await delay(200, undefined, { signal }).catch(() => undefined);
+    }
+  }
+  private async poll(b: Bot, signal: AbortSignal) {
+    const { bots } = this.store,
+      id = b.botId;
+    let retries = 0,
+      started = false;
+    while (!signal.aborted && (b.enabled || bots.discovery.waiting(id))) {
+      try {
+        const token = bots.token(id);
+        const identity = await bots.api.verify(token, signal);
+        if (signal.aborted) return;
+        if (identity.id !== b.identity.id) throw new HistoryError("telegram_identity_mismatch");
+        const webhook = z
+          .object({ url: z.string() })
+          .parse(await bots.api.call(token, "getWebhookInfo", {}, signal));
+        if (signal.aborted) return;
+        if (webhook.url) throw new TelegramFailure(409);
+        if (b.enabled && !started) {
+          started = true;
+          this.store.outbox.recover(id);
+          void this.outgoing(b, signal);
+          void this.feedback(b, signal);
+        }
+        bots.health(b, b.enabled ? "polling" : "disabled", null, identity);
+        while (!signal.aborted && (b.enabled || bots.discovery.waiting(id))) {
+          const row = bots.row(id);
+          const offset =
+            row.lastUpdate && bots.now() - row.lastUpdate > 6 * 86400000
+              ? undefined
+              : (row.offset ?? undefined);
+          const batch = z
+            .array(z.unknown())
+            .max(50)
+            .parse(
+              await bots.api.call(
+                bots.token(id),
+                "getUpdates",
+                {
+                  offset,
+                  timeout: b.enabled ? 25 : 5,
+                  limit: 50,
+                  allowed_updates: ["message", "callback_query"],
+                },
+                signal,
+              ),
+            );
+          if (signal.aborted) return;
+          retries = 0;
+          for (const raw of batch) {
+            if (signal.aborted) return;
+            await this.consume(bots.get(id, b.revision), raw, signal);
+          }
+          if (!batch.length) await delay(100, undefined, { signal });
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof HistoryError && error.code === "telegram_key_unavailable") {
+          bots.disableForMissingKey(b, error.message);
+          return;
+        }
+        const code = error instanceof TelegramFailure ? error.code : 0;
+        const fatal = error instanceof HistoryError && error.code !== "telegram_unavailable";
+        bots.health(
+          b,
+          "error",
+          fatal
+            ? error.message
+            : code === 409
+              ? "Polling conflict. Stop the other consumer."
+              : code === 429
+                ? "Rate limited. Waiting to retry."
+                : "Telegram unavailable. Check connectivity.",
+        );
+        if (fatal || code === 409 || code === 401) return;
+        const retry = error instanceof TelegramFailure ? error.retryAfter : 0;
+        await delay(
+          Math.max(retry * 1000, Math.min(60000, 1000 * 2 ** retries++) + Math.random() * 500),
+          undefined,
+          { signal },
+        ).catch(() => undefined);
+      }
+    }
+  }
+  async consume(b: Bot, raw: unknown, signal: AbortSignal) {
+    const packetData = packet.safeParse(raw).data;
+    if (!packetData || signal.aborted) return;
+    const { update_id, message } = packetData,
+      { bots, history, routes } = this.store,
+      id = b.botId;
+    const m = normalize(message, b.identity);
+    const review =
+      (packetData.callback_query || m?.command === "start") &&
+      !bots.db
+        .prepare("SELECT 1 FROM telegramReceipts WHERE botId=? AND updateId=?")
+        .get(id, update_id)
+        ? await this.store.reviews.action(b, packetData.callback_query, m, this.sessions, signal)
+        : undefined;
+    if (signal.aborted) return;
+    history.transaction(() => {
+      bots.get(id, b.revision);
+      const fresh = bots.db
+        .prepare("INSERT OR IGNORE INTO telegramReceipts(botId,updateId) VALUES(?,?)")
+        .run(id, update_id).changes;
+      if (fresh) {
+        const row = bots.row(id);
+        if (review) review();
+        else if (m?.command === "connect") bots.discovery.observe(b, m);
+        else if (
+          b.enabled &&
+          m &&
+          m.date >= Math.ceil((row.activated ?? 0) / 1000) &&
+          promptText.safeParse(m.text).success
+        ) {
+          if (m.command) {
+            const notice = routes.command(id, m);
+            if (notice) this.store.outbox.queue(id, m, notice, "command");
+          } else {
+            const result = routes.receive(id, m, this.sessions);
+            if (result?.unavailable)
+              this.store.outbox.queue(
+                id,
+                m,
+                "Agent unavailable. Check the target and send a new request when it is online.",
+                "notice",
+              );
+            if (result?.requestId)
+              bots.db
+                .prepare("UPDATE telegramReceipts SET requestId=? WHERE botId=? AND updateId=?")
+                .run(result.requestId, id, update_id);
+          }
+        }
+      }
+      bots.db
+        .prepare("UPDATE telegramBots SET offset=?,lastUpdate=? WHERE botId=?")
+        .run(update_id + 1, bots.now(), id);
+    });
+  }
+}

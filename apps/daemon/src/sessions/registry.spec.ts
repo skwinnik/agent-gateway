@@ -8,13 +8,13 @@ import {
 import { agentFixture } from "./test-agent";
 import { Registry } from "./registry";
 
-async function setup(text: string, options: Partial<typeof sessionLimits> = {}) {
-  const { start, host, trace } = agentFixture("full", options);
+async function setup(text: string, options: Partial<typeof sessionLimits> = {}, mode = "full") {
+  const { start, host, trace } = agentFixture(mode, options);
   const registry = new Registry(host, start.owner.daemonId, { ...sessionLimits, ...options });
   onTestFinished(() => registry.close());
   const replies: SessionReply[] = [];
   const send = (msg: SessionReply) => replies.push(msg);
-  const request = (cmd: SessionCommand) => registry.receive(cmd, send);
+  const request = (cmd: SessionCommand) => registry.receive(cmd, send, mode !== "full");
   const { daemonId, generation } = start.owner;
   const hello = () =>
     request({ jsonrpc: "2.0", method: "sessions.hello", params: { daemonId, generation } });
@@ -38,7 +38,7 @@ async function setup(text: string, options: Partial<typeof sessionLimits> = {}) 
       method: "sessions.prompt",
       params: { owner, sequence: 1, session: ready.session },
     });
-  return { registry, hello, events, request, replies, owner, rpc, params, trace, prompt };
+  return { ready, registry, hello, events, request, replies, owner, rpc, params, trace, prompt };
 }
 test("ordinary ACKs, duplicates and mixed scopes cannot authorize a prompt", async () => {
   const p = await setup("hello");
@@ -123,4 +123,78 @@ test("a full offline buffer still retains a terminal event for reconciliation", 
   p.request({ ...p.rpc, method: "sessions.reconcile", params: { owner: p.owner, sequence: 1 } });
   await expect.poll(() => p.events().at(-1)?.event.kind).toBe("unknown");
   expect(p.events().map((e) => e.sequence)).toEqual(p.events().map((_, i) => i + 1));
+});
+test.each(["injected", "promptRequired", "startedNewTurn", "bad", "race", "hang"])(
+  "accounts for one steering request: %s",
+  async (text) => {
+    const p = await setup("wait", { turn: 2000 }, "codex");
+    expect(p.ready).toMatchObject({ steering: true });
+    p.prompt();
+    await expect.poll(() => p.events().length).toBe(2);
+    const params = {
+      owner: p.owner,
+      inputId: crypto.randomUUID(),
+      session: p.ready.session,
+      deadline: p.params.deadline,
+      text,
+    };
+    const steer = (extra: Partial<typeof params> = {}) =>
+      p.request({ ...p.rpc, method: "sessions.steer", params: { ...params, ...extra } });
+    steer({ owner: { ...p.owner, conversationId: crypto.randomUUID() } });
+    steer({ deadline: 1 });
+    steer({ session: { ...params.session, sessionId: "another" } });
+    steer();
+    steer();
+    expect(p.replies.at(-1)).toMatchObject({ result: { status: "known" } });
+    if (text !== "hang") {
+      await expect.poll(() => p.events().some((e) => e.event.kind === "steered")).toBe(true);
+      expect(p.events().find((e) => e.event.kind === "steered")?.event).toMatchObject({
+        inputId: params.inputId,
+        outcome:
+          text === "race"
+            ? "injected"
+            : ["bad", "startedNewTurn"].includes(text)
+              ? "unknown"
+              : text,
+      });
+    }
+    if (text === "injected" || text === "promptRequired")
+      p.request({ ...p.rpc, method: "sessions.cancel", params: { owner: p.owner } });
+    await expect
+      .poll(
+        () =>
+          p.events().filter((e) => ["stopped", "failed", "unknown"].includes(e.event.kind)).length,
+        { timeout: 3500 },
+      )
+      .toBe(1);
+    expect(p.trace().filter((r) => r.method === "session/prompt")).toHaveLength(1);
+    expect(p.trace().filter((r) => r.method === "_session/steering")).toMatchObject([
+      { params: { _meta: { steering: { idleBehavior: "promptRequired" } } } },
+    ]);
+  },
+);
+test("steering cannot answer permission waits or overtake another correction", async () => {
+  const p = await setup("allow", {}, "claude");
+  p.prompt();
+  await expect.poll(() => p.events().length).toBe(3);
+  for (const text of ["first", "second"])
+    p.request({
+      ...p.rpc,
+      method: "sessions.steer",
+      params: {
+        text,
+        inputId: crypto.randomUUID(),
+        owner: p.owner,
+        deadline: p.params.deadline,
+        session: p.ready.session,
+      },
+    });
+  await expect.poll(() => p.events().length).toBe(5);
+  expect(
+    p
+      .events()
+      .slice(3)
+      .map((e) => e.event),
+  ).toMatchObject([{ outcome: "promptRequired" }, { outcome: "promptRequired" }]);
+  expect(p.trace().filter((r) => r.method === "_session/steering")).toHaveLength(0);
 });

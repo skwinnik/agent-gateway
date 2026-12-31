@@ -380,3 +380,52 @@ curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"title":"Build revie
 curl -fsS "$api/conversations?agentId=$agent&archived=true&status=active&q=build" | jq .conversations
 curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"archived":false}' "$thread" | jq .archivedAt
 ```
+
+## Manage Telegram bots
+
+Use the management listener and JSON request bodies. POST to `/api/v1/gateways/telegram/bots` to verify a token and create a disabled connection (201). Replace the redacted value and example agent ID locally.
+
+```json
+{ "token": "REDACTED", "agentId": "ea447384-1458-43b1-8c8a-6642f5ab770c" }
+```
+
+GET the collection for `bots` or append `/{botId}` to read one connection. PATCH that resource with its current revision and any of `enabled`, a same-account replacement `token`, or complete `settings`. DELETE returns 204. Tokens are write-only. See [Telegram setup](telegram.md) for key recovery. On `telegram_bot_changed` reload before editing. Check credentials on `invalid_bot_token` and connectivity on `telegram_unavailable`.
+
+POST to the bot's `/check` without a body for the revision, check time and scoped results. Each lists a check ID, a message and a status of `ready`, `warning`, `blocked` or `unknown`.
+
+POST to the bot's `/discoveries` for a single-use command (201). Choose `user`, `group` or `topic`.
+
+```json
+{ "kind": "user", "revision": 1 }
+```
+
+Show the command once. GET `/discoveries/{discoveryId}` to inspect the candidate or DELETE it to cancel. After confirming the candidate, PATCH the bot with its discovery ID. This example adds private user 12 and preserves the other defaults.
+
+```json
+{
+  "revision": 1,
+  "discoveryId": "9b01577e-e8d9-4eba-ad9c-9c5572300918",
+  "settings": {
+    "agentId": "ea447384-1458-43b1-8c8a-6642f5ab770c",
+    "busy": "steer",
+    "steering": { "who": "author", "triggers": ["mention", "original"] },
+    "whoCanApprove": { "kind": "everyone" },
+    "private": { "enabled": true, "users": ["12"] },
+    "groups": []
+  }
+}
+```
+
+Confirm only the observed scope. A new detected topic needs `topicScope` set to `selected` and only that topic in `topics`. Start again on `telegram_discovery_invalid`.
+
+## Inspect Telegram conversations
+
+GET `/api/v1/conversations/{conversationId}/telegram` for the bot, chat, topic, original agent, route status, inputs, deliveries and decisions. Match each input's request ID to the queue or turn. Use the gateway message ID to locate it in history. A retired route keeps its original conversation ID. A Web or unknown conversation returns 404.
+
+Refresh this read on conversation events and reconnect. Telegram conversations have `canSend` set to false. Sending messages, turns or queue entries through management returns 409. Operators can still stop active work, resolve decisions, remove waiting messages and resume an eligible queue on an active route.
+
+### Resolve a shared decision
+
+Use the same scoped permission, continue and cancel operations as for Web chats. Send exactly one offered option ID, including for persistent grants and refusals. Continue sends the pending message alone with fresh context. Cancel declines the replacement. Expiry and Stop invalidate pending actions.
+
+A 202 response records acceptance. A competing client can receive 409 `permission_conflict` or `turn_conflict`. Refresh the conversation and Telegram audit before acting again. The decision source is `telegram` with an actor ID or `management` for both dashboard and API. **Nobody** restricts only Telegram. A lost acknowledgement does not authorize another submission.

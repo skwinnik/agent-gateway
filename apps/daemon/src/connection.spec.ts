@@ -5,6 +5,7 @@ import { once, EventEmitter } from "node:events";
 import { join } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 import {
+  steeringProtocol,
   sessionsProtocol,
   supportsRuntimes,
   runtimeProtocol,
@@ -123,7 +124,9 @@ test.each(["early", "legacy", "extended", "sessions", "earlySession", "enroll"])
       server,
       handleProtocols: (offers) => {
         expect([...offers]).toEqual(
-          scenario === "enroll" ? [subprotocol] : [sessionsProtocol, runtimeProtocol, subprotocol],
+          scenario === "enroll"
+            ? [subprotocol]
+            : [steeringProtocol, sessionsProtocol, runtimeProtocol, subprotocol],
         );
         if (scenario.includes("Session") || scenario === "sessions") return sessionsProtocol;
         const supported = scenario === "legacy" ? "agent-gateway.v1.agents" : runtimeProtocol;

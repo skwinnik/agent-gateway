@@ -1,6 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { Credentials, Failure } from "@agent-gateway/protocol";
+import { join, dirname } from "node:path";
+import { Reviews } from "./telegram/reviews";
+import { Outbox } from "./telegram/delivery";
+import { Routes } from "./telegram/routes";
+import { Bots } from "./telegram/bots";
+import { telegramSchema } from "./telegram/schema";
 import { Turns } from "./turns";
 import { History } from "./history";
 
@@ -19,6 +25,10 @@ export type RecordInfo = { daemonId: string; name: string; firstRegistration: nu
 
 export class Store {
   private db: DatabaseSync;
+  readonly reviews: Reviews;
+  readonly outbox: Outbox;
+  readonly routes: Routes;
+  readonly bots: Bots;
   readonly history: History;
   readonly turns: Turns;
   onInvalidate?: (id: string, reason: "credentials" | "deleted") => void;
@@ -29,7 +39,15 @@ export class Store {
   ) {
     this.db = new DatabaseSync(path);
     this.history = new History(this.db, now);
+    this.bots = new Bots(this.db, this.history, now, join(dirname(path), "telegram.key"));
     this.turns = new Turns(this.db, this.history, now);
+    this.routes = new Routes(this.bots, this.turns);
+    this.outbox = new Outbox(this.routes);
+    this.reviews = new Reviews(this.outbox);
+    this.history.beforeCommit = (id, turnId) => {
+      this.reviews.capture(id, turnId);
+      if (turnId) this.outbox.capture(id, turnId);
+    };
     try {
       this.db.exec(`
       PRAGMA busy_timeout = 5000;
@@ -106,6 +124,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS conversationCursors (
         conversationId TEXT PRIMARY KEY REFERENCES conversations, cursor INTEGER NOT NULL
       ) STRICT;
+      ${telegramSchema}
       COMMIT;
     `);
     } catch (error) {

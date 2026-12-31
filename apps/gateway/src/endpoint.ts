@@ -13,6 +13,9 @@ import {
   maxMessage,
   maxRuntimeMessage,
   runtimeProtocol,
+  steeringProtocol,
+  steeringReply,
+  supportsSessions,
   sessionsProtocol,
   supportsRuntimes,
   RuntimeError,
@@ -26,7 +29,11 @@ import type { Registration } from "./daemons";
 import { Remote } from "./remote";
 import { GatewayError, type Identity, type Store } from "./store";
 
-export type SessionPeer = { identity: Instance; send: (command: SessionCommand) => boolean };
+export type SessionPeer = {
+  identity: Instance;
+  steering?: boolean;
+  send: (command: SessionCommand) => boolean;
+};
 export type SessionListener = {
   invalidated?: (id: string) => void;
   connected(peer: SessionPeer): void;
@@ -34,7 +41,11 @@ export type SessionListener = {
   receive(peer: SessionPeer, message: SessionReply): void;
 };
 export function negotiate(protocols: Set<string>) {
-  return [sessionsProtocol, runtimeProtocol, subprotocol].find((p) => protocols.has(p)) ?? false;
+  return (
+    [steeringProtocol, sessionsProtocol, runtimeProtocol, subprotocol].find((p) =>
+      protocols.has(p),
+    ) ?? false
+  );
 }
 
 export function attach(
@@ -90,8 +101,9 @@ export function attach(
     verifyClient: ({ req }: { req: IncomingMessage }) =>
       req.headers["sec-websocket-protocol"]
         ?.split(",")
-        .some((item) => [subprotocol, runtimeProtocol, sessionsProtocol].includes(item.trim())) ??
-      false,
+        .some((item) =>
+          [subprotocol, runtimeProtocol, sessionsProtocol, steeringProtocol].includes(item.trim()),
+        ) ?? false,
     handleProtocols: negotiate,
   });
   wss.on("connection", (ws) => {
@@ -124,11 +136,14 @@ export function attach(
         if (binary || !Buffer.isBuffer(data)) return ws.terminate();
         const current = identity && active.get(identity.daemonId);
         if (!identity || !current || current.ws !== ws) return;
-        if (ws.protocol === sessionsProtocol) {
+        if (supportsSessions(ws.protocol)) {
           try {
             const value = JSON.parse(data.toString());
             if (value?.method || String(value?.id).startsWith("s:")) {
-              const message = sessionFrame(sessionReply, data.toString());
+              const message =
+                ws.protocol === steeringProtocol
+                  ? sessionFrame(steeringReply, data.toString())
+                  : sessionFrame(sessionReply, data.toString());
               if ("method" in message && message.method === "sessions.instance") {
                 const { params } = message;
                 if (
@@ -139,7 +154,10 @@ export function attach(
                   return ws.terminate();
                 current.peer = {
                   identity: params,
+                  steering: ws.protocol === steeringProtocol,
                   send(command) {
+                    if (command.method === "sessions.steer" && ws.protocol !== steeringProtocol)
+                      return false;
                     if (active.get(params.daemonId) !== current || ws.readyState !== WebSocket.OPEN)
                       return false;
                     const frame = JSON.stringify(command);
@@ -208,7 +226,7 @@ export function attach(
           if (previous?.peer) sessions?.disconnected(previous.peer);
           previous?.remote.close();
           previous?.ws.terminate();
-          if (ws.protocol === sessionsProtocol)
+          if (supportsSessions(ws.protocol))
             ws.send(JSON.stringify({ jsonrpc: "2.0", method: "sessions.hello", params: identity }));
           changed?.();
         } else throw new GatewayError("protocol");

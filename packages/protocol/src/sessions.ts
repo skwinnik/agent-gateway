@@ -2,8 +2,11 @@ import { z } from "zod";
 import { runtimeId, runtimeProtocol } from "./runtimes";
 
 export const sessionsProtocol = "agent-gateway.v1.sessions";
+export const steeringProtocol = "agent-gateway.v1.sessions.steering";
+export const supportsSessions = (protocol: string) =>
+  protocol === steeringProtocol || protocol === sessionsProtocol;
 export const supportsRuntimes = (protocol: string) =>
-  protocol === sessionsProtocol || protocol === runtimeProtocol;
+  supportsSessions(protocol) || protocol === runtimeProtocol;
 export const sessionLimits = {
   frame: 256 * 1024,
   buffer: 4 * 1024 * 1024,
@@ -144,7 +147,17 @@ export const progress = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("failed"), code: executionError }),
   z.strictObject({ kind: z.literal("unknown") }),
 ]);
-export type Progress = z.infer<typeof progress>;
+const steerResult = z.strictObject({
+  kind: z.literal("steered"),
+  inputId: uuid,
+  outcome: z.enum(["injected", "promptRequired", "unknown"]),
+});
+const extendedProgress = z.union([
+  progress,
+  steerResult,
+  z.strictObject({ kind: z.literal("ready"), session: binding, steering: z.boolean() }),
+]);
+export type Progress = z.infer<typeof extendedProgress>;
 const rpc = { jsonrpc: z.literal("2.0") };
 const id = z.string().regex(/^s:/).max(64);
 const request = { ...rpc, id };
@@ -181,9 +194,25 @@ export const sessionReply = z.union([
     result: scoped.extend({ status: z.enum(["accepted", "rejected", "missing", "known"]) }),
   }),
 ]);
-export type SessionCommand = z.infer<typeof sessionCommand>;
-export type SessionReply = z.infer<typeof sessionReply>;
-export type TurnEvent = z.infer<typeof eventParams>;
+export const steer = scoped.extend({
+  session: binding,
+  inputId: uuid,
+  text: promptText,
+  deadline: positive,
+});
+export type Steer = z.infer<typeof steer>;
+export const steeringCommand = z.discriminatedUnion("method", [
+  ...sessionCommand.options,
+  z.strictObject({ ...request, method: z.literal("sessions.steer"), params: steer }),
+]);
+const extendedParams = eventParams.extend({ event: extendedProgress });
+export const steeringReply = z.union([
+  sessionReply,
+  z.strictObject({ ...rpc, method: z.literal("sessions.progress"), params: extendedParams }),
+]);
+export type SessionCommand = z.infer<typeof steeringCommand>;
+export type SessionReply = z.infer<typeof steeringReply>;
+export type TurnEvent = z.infer<typeof extendedParams>;
 export function sessionFrame<T>(schema: z.ZodType<T>, raw: string): T {
   if (new TextEncoder().encode(raw).length > sessionLimits.frame)
     throw Error("Session frame too large");
