@@ -1,6 +1,13 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readDirectory } from "./telegram/directory";
+import {
+  createServer,
+  type IncomingMessage,
+  type RequestListener,
+  type ServerResponse,
+} from "node:http";
 import { isIPv4 } from "node:net";
 import { ZodError } from "zod";
+import { account } from "./telegram/bots";
 import { check } from "./telegram/readiness";
 import { asset } from "./assets";
 import { Coordinator } from "./coordinator";
@@ -79,7 +86,7 @@ const resourceRoutes = (Object.keys(resources) as (keyof typeof resources)[]).ma
   return {
     operation,
     route,
-    pattern: new RegExp("^" + route.path.replace(/\{\w+\}/g, "([^/]+)") + "$"),
+    pattern: new RegExp("^" + route.path.replace(/\{(\w+)\}/g, "(?<$1>[^/]+)") + "$"),
   };
 });
 
@@ -93,6 +100,7 @@ export function management(
   store: Store,
   remote: RemoteCall,
   sessions = new Coordinator(store, (id) => !!daemons.registration(id)),
+  dashboard?: RequestListener,
 ) {
   const { history } = store;
   const bindings = new Bindings(daemons, store.history, remote);
@@ -114,18 +122,25 @@ export function management(
     try {
       if (!trusted(req)) return fail(403);
       const path = req.url?.split("?")[0] ?? "";
+      if (dashboard && path !== "/api" && !path.startsWith("/api/")) return dashboard(req, res);
       for (const { operation, route, pattern } of resourceRoutes) {
         if (req.method !== route.method) continue;
         const match = pattern.exec(path);
         if (!match) continue;
         const query = new URLSearchParams(req.url?.slice(path.length));
-        if (operation !== "listConversations" && query.size) throw new InvalidBody();
+        if (operation !== "listConversations" && operation !== "deleteConnection" && query.size)
+          throw new InvalidBody();
         if (
           !("input" in route) &&
           (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) > 0)
         )
           throw new InvalidBody();
         const id = match[1] ? resourceId.parse(match[1]) : "";
+        const botId = match.groups?.botId ? resourceId.parse(match.groups.botId) : "";
+        const agentId = match.groups?.agentId ? resourceId.parse(match.groups.agentId) : "";
+        const discoveryId = match.groups?.discoveryId
+          ? resourceId.parse(match.groups.discoveryId)
+          : "";
         const body =
           "input" in route
             ? await readJson(req, "maxBytes" in route ? route.maxBytes : maxBodyBytes)
@@ -134,32 +149,97 @@ export function management(
         switch (operation) {
           case "telegramAudit":
             return json(res, 200, store.routes.audit(id));
+          case "getDirectory":
+            return json(res, 200, readDirectory(store.bots.db));
+          case "startDirectoryDiscovery":
+            return json(
+              res,
+              201,
+              store.bots.discovery.startDirectory(
+                botId,
+                resources.startDirectoryDiscovery.input.parse(body),
+              ),
+            );
+          case "getDirectoryDiscovery":
+            return json(res, 200, store.bots.discovery.getDirectory(botId, discoveryId));
+          case "cancelDirectoryDiscovery":
+            store.bots.discovery.cancelDirectory(botId, discoveryId);
+            res.writeHead(204).end();
+            return;
+          case "confirmDirectoryDiscovery":
+            return json(
+              res,
+              200,
+              store.bots.discovery.confirmDirectory(
+                botId,
+                discoveryId,
+                resources.confirmDirectoryDiscovery.input.parse(body).revision,
+              ),
+            );
           case "startDiscovery":
             return json(
               res,
               201,
-              store.bots.discovery.start(id, resources.startDiscovery.input.parse(body)),
+              store.bots.discovery.start(botId, {
+                agentId,
+                ...resources.startDiscovery.input.parse(body),
+              }),
             );
           case "getDiscovery":
-            return json(res, 200, store.bots.discovery.get(id, resourceId.parse(match[2])));
+            return json(res, 200, store.bots.discovery.get(agentId, botId, discoveryId));
           case "cancelDiscovery":
-            store.bots.discovery.cancel(id, resourceId.parse(match[2]));
+            store.bots.discovery.cancel(agentId, botId, discoveryId);
             res.writeHead(204).end();
             return;
           case "checkBot":
-            return json(res, 200, await check(store.bots, id));
+            return json(res, 200, await check(store.bots, botId));
+          case "checkConnection":
+            return json(res, 200, await check(store.bots, botId, agentId));
           case "listBots":
-            return json(res, 200, { bots: store.bots.list() });
+            return json(res, 200, { bots: store.bots.list().map(account) });
           case "getBot":
-            return json(res, 200, store.bots.get(id));
-          case "createBot": {
-            const { token, agentId } = resources.createBot.input.parse(body);
-            return json(res, 201, await store.bots.create(token, agentId));
-          }
+            return json(res, 200, account(store.bots.get(botId)));
+          case "createBot":
+            return json(
+              res,
+              201,
+              account(await store.bots.create(resources.createBot.input.parse(body).token)),
+            );
           case "editBot":
-            return json(res, 200, await store.bots.edit(id, resources.editBot.input.parse(body)));
+            return json(
+              res,
+              200,
+              account(await store.bots.edit(botId, resources.editBot.input.parse(body))),
+            );
+          case "getAssignments":
+            return json(res, 200, store.bots.summary(botId));
+          case "listConnections":
+            return json(res, 200, { connections: store.bots.listConnections(agentId) });
+          case "createConnection": {
+            const input = resources.createConnection.input.parse(body);
+            store.bots.connect(agentId, input.botId, input.revision);
+            return json(res, 201, store.bots.connection(agentId, input.botId));
+          }
+          case "getConnection":
+            return json(res, 200, store.bots.connection(agentId, botId));
+          case "editConnection":
+            store.bots.update(agentId, botId, resources.editConnection.input.parse(body));
+            return json(res, 200, store.bots.connection(agentId, botId));
+          case "deleteConnection": {
+            const value = query.get("revision");
+            if (
+              query.size !== 1 ||
+              !value ||
+              !/^[1-9]\d*$/.test(value) ||
+              !Number.isSafeInteger(Number(value))
+            )
+              throw new InvalidBody();
+            store.bots.disconnect(agentId, botId, Number(value));
+            res.writeHead(204).end();
+            return;
+          }
           case "deleteBot":
-            store.bots.remove(id);
+            store.bots.remove(botId);
             res.writeHead(204).end();
             return;
           case "enqueueMessage":
@@ -299,7 +379,7 @@ export function management(
     } catch (error) {
       if (error instanceof HistoryError)
         return json(res, historyFailures[error.code][0], {
-          error: { code: error.code, message: error.message },
+          error: { code: error.code, message: error.message, conflict: error.conflict },
         });
       if (error instanceof RuntimeError)
         return json(res, runtimeFailures[error.code][0], {

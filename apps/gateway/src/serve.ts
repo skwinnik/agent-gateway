@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { createServer } from "node:https";
-import type { Server } from "node:http";
+import type { RequestListener, Server } from "node:http";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { administer } from "./admin";
@@ -12,7 +12,7 @@ import { shareCertificate } from "./certificate";
 
 export class ListenerError extends Error {}
 
-function developmentDaemon(directory: string) {
+export function developmentDaemon(directory: string) {
   const root = resolve(directory, "../../..");
   if (resolve(directory, "..") !== resolve(root, "apps/gateway"))
     throw new ListenerError("--dev requires the gateway from a repository checkout.");
@@ -67,7 +67,11 @@ async function listen(server: Server, host: string, port: number, label: string)
   }
 }
 
-export async function serve(dir: string, config: ReturnType<typeof options>) {
+export async function serve(
+  dir: string,
+  config: ReturnType<typeof options>,
+  dashboard?: RequestListener,
+) {
   const wss = createServer(config.tls, (_, res) => res.writeHead(404).end());
   const admin = await administer(
     dir,
@@ -83,7 +87,7 @@ export async function serve(dir: string, config: ReturnType<typeof options>) {
     sessions,
     changed: () => admin.daemons.onChange?.(),
   });
-  const http = management(admin.daemons, admin.store, connections.call, sessions);
+  const http = management(admin.daemons, admin.store, connections.call, sessions, dashboard);
   const telegram = new Telegram(admin.store, sessions);
   let local: ReturnType<typeof shareCertificate>;
   function close() {

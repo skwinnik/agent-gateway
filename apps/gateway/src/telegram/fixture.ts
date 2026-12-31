@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { onTestFinished, vi } from "vite-plus/test";
 import { Coordinator } from "../coordinator";
 import { Store } from "../store";
+import { defaults, type Settings } from "./policy";
 import { TelegramApi } from "./api";
 import type { SessionCommand, Progress } from "@agent-gateway/protocol";
 import type { Incoming } from "./normalize";
@@ -26,9 +27,8 @@ export async function setup() {
     }),
   );
   store.bots.api = new TelegramApi(fake);
-  const bot = await store.bots.create("1:token", agent.agentId);
-  const settings = {
-    ...bot.settings,
+  const settings: Settings = {
+    ...defaults(),
     private: { enabled: true, users: ["10", "20"] },
     groups: [
       {
@@ -40,7 +40,45 @@ export async function setup() {
       },
     ],
   };
-  const b = await store.bots.edit(bot.botId, { revision: 1, enabled: true, settings });
+  function another(name = "Reviewer") {
+    return store.history.createAgent({ daemonId, name, runtimeId: "work", workspace: "/app" })
+      .agentId;
+  }
+  function pair(agentId = agent.agentId, botId: string = b.botId) {
+    return store.bots.connection(agentId, botId);
+  }
+  function connectAgent(agentId: string, botId: string = b.botId) {
+    return store.bots.connect(agentId, botId, store.bots.get(botId).revision);
+  }
+  function update(
+    settings: Settings,
+    agentId = agent.agentId,
+    botId: string = b.botId,
+    enabled?: boolean,
+  ) {
+    return store.bots.update(agentId, botId, {
+      revision: store.bots.get(botId).revision,
+      settings,
+      enabled,
+    });
+  }
+  function exception(agentId: string, topicId = "general", enabled = true) {
+    return update(
+      {
+        ...defaults(),
+        groups: [{ ...settings.groups[0], topicScope: "selected", topics: [{ topicId }] }],
+      },
+      agentId,
+      b.botId,
+      enabled,
+    );
+  }
+  async function addBot(token: string) {
+    const { botId } = await store.bots.create(token);
+    connectAgent(agent.agentId, botId);
+    return update(settings, agent.agentId, botId, true);
+  }
+  const b: import("./policy").Bot = await addBot("1:token");
   const identity = { daemonId, generation: 1, instanceId: crypto.randomUUID() };
   const send = vi.fn((_cmd: SessionCommand) => true);
   const peer = { identity, send, steering: true };
@@ -116,6 +154,12 @@ export async function setup() {
       return sessions;
     },
     agent,
+    addBot,
+    pair,
+    connectAgent,
+    update,
+    another,
+    exception,
     b,
     settings,
     peer,

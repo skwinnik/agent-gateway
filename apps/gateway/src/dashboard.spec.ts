@@ -560,24 +560,29 @@ import { defaults } from "./telegram/policy";
 test.each([390, 1280])(
   "Telegram settings and access guidance are reachable at %i px",
   async (width) => {
+    vi.spyOn(client, "getDirectory").mockResolvedValue({ users: [], groups: [] });
     const id = crypto.randomUUID();
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
     vi.spyOn(client, "watch").mockReturnValue(vi.fn());
-    vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
-    vi.spyOn(client, "listBots").mockResolvedValue({
-      bots: [
+    const agentId = crypto.randomUUID();
+    const agent = { agentId, name: "Developer", available: true } as import("./resources").Agent;
+    vi.spyOn(client, "getAgent").mockResolvedValue(agent);
+    vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
+    vi.spyOn(client, "listConversations").mockResolvedValue({ conversations: [] });
+    vi.spyOn(client, "getAssignments").mockResolvedValue({
+      revision: 1,
+      botId: id,
+      assignments: [],
+    });
+    vi.spyOn(client, "listConnections").mockResolvedValue({
+      connections: [
         {
+          agentId,
           botId: id,
+          revision: 1,
           enabled: false,
-          identity: {
-            id: "100",
-            usernames: ["test_bot"],
-            privacy: true,
-            privateTopics: false,
-            canJoin: true,
-          },
           settings: {
-            ...defaults(crypto.randomUUID()),
+            ...defaults(),
             groups: [
               {
                 chatId: "-5",
@@ -588,22 +593,200 @@ test.each([390, 1280])(
               },
             ],
           },
-          revision: 1,
-          status: "disabled",
-          diagnostic: null,
         },
       ],
     });
-    history.replaceState(null, "", "/#/gateways/telegram/" + id);
+    vi.spyOn(client, "listBots").mockResolvedValue({
+      bots: [
+        {
+          botId: id,
+          connectedAgentIds: [agentId],
+          revision: 1,
+          status: "idle",
+          diagnostic: null,
+          identity: {
+            id: "100",
+            usernames: ["test_bot"],
+            privacy: true,
+            privateTopics: false,
+            canJoin: true,
+          },
+        },
+      ],
+    });
+    history.replaceState(null, "", "/#/agents/" + agentId + "?bot=" + id);
     render(createElement(Dashboard));
-    expect(await screen.findByText("@test_bot")).toBeTruthy();
+    await screen.findByText("Connection defaults");
     expect(screen.getByText("Check readiness")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Detect topic from Telegram" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Choose topic" })).toBeTruthy();
     expect(screen.getAllByText(/eligible reply to the active original/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/stop another participant/).length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText("Who can approve in Telegram")).toHaveLength(4);
     expect(screen.getAllByText(/Inherited from group/)).toHaveLength(1);
     if (width < 768) fireEvent.click(screen.getByLabelText("Toggle sidebar"));
     expect(await screen.findByRole("link", { name: "Telegram" })).toBeTruthy();
+  },
+);
+
+test("agent tabs and a specific missing bot survive direct links, reload and browser history", async () => {
+  const agentId = crypto.randomUUID(),
+    botId = crypto.randomUUID(),
+    href = "#/agents/" + agentId;
+  vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  vi.spyOn(client, "getAgent").mockResolvedValue({
+    agentId,
+    name: "Developer",
+    available: true,
+  } as import("./resources").Agent);
+  vi.spyOn(client, "listConnections").mockResolvedValue({ connections: [] });
+  vi.spyOn(client, "listBots").mockResolvedValue({ bots: [] });
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
+  vi.spyOn(client, "listConversations").mockResolvedValue({ conversations: [] });
+  history.replaceState(null, "", "/" + href + "?bot=" + botId);
+  const view = render(createElement(Dashboard));
+  expect(await screen.findByText(/no longer connected/)).toBeTruthy();
+  const current = async (name: string) => screen.findByRole("link", { name, current: "page" });
+  expect((await current("Integrations")).getAttribute("href")).toBe(href);
+  view.unmount();
+  render(createElement(Dashboard));
+  expect(await screen.findByText(/no longer connected/)).toBeTruthy();
+  const config = screen.getByRole("link", { name: "Configuration" }).getAttribute("href");
+  expect(config).toBe(href + "?tab=config");
+  act(() => {
+    location.hash = config!;
+    window.dispatchEvent(new Event("hashchange"));
+  });
+  await current("Configuration");
+  expect(screen.queryByText(/no longer connected/)).toBeNull();
+  act(() => history.back());
+  expect(await screen.findByText(/no longer connected/)).toBeTruthy();
+  act(() => history.forward());
+  await current("Configuration");
+  expect(client.getAgent).toHaveBeenLastCalledWith(agentId);
+});
+
+test("switching agents or bots clears drafts, late checks and detection commands", async () => {
+  vi.spyOn(client, "getDirectory").mockResolvedValue({ users: [], groups: [] });
+  const [a, b, x, y] = Array.from({ length: 4 }, () => crypto.randomUUID());
+  vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  vi.spyOn(client, "getAgent").mockImplementation(
+    async (agentId) => ({ agentId, name: "Agent", available: true }) as import("./resources").Agent,
+  );
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
+  vi.spyOn(client, "listConversations").mockResolvedValue({ conversations: [] });
+  vi.spyOn(client, "getAssignments").mockImplementation(async (botId) => ({
+    revision: 1,
+    botId,
+    assignments: [],
+  }));
+  vi.spyOn(client, "listConnections").mockImplementation(async (agentId) => ({
+    connections: [x, y].map((botId) => ({
+      agentId,
+      botId,
+      revision: 1,
+      enabled: false,
+      settings: defaults(),
+    })),
+  }));
+  vi.spyOn(client, "listBots").mockResolvedValue({
+    bots: [x, y].map((botId, i) => ({
+      botId,
+      connectedAgentIds: [a, b],
+      revision: 1,
+      status: "idle",
+      diagnostic: null,
+      identity: {
+        id: String(i + 1),
+        usernames: ["test_bot" + i],
+        privacy: true,
+        privateTopics: false,
+        canJoin: true,
+      },
+    })),
+  });
+  let finish!: (report: import("./resources").Readiness) => void;
+  vi.spyOn(client, "checkConnection").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const cancel = vi.spyOn(client, "cancelDirectoryDiscovery").mockResolvedValue();
+  const challenge = crypto.randomUUID();
+  vi.spyOn(client, "startDirectoryDiscovery").mockResolvedValue({
+    id: challenge,
+    chatId: null,
+    botId: y,
+    kind: "user",
+    revision: 1,
+    candidate: null,
+    state: "waiting",
+    command: "/connect example",
+    expires: Date.now() + 10000,
+  });
+  const go = (agentId: string, botId: string) =>
+    act(() => {
+      location.hash = "#/agents/" + agentId + "?bot=" + botId;
+      window.dispatchEvent(new Event("hashchange"));
+    });
+  go(a, x);
+  render(createElement(Dashboard));
+  await screen.findByText("Connection defaults");
+  fireEvent.click(screen.getByText("Check readiness"));
+  fireEvent.click(screen.getByText("Enable private chats"));
+  expect(screen.getByText("Save settings")).toBeTruthy();
+  go(a, y);
+  await screen.findByText("Settings · @test_bot1");
+  expect(screen.queryByText("Save settings")).toBeNull();
+  await act(async () =>
+    finish({
+      revision: 1,
+      checkedAt: new Date().toISOString(),
+      results: [{ checkId: "polling", scope: x, status: "ready", message: "Old result" }],
+    }),
+  );
+  expect(screen.queryByText("Old result")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Private users" }), { key: "Enter" });
+  fireEvent.keyDown(await screen.findByRole("option", { name: "Add user" }), { key: "Enter" });
+  await screen.findByText("/connect example");
+  go(b, y);
+  await screen.findByText("Connection defaults");
+  expect(cancel).toHaveBeenCalledWith(y, challenge);
+  expect(screen.queryByText("/connect example")).toBeNull();
+  expect(client.listConnections).toHaveBeenLastCalledWith(b);
+});
+
+test.each([390, 1280])(
+  "Telegram directory navigation restores the list at %i px",
+  async (width) => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
+    vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+    vi.spyOn(client, "listBots").mockResolvedValue({ bots: [] });
+    vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
+    const href = "#/gateways/telegram/users-groups";
+    history.replaceState(null, "", "/" + href);
+    const read = vi.spyOn(client, "getDirectory").mockResolvedValue({
+      users: [{ name: null, userId: "123" }],
+      groups: [{ chatId: "-5", name: "Team", topics: [{ topicId: "8", name: "Builds" }] }],
+    });
+    const ui = render(createElement(Dashboard));
+    expect(await screen.findByText("123")).toBeTruthy();
+    const group = within(screen.getByRole("region", { name: "Groups" }));
+    expect(group.getByText("Builds")).toBeTruthy();
+    expect(group.getByText("-5")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Add bot" }).getAttribute("href")).toBe(
+      "#/gateways/telegram",
+    );
+    ui.unmount();
+    render(createElement(Dashboard));
+    await screen.findByText("Team");
+    if (width < 768) fireEvent.click(screen.getByLabelText("Toggle sidebar"));
+    const link = await screen.findByRole("link", { name: "Users & Groups", current: "page" });
+    expect(link.getAttribute("href")).toBe(href);
+    fireEvent.click(screen.getByRole("link", { name: "Telegram" }));
+    await screen.findByText("No Telegram bots yet");
+    act(() => history.back());
+    await screen.findByText("Builds");
+    expect(read).toHaveBeenCalled();
   },
 );

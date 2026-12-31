@@ -19,12 +19,6 @@ it("protects the key, binds credentials and rotates only a verified bot", async 
   const store = new Store(file),
     { bots } = store;
   try {
-    const { agentId } = store.history.createAgent({
-      daemonId: store.create("Host").daemonId,
-      name: "a",
-      runtimeId: "work",
-      workspace: "/app",
-    });
     const fake = vi.fn<typeof fetch>(async (url, init) => {
       expect(init?.redirect).toBe("error");
       if ((url as string).includes("offline")) throw Error(url as string);
@@ -44,7 +38,7 @@ it("protects the key, binds credentials and rotates only a verified bot", async 
     bots.api = new TelegramApi(fake);
     const token = "1:sensitive",
       replacement = "1:replacement";
-    const b = await bots.create(token, agentId),
+    const b = await bots.create(token),
       id = b.botId;
     expect(statSync(key).mode & 0o777).toBe(0o600);
     for (const [secret, code] of [

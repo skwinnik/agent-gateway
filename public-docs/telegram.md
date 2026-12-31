@@ -4,7 +4,7 @@ Connect a bot to an [agent](agents.md) to send text requests from Telegram. Each
 
 ## Choose who can send requests
 
-New bots start disabled with no grants. Select **Private chats** and enter numeric user IDs under **Allowed users**. Each user has a separate history for each private topic and another for messages outside topics. Group access grants no private access.
+A new bot stays idle until you enable a connection on an agent. Each connection starts disabled with no grants. In its **Settings**, select **Enable private chats** and select people from **Private users**. Choose each person by name and ID. Each user has a separate history for each private topic and another for messages outside topics. Group access grants no private access.
 
 Under **Allowed chats**, choose a group and select all topics or individual topics, including General. Use all topics for a group without topics. Within an allowed location the following rules apply when starting work. In this example only Anna is on the selected list.
 
@@ -18,6 +18,14 @@ Under **Allowed chats**, choose a group and select all topics or individual topi
 An exact mention, a command addressed to this bot or a direct reply to the bot counts as addressed. An empty selection admits nobody. Topic overrides replace individual group settings. For example, allow everyone in Engineering but select only Anna in Production. Reset that override to inherit the current group audience.
 
 Everyone in the same group topic shares the agent's context. New participants can ask about earlier work and anyone who can read the group can see replies. Use separate topics or bots for independent histories.
+
+### Split one bot between agents
+
+Connect the same bot on Developer and DevOps. In each connection's **Settings**, select **Enable private chats**. Under **Private users**, select Anna on Developer and Boris on DevOps. Each user can belong to only one connection per bot, even when private chats are disabled. Anna's private threads all reach Developer. You can give Anna access to a different agent on another bot.
+
+For Engineering, give Developer **All topics** with **Everyone**. In the DevOps connection, add the same group under **Selected topics**, add Production and allow only Anna. Boris can use Developer in Builds and future topics. In Production he gets no response, even with a mention. A General assignment only applies in a forum. A group without topics needs **All topics**.
+
+Production inherits only DevOps settings. Disabling DevOps or losing its runtime keeps Production reserved. To let Anna request work but reserve approvals for operators, choose **Nobody** for Production. Opening a group review privately uses the group's current rights and membership. It gives no access to the agent in private chats.
 
 ## Choose who can change work
 
@@ -34,16 +42,54 @@ The exception ends with the request. When Boris's queued request starts, he owns
 
 **Who can approve in Telegram** defaults to **Everyone with access**, including Boris during Anna's request. This covers fresh context and all offered tool choices, including persistent grants and refusals. Persistent choices can affect later requests. Choose **Request author only**, **Selected users** or **Nobody** to restrict review. Selected reviewers still need access. Decisions can always be made through the gateway dashboard or management API.
 
+## Save users, groups and topics
+
+After you [register a bot](#connect-a-bot), you can save entries before creating an agent. The directory is shared by all Telegram bots on this gateway. Saving a person or location grants no access.
+
+1. Open **Gateways > Telegram > Users & Groups**. Choose **Add user**, **Add group** or **Add topic**. If you have several bots, select the one that should receive the command.
+2. Choose **Copy command**. Within five minutes, have the intended person send the command to the bot privately, or send the bot-addressed command in the exact group or forum topic. An idle bot listens temporarily for setup.
+3. Choose **Check for match**. Verify the name and ID. The first valid match stays fixed. If the wrong person used the command, cancel and start again.
+4. Choose **Save user**, **Save group** or **Save topic**. A topic also saves its parent group. Adding a group or topic does not add its members.
+
+When names match, use the displayed IDs to tell entries apart. If Telegram omits a name, the list shows its ID. Repeating detection for the same ID updates the available name. Existing rules keep their IDs. The directory starts empty and never imports entries from rules or conversations.
+
+### Add a missing entry while editing a rule
+
+Suppose you selected Engineering and set an audience, but Production is missing. In **Choose topic**, select **Add topic**. Send the command in Engineering’s Production topic and verify the match. **Save topic** selects it in your draft and preserves your other edits. Only topics from Engineering appear in this list. Changing the group resets the group rule.
+
+You can also choose **Add user** or **Add group** from their dropdowns, even when the list is empty. The form uses the current connection’s bot. **Cancel** leaves the draft unchanged. **Discard edits** keeps any entries you already saved in the directory.
+
 ## Connect a bot
 
 1. Create a Telegram bot with BotFather. Keep the token private. Anyone with management access can change where your bot sends requests.
-2. Open **Gateways > Telegram**, choose **Add bot**, paste the token and select an available default agent. Verify the returned username and ID.
-3. Enter IDs manually or choose **Detect from Telegram**. Send the displayed command within five minutes from the intended private account, group or exact topic. In groups use the qualified command shown. The first matching candidate stays fixed. Check both numeric IDs before confirming a topic. Cancel and restart detection if someone else used the code.
-4. Save the rules and choose **Check readiness**. Check the revision and time. Resolve blocked checks and inspect warnings and unknowns for the affected group or agent. Detection alone grants no access. Review the effective audience and agent before enabling.
+2. Open **Gateways > Telegram**, choose **Add bot**, paste the token and choose **Verify and add**. Verify the username and numeric ID. You can add the bot before creating any agents.
+3. Open **Agents**, select the agent by name and check its ID. Under **Integrations**, choose **Connect bot**. Select the bot by username and numeric ID, then choose **Connect**. If no bot is available, follow **Add bot**. After registration, choose **Connect bot** again. Registration alone grants no access.
+4. Open **Settings** on the bot card. Select saved users under **Private users** or select a group under **Choose group**. For one topic, use **Selected topics** and **Choose topic**. You can [add missing entries](#add-a-missing-entry-while-editing-a-rule) in place. A user saved through a different bot is available immediately.
+5. Set the audience and choose **Save settings**. Changes to an already enabled connection apply immediately. Choose **Check readiness** on this connection. Review group delivery, reviewer verification, reactions and steering. Check the revision and time. Resolve blocked checks and inspect warnings and unknowns for the affected location. A new group starts with no selected topics or users.
+6. Choose **Enable** on the connection. Review the agent, audience and reserved topic exceptions, then choose **Confirm**. The first enabled connection starts polling automatically.
 
-Use **Replace token** after rotating a token in BotFather. Only a token for the same bot can replace it. To change accounts, add another bot. Removing a connection deletes its credentials and retains Chats history.
+To check the shared polling status, follow the bot's username to **Gateways > Telegram**. **Check readiness** here covers identity, polling and private topics.
 
-The gateway encrypts tokens with a separate owner-only `telegram.key` in its data directory. Back up the stopped database and key separately. If the gateway cannot read the key, polling stops and affected bots are disabled. Restore the original key with mode `0600` under the gateway account or replace affected tokens. Check readiness and enable each bot again. Protect both backups and the running account.
+### Move, pause or remove access
+
+- To move a user, **All topics** or a specific topic, add the same assignment in the destination connection's settings. Set the intended audience there. Choose **Review move**, check both agents and the resulting access, then **Confirm move**. Both assignments change together.
+- Before removing a topic or its group, choose **Review release**. Check the successor and audience. Removing Production in the example above gives everyone access through Developer. Choose **Cancel** to keep the saved reservation or **Confirm release** to save.
+- Choose **Disable** to stop work and discard queued requests on one connection. It keeps its assignments and eligible chat history. Other connections continue working. When you disable or disconnect the last enabled connection, the bot returns to **Idle**.
+- **Disconnect** removes a connection and releases its assignments. Review any successor before confirming. Reconnecting starts with empty settings. When a location changes agents, the next request starts fresh. Previous history stays in Chats.
+- Use **Replace token** after rotating a token in BotFather. Only a token for the same bot can replace it. To change accounts, add another bot. **Remove bot** deletes its credentials and all connections.
+
+The gateway encrypts tokens with a separate owner-only `telegram.key` in its data directory. Back up the stopped database and key separately. If the gateway cannot read the key, affected bots report an error and stop polling. Their connection settings stay intact.
+
+**Enabled connections can resume as soon as credentials are restored.** Restore the original key with mode `0600` under the gateway account and restart the gateway, or replace the affected tokens. Run **Check readiness** and verify the polling status.
+
+## Upgrade from a default agent
+
+1. Stop the gateway and pause management scripts. Back up the stopped database and keep the matching `telegram.key` in a separate protected backup. Keep the previous gateway version for recovery.
+2. Upgrade the gateway and dashboard together. Update [management clients](management-api.md#manage-telegram-bots) before resuming automation. Startup converts the rules automatically before polling. Previously active connections can resume processing immediately.
+3. Open each bot under **Gateways > Telegram** and follow each link under **Connected agents**. The former default agent keeps private users. Group and topic destinations keep their effective settings, including empty lists. Connections created from a single policy inherit the old bot's enabled state. If you already had separate connections, only those previously enabled on an enabled bot stay on. Review paused connections before enabling them individually.
+4. Verify the bot identity, private users, topic exceptions, approval rights and retained history. Run **Check readiness** on the bot and on each connection. Restart any unfinished detection.
+
+If conversion fails, keep the gateway stopped. To roll back, restore the previous version with its matching database and key. **If new traffic arrived after the backup, do not resume polling from the stale copy.** First preserve the newer database and reconcile update receipts, pending requests, decisions and external effects to avoid repeating work.
 
 ## When a correction waits
 
@@ -66,7 +112,7 @@ The bot marks a queued message with ✍️ and replaces it with 👀 when the re
 
 ## Troubleshoot delivery
 
-The gateway uses outbound HTTPS long polling. No public webhook listener is needed. Stop other pollers and remove any webhook before enabling the bot. After a conflict, correct the cause and save the connection again. Verify rejected tokens with BotFather. The gateway waits through rate limits and backs off on network errors. Restarting resumes from stored progress while Telegram retains the updates. Explicitly enabling skips older traffic.
+The gateway uses outbound HTTPS long polling. No public webhook listener is needed. Stop other pollers and remove any webhook before enabling the first connection. After a conflict, correct the cause and save the connection again. Verify rejected tokens with BotFather. The gateway waits through rate limits and backs off on network errors. Restarting resumes from stored progress while Telegram retains the updates. Each connection ignores messages sent before its most recent activation.
 
 Enable private topics in BotFather for separate threads. In groups, privacy mode can hide ordinary text and replies to an author's own request. Disable privacy mode in BotFather and re-add the bot if needed. Grant administrator rights only in trusted groups where you need reliable membership checks.
 
@@ -82,6 +128,6 @@ The first valid response wins. A resolution notice appears in the original conve
 
 ## Find settings again
 
-Open the sidebar on desktop or use **Toggle sidebar** on mobile. Choose **Gateways > Telegram**, then select the bot by username and numeric ID. Use **Detect from Telegram** beside the private user list or under **Allowed chats**. Choose **Check for match** and review the candidate before confirming. For a new group or topic, select the audience separately.
+Open the sidebar on desktop or use **Toggle sidebar** on mobile. Choose **Gateways > Telegram**, then select the bot by username and numeric ID. Under **Connected agents**, follow the link for the intended agent to open its settings. Use the dropdowns to choose entries or start detection. Review saved identities under **Users & Groups**. For a new group or topic, select the audience separately.
 
-Choose **Inherit** in a field or **Reset to inherit** for steering triggers to follow the parent again. Check the effective audience and save settings before running **Check readiness**. A stale edit needs a fresh review. Discard edits to reload the saved rules.
+Choose **Inherit** in a field or **Reset to inherit** for steering triggers to follow the parent again. Check the effective audience and save settings before running **Check readiness**. If the bot changed during your edit, choose **Discard edits** and review the saved rules again.

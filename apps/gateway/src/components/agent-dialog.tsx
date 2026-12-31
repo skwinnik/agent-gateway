@@ -19,9 +19,15 @@ import {
 } from "@agent-gateway/ui-kit";
 
 export type AgentAction = { kind: "add" } | { kind: "edit" | "delete"; agent: Agent };
-type Props = { action: AgentAction; daemons?: Daemon[]; refresh: () => void; close: () => void };
+type Props = {
+  action: AgentAction;
+  daemons?: Daemon[];
+  refresh: () => void;
+  close: () => void;
+  onDeleted?: () => void;
+};
 const field = "grid grid-cols-1 gap-1.5 font-medium";
-export function AgentDialog({ action, daemons, refresh, close }: Props) {
+export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Props) {
   const agent = action.kind === "add" ? undefined : action.agent;
   const deleting = action.kind === "delete";
   const [name, setName] = useState(agent?.name ?? "");
@@ -74,8 +80,10 @@ export function AgentDialog({ action, daemons, refresh, close }: Props) {
     setError("");
     try {
       if (!agent) await client.createAgent({ name, ...environment });
-      else if (deleting) await client.deleteAgent(agent.agentId);
-      else
+      else if (deleting) {
+        await client.deleteAgent(agent.agentId);
+        onDeleted?.();
+      } else
         await client.editAgent(
           agent.agentId,
           move || (binding && !agent.available) ? { name, ...environment } : { name },
@@ -111,7 +119,7 @@ export function AgentDialog({ action, daemons, refresh, close }: Props) {
           </DialogTitle>
           <DialogDescription>
             {deleting
-              ? "This permanently removes the agent from new chats. Its name and history remain available for review."
+              ? "This permanently removes the agent from new chats. Its history stays in Chats. Telegram assignments remain reserved until you disconnect them."
               : agent
                 ? "Rename the agent or select a new environment."
                 : "Choose a configured runtime and workspace on a connected daemon."}

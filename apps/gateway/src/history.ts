@@ -15,7 +15,10 @@ import {
 type Loss = NonNullable<Agent["unavailableReason"]>;
 type Lock = Loss | "environment_changed" | "agent_deleted";
 export class HistoryError extends Error {
-  constructor(readonly code: keyof typeof historyFailures) {
+  constructor(
+    readonly code: keyof typeof historyFailures,
+    readonly conflict?: import("./telegram/policy").AssignmentConflict,
+  ) {
     super(historyFailures[code][1]);
   }
 }

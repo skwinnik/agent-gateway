@@ -51,11 +51,7 @@ it.each(["continue", "decline", "expiry", "revocation"])(
     }
     if (mode === "decline") f.store.turns.cancel(id, turn.turnId, "20");
     if (mode === "continue") f.sessions.confirm(id, turn.turnId);
-    if (mode === "revocation")
-      await f.store.bots.edit(f.b.botId, {
-        revision: 2,
-        settings: { ...f.settings, whoCanApprove: { kind: "nobody" } },
-      });
+    if (mode === "revocation") f.update({ ...f.settings, whoCanApprove: { kind: "nobody" } });
     expect(() => f.sessions.confirm(id, turn.turnId, "20")).toThrow();
     if (mode === "revocation") f.sessions.confirm(id, turn.turnId);
     expect(f.send.mock.calls.filter(([cmd]) => cmd.method === "sessions.continue")).toHaveLength(
@@ -68,10 +64,7 @@ import type { Reviewers } from "./policy";
 import { normalize } from "./normalize";
 async function reviewing(policy: Reviewers = { kind: "everyone" }) {
   const f = await setup();
-  const b = await f.store.bots.edit(f.b.botId, {
-    revision: 2,
-    settings: { ...f.settings, whoCanApprove: policy },
-  });
+  const b = f.update({ ...f.settings, whoCanApprove: policy });
   const id = f.start();
   f.ready(id);
   const p = permission();
@@ -187,7 +180,7 @@ it.each([0, 1])(
   },
 );
 it("fails closed on missing membership or disabled reviewers while management can still decide", async () => {
-  const { f, id, p, b, sent, open, click, deny } = await reviewing({
+  const { f, id, p, sent, open, click, deny } = await reviewing({
     kind: "selected",
     users: ["20"],
   });
@@ -197,10 +190,7 @@ it("fails closed on missing membership or disabled reviewers while management ca
   deny();
   await click(1, 20);
   expect(f.store.reviews.get(p.permissionId)?.state).toBe("pending");
-  await f.store.bots.edit(b.botId, {
-    revision: b.revision,
-    settings: { ...b.settings, whoCanApprove: { kind: "nobody" } },
-  });
+  f.update({ ...f.settings, whoCanApprove: { kind: "nobody" } });
   await click(1, 20);
   f.sessions.decide(id, f.store.routes.active(id)!.turnId, p.permissionId, "yes");
   expect(f.store.reviews.get(p.permissionId)?.source).toBe("management");
@@ -212,12 +202,9 @@ it("offers no keyboard with Nobody, and checks authorship on review", async () =
   expect(await click(0, 10)).toContain("review_");
 });
 it("rejects old buttons after restart and a policy change", async () => {
-  const { f, b, click, p } = await reviewing();
+  const { f, click, p } = await reviewing();
   f.reopen();
-  await f.store.bots.edit(b.botId, {
-    revision: b.revision,
-    settings: { ...b.settings, whoCanApprove: { kind: "nobody" } },
-  });
+  f.update({ ...f.settings, whoCanApprove: { kind: "nobody" } });
   expect(await click(0, 20)).toBe("");
   expect(f.store.reviews.get(p.permissionId)?.state).toBe("pending");
 });
@@ -252,4 +239,57 @@ it("keeps decisions independent across topics when review delivery fails", async
   const a = f.store.routes.audit(ids[0]).decisions[0];
   f.sessions.decide(ids[0], a.turnId, a.id, "no");
   expect(f.store.routes.audit(ids[1]).decisions[0].state).toBe("pending");
+});
+
+it("keeps a group review scoped to its agent across independent private edits", async () => {
+  const { f, click, open, sent, drain, p, id } = await reviewing();
+  const agentId = f.another(),
+    { revision } = f.connectAgent(agentId);
+  f.store.bots.update(agentId, f.b.botId, {
+    revision,
+    enabled: true,
+    settings: { ...f.settings, groups: [], whoCanApprove: { kind: "nobody" } },
+    moves: [
+      { kind: "private", userId: "10", fromAgentId: f.agent.agentId },
+      { kind: "private", userId: "20", fromAgentId: f.agent.agentId },
+    ],
+  });
+  const link = await click(0, 20);
+  expect(link).toContain("review_");
+  f.update({ ...f.settings, groups: [], busy: "queue" }, agentId);
+  await open(link, 20);
+  expect(sent).toHaveLength(2);
+  expect(sent[1].chat_id).toBe("20");
+  expect(f.store.history.conversations().map((c) => c.conversationId)).toEqual([id]);
+  await click(1, 20);
+  expect(f.store.reviews.get(p.permissionId)).toMatchObject({ state: "claimed", actor: "20" });
+  await drain();
+  expect(sent.at(-1)?.chat_id).toBe("-5");
+});
+it("invalidates approvals on a disabled pair while another connection stays live", async () => {
+  const { f, click, open, p, id } = await reviewing();
+  const link = await click(0, 20);
+  await open(link, 20);
+  const other = f.another();
+  f.connectAgent(other);
+  const { revision } = f.exception(other, "50");
+  f.store.bots.update(f.agent.agentId, f.b.botId, { revision, enabled: false });
+  await click(1, 20);
+  expect(f.store.reviews.get(p.permissionId)?.state).toBe("cancelled");
+  expect(f.store.routes.audit(id).active).toBe(false);
+  expect(f.receive()).toBeUndefined();
+  expect(f.store.routes.route(f.start({ topicId: "50" }))?.agentId).toBe(other);
+});
+
+it("invalidates old review links and buttons after a topic moves away and back", async () => {
+  const { f, click, open, sent, p } = await reviewing();
+  const link = await click(0, 20);
+  const agentId = f.another();
+  f.connectAgent(agentId);
+  const { revision } = f.exception(agentId);
+  f.store.bots.disconnect(agentId, f.b.botId, revision);
+  await open(link, 20);
+  expect(await click(0, 20)).toBe("");
+  expect(sent).toHaveLength(1);
+  expect(f.store.reviews.get(p.permissionId)?.state).toBe("cancelled");
 });

@@ -6,6 +6,7 @@ import { Reviews } from "./telegram/reviews";
 import { Outbox } from "./telegram/delivery";
 import { Routes } from "./telegram/routes";
 import { Bots } from "./telegram/bots";
+import { migrateTelegram } from "./telegram/migration";
 import { telegramSchema } from "./telegram/schema";
 import { Turns } from "./turns";
 import { History } from "./history";
@@ -125,8 +126,9 @@ export class Store {
         conversationId TEXT PRIMARY KEY REFERENCES conversations, cursor INTEGER NOT NULL
       ) STRICT;
       ${telegramSchema}
-      COMMIT;
     `);
+      migrateTelegram(this.db);
+      this.db.exec("COMMIT");
     } catch (error) {
       this.db.close();
       throw error;

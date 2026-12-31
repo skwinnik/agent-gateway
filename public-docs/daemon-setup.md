@@ -35,7 +35,8 @@ npx -y @skwinnik/agent-gateway-daemon@0.1.0 --version
 
 ## Start the gateway
 
-If you already have a running gateway, skip this step.
+If you already have a running gateway, skip this step. To start from a
+checkout on this computer, [use the local daemon build](#use-the-local-daemon-build).
 
 Management uses a separate HTTP listener on loopback port 8080. It has
 no login. Anyone with access can create and permanently delete daemons
@@ -93,31 +94,41 @@ proxy, use a certificate trusted by the daemon host.
 
 ### Use the local daemon build
 
-Start the gateway with `--dev` to test the daemon from the same checkout.
-The dashboard, API and CLI include the absolute path to
-`apps/daemon/dist/index.mjs` in both `run` and `setup` commands. Run them
-from any directory on this computer. Omit `--dev` to use the published
-package when connecting other computers.
-
-From the repository root, build both apps and start the gateway with
-the [development certificate](#use-a-development-certificate-on-this-computer).
+Stop any gateway already running under your account. The development
+gateway uses the same database in `~/.agent-gateway-server`.
+On a fresh checkout, install dependencies from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm build
-node apps/gateway/dist/index.mjs serve --dev --port 8444 \
-  --url 'wss://127.0.0.1:8444/ws' --cert ./cert.pem --key ./key.pem
 ```
 
-Open the [dashboard](http://127.0.0.1:8080/). Rebuild after editing the
-daemon to pick up changes on its next launch. The gateway checks for the
-local build at startup and exits if it is missing.
-
-For dashboard hot reload, start Vite in another terminal. It proxies API
-requests to the running gateway, which chooses the daemon command.
+Start the gateway, API and dashboard together.
 
 ```sh
 pnpm dev
+```
+
+Open the [dashboard](http://127.0.0.1:8080/). Dashboard edits reload
+automatically. Press Ctrl+C to stop the gateway. Restart it after editing
+the server or daemon.
+
+Each start creates a fresh certificate for `wss://127.0.0.1:8444/ws`.
+The private key stays in memory. A daemon under the same OS account reads
+the public certificate automatically on each connection.
+
+The command builds the daemon and leaves it stopped. To connect it,
+[add a daemon](#add-a-daemon-in-the-dashboard) and run the copied command
+in a second terminal. Both `run` and `setup` use the absolute path to
+`apps/daemon/dist/index.mjs` in this checkout. The built gateway's
+`serve --dev` option also selects this local build when you supply your
+own URL, certificate and key.
+
+To run only the dashboard against an existing gateway, use the following
+command. Set `GATEWAY_MANAGEMENT_URL` to change the default API target
+of `http://127.0.0.1:8080`.
+
+```sh
+pnpm dev:ui
 ```
 
 ### Start a gateway container

@@ -1,9 +1,25 @@
-import type { BotEdit } from "../resources";
+import {
+  type ConnectionEdit,
+  type BotEdit,
+  type BotAccount,
+  type ConnectionRecord,
+  type AssignmentSummary,
+} from "../resources";
 import { Discoveries } from "./discovery";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { HistoryError, type History } from "../history";
-import { bot, defaults, type Bot, type Settings } from "./policy";
+import {
+  assignments,
+  claims,
+  scopeKey,
+  bot,
+  type Connection,
+  type Move,
+  hasEnabledConnection,
+  newConnection,
+  type Bot,
+} from "./policy";
 import { TelegramApi, Vault } from "./api";
 
 type RecordRow = {
@@ -13,17 +29,41 @@ type RecordRow = {
   secret: string;
   generation: number;
   offset: number | null;
-  activated: number | null;
   lastUpdate: number | null;
+  policyVersion: number;
+  activations: string;
 };
-function targets(s: Settings) {
-  const map = new Map([["default", s.agentId]]);
-  for (const g of s.groups) {
-    if (g.agentId) map.set(g.chatId, g.agentId);
-    for (const t of g.topics) if (t.agentId) map.set(g.chatId + "/" + t.topicId, t.agentId);
-  }
-  return map;
+export function account({ connections, ...fields }: Bot): BotAccount {
+  return { ...fields, connectedAgentIds: connections.map((c) => c.agentId) };
 }
+function records({ botId, revision, connections }: Bot, agentId: string): ConnectionRecord[] {
+  return connections.filter((c) => c.agentId === agentId).map((c) => ({ ...c, botId, revision }));
+}
+function transfer(prior: Connection[], next: Connection, moves: Move[]) {
+  const claimed = new Set(claims(next).map(scopeKey));
+  const owners = new Map(prior.flatMap((c) => claims(c).map((a) => [scopeKey(a), c] as const)));
+  for (const { fromAgentId, ...scope } of moves) {
+    const key = scopeKey(scope);
+    const source = owners.get(key);
+    if (!source || next.agentId === fromAgentId || !claimed.delete(key))
+      throw new HistoryError("invalid_request");
+    if (source.agentId !== fromAgentId)
+      throw new HistoryError("telegram_assignment_conflict", {
+        ...scope,
+        ownerId: source.agentId,
+        agentId: next.agentId,
+      });
+    if (scope.kind === "private") {
+      const rule = source.settings.private;
+      rule.users = rule.users.filter((user) => user !== scope.userId);
+    } else {
+      const group = source.settings.groups.find((g) => g.chatId === scope.chatId)!;
+      if (scope.kind === "all") group.topicScope = "selected";
+      else group.topics = group.topics.filter((t) => t.topicId !== scope.topicId);
+    }
+  }
+}
+
 export class Bots {
   readonly discovery = new Discoveries(this);
   readonly vault: Vault;
@@ -57,6 +97,23 @@ export class Bots {
       .all()
       .map((row) => bot.parse(JSON.parse(String(row.data))));
   }
+  listConnections(agentId: string) {
+    this.history.agent(agentId);
+    return this.list().flatMap((b) => records(b, agentId));
+  }
+  connection(agentId: string, botId: string) {
+    const [pair] = records(this.get(botId), agentId);
+    if (!pair) throw new HistoryError("telegram_connection_not_found");
+    return pair;
+  }
+  summary(botId: string): AssignmentSummary {
+    const { connections, revision } = this.get(botId);
+    return { botId, revision, assignments: connections.flatMap(claims) };
+  }
+  activated(row: RecordRow, agentId: string) {
+    const times: Record<string, number> = JSON.parse(row.activations);
+    return times[agentId] ?? 0;
+  }
   token(id: string) {
     const row = this.row(id);
     return this.vault.open(row.secret, [id, row.account, row.generation].join("/"));
@@ -67,13 +124,7 @@ export class Bots {
       .prepare("UPDATE telegramBots SET data=? WHERE botId=?")
       .run(JSON.stringify({ ...current, status, diagnostic, identity }), b.botId);
   }
-  private validate(s: Settings, prior?: Settings) {
-    const before = prior && targets(prior);
-    for (const [scope, id] of targets(s))
-      if (before?.get(scope) !== id && !this.history.agent(id).available)
-        throw new HistoryError("agent_unavailable");
-  }
-  async create(token: string, agentId: string) {
+  async create(token: string) {
     const identity = await this.api.verify(token);
     return this.history.transaction(() => {
       if (this.db.prepare("SELECT 1 FROM telegramBots WHERE account=?").get(identity.id))
@@ -82,15 +133,15 @@ export class Bots {
       const b: Bot = {
         botId,
         identity,
-        settings: defaults(agentId),
-        enabled: false,
+        connections: [],
         revision: 1,
-        status: "disabled",
+        status: "idle",
         diagnostic: null,
       };
-      this.validate(b.settings);
       this.db
-        .prepare("INSERT INTO telegramBots(botId,account,data,secret,generation) VALUES(?,?,?,?,1)")
+        .prepare(
+          "INSERT INTO telegramBots(botId,account,data,secret,generation,policyVersion) VALUES(?,?,?,?,1,3)",
+        )
         .run(
           botId,
           identity.id,
@@ -101,63 +152,109 @@ export class Bots {
     });
   }
   async edit(id: string, edit: BotEdit) {
-    const prior = this.get(id);
-    if (edit.discoveryId && prior.revision !== edit.revision)
-      throw new HistoryError("telegram_discovery_invalid");
     this.get(id, edit.revision);
-    const identity =
-      edit.token !== undefined || (edit.enabled && !prior.enabled)
-        ? await this.api.verify(edit.token ?? this.token(id))
-        : undefined;
-    return this.commit(id, edit, identity);
-  }
-  disableForMissingKey(b: Bot, diagnostic: string) {
-    this.commit(b.botId, { revision: b.revision, enabled: false }, undefined, diagnostic);
-  }
-  private commit(
-    id: string,
-    edit: BotEdit,
-    identity?: Bot["identity"],
-    diagnostic: string | null = null,
-  ) {
+    const identity = await this.api.verify(edit.token);
     const result = this.history.transaction(() => {
       const old = this.get(id, edit.revision);
-      if (identity && identity.id !== old.identity.id)
-        throw new HistoryError("telegram_identity_mismatch");
+      if (identity.id !== old.identity.id) throw new HistoryError("telegram_identity_mismatch");
       const row = this.row(id),
-        generation = row.generation + Number(edit.token !== undefined);
-      const enabled = edit.enabled ?? old.enabled;
+        generation = row.generation + 1;
       const b: Bot = {
         ...old,
         revision: old.revision + 1,
-        enabled,
-        settings: edit.settings ?? old.settings,
-        identity: identity ?? old.identity,
-        status: diagnostic ? "error" : enabled ? "connecting" : "disabled",
-        diagnostic,
+        identity,
+        status: hasEnabledConnection(old) ? "connecting" : "idle",
+        diagnostic: null,
       };
-      if (edit.discoveryId) this.discovery.confirm(old, b.settings, edit.discoveryId);
-      this.validate(b.settings, old.settings);
+      this.cancelDiscoveries(id);
+      const secret = this.vault.seal(edit.token, [id, row.account, generation].join("/"));
       this.db
-        .prepare(
-          "UPDATE telegramDiscoveries SET state='cancelled',digest=NULL WHERE botId=? AND state IN ('waiting','matched')",
-        )
-        .run(id);
-      const secret =
-        edit.token === undefined
-          ? row.secret
-          : this.vault.seal(edit.token, [id, row.account, generation].join("/"));
-      this.db
-        .prepare("UPDATE telegramBots SET data=?,generation=?,secret=?,activated=? WHERE botId=?")
-        .run(
-          JSON.stringify(b),
-          generation,
-          secret,
-          enabled ? (old.enabled ? row.activated : this.now()) : null,
-          id,
-        );
+        .prepare("UPDATE telegramBots SET data=?,generation=?,secret=? WHERE botId=?")
+        .run(JSON.stringify(b), generation, secret, id);
       this.reconcile?.(old, b);
       return b;
+    });
+    this.changed?.(id);
+    return result;
+  }
+  private cancelDiscoveries(id: string) {
+    this.db
+      .prepare(
+        "UPDATE telegramDirectoryDiscoveries SET state='cancelled',digest=NULL,candidate=NULL WHERE botId=? AND state IN ('waiting','matched')",
+      )
+      .run(id);
+    this.db
+      .prepare(
+        "UPDATE telegramDiscoveries SET state='cancelled',digest=NULL WHERE botId=? AND state IN ('waiting','matched')",
+      )
+      .run(id);
+  }
+  connect(agentId: string, botId: string, revision: number) {
+    return this.write(agentId, botId, revision, "connect");
+  }
+  disconnect(agentId: string, botId: string, revision: number) {
+    return this.write(agentId, botId, revision, "disconnect");
+  }
+  update(agentId: string, botId: string, edit: ConnectionEdit) {
+    return this.write(agentId, botId, edit.revision, edit);
+  }
+  private write(
+    agentId: string,
+    id: string,
+    revision: number,
+    edit: "connect" | "disconnect" | ConnectionEdit,
+  ) {
+    const result = this.history.transaction(() => {
+      const old = this.get(id);
+      const discoveryId = typeof edit === "object" ? edit.discoveryId : undefined;
+      if (
+        typeof edit === "object" &&
+        discoveryId &&
+        (old.revision !== revision || edit.enabled !== undefined || !edit.settings || edit.moves)
+      )
+        throw new HistoryError("telegram_discovery_invalid");
+      if (old.revision !== revision) throw new HistoryError("telegram_bot_changed");
+      const next = structuredClone(old);
+      next.revision++;
+      const prior = next.connections.find((c) => c.agentId === agentId);
+      const times: Record<string, number> = JSON.parse(this.row(id).activations);
+      if (edit === "connect") {
+        if (!this.history.agent(agentId).available) throw new HistoryError("agent_unavailable");
+        if (prior) throw new HistoryError("telegram_connection_exists");
+        next.connections.push(newConnection(agentId));
+      } else {
+        if (!prior) throw new HistoryError("telegram_connection_not_found");
+        if (edit === "disconnect") {
+          next.connections = next.connections.filter((c) => c !== prior);
+          delete times[agentId];
+        } else {
+          if (edit.enabled !== false || edit.settings) this.history.agent(agentId);
+          if (edit.enabled && !prior.enabled) times[agentId] = this.now();
+          if (edit.enabled === false) delete times[agentId];
+          const target = {
+            agentId,
+            enabled: edit.enabled ?? prior.enabled,
+            settings: edit.settings ?? prior.settings,
+          };
+          if (edit.moves) transfer(next.connections, target, edit.moves);
+          Object.assign(prior, target);
+          if (discoveryId) this.discovery.confirm(old, target, discoveryId);
+          // Validate the receiver last so a collision always names the saved owner.
+          const [conflict] = assignments([
+            ...next.connections.filter((c) => c !== prior),
+            target,
+          ]).conflicts;
+          if (conflict) throw new HistoryError("telegram_assignment_conflict", conflict);
+        }
+      }
+      next.status = hasEnabledConnection(next) ? "connecting" : "idle";
+      next.diagnostic = null;
+      this.cancelDiscoveries(id);
+      this.db
+        .prepare("UPDATE telegramBots SET data=?,activations=? WHERE botId=?")
+        .run(JSON.stringify(next), JSON.stringify(times), id);
+      this.reconcile?.(old, next);
+      return next;
     });
     this.changed?.(id);
     return result;
@@ -167,6 +264,7 @@ export class Bots {
       const old = this.get(id);
       this.db.prepare("DELETE FROM telegramBots WHERE botId=?").run(id);
       this.db.prepare("DELETE FROM telegramDiscoveries WHERE botId=?").run(id);
+      this.db.prepare("DELETE FROM telegramDirectoryDiscoveries WHERE botId=?").run(id);
       this.reconcile?.(old);
     });
     this.changed?.(id);

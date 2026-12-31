@@ -281,10 +281,7 @@ test("separates assistant chunks at a confirmed injection without moving the own
 });
 test("preserves an admitted original reply on fallback and ignores later unaddressed replies", async () => {
   const f = await telegram();
-  await f.store.bots.edit(f.b.botId, {
-    revision: 2,
-    settings: { ...f.settings, groups: [{ ...f.settings.groups[0], response: "addressed" }] },
-  });
+  f.update({ ...f.settings, groups: [{ ...f.settings.groups[0], response: "addressed" }] });
   const id = f.start({ mention: true, messageId: "8" });
   f.ready(id, true);
   f.start({ senderId: "20", mention: true, text: "before" });
@@ -297,4 +294,22 @@ test("preserves an admitted original reply on fallback and ignores later unaddre
   f.ready(id, true);
   f.progress(id, { kind: "stopped", reason: "end_turn" });
   expect(f.store.routes.active(id)?.requestId).toBe(inputId);
+});
+
+test("never restores a revoked correction on a late fallback or management resume", async () => {
+  const f = await telegram();
+  const group = f.settings.groups[0];
+  const open = { ...f.settings, steering: { who: "everyone" as const, triggers: "any" as const } };
+  f.update(open);
+  const id = f.start();
+  f.ready(id, true);
+  const inputId = f.receive({ senderId: "20", text: "revoked" })!.requestId!;
+  expect(f.send.mock.calls.at(-1)?.[0].method).toBe("sessions.steer");
+  f.update({ ...open, groups: [{ ...group, audience: { kind: "selected", users: ["10"] } }] });
+  f.update(open);
+  f.progress(id, { kind: "steered", inputId, outcome: "promptRequired" });
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  expect(f.store.turns.head(id)).toBeUndefined();
+  expect(() => f.sessions.resumeQueue(id, inputId)).toThrow();
+  expect(f.store.routes.audit(id).inputs.at(-1)?.disposition).toBe("uncertain");
 });

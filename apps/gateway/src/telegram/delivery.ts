@@ -19,6 +19,7 @@ type Target = Location & { senderId: string; messageId?: string };
 export type Delivery = {
   id: string;
   botId: string;
+  agentId: string | null;
   conversationId: string | null;
   requestId: string | null;
   senderId: string;
@@ -32,7 +33,25 @@ export type Delivery = {
   messageId: string | null;
 };
 export class Outbox {
-  constructor(readonly routes: Routes) {}
+  constructor(readonly routes: Routes) {
+    routes.revalidateDelivery = (b) => {
+      for (const d of this.db
+        .prepare("SELECT * FROM telegramDelivery WHERE botId=? AND state='pending'")
+        .all(b.botId) as Delivery[]) {
+        if (!this.valid(b, d))
+          this.db.prepare("UPDATE telegramDelivery SET state='suppressed' WHERE id=?").run(d.id);
+      }
+      for (const row of this.db
+        .prepare(`SELECT i.conversationId,i.requestId FROM telegramInputs i JOIN telegramRoutes r USING(conversationId)
+        WHERE r.botId=? AND r.retired IS NULL AND i.disposition IN ('started','queued','steered') AND i.reaction IS NOT i.disposition`)
+        .all(b.botId)) {
+        if (!routes.allowed(String(row.conversationId), String(row.requestId)))
+          this.db
+            .prepare("UPDATE telegramInputs SET reaction=disposition WHERE requestId=?")
+            .run(row.requestId);
+      }
+    };
+  }
   get db() {
     return this.routes.db;
   }
@@ -47,6 +66,9 @@ export class Outbox {
     extra: object = {},
     decisionId?: string,
   ) {
+    const agentId = conversationId
+      ? this.routes.route(conversationId)?.agentId
+      : access(this.routes.bots.get(botId), m, m.senderId)?.agentId;
     const parts = split(text);
     for (const [index, part] of parts.entries()) {
       const body = {
@@ -61,7 +83,7 @@ export class Outbox {
       };
       this.db
         .prepare(
-          `INSERT OR IGNORE INTO telegramDelivery(id,botId,conversationId,chatId,topicId,senderId,requestId,kind,body,state,decisionId) VALUES(?,?,?,?,?,?,?,?,?,'pending',?)`,
+          `INSERT OR IGNORE INTO telegramDelivery(id,botId,conversationId,chatId,topicId,senderId,requestId,kind,body,state,decisionId,agentId) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?)`,
         )
         .run(
           key + "/" + index,
@@ -74,6 +96,7 @@ export class Outbox {
           kind,
           JSON.stringify(body),
           decisionId ?? null,
+          agentId ?? null,
         );
     }
     return key + "/" + (parts.length - 1);
@@ -112,9 +135,9 @@ export class Outbox {
     for (const delivery of interrupted) this.record(delivery, "unknown", "Delivery interrupted");
   }
   valid(b: Bot, d: Delivery) {
-    if (!b.enabled) return false;
-    if (d.kind === "clear") return true;
+    if (!d.agentId || d.botId !== b.botId) return false;
     const route = d.conversationId ? this.routes.route(d.conversationId) : undefined;
+    if (d.conversationId && !route) return false;
     if (
       route &&
       (route.retired ||
@@ -125,7 +148,7 @@ export class Outbox {
     const loc = route
       ? where(route)
       : { chatId: d.chatId, topicId: d.topicId, private: !d.chatId.startsWith("-") };
-    return !!access(b, loc, d.senderId);
+    return access(b, loc, d.senderId)?.agentId === d.agentId;
   }
   private record(
     d: Delivery,
@@ -201,15 +224,20 @@ export class Outbox {
       if (!d || (d.retryAt && d.retryAt > bots.now())) return;
       const approved = !d.decisionId || (await this.reviewAllowed?.(b, d, signal));
       if (signal.aborted) return;
+      const live = bots.get(b.botId);
+      if (
+        !this.db.prepare("SELECT 1 FROM telegramDelivery WHERE id=? AND state='pending'").get(d.id)
+      )
+        continue;
       if (
         !approved ||
-        !this.valid(b, d) ||
+        !this.valid(live, d) ||
         (d.decisionId &&
           !this.db
             .prepare(
               "SELECT 1 FROM telegramDecisions WHERE id=? AND state='pending' AND expires>? AND revision=?",
             )
-            .get(d.decisionId, bots.now(), b.revision))
+            .get(d.decisionId, bots.now(), live.revision))
       ) {
         this.record(d, "suppressed");
         continue;
@@ -229,6 +257,10 @@ export class Outbox {
       } catch (e) {
         if (signal.aborted) return;
         if (e instanceof TelegramFailure && e.code === 429) {
+          if (!this.valid(bots.get(b.botId), d)) {
+            this.record(d, "suppressed");
+            continue;
+          }
           this.record(
             d,
             "pending",

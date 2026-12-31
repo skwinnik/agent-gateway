@@ -161,17 +161,42 @@ between successful lists is invisible to the gateway.
 
 ## Telegram channels and routes
 
-One active SQLite mapping binds a bot connection, chat and actual topic to a
+Each bot owns one encrypted credential, polling cursor and receipt log. Each
+bot and agent pair owns its enabled state, activation time, access, response,
+steering and review rules. The
+gateway first selects a private user's connection across all private threads,
+or the exact group topic before the group's All topics assignment. Disabled
+and unavailable owners keep their assignments. Authorization then uses only
+the selected connection, including for commands and delayed work.
+
+The first enabled connection starts a shared reader. Disabling or removing
+the last enabled connection returns the bot to idle. While idle, the reader
+runs only for pending discovery codes. Each connection rejects messages
+sent before its latest activation, even when another connection kept polling.
+
+The gateway stores a shared Telegram directory in SQLite. Users and groups
+have separate ID keys. A topic belongs to a group and uses the pair of chat
+and topic IDs. The directory starts empty, including on an existing gateway.
+Rules store IDs independently and the gateway checks permissions on each
+connection. Names are display labels.
+
+The same bot reader matches both kinds of setup command. Directory
+discovery works before any agent exists. Confirmation saves the observed
+identity and consumes the code in one transaction without advancing the bot
+revision. Connection discovery uses a separate challenge bound to the bot
+and agent. Only the matching connection PATCH can consume that challenge.
+
+One active SQLite mapping binds a bot, chat and actual topic to a
 conversation and its original agent snapshot. General and the threadless root
-have separate keys. A group shares one queue and session, with numeric sender
+have separate keys. Each group topic shares one queue and session, with numeric sender
 IDs on prompts. The receipt, input and routing decision commit together before
 dispatch. Promotion checks the original sender and binding again. Control
 requests use the live binding while external text submission remains Web-only.
 
 Reassignment, permanent locks, removal and idle reset retire a mapping.
 Pending decisions and queued work cannot cross into a replacement. Disabling
-a bot abandons work while retaining eligible history. Rotating a token for the
-same bot preserves the mapping and polling position.
+a connection abandons its work while retaining eligible history. Rotating a
+token for the same bot preserves the mapping and polling position.
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
 bot account is a separate channel with its own credentials. A **Route** matches
@@ -267,6 +292,12 @@ service that starts at boot under the installing user's account.
 The gateway provisions a stable daemon ID. Foreground `run` and service
 `setup` share one per-user configuration and the same JSON-RPC 2.0 protocol.
 Both use outbound WSS. The host applies local proxy headers to each opening handshake, including reconnects.
+
+In a checkout, `pnpm dev` builds the daemon for later use and runs the
+gateway from TypeScript. Vite serves dashboard assets and hot updates
+on the management listener. The gateway handles API requests directly.
+Each start generates a new TLS key in memory and a self-signed certificate
+for the daemon listener on `127.0.0.1:8444`.
 
 For direct loopback development, the gateway shares its public leaf certificate
 through its owner-only directory. The daemon under the same OS account reads

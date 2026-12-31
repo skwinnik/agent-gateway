@@ -77,3 +77,11 @@ it("uses UTF-16 offsets, exact aliases and distinct command entities", () => {
     else expect(m).toMatchObject({ addressedCommand: text.includes("@"), mention: false });
   }
 });
+
+it("keeps General distinct from a reply in a threadless group and a private thread", () => {
+  const thread = { message_thread_id: 1, is_topic_message: true };
+  expect(parse(thread)?.topicId).toBe("general");
+  expect(parse({ chat: { id: -1, type: "group" }, message_thread_id: 1 })?.topicId).toBe("root");
+  expect(parse({ chat: { id: -1, type: "group" }, ...thread })).toBeUndefined();
+  expect(parse({ chat: { id: 5, type: "private" }, ...thread })?.topicId).toBe("1");
+});

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, MessageSquarePlus, Plus, Pencil, Trash2 } from "lucide-react";
+import { useStartChat } from "../hooks/use-start-chat";
 import { AgentDialog, type AgentAction } from "./agent-dialog";
 import { TableSkeleton } from "./loading";
 import { client } from "../client";
-import { chatLink } from "../navigation";
+import { agentLink, chatLink } from "../navigation";
 import type { Daemon } from "../contract";
 import { useResource } from "../hooks/use-resource";
 import {
@@ -25,28 +26,13 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
   const { data, failed, reload } = useResource(client.listAgents);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
-  const [starting, setStarting] = useState<string>();
+  const { start, starting, error } = useStartChat(reload);
   const [action, setAction] = useState<AgentAction>();
-  const [error, setError] = useState("");
   const previous = useRef(daemons);
   useEffect(() => {
     if (daemons !== previous.current) void reload();
     previous.current = daemons;
   }, [daemons, reload]);
-  async function start(agentId: string) {
-    if (starting) return;
-    setStarting(agentId);
-    setError("");
-    try {
-      const chat = await client.createConversation(agentId);
-      location.hash = chatLink(chat.conversationId);
-    } catch {
-      setError("Could not confirm creation. Check Chats before trying again.");
-      void reload();
-    } finally {
-      setStarting(undefined);
-    }
-  }
   const matches = data?.agents.filter(
     (a) =>
       (status === "all" || a.available === (status === "available")) &&
@@ -160,7 +146,12 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
                     className="@max-4xl:grid @max-4xl:grid-cols-2 @max-4xl:gap-y-2 @max-4xl:p-4 [&_td]:wrap-anywhere [&_td]:whitespace-normal @max-4xl:[&_td]:p-0 @4xl:[&_td]:p-4"
                   >
                     <TableCell className="col-span-2">
-                      <div className="font-medium">{a.name}</div>
+                      <a
+                        href={agentLink(a.agentId)}
+                        className="font-medium hover:text-primary hover:underline"
+                      >
+                        {a.name}
+                      </a>
                       <div className="mt-1 font-mono text-xs text-muted-foreground">
                         {a.agentId}
                       </div>

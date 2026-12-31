@@ -1,18 +1,25 @@
+import { effective } from "./policy";
 import { z } from "zod";
 import { HistoryError } from "../history";
 import type { Bots } from "./bots";
 import type { Readiness } from "../resources";
 
-export async function check(bots: Bots, id: string): Promise<Readiness> {
+export async function check(bots: Bots, id: string, agentId?: string): Promise<Readiness> {
   const b = bots.get(id);
+  const pair = b.connections.find((c) => c.agentId === agentId);
+  if (agentId) {
+    bots.history.agent(agentId);
+    if (!pair) throw new HistoryError("telegram_connection_not_found");
+  }
   const results: Readiness["results"] = [];
   function add(
     checkId: string,
     scope: string,
     status: Readiness["results"][number]["status"],
     message: string,
+    agentId?: string,
   ) {
-    results.push({ checkId, scope, status, message });
+    results.push({ checkId, scope, status, message, agentId });
   }
   let token: string | undefined, issue: string | undefined;
   try {
@@ -56,79 +63,104 @@ export async function check(bots: Bots, id: string): Promise<Readiness> {
       ? "Private topics enabled."
       : "Enable topics in BotFather for separate private threads.",
   );
-  const agents = new Set([b.settings.agentId]);
-  for (const g of b.settings.groups) {
-    if (g.agentId) agents.add(g.agentId);
-    for (const t of g.topics) if (t.agentId) agents.add(t.agentId);
-    const chat_id = g.chatId;
-    const member = z
-      .object({
-        status: z.enum(["creator", "administrator", "member", "restricted", "left", "kicked"]),
-      })
-      .safeParse(await read("getChatMember", { chat_id, user_id: Number(b.identity.id) })).data;
-    const chat = z
-      .object({
-        available_reactions: z.array(z.object({ emoji: z.string().optional() })).optional(),
-      })
-      .safeParse(await read("getChat", { chat_id })).data;
-    const admin = member?.status === "administrator" || member?.status === "creator";
-    const limited = !admin && me?.privacy !== false;
-    const missing = member && ["left", "kicked"].includes(member.status);
-    add(
-      "group_delivery",
-      chat_id,
-      missing
-        ? "blocked"
-        : !member
-          ? "unknown"
-          : limited || member.status === "restricted"
-            ? "warning"
-            : "ready",
-      missing
-        ? "Add the bot to the group."
-        : !member
-          ? "Check bot membership and retry."
-          : limited
-            ? "Privacy mode may hide plain text and original replies. Disable it in BotFather and re-add the bot."
-            : "Check group permissions if messages are missing.",
-    );
-    add(
-      "reviewers",
-      chat_id,
-      admin ? "ready" : member ? "warning" : "unknown",
-      admin
-        ? "Administrator membership verified."
-        : "Make the bot an administrator to verify members reliably or review in Chats.",
-    );
-    const reactions =
-      chat &&
-      (!chat.available_reactions ||
-        ["✍", "👀", "⚡"].every((e) =>
-          chat.available_reactions?.some((r) => r.emoji?.replace("️", "") === e),
-        ));
-    add(
-      "reactions",
-      chat_id,
-      !chat ? "unknown" : reactions ? "ready" : "warning",
-      reactions
-        ? "Feedback reactions allowed."
-        : "Allow feedback reactions or use /status and /queue.",
-    );
-  }
-  for (const agent of agents) {
-    const observed = bots.db
-      .prepare(
-        `SELECT s.supported FROM telegramSteering s JOIN turns t USING(turnId) JOIN conversations c USING(conversationId) JOIN agents a USING(agentId) WHERE c.agentId=? AND c.environmentRevision=a.environmentRevision ORDER BY t.rowid DESC LIMIT 1`,
-      )
-      .get(agent);
-    add(
-      "steering",
-      agent,
-      observed?.supported ? "ready" : observed ? "warning" : "unknown",
-      observed?.supported
-        ? "Last live session supported Steer."
-        : "Queue applies until a compatible live session confirms Steer.",
-    );
+  if (pair) {
+    const configured = { connections: [{ ...pair, enabled: true }] };
+    for (const g of pair.settings.groups) {
+      const chat_id = g.chatId;
+      const topics = g.topics.map((t) => t.topicId);
+      if (g.topicScope === "all") topics.unshift("root");
+      if (!topics.length) continue;
+      const member = z
+        .object({
+          status: z.enum(["creator", "administrator", "member", "restricted", "left", "kicked"]),
+        })
+        .safeParse(await read("getChatMember", { chat_id, user_id: Number(b.identity.id) })).data;
+      const chat = z
+        .object({
+          available_reactions: z.array(z.object({ emoji: z.string().optional() })).optional(),
+        })
+        .safeParse(await read("getChat", { chat_id })).data;
+      const admin = member?.status === "administrator" || member?.status === "creator";
+      for (const topicId of topics) {
+        const location = { chatId: chat_id, topicId, private: false };
+        const policy = effective(configured, location)!;
+        const scope = chat_id + "/" + (topicId === "root" ? "all" : topicId);
+        const original =
+          policy.busy === "steer" &&
+          policy.steering.triggers !== "any" &&
+          policy.steering.triggers.includes("original");
+        const limited = !admin && me?.privacy !== false && (original || policy.response === "all");
+        const missing = member && ["left", "kicked"].includes(member.status);
+        add(
+          "group_delivery",
+          scope,
+          missing
+            ? "blocked"
+            : !member
+              ? "unknown"
+              : limited || member.status === "restricted"
+                ? "warning"
+                : "ready",
+          missing
+            ? "Add the bot to the group."
+            : !member
+              ? "Check bot membership and retry."
+              : limited
+                ? "Privacy mode may hide plain text and original replies. Disable it in BotFather and re-add the bot."
+                : "Check group permissions if messages are missing.",
+          agentId,
+        );
+        add(
+          "reviewers",
+          scope,
+          admin ? "ready" : member ? "warning" : "unknown",
+          admin
+            ? "Administrator membership verified."
+            : "Make the bot an administrator to verify members reliably or review in Chats.",
+          agentId,
+        );
+        const reactions =
+          chat &&
+          (!chat.available_reactions ||
+            ["✍", "👀", "⚡"].every((e) =>
+              chat.available_reactions?.some((r) => r.emoji?.replace("️", "") === e),
+            ));
+        add(
+          "reactions",
+          scope,
+          !chat ? "unknown" : reactions ? "ready" : "warning",
+          reactions
+            ? "Feedback reactions allowed."
+            : "Allow feedback reactions or use /status and /queue.",
+          agentId,
+        );
+      }
+    }
+    const agent = pair.agentId;
+    if (!bots.history.agent(agent).available) {
+      add(
+        "steering",
+        agent,
+        "blocked",
+        "Agent unavailable. Repair the agent or move its assignments.",
+        agent,
+      );
+    } else {
+      const observed = bots.db
+        .prepare(
+          `SELECT s.supported FROM telegramSteering s JOIN turns t USING(turnId) JOIN conversations c USING(conversationId) JOIN agents a USING(agentId) WHERE c.agentId=? AND c.environmentRevision=a.environmentRevision ORDER BY t.rowid DESC LIMIT 1`,
+        )
+        .get(agent);
+      add(
+        "steering",
+        agent,
+        observed?.supported ? "ready" : observed ? "warning" : "unknown",
+        observed?.supported
+          ? "Last live session supported Steer."
+          : "Queue applies until a compatible live session confirms Steer.",
+        agent,
+      );
+    }
   }
   bots.get(id, b.revision);
   return { revision: b.revision, checkedAt: new Date(bots.now()).toISOString(), results };

@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { client, ManagementError } from "../client";
-import type { Agent } from "../resources";
-import { defaults, type Bot } from "../telegram/policy";
+import type { Agent, BotAccount } from "../resources";
 import { Telegram } from "./telegram";
 import { AppSidebar } from "./app-sidebar";
 
@@ -16,9 +15,8 @@ afterEach(() => {
 const agentId = crypto.randomUUID(),
   id = crypto.randomUUID();
 const agent = { name: "Developer", agentId, runtimeId: "work", available: true } as Agent;
-const b: Bot = {
+const b: BotAccount = {
   botId: id,
-  enabled: false,
   identity: {
     id: "100",
     usernames: ["test_bot"],
@@ -26,9 +24,9 @@ const b: Bot = {
     privateTopics: false,
     canJoin: true,
   },
-  settings: defaults(agentId),
+  connectedAgentIds: [agentId],
   revision: 1,
-  status: "disabled",
+  status: "idle",
   diagnostic: null,
 };
 function mount(detail = true, agents = [agent]) {
@@ -49,31 +47,15 @@ test.each([true, false])("Telegram deep link survives reload on mobile=%s", asyn
   fireEvent.click(link);
   expect(close).toHaveBeenCalled();
 });
-test("Add bot only accepts a currently available default agent", async () => {
-  const other = { ...agent, agentId: crypto.randomUUID() };
-  const unavailable = { ...agent, agentId: crypto.randomUUID(), available: false };
-  mount(false, [other, agent, unavailable]);
+test("creates a bot without any agents", async () => {
+  mount(false, []);
+  const create = vi.spyOn(client, "createBot").mockResolvedValue({ ...b, connectedAgentIds: [] });
   await screen.findByText("@test_bot");
   click("Add bot");
+  expect(screen.queryByRole("combobox")).toBeNull();
   change("Bot token", "100:private");
-  const dialog = within(screen.getByRole("dialog"));
-  const picker = dialog.getByRole("combobox", { name: "Default agent" });
-  const submit = dialog.getByRole("button", { name: "Verify and add" });
-  expect(submit.hasAttribute("disabled")).toBe(true);
-  fireEvent.pointerDown(picker, { button: 0, pointerType: "mouse" });
-  const list = within(await screen.findByRole("listbox"));
-  expect(list.getAllByRole("option")).toHaveLength(2);
-  const option = list.getByRole("option", { name: new RegExp(agentId.slice(0, 8)) });
-  expect(option.textContent).toContain(agent.runtimeId);
-  fireEvent.click(option);
-  expect(picker.getAttribute("aria-expanded")).toBe("false");
-  expect(picker.title).toContain(agentId.slice(0, 8));
-  expect(submit.hasAttribute("disabled")).toBe(false);
-
-  vi.mocked(client.listAgents).mockResolvedValue({ agents: [other] });
-  fireEvent.focus(window);
-  await waitFor(() => expect(picker.textContent).toBe("Select an agent"));
-  expect(submit.hasAttribute("disabled")).toBe(true);
+  click("Verify and add");
+  await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith("100:private"));
 });
 test("clears credentials on rejected creation and rotation and confirms removal", async () => {
   const create = vi
@@ -83,13 +65,10 @@ test("clears credentials on rejected creation and rotation and confirms removal"
   await screen.findByText("@test_bot");
   click("Add bot");
   change("Bot token", "100:private");
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "Default agent" }), { key: "ArrowDown" });
-  const list = within(await screen.findByRole("listbox"));
-  fireEvent.click(list.getByRole("option", { name: /Developer/ }));
   click("Verify and add");
   await screen.findByText("Already added");
   expect((screen.getByLabelText("Bot token") as HTMLInputElement).value).toBe("");
-  expect(create).toHaveBeenCalledExactlyOnceWith("100:private", agentId);
+  expect(create).toHaveBeenCalledExactlyOnceWith("100:private");
   click("Cancel");
   ui.rerender(createElement(Telegram, { id }));
   const rotate = vi.spyOn(client, "editBot").mockRejectedValue(Error());
@@ -105,21 +84,19 @@ test("clears credentials on rejected creation and rotation and confirms removal"
   click("Confirm");
   await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith(id));
 });
-test("shows saved audience before enabling and refreshes the status", async () => {
+test("shows polling health without account activation or assignment previews", async () => {
+  const read = vi.spyOn(client, "getAssignments");
   mount();
-  await screen.findByText("@test_bot");
-  const edit = vi.spyOn(client, "editBot").mockResolvedValue({ ...b, enabled: true });
-  click("Enable bot");
-  expect(screen.getByText(/Private · Disabled/)).toBeTruthy();
+  await screen.findByText("idle");
+  expect(screen.getByText(/Integrations tab to enable/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /enable|disable/i })).toBeNull();
   vi.mocked(client.listBots).mockResolvedValue({
-    bots: [{ ...b, enabled: true, status: "polling", revision: 2 }],
+    bots: [{ ...b, status: "polling", revision: 2 }],
   });
-  click("Confirm");
+  fireEvent.focus(window);
   await screen.findByText("polling");
-  expect(edit).toHaveBeenCalledWith(id, { revision: 1, enabled: true });
-  click("Disable bot");
-  click("Confirm");
-  await waitFor(() => expect(edit).toHaveBeenCalledWith(id, { revision: 2, enabled: false }));
+  expect(screen.queryByRole("button", { name: /enable|disable/i })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
 });
 test("readiness retries and rejects stale results", async () => {
   const result = {
@@ -144,71 +121,43 @@ test("readiness retries and rejects stale results", async () => {
   click("Retry");
   expect(await screen.findByText("Remove the webhook.")).toBeTruthy();
 });
-test.each(["topic", "user", "group"] as const)(
-  "shows and confirms only a detected %s after preview",
-  async (kind) => {
-    const d = {
-      id: crypto.randomUUID(),
-      command: "/connect test",
-      expires: Date.now() + 10000,
-      kind,
-      revision: 1,
-      candidate: null,
-      state: "waiting" as const,
-    };
-    vi.spyOn(client, "startDiscovery").mockResolvedValue(d);
-    const cancel = vi.spyOn(client, "cancelDiscovery").mockResolvedValue(undefined);
-    vi.spyOn(client, "getDiscovery").mockResolvedValue({
-      ...d,
-      state: "matched",
-      candidate: {
-        id: kind === "user" ? "12" : "-5",
-        name: "Observed",
-        ...(kind === "topic" && { topicId: "17" }),
-      },
-    });
-    const edit = vi.spyOn(client, "editBot").mockResolvedValue(b);
-    mount();
-    await screen.findByText("@test_bot");
-    const detect = "Detect " + kind + " from Telegram";
-    click(detect);
-    await screen.findByText(d.command);
-    click("Cancel");
-    expect(cancel).toHaveBeenCalledWith(id, d.id);
-    click(detect);
-    await screen.findByText(d.command);
-    click("Check for match");
-    await screen.findByText(/Observed/);
-    expect(screen.queryByText(d.command)).toBeNull();
-    expect(edit).not.toHaveBeenCalled();
-    click("Confirm " + kind);
-    await waitFor(() => expect(edit).toHaveBeenCalledOnce());
-    const input = edit.mock.calls[0][1];
-    expect(input.discoveryId).toBe(d.id);
-    if (kind === "topic")
-      expect(input.settings?.groups[0]).toMatchObject({
-        topicScope: "selected",
-        topics: [{ topicId: "17" }],
-      });
-    if (kind === "user") expect(input.settings?.private.users).toEqual(["12"]);
-  },
-);
-test("keeps the reviewed audience and revision when another operator edits a bot", async () => {
-  mount();
-  await screen.findByText("@test_bot");
-  click("Enable bot");
-  const edit = vi
-    .spyOn(client, "editBot")
-    .mockRejectedValue(new ManagementError("telegram_bot_changed", "Review the new revision."));
+
+test("links to both agent cards without any connection controls", async () => {
+  const other = { ...agent, agentId: crypto.randomUUID(), name: "DevOps" };
+  mount(true, [agent, other]);
   vi.mocked(client.listBots).mockResolvedValue({
-    bots: [
-      { ...b, revision: 2, settings: { ...b.settings, private: { enabled: true, users: ["32"] } } },
-    ],
+    bots: [{ ...b, connectedAgentIds: [agentId, other.agentId] }],
   });
   fireEvent.focus(window);
-  await screen.findByText(/Revision 2/);
-  expect(screen.getByText(/Private · Disabled/)).toBeTruthy();
-  click("Confirm");
-  await screen.findByText("Review the new revision.");
-  expect(edit).toHaveBeenCalledWith(id, { revision: 1, enabled: true });
+  for (const a of [agent, other]) {
+    const link = await screen.findByRole("link", { name: new RegExp(a.name + ".*" + a.agentId) });
+    expect(link.getAttribute("href")).toBe("#/agents/" + a.agentId + "?bot=" + id);
+  }
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /^Connect|^Settings|^Enable$|^Disable$|^Disconnect/ }),
+  ).toBeNull();
+  expect(screen.queryByText("Private chats")).toBeNull();
+});
+test("shows a setup link for an empty account and accepts a same-account rotation", async () => {
+  mount();
+  vi.mocked(client.listBots).mockResolvedValue({ bots: [{ ...b, connectedAgentIds: [] }] });
+  const edit = vi.spyOn(client, "editBot").mockResolvedValue(b);
+  fireEvent.focus(window);
+  expect((await screen.findByRole("link", { name: "Agents" })).getAttribute("href")).toBe(
+    "#/agents",
+  );
+  click("Replace token");
+  change("Bot token", "100:new");
+  click("Verify and replace");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(edit).toHaveBeenCalledExactlyOnceWith(id, { revision: 1, token: "100:new" });
+});
+
+test("links to a retained connection by deleted agent ID", async () => {
+  mount(true, []);
+  const link = await screen.findByRole("link", { name: /Deleted agent/ });
+  expect(link.textContent).toContain(agentId);
+  expect(link.getAttribute("href")).toBe("#/agents/" + agentId + "?bot=" + id);
+  expect(screen.queryByText("Disconnect")).toBeNull();
 });

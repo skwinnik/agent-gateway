@@ -1,8 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { HistoryError } from "../history";
 import type { Bots } from "./bots";
 import type { Turns } from "../turns";
-import { access, addressed, disposition, effective, type Bot } from "./policy";
+import { assignments, access, addressed, disposition, effective, type Bot } from "./policy";
 import type { Incoming, Location } from "./normalize";
 import type { Coordinator } from "../coordinator";
 
@@ -34,32 +35,49 @@ export class Routes {
       if (this.route(id)) this.retire(id, "environment");
     };
     bots.reconcile = (old, next) => {
-      if (!next?.enabled)
+      if (!next)
         this.db
           .prepare(
             "UPDATE telegramDelivery SET state='suppressed' WHERE botId=? AND state='pending'",
           )
           .run(old.botId);
-      for (const { conversationId: id } of this.db
+      const index = next && assignments(next.connections);
+      for (const route of this.db
         .prepare("SELECT * FROM telegramRoutes WHERE botId=? AND retired IS NULL")
         .all(old.botId) as Route[]) {
-        const route = this.route(id)!;
-        if (!next || effective(next.settings, where(route))?.agentId !== route.agentId) {
+        const id = route.conversationId;
+        if (!next || index?.owner(where(route))?.agentId !== route.agentId) {
           this.retire(id, next ? "route_changed" : "removed");
           continue;
         }
-        if (!next.enabled) this.abandon(id);
+        const location = where(route),
+          before = effective(old, location),
+          after = effective(next, location);
+        if (!after) this.abandon(id);
         else {
+          // Carry a live button forward only while its originating review rights are unchanged.
+          if (
+            before &&
+            isDeepStrictEqual(before.whoCanApprove, after.whoCanApprove) &&
+            (location.private || isDeepStrictEqual(before.audience, after.audience))
+          ) {
+            this.db
+              .prepare(
+                "UPDATE telegramDecisions SET revision=? WHERE conversationId=? AND state='pending' AND revision=?",
+              )
+              .run(next.revision, id, old.revision);
+          }
           this.prune(id);
           const row = this.active(id);
-          if (row && !this.allowed(id, row.requestId) && row.state !== "cancelling")
-            this.turns.cancel(id, row.turnId, undefined, true);
+          if (row && !this.allowed(id, row.requestId)) this.cancelActive(id);
         }
         bots.history.changed(id);
       }
+      if (next) this.revalidateDelivery?.(next);
     };
     bots.history.telegramAccess = (id, requestId) => this.allowed(id, requestId);
   }
+  revalidateDelivery?: (bot: Bot) => void;
   get db() {
     return this.bots.db;
   }
@@ -122,14 +140,15 @@ export class Routes {
     const route = this.route(id);
     if (!route || route.retired) return false;
     const b = this.bots.get(route.botId);
-    if (!b.enabled || effective(b.settings, where(route))?.agentId !== route.agentId) return false;
+    if (effective(b, where(route))?.agentId !== route.agentId) return false;
     if (!requestId) return true;
     const row = this.db
       .prepare(
         "SELECT incoming,originalTurn,disposition FROM telegramInputs WHERE requestId=? AND conversationId=?",
       )
       .get(requestId, id);
-    if (!row || row.disposition === "discarded") return false;
+    if (!row || ["discarded", "uncertain", "cancelled"].includes(String(row.disposition)))
+      return false;
     const m = JSON.parse(String(row.incoming)) as Incoming,
       p = access(b, m, m.senderId);
     if (!p || p.agentId !== route.agentId) return false;
@@ -137,10 +156,34 @@ export class Routes {
     const original = row.originalTurn && this.turns.row(String(row.originalTurn));
     return !!original && disposition(b, m, this.input(original.requestId)) === "steer";
   }
-  private abandon(id: string) {
+  canSteer(id: string, requestId: string, turnId: string) {
+    const route = this.route(id),
+      row = this.active(id),
+      m = this.input(requestId);
+    if (!route || !row || row.turnId !== turnId || !m || !this.allowed(id, requestId)) return false;
+    return disposition(this.bots.get(route.botId), m, this.input(row.requestId)) === "steer";
+  }
+  private cancelActive(id: string) {
     const row = this.active(id);
-    if (row && row.state !== "cancelling") this.turns.cancel(id, row.turnId, undefined, true);
+    if (!row) return;
+    if (row.state !== "cancelling") this.turns.cancel(id, row.turnId, undefined, true);
+    this.db
+      .prepare(
+        "UPDATE telegramInputs SET disposition='cancelled' WHERE requestId=? AND disposition='started'",
+      )
+      .run(row.requestId);
+  }
+  private abandon(id: string) {
+    this.cancelActive(id);
     this.db.prepare("DELETE FROM queuedMessages WHERE conversationId=?").run(id);
+    this.db
+      .prepare("UPDATE telegramInputs SET reaction=disposition WHERE conversationId=?")
+      .run(id);
+    this.db
+      .prepare(
+        "DELETE FROM telegramHandles WHERE decisionId IN (SELECT id FROM telegramDecisions WHERE conversationId=?)",
+      )
+      .run(id);
     this.db
       .prepare(
         "UPDATE telegramInputs SET disposition=CASE WHEN disposition='sent' THEN 'uncertain' ELSE 'discarded' END WHERE conversationId=? AND disposition IN ('queued','steering','sent')",
@@ -168,15 +211,30 @@ export class Routes {
       .run(new Date(this.bots.now()).toISOString(), id);
   }
   prune(id: string) {
+    // A sent correction remains in the queue until the daemon reports its outcome.
+    // Once revoked it must never return as a new prompt, even if access is restored.
+    for (const row of this.db
+      .prepare("SELECT requestId FROM telegramInputs WHERE conversationId=? AND disposition='sent'")
+      .all(id)) {
+      if (this.allowed(id, String(row.requestId))) continue;
+      this.db
+        .prepare("DELETE FROM queuedMessages WHERE conversationId=? AND requestId=?")
+        .run(id, row.requestId);
+      this.db
+        .prepare("UPDATE telegramInputs SET disposition='uncertain' WHERE requestId=?")
+        .run(row.requestId);
+    }
     for (const item of this.turns.queue(id))
       if (!this.allowed(id, item.requestId)) this.turns.removeQueued(id, item.requestId);
   }
   command(botId: string, m: Incoming) {
     return this.bots.history.transaction(() => {
       const b = this.bots.get(botId);
-      if (!access(b, m, m.senderId)) return;
+      const policy = access(b, m, m.senderId);
+      if (!policy) return;
       const route = this.find(b, m),
         id = route?.conversationId;
+      if (route && route.agentId !== policy.agentId) return;
       const current = id ? this.active(id) : undefined;
       const queue = id ? this.turns.queue(id) : [];
       const pause = route?.paused && queue.length ? " (paused)" : "";

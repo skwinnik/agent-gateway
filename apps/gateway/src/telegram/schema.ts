@@ -2,12 +2,27 @@
 export const telegramSchema = `
 CREATE TABLE IF NOT EXISTS telegramBots(
  botId TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE, data TEXT NOT NULL,
- secret TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER, activated INTEGER,
- lastUpdate INTEGER
+ secret TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER,
+ lastUpdate INTEGER, policyVersion INTEGER NOT NULL DEFAULT 3, activations TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
+CREATE TABLE IF NOT EXISTS telegramUsers(
+ userId TEXT PRIMARY KEY, name TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramGroups(
+ chatId TEXT PRIMARY KEY, name TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramTopics(
+ chatId TEXT NOT NULL REFERENCES telegramGroups, topicId TEXT NOT NULL, name TEXT,
+ PRIMARY KEY(chatId,topicId)
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramDirectoryDiscoveries(
+ id TEXT PRIMARY KEY, botId TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL,
+ digest TEXT UNIQUE, expires INTEGER NOT NULL, candidate TEXT, state TEXT NOT NULL, chatId TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS directory_by_bot ON telegramDirectoryDiscoveries(botId,state,expires);
 CREATE TABLE IF NOT EXISTS telegramDiscoveries(
  id TEXT PRIMARY KEY, botId TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL,
- digest TEXT UNIQUE, expires INTEGER NOT NULL, candidate TEXT, state TEXT NOT NULL
+ digest TEXT UNIQUE, expires INTEGER NOT NULL, candidate TEXT, state TEXT NOT NULL, agentId TEXT NOT NULL
 ) STRICT;
 CREATE TABLE IF NOT EXISTS telegramRoutes(
  conversationId TEXT PRIMARY KEY REFERENCES conversations, botId TEXT NOT NULL,
@@ -35,7 +50,7 @@ CREATE TABLE IF NOT EXISTS telegramDelivery(
  position INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, botId TEXT NOT NULL, conversationId TEXT,
  chatId TEXT NOT NULL, topicId TEXT NOT NULL, senderId TEXT NOT NULL, requestId TEXT,
  kind TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL, messageId TEXT, diagnostic TEXT,
- retryAt INTEGER, decisionId TEXT
+ retryAt INTEGER, decisionId TEXT, agentId TEXT
 ) STRICT;
 CREATE TABLE IF NOT EXISTS telegramSteering(
  turnId TEXT PRIMARY KEY REFERENCES turns, supported INTEGER NOT NULL

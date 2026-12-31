@@ -2,8 +2,7 @@ import { expect, it } from "vite-plus/test";
 import { setup } from "./fixture";
 it("keys active history by bot, actual topic and chat, retaining author identity after restart", async () => {
   const f = await setup();
-  const other = await f.store.bots.create("2:example", f.agent.agentId);
-  await f.store.bots.edit(other.botId, { revision: 1, settings: f.settings, enabled: true });
+  const other = await f.addBot("2:example");
   const group = f.start();
   const ids = new Set([
     group,
@@ -28,8 +27,8 @@ it("keys active history by bot, actual topic and chat, retaining author identity
 it("never substitutes a broader target for an unavailable explicit agent", async () => {
   const f = await setup();
   const agent = f.store.history.createAgent({ ...f.agent, name: "other" });
-  const settings = { ...f.settings, groups: [{ ...f.settings.groups[0], agentId: agent.agentId }] };
-  await f.store.bots.edit(f.b.botId, { revision: 2, settings });
+  f.connectAgent(agent.agentId);
+  f.exception(agent.agentId);
   f.store.history.deleteAgent(agent.agentId);
   expect(f.receive()).toEqual({ unavailable: true });
   expect(f.store.history.conversations()).toEqual([]);
@@ -48,7 +47,7 @@ it("promotes a revalidated FIFO head, pauses on failure and never resumes by rec
       { ...f.settings.groups[0], audience: { kind: "selected" as const, users: ["10", "20"] } },
     ],
   };
-  await f.store.bots.edit(f.b.botId, { revision: 2, settings });
+  f.update(settings);
   f.progress(id, { kind: "stopped", reason: "end_turn" });
   const second = f.store.routes.active(id)!;
   expect(f.store.routes.input(second.requestId)?.senderId).toBe("20");
@@ -84,24 +83,20 @@ it.each(["disable", "remove", "move", "delete", "retarget", "rotate"])(
     f.start({ text: "queued" });
     const bots = f.store.bots,
       bid = f.b.botId;
-    if (mode === "disable") await bots.edit(bid, { revision: 2, enabled: false });
+    if (mode === "disable")
+      bots.update(f.agent.agentId, bid, { revision: f.b.revision, enabled: false });
     if (mode === "remove") bots.remove(bid);
     if (mode === "move") f.store.history.editAgent(f.agent, { ...f.agent, workspace: "/other" });
     if (mode === "delete") f.store.history.deleteAgent(f.agent.agentId);
     if (mode === "retarget") {
       const agentId = f.store.history.createAgent({ ...f.agent, name: "Other" }).agentId;
-      await bots.edit(bid, {
-        revision: 2,
-        settings: {
-          ...f.settings,
-          groups: [{ ...f.settings.groups[0], topics: [{ topicId: "general", agentId }] }],
-        },
-      });
+      f.connectAgent(agentId);
+      f.exception(agentId);
       expect(f.start()).not.toBe(id);
       expect(f.start({ topicId: "50" })).toBe(other);
     }
     if (mode === "rotate") {
-      await bots.edit(bid, { revision: 2, token: "1:rotated" });
+      await bots.edit(bid, { revision: f.b.revision, token: "1:rotated" });
       expect(f.start()).toBe(id);
       expect(f.store.turns.queue(id)).toHaveLength(2);
       expect(f.sessions.decide(id, row.turnId, permissionId, "yes").permissions).toEqual([]);
@@ -140,3 +135,105 @@ it("scopes commands to the observed route and turn without creating history", as
   expect(f.store.history.conversation(id).messages).toHaveLength(1);
 });
 import type { Incoming } from "./normalize";
+
+it("retires every reassigned private thread while preserving unrelated sessions", async () => {
+  const f = await setup();
+  const threads = ["root", "12"].map((topicId) => ({ private: true, chatId: "10", topicId }));
+  const ids = threads.map((m) => f.start(m));
+  const other = f.start({ private: true, chatId: "20", senderId: "20" });
+  for (const id of [...ids, other]) {
+    f.ready(id);
+    f.progress(id, { kind: "stopped", reason: "end_turn" });
+  }
+  const agentId = f.another(),
+    { revision } = f.connectAgent(agentId);
+  f.store.bots.update(agentId, f.b.botId, {
+    revision,
+    enabled: true,
+    settings: { ...f.settings, groups: [], private: { enabled: true, users: ["10"] } },
+    moves: [{ kind: "private", userId: "10", fromAgentId: f.agent.agentId }],
+  });
+  f.reopen();
+  const session = (id: string) =>
+    f.store.bots.db
+      .prepare("SELECT sessionId FROM agentSessions WHERE conversationId=? AND retiredAt IS NULL")
+      .get(id);
+  for (const [i, id] of ids.entries()) {
+    expect(f.store.routes.audit(id)).toMatchObject({
+      retired: "route_changed",
+      active: false,
+      inputs: [{ text: "hello" }],
+    });
+    expect(session(id)).toBeUndefined();
+    const next = f.start(threads[i]);
+    expect(next).not.toBe(id);
+    expect(f.store.routes.route(next)?.agentId).toBe(agentId);
+  }
+  expect(f.start({ private: true, chatId: "20", senderId: "20" })).toBe(other);
+  expect(session(other)).toBeDefined();
+});
+it("reserves a disabled exception, releases to All topics and starts fresh on reconnection", async () => {
+  const f = await setup(),
+    agentId = f.another();
+  const original = f.start(),
+    other = f.start({ topicId: "50" });
+  f.connectAgent(agentId);
+  f.exception(agentId, "general", false);
+  expect(f.receive()).toBeUndefined();
+  expect(f.store.routes.audit(original).active).toBe(false);
+  f.exception(agentId);
+  const review = f.start();
+  f.ready(review);
+  f.progress(review, { kind: "stopped", reason: "end_turn" });
+  f.exception(agentId, "general", false);
+  expect(f.store.routes.audit(review)).toMatchObject({ active: false, retired: null });
+  expect(f.receive()).toBeUndefined();
+  const { revision } = f.exception(agentId);
+  expect(f.start()).toBe(review);
+  f.store.bots.disconnect(agentId, f.b.botId, revision);
+  const fallback = f.start();
+  expect([review, original]).not.toContain(fallback);
+  expect(f.store.routes.route(fallback)?.agentId).toBe(f.agent.agentId);
+  const fresh = f.connectAgent(agentId).connections.at(-1)!;
+  expect(fresh.settings.groups).toEqual([]);
+  f.exception(agentId);
+  expect(f.start()).not.toBe(review);
+  expect(f.start({ topicId: "50" })).toBe(other);
+});
+
+it("confines commands, cancellation and pending work to the selected pair", async () => {
+  const f = await setup(),
+    agentId = f.another();
+  f.connectAgent(agentId);
+  const b = f.exception(agentId),
+    pair = b.connections[1];
+  const id = f.start(),
+    other = f.start({ topicId: "50" });
+  f.ready(id, true);
+  f.ready(other);
+  const waiting = f.receive({ senderId: "20" })!.requestId!;
+  const kept = f.receive({ senderId: "20", topicId: "50" })!.requestId!;
+  const restricted = {
+    ...pair.settings,
+    groups: [
+      { ...pair.settings.groups[0], audience: { kind: "selected" as const, users: ["10"] } },
+    ],
+  };
+  f.update(restricted, agentId);
+  for (const command of ["status", "queue", "stop", "new"] as const)
+    expect(f.store.routes.command(b.botId, f.message({ command, senderId: "20" }))).toBeUndefined();
+  expect(f.receive({ mention: true, senderId: "20" })).toBeUndefined();
+  expect(f.store.routes.active(id)?.state).toBe("running");
+  f.update(restricted, agentId, b.botId, false);
+  expect(f.store.routes.active(id)?.state).toBe("cancelling");
+  expect(f.store.turns.queue(id)).toEqual([]);
+  for (const command of ["status", "queue", "stop", "new"] as const)
+    expect(f.store.routes.command(b.botId, f.message({ command }))).toBeUndefined();
+  expect(
+    f.store.routes.command(b.botId, f.message({ command: "status", topicId: "50" })),
+  ).toBeDefined();
+  expect(() => f.sessions.resumeQueue(id, waiting)).toThrow();
+  expect(f.store.turns.head(other)?.requestId).toBe(kept);
+  f.progress(other, { kind: "stopped", reason: "end_turn" });
+  expect(f.store.routes.active(other)?.requestId).toBe(kept);
+});

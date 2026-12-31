@@ -25,11 +25,22 @@ If the host is offline, reconnect it before creating a binding. If it
 cannot list runtimes, [check the versions and proxy](daemon-setup.md#start-the-gateway).
 A failed compatibility check alone leaves the agent available.
 
+## Open an agent
+
+Select the agent's name in **Agents**. Check the ID in the header when names
+repeat. **Integrations** opens first. Choose a recent chat to read it, or
+**View all chats** to open Chats filtered to this agent. Opening the agent
+doesn't start a chat or change access.
+
+Choose **Configuration** to check the name and ID under **Basics** and
+the daemon, runtime and workspace under **Environment**. You can bookmark
+either tab or a particular bot's settings.
+
 ## Rename or change the environment
 
-Choose **Edit agent**. To rename, change **Agent name** and choose
+Choose **Edit** on **Configuration** or **Edit agent** in the table. To rename, change **Agent name** and choose
 **Save changes**. This works offline and updates the displayed name across
-all chats without changing titles or permissions.
+all chats without changing titles, permissions or bot connections.
 
 **Changing the daemon, runtime or workspace permanently locks earlier chats**,
 including archived chats. Returning to the original settings cannot reopen
@@ -45,7 +56,7 @@ Deleting a daemon or [losing a runtime](runtimes.md#recover-after-removal)
 makes affected agents unavailable. A temporary disconnect or a key change
 leaves chat access intact.
 
-1. Filter **Agents** by **Unavailable** and choose **Edit agent**.
+1. Filter **Agents** by **Unavailable**. Open the agent and choose **Configuration** then **Repair environment**.
 2. Choose **Rebind**. Select a connected daemon, a configured runtime and
    the workspace. Review all three even if you recreated the same runtime ID.
 3. Choose **Rebind agent**, then **New chat**. Earlier chats remain read-only
@@ -55,9 +66,11 @@ leaves chat access intact.
 
 Deletion keeps chat history under the agent's last name and permanently
 closes its chats to messages. Other agents sharing the runtime keep their
-settings and permissions.
+settings and permissions. Telegram assignments stay reserved. To release
+them later, follow the deleted agent's ID under **Connected agents** on
+the bot page and review the effects of **Disconnect**.
 
-Choose **Delete agent** on the row. Check the name, ID and affected chat
+Choose **Delete agent** in the header or on the row. Check the name, ID and affected chat
 count. Choose **Cancel** to keep the agent or **Delete agent** to confirm.
 Open **Chats** and select **Read-only** or **Archived** to review the retained history.
 
@@ -66,6 +79,26 @@ environment details and restoring an archived conversation.
 
 ## Route Telegram requests
 
-Choose a default agent for each [Telegram bot](telegram.md). Private chats always use it. A group can select another agent, and a topic can replace that selection. For example, move Reviews to Reviewer while Builds keeps Developer. Reviews starts fresh on its next request. Builds keeps its history. If Reviewer becomes unavailable, Reviews waits for repair without sending requests to Developer.
+Register each [Telegram bot](telegram.md#connect-a-bot) once with its token.
+Open the agent's **Integrations** tab, choose **Connect bot** and select
+the verified username and numeric ID. Choose **Connect**. In **Settings**,
+choose users, groups and topics from the [shared directory](telegram.md#save-users-groups-and-topics).
+You can select a user saved through a different bot without asking them
+to repeat the setup command. Check the ID when names match.
+
+If a topic is missing, select the group and open **Choose topic**.
+Choose **Add topic**, send the displayed command in that topic and choose
+**Check for match**. Verify the group and topic, then choose **Save topic**.
+The topic is selected in your draft. Set its audience and choose **Save settings**.
+Choose **Check readiness**, then **Enable** on the connection. Review the
+audience and topic exceptions before confirming. Each connection has its
+own permissions.
+
+For example, give Anna private access to Developer. All her private topics
+reach Developer, each with a separate history. Give Developer **All topics**
+in Engineering and assign Reviews to Reviewer for Anna alone. Other members
+can still use Developer in Builds if the group allows them. They cannot
+reach either agent in Reviews. Disabling Reviewer or deleting its agent
+keeps Reviews reserved until you change the assignment.
 
 Changing the target retires the old conversation, invalidates decisions and discards waiting work. You can still read its history in Chats. Switching back creates a new conversation.
