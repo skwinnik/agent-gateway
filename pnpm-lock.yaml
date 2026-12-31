@@ -230,6 +230,9 @@ importers:
 
   apps/daemon:
     devDependencies:
+      '@agent-gateway/development':
+        specifier: workspace:*
+        version: link:../../packages/development
       '@agent-gateway/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -275,6 +278,9 @@ importers:
 
   apps/gateway:
     devDependencies:
+      '@agent-gateway/development':
+        specifier: workspace:*
+        version: link:../../packages/development
       '@agent-gateway/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -353,6 +359,12 @@ importers:
       ws:
         specifier: 8.23.4
         version: 8.23.4
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
+  packages/development:
+    dependencies:
       zod:
         specifier: 4.6.7
         version: 4.6.7

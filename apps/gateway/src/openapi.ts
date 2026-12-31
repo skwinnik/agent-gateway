@@ -461,3 +461,23 @@ export const openapi = {
   },
   paths,
 };
+export function worktreeOpenapi() {
+  const operation = paths[api.create.path].post as { requestBody: unknown };
+  return {
+    ...openapi,
+    paths: {
+      ...paths,
+      [api.create.path]: {
+        ...paths[api.create.path],
+        post: {
+          ...operation,
+          requestBody: {
+            required: true,
+            description: "Worktree development supports foreground launch only.",
+            content: json(api.create.input.extend({ mode: z.literal("run") })),
+          },
+        },
+      },
+    },
+  };
+}

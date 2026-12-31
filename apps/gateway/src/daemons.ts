@@ -1,4 +1,5 @@
 import { daemonId } from "@agent-gateway/protocol";
+import { z } from "zod";
 import { version } from "../package.json";
 import { creation, mode, type Created, type Daemon } from "./contract";
 import type { RecordInfo, Store } from "./store";
@@ -19,6 +20,7 @@ export class Daemons {
     private url: string,
     readonly registration: Lookup,
     private localDaemon?: string,
+    readonly worktree?: string,
   ) {}
 
   private launcher() {
@@ -30,21 +32,34 @@ export class Daemons {
       : `npx -y ${pkg}`;
   }
 
-  private command(launch: "run" | "setup", token: string) {
+  private command(launch: "run" | "setup", token: string, id: string) {
+    if (this.worktree)
+      return `pnpm --silent --dir ${quote(this.worktree)} dev:daemon --url ${quote(this.url)} --token ${quote(token)} --id ${quote(id)}`;
     return `${this.launcher()} ${launch} --url ${quote(this.url)} --token ${quote(token)}`;
   }
 
   create(input: unknown): Created {
     const { name, mode } = creation.parse(input);
+    if (this.worktree) z.literal("run").parse(mode);
     const { daemonId, token, expires } = this.store.create(name);
     this.onChange?.();
     return {
       daemonId,
       name,
       state: "pending",
-      command: this.command(mode, token),
+      command: this.command(mode, token, daemonId),
       expiresAt: new Date(expires).toISOString(),
     };
+  }
+
+  defaultDaemon() {
+    return this.store.defaultDaemon();
+  }
+
+  provisionDefault() {
+    const result = this.store.provisionDefault();
+    if (result.token) this.onChange?.();
+    return result;
   }
 
   private view({ daemonId, name, firstRegistration }: RecordInfo): Daemon {
@@ -67,9 +82,12 @@ export class Daemons {
   }
 
   reconnect(target: string, launch: string) {
-    const selected = mode.parse(launch);
+    const selected = this.worktree ? z.literal("run").parse(launch) : mode.parse(launch);
     const info = this.detail(target);
-    return { ...info, command: this.command(selected, this.store.issue(info.daemonId)) };
+    return {
+      ...info,
+      command: this.command(selected, this.store.issue(info.daemonId), info.daemonId),
+    };
   }
 
   revoke(target: string) {

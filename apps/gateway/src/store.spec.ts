@@ -324,3 +324,21 @@ test("repeatable Telegram migration keeps live Web bindings, locks and queue ord
     if (i < 2) store.close();
   }
 });
+test("default enrollment reserves one ID atomically and never reissues a lost token", () => {
+  const manual = store.create("Local");
+  expect(store.defaultDaemon()).toBeNull();
+  db.exec(
+    `CREATE TRIGGER reject_default AFTER INSERT ON developmentDaemon BEGIN SELECT RAISE(ABORT,'failed'); END`,
+  );
+  expect(() => store.provisionDefault()).toThrow("failed");
+  expect(store.records()).toHaveLength(1);
+  db.exec("DROP TRIGGER reject_default");
+  const { daemonId, token } = store.provisionDefault();
+  expect(daemonId).not.toBe(manual.daemonId);
+  expect(store.provisionDefault()).toEqual({ daemonId });
+  expect(store.redeem(token!, daemonId)).toMatchObject({ daemonId });
+  store.revoke(daemonId);
+  expect(store.provisionDefault()).toEqual({ daemonId });
+  store.delete(daemonId);
+  expect(store.defaultDaemon()).toBeNull();
+});

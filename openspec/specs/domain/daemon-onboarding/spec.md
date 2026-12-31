@@ -8,7 +8,7 @@ Let an operator connect a host to a named daemon, see whether it is reachable an
 
 ### Requirement: Provision a named daemon
 
-The gateway SHALL let an operator create a persistent daemon record before the host connects and choose a copyable command for foreground execution (`run`) or service installation (`setup`) as defined in `system/daemon-service`. The operator MUST be able to do this through the local CLI, the dashboard or an external client using `system/gateway-management-api`.
+The gateway SHALL let an operator create a persistent daemon record before the host connects and choose a copyable command for foreground execution (`run`) or service installation (`setup`) as defined in `system/daemon-service`. The worktree gateway in `system/worktree-development` SHALL offer only foreground execution. The operator MUST be able to do this through the local CLI, the dashboard or an external client using `system/gateway-management-api`.
 
 #### Scenario: Operator prepares a new host
 
@@ -22,6 +22,12 @@ The gateway SHALL let an operator create a persistent daemon record before the h
 - **WHEN** the operator reads the record after the gateway restarts
 - **THEN** the same ID and name are available
 - **AND** the gateway does not reveal the previously issued token or a daemon key
+
+#### Scenario: Exercise onboarding in a worktree
+
+- **WHEN** a developer creates a named daemon on the worktree gateway before or after automatic enrollment
+- **THEN** the gateway assigns a separate pending ID and issues a manual foreground command
+- **AND** automatic startup never claims that pending ID
 
 ### Requirement: Show availability of the registered daemon
 
@@ -50,7 +56,7 @@ The gateway SHALL distinguish pending, online and offline daemons using the regi
 
 ### Requirement: Restore access to an existing daemon
 
-The gateway SHALL let an operator obtain a fresh `run` or `setup` command for an existing record while retaining its ID, name and any gateway agent bindings. A binding identifies the daemon and its local runtime for a logical assistant (Agent).
+The gateway SHALL let an operator obtain a fresh `run` or `setup` command (only `run` on the worktree gateway) for an existing record while retaining its ID, name and any gateway agent bindings. A binding identifies the daemon and its local runtime for a logical assistant (Agent).
 
 #### Scenario: Replace a lost command
 
@@ -68,9 +74,14 @@ The gateway SHALL let an operator obtain a fresh `run` or `setup` command for an
 - **WHEN** the operator revokes the daemon's credentials
 - **THEN** the host loses access and the record remains available for a future replacement command
 
+#### Scenario: Replace an expired manual development command
+
+- **WHEN** the developer follows the worktree dashboard's replacement instructions for a pending ID
+- **THEN** the command targets that worktree and ID with a fresh token and leaves the automatic daemon's credentials untouched
+
 ### Requirement: Pin the daemon version in onboarding commands
 
-For `create` and `reconnect`, the gateway SHALL default to `npx` with `@skwinnik/agent-gateway-daemon` pinned to the running server's exact version from `system/release-distribution`, including any canary suffix. With `gateway serve --dev`, both launch modes MUST use the same checkout's daemon build. Issuing a command MUST NOT update installed daemons or require matching versions for existing connections.
+For `create` and `reconnect`, the gateway SHALL default to `npx` with `@skwinnik/agent-gateway-daemon` pinned to the running server's exact version from `system/release-distribution`, including any canary suffix. With `gateway serve --dev`, both launch modes MUST use the same checkout's daemon build. The worktree gateway MUST target its own sources with `pnpm dev:daemon`. Issuing a command MUST NOT update installed daemons or require matching versions for existing connections.
 
 #### Scenario: Provision against an older stable gateway
 
@@ -95,9 +106,15 @@ For `create` and `reconnect`, the gateway SHALL default to `npx` with `@skwinnik
 - **WHEN** the gateway starts with `--dev` and the checkout lacks the daemon build
 - **THEN** startup fails with instructions to build the project
 
+#### Scenario: Copy a command across terminals
+
+- **WHEN** a worktree gateway issues a manual command and the developer runs it from a terminal in another directory
+- **THEN** the command selects the issuing checkout even if the path contains spaces or apostrophes
+- **AND** it supplies the actual WSS URL and the single-use token to that checkout's foreground launcher without requiring build output or a published daemon
+
 ### Requirement: Copy the connection command from the dashboard
 
-The dashboard SHALL let the operator enter a daemon name, distinguish the two launch modes before submitting, and copy the complete issued command in one action. It MUST show when the token expires and track the new daemon while the operator runs the command on the host. Dismissing or refreshing the view MUST discard the displayed command.
+The dashboard SHALL let the operator enter a daemon name, see the available launch modes before submitting, and copy the complete issued command in one action. It SHALL distinguish foreground and service modes on regular gateways and show only foreground on a worktree gateway. It MUST show when the token expires and track the new daemon while the operator runs the command on the host. Dismissing or refreshing the view MUST discard the displayed command.
 
 #### Scenario: Connect in the foreground
 
@@ -122,6 +139,17 @@ The dashboard SHALL let the operator enter a daemon name, distinguish the two la
 - **WHEN** the dashboard learns that another client deleted the daemon whose connection command is open
 - **THEN** it discards the command and tells the operator that the record was deleted
 - **AND** it no longer offers to copy the command or suggests a replacement for that ID
+
+#### Scenario: Test a manual connection alongside the automatic daemon
+
+- **WHEN** a developer chooses **Add daemon** on a worktree dashboard and runs the copied command with the default daemon already online
+- **THEN** the dashboard reports success only for the newly issued ID and both daemons remain online with independent saved state
+- **AND** stopping the manual daemon leaves the default daemon and its next argument-free launch unchanged
+
+#### Scenario: Reject invalid manual enrollment
+
+- **WHEN** the developer supplies an incomplete manual command, a different gateway URL or an expired or consumed token
+- **THEN** the command fails without exposing credentials, falling back to automatic enrollment or changing the saved identity of either daemon
 
 ### Requirement: Monitor all daemon connections in the dashboard
 

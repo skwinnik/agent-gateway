@@ -73,6 +73,7 @@ test("--dev issues local dashboard and reconnect commands even with a self-signe
     url,
   });
   try {
+    await expect(command(storage, ["development.info"])).rejects.toThrow();
     expect(existsSync(join(storage, `loopback-localhost-${wssPort}.pem`))).toBe(true);
     const response = await fetch(`http://127.0.0.1:${port(gateway.http)}${api.create.path}`, {
       method: "POST",

@@ -18,6 +18,7 @@ const run: Created = {
 
 const pending: Daemon = { daemonId, name, state: "pending", os: null, version: null };
 beforeEach(() => {
+  vi.spyOn(client, "worktreeGateway").mockResolvedValue(false);
   vi.spyOn(client, "detail").mockResolvedValue(pending);
 });
 
@@ -29,12 +30,14 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-function open() {
+async function open() {
   const refresh = vi.fn();
   const dialog = (daemons: Daemon[]) =>
     createElement(AddDaemon, { daemons, live: true, refresh, onCreated: vi.fn() });
   const view = render(dialog([]));
-  fireEvent.click(screen.getByText("Add daemon"));
+  await act(async () => {
+    fireEvent.click(screen.getByText("Add daemon"));
+  });
   fireEvent.change(screen.getByLabelText("Daemon name"), { target: { value: name } });
   return { refresh, snapshot: (records: Daemon[]) => view.rerender(dialog(records)) };
 }
@@ -42,7 +45,7 @@ function open() {
 test("validates before sending, copies the exact command and clears it on registration by ID", async () => {
   const post = vi.spyOn(client, "create").mockResolvedValue(run);
   const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-  const { snapshot } = open();
+  const { snapshot } = await open();
   fireEvent.change(screen.getByLabelText("Daemon name"), { target: { value: "  " } });
   fireEvent.click(screen.getByText("Create daemon"));
   expect(screen.getByRole("alert")).toBeTruthy();
@@ -75,7 +78,7 @@ test("setup supports manual selection and dismissal with no saved command", asyn
   const command = run.command.replace("run", "setup");
   const post = vi.spyOn(client, "create").mockResolvedValue({ ...run, command });
   vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(Error());
-  open();
+  await open();
   fireEvent.click(screen.getByRole("radio", { name: /Install as a service/ }));
   fireEvent.click(screen.getByText("Create daemon"));
   fireEvent.click(await screen.findByText("Copy"));
@@ -97,7 +100,7 @@ test("expired commands are discarded and replaced by CLI guidance", async () => 
     ...run,
     expiresAt: new Date(Date.now() + 1000).toISOString(),
   });
-  const { snapshot } = open();
+  const { snapshot } = await open();
   await act(async () => {
     fireEvent.click(screen.getByText("Create daemon"));
   });
@@ -116,7 +119,7 @@ test("expired commands are discarded and replaced by CLI guidance", async () => 
 
 test("an uncertain POST refreshes records without automatic resubmission", async () => {
   const post = vi.spyOn(client, "create").mockRejectedValue(Error("connection lost"));
-  const { refresh } = open();
+  const { refresh } = await open();
   fireEvent.click(screen.getByText("Create daemon"));
   expect(await screen.findByText("Creation could not be confirmed")).toBeTruthy();
   expect(screen.getByText("gateway reconnect <id> run")).toBeTruthy();
@@ -126,7 +129,7 @@ test("an uncertain POST refreshes records without automatic resubmission", async
 
 test("a delayed snapshot keeps the command until deletion is observed by ID", async () => {
   vi.spyOn(client, "create").mockResolvedValue(run);
-  const { snapshot } = open();
+  const { snapshot } = await open();
   fireEvent.click(screen.getByText("Create daemon"));
   await screen.findByText("Waiting for host");
   expect(client.detail).toHaveBeenCalledWith(daemonId);
@@ -143,8 +146,37 @@ test("a delayed snapshot keeps the command until deletion is observed by ID", as
 test("a missing record is confirmed even when both creation and deletion events were missed", async () => {
   vi.spyOn(client, "create").mockResolvedValue(run);
   vi.mocked(client.detail).mockRejectedValue(new DaemonNotFound());
-  open();
+  await open();
   fireEvent.click(screen.getByText("Create daemon"));
   expect(await screen.findByText("Daemon deleted")).toBeTruthy();
   expect(screen.queryByDisplayValue(run.command)).toBeNull();
+});
+test("worktree onboarding offers only foreground and names the local recovery command", async () => {
+  vi.mocked(client.worktreeGateway).mockResolvedValue(true);
+  vi.spyOn(client, "create").mockRejectedValue(Error());
+  await open();
+  expect(screen.queryByText("Install as a service")).toBeNull();
+  expect(screen.getByText("Run in foreground")).toBeTruthy();
+  fireEvent.click(screen.getByText("Create daemon"));
+  expect(await screen.findByText("pnpm dev:gateway reconnect <id> run")).toBeTruthy();
+});
+
+test("a worktree command is discarded on expiry and replacement targets the same ID", async () => {
+  vi.useFakeTimers();
+  vi.mocked(client.worktreeGateway).mockResolvedValue(true);
+  vi.spyOn(client, "create").mockResolvedValue({
+    ...run,
+    command: "pnpm dev:daemon --token '<token>'",
+    expiresAt: new Date(Date.now() + 1000).toISOString(),
+  });
+  const { snapshot } = await open();
+  await act(async () => {
+    fireEvent.click(screen.getByText("Create daemon"));
+  });
+  snapshot([pending]);
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  expect(screen.getByText("pnpm dev:gateway reconnect " + daemonId + " run")).toBeTruthy();
+  expect(screen.queryByText("Copy")).toBeNull();
 });

@@ -22,7 +22,7 @@ async function archive(header: Partial<Header> & { name: string }) {
   return buffer(tar);
 }
 test("raw, ZIP, compressed tar and bzip2 keep nested commands executable", async () => {
-  const host = testHost();
+  const host = testHost(true);
   mkdirSync(join(host.home, "bin"));
   writeFileSync(join(host.home, "bin/tool"), "program");
   const tar = await archive({ name: "bin/tool" });
@@ -43,6 +43,7 @@ test("raw, ZIP, compressed tar and bzip2 keep nested commands executable", async
       { ...asset, archive: asset.archive + suffix },
       signal,
     );
+    expect(command.startsWith(join(host.dir, "runtimes") + "/")).toBe(true);
     expect(readFileSync(command, "utf8")).toBe("program");
     expect(statSync(command).mode & 0o777).toBe(0o700);
     cleanup();

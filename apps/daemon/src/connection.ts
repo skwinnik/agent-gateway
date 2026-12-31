@@ -1,3 +1,4 @@
+import type { ConnectionOptions } from "node:tls";
 import { validateHeaderName, validateHeaderValue } from "node:http";
 import WebSocket from "ws";
 import { localTLS } from "./certificate";
@@ -70,12 +71,12 @@ export function options({ url, headers }: Connection) {
 export async function connect(
   settings: Connection,
   signal: AbortSignal,
-  ca?: Buffer,
+  ca?: Buffer | ConnectionOptions,
   registration = false,
 ) {
   const opts = options(settings);
   signal.throwIfAborted();
-  const tls = ca ? { ca } : localTLS(settings.url);
+  const tls = Buffer.isBuffer(ca) ? { ca } : (ca ?? localTLS(settings.url));
   const ws = new WebSocket(
     settings.url,
     registration ? [steeringProtocol, sessionsProtocol, runtimeProtocol, subprotocol] : subprotocol,

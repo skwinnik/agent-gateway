@@ -30,34 +30,42 @@ export function operate(daemons: Daemons, args: string[]) {
   return "command" in result ? info + "\n" + result.command : info;
 }
 
-function socket(dir: string) {
+function socket(dir: string, override?: string) {
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o077)
     throw Error("Private gateway directory required");
-  return join(dir, "admin.sock");
+  return override ?? join(dir, "admin.sock");
 }
+
+export type DevelopmentAdmin = {
+  root: string;
+  socketPath: string;
+  handle: (action: string, daemons: Daemons) => string | undefined;
+};
 
 export async function administer(
   dir: string,
-  url: string,
+  resolveUrl: () => Promise<string>,
   registration: Lookup,
   localDaemon?: string,
+  development?: DevelopmentAdmin,
 ) {
-  endpoint.parse(url);
   mkdirSync(dir, { mode: 0o700, recursive: true });
-  const path = socket(dir);
+  const path = socket(dir, development?.socketPath);
   // A separate exclusive lock survives for the process lifetime. Only its owner
   // may remove a stale admin socket after a crash.
   const lock = new DatabaseSync(join(dir, "owner.lock"));
   let store: Store;
+  let url: string;
   try {
     lock.exec("BEGIN EXCLUSIVE");
+    url = endpoint.parse(await resolveUrl());
     store = new Store(join(dir, "gateway.db"));
   } catch (error) {
     lock.close();
     throw error;
   }
-  const daemons = new Daemons(store, url, registration, localDaemon);
+  const daemons = new Daemons(store, url, registration, localDaemon, development?.root);
   const server = createServer(async (req, res) => {
     try {
       let body = "";
@@ -67,7 +75,8 @@ export async function administer(
       }
       const args: unknown = JSON.parse(body);
       if (!Array.isArray(args) || !args.every((arg) => typeof arg === "string")) throw Error();
-      res.end(operate(daemons, args));
+      const result = development?.handle(args[0], daemons);
+      res.end(result ?? operate(daemons, args));
     } catch {
       res.writeHead(400).end("Invalid operation or unknown daemon.");
     }
@@ -96,15 +105,18 @@ export async function administer(
   };
 }
 
-export function command(dir: string, args: string[]) {
+export function command(dir: string, args: string[], socketPath?: string) {
   return new Promise<string>((resolve, reject) => {
-    const req = request({ socketPath: socket(dir), method: "POST", agent: false }, (res) => {
-      let result = "";
-      res.setEncoding("utf8").on("data", (chunk) => (result += chunk));
-      res.on("end", () =>
-        res.statusCode === 200 ? resolve(result) : reject(Error("Operation failed")),
-      );
-    });
+    const req = request(
+      { socketPath: socket(dir, socketPath), method: "POST", agent: false },
+      (res) => {
+        let result = "";
+        res.setEncoding("utf8").on("data", (chunk) => (result += chunk));
+        res.on("end", () =>
+          res.statusCode === 200 ? resolve(result) : reject(Error("Operation failed")),
+        );
+      },
+    );
     req.on("error", reject);
     req.end(JSON.stringify(args));
   });

@@ -3,7 +3,9 @@
 Choose `run` for a terminal or container. Choose `setup` for automatic
 startup at desktop login on macOS or at boot on Linux. Both modes use the
 same credentials for one non-root account. You need Node.js 24 or later and npm.
-Only one daemon can run per account on a host.
+The regular CLI and service share one daemon per account on a host.
+[Worktree development](#use-the-local-daemon-build) supports additional
+foreground daemons under the same account.
 
 The examples use `0.1.0`. Substitute your [chosen release](releases.md)
 of the gateway and daemon.
@@ -94,42 +96,111 @@ proxy, use a certificate trusted by the daemon host.
 
 ### Use the local daemon build
 
-Stop any gateway already running under your account. The development
-gateway uses the same database in `~/.agent-gateway-server`.
-On a fresh checkout, install dependencies from the repository root.
+Run a separate gateway and daemon in each worktree. Use Node.js 24 and
+pnpm. Install dependencies once at the root of each fresh checkout.
 
 ```sh
 pnpm install --frozen-lockfile
 ```
 
-Start the gateway, API and dashboard together.
+In the first terminal, start the gateway, API and dashboard.
 
 ```sh
-pnpm dev
+pnpm dev:gateway
 ```
 
-Open the [dashboard](http://127.0.0.1:8080/). Dashboard edits reload
-automatically. Press Ctrl+C to stop the gateway. Restart it after editing
-the server or daemon.
+Open the **Dashboard** URL printed by that terminal. The gateway chooses
+available loopback ports, generates its own TLS certificate and prints the
+daemon command. The original `dev` script is an alias for `dev:gateway`.
 
-Each start creates a fresh certificate for `wss://127.0.0.1:8444/ws`.
-The private key stays in memory. A daemon under the same OS account reads
-the public certificate automatically on each connection.
+In a second terminal at the same worktree root, start the daemon.
 
-The command builds the daemon and leaves it stopped. To connect it,
-[add a daemon](#add-a-daemon-in-the-dashboard) and run the copied command
-in a second terminal. Both `run` and `setup` use the absolute path to
-`apps/daemon/dist/index.mjs` in this checkout. The built gateway's
-`serve --dev` option also selects this local build when you supply your
-own URL, certificate and key.
+```sh
+pnpm dev:daemon
+```
 
-To run only the dashboard against an existing gateway, use the following
-command. Set `GATEWAY_MANAGEMENT_URL` to change the default API target
-of `http://127.0.0.1:8080`.
+The first run creates **Local** and registers it automatically. Check the ID
+and **Online** on the Daemons page. Repeat the same command after stopping
+the daemon to reuse its key, ID and [runtimes](runtimes.md#manage-runtimes-in-a-worktree).
+If the gateway restarts on a new port, running daemons find it again.
+Open the new dashboard URL if it changed.
+
+Dashboard edits reload automatically. Press Ctrl+C in the relevant terminal
+and restart that process after editing the server or daemon. You can run
+a separate dashboard against this worktree's gateway.
 
 ```sh
 pnpm dev:ui
 ```
+
+Set `GATEWAY_MANAGEMENT_URL` to an explicit management origin to use a
+different gateway. Without it, start the gateway in this worktree first.
+
+#### Test manual enrollment
+
+The command contains a private, single-use token. Keep it out of logs and
+shared shell history.
+
+1. Open **Daemons** at the printed URL, choose **Add daemon** and enter a name.
+2. Choose **Create daemon** and **Copy**. Worktree connections run in the foreground.
+3. Run the entire command on this computer within 15 minutes. Its `--dir`
+   selects the issuing checkout even from a terminal in another worktree.
+4. Check **Daemon registered** and the new ID. The default daemon can stay
+   online throughout the test.
+
+To resume a stopped manual daemon, replace the placeholder with its ID and
+run this from the issuing worktree.
+
+```sh
+pnpm dev:daemon --id '<manual-id>'
+```
+
+#### Recover a worktree connection
+
+If the token expires, enrollment is interrupted or a key is rejected,
+find the existing ID in **Daemons**. Stop the affected daemon. From the
+same worktree, request a replacement and run the new command privately.
+
+```sh
+pnpm dev:gateway reconnect '<id>' run
+```
+
+If you deleted the record, its ID cannot be recovered. Stop the affected
+daemon and move its private `config.json` aside. Restart the default
+daemon to enroll again or create a new manual record in the dashboard.
+
+#### Reset one worktree
+
+Each checkout starts empty. It leaves the installed gateway and daemon in
+`~/.agent-gateway-server/` and `~/.agent-gateway/` untouched. Inside
+`.dev/`, the gateway uses `gateway/`, **Local** uses `daemon/` and each
+manual daemon uses `manual/<id>/`. Keep these directories private.
+
+**A full reset discards the database, chats, keys and runtime installations
+in this worktree.** Stop its gateway, daemons and standalone dashboard
+before removing only this checkout's `.dev/` directory. Start both
+applications again for a fresh environment.
+
+#### Test service installation with a built gateway
+
+This workflow uses the regular account storage and service identity.
+Stop any conflicting regular installation first. Build the checkout.
+
+```sh
+pnpm build
+```
+
+Supply your own URL and TLS files, as in the
+[local certificate example](#use-a-development-certificate-on-this-computer).
+
+```sh
+node apps/gateway/dist/index.mjs serve --dev --host 127.0.0.1 --port 8444 \
+  --url 'wss://127.0.0.1:8444/ws' --cert ./cert.pem --key ./key.pem
+```
+
+Both `run` and `setup` commands from this gateway use the local
+`apps/daemon/dist/index.mjs` build. Check the
+[service prerequisites](#install-a-background-service) before installing.
 
 ### Start a gateway container
 

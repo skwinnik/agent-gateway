@@ -12,13 +12,24 @@ on a fresh checkout.
 pnpm install --frozen-lockfile
 ```
 
-Start the gateway and dashboard together.
+Start the gateway, API and dashboard in one terminal.
 
 ```sh
-pnpm dev
+pnpm dev:gateway
 ```
 
-Open the [dashboard](http://127.0.0.1:8080/). The gateway creates a local
-TLS certificate automatically. The daemon is built for
-[local connections](public-docs/daemon-setup.md#use-the-local-daemon-build)
-and starts only when you run its command. Press Ctrl+C to stop the gateway.
+Open the dashboard URL printed at startup. In a second terminal at the
+same worktree root, start the foreground daemon.
+
+```sh
+pnpm dev:daemon
+```
+
+The daemon registers automatically on first use and keeps its ID on restart.
+Repeat both commands in another worktree to run a second pair. Each gateway
+chooses available loopback ports and stores its state under that worktree's
+private `.dev/` directory. Press Ctrl+C in each terminal to stop the pair.
+
+The original `dev` script is an alias for `dev:gateway`. See the
+[worktree guide](public-docs/daemon-setup.md#use-the-local-daemon-build)
+for manual enrollment through **Add daemon**, the standalone UI and reset instructions.
