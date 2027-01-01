@@ -39,6 +39,6 @@ A fresh daemon needs a separately installed ACP program and host credentials bef
 
 Operators can connect a new daemon, add a provider, choose a key and start a chat entirely from the dashboard. The selected daemon receives the actual key and header values in memory. All enrolled hosts remain trusted. Existing external agents keep their settings and history.
 
-The change touches Gateway storage, management API, dashboard and Storybook, the shared protocol, daemon CLI and service, a private `apps/runtime-pi` application with Pi SDK and ACP adapter sources, and release verification. The two public packages and images remain the distribution channels.
+The change touches Gateway storage, management API, dashboard and Storybook, the shared protocol, daemon CLI and service, and release verification. The Pi integration lives in `apps/daemon` with its own entry point. The daemon launches Pi as an ACP child process. The two public npm packages and Docker images remain the distribution channels.
 
 Add `public-docs/providers.md`. Update `public-docs/overview.md`, `public-docs/daemon-setup.md`, `public-docs/runtimes.md`, `public-docs/agents.md`, `public-docs/chats.md`, `public-docs/telegram.md`, `public-docs/management-api.md` and `public-docs/releases.md` for setup, trust, instruction delivery, recovery and upgrades.

@@ -8,7 +8,7 @@ Define the behavior of the built-in Pi process from ACP initialization through d
 
 ### Requirement: Run an isolated assistant over ACP
 
-Pi SHALL implement ACP v1 over stdio as a separate process under `system/acp-sessions`. It MUST advertise only implemented capabilities, including Append, Replace, resume and load. It MUST support streamed text, cancellation, compaction and private session persistence. Initialization MUST work without a provider, prompt or login.
+The daemon SHALL launch the bundled Pi entry point as a child process and communicate with it over ACP v1 on stdio under `system/acp-sessions`. Pi MUST advertise only implemented capabilities, including Append, Replace, resume and load. It MUST support streamed text, cancellation, compaction and private session persistence. Initialization MUST work without a provider, prompt or login.
 
 #### Scenario: Recover one of two conversations
 

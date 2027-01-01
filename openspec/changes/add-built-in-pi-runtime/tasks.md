@@ -6,13 +6,13 @@
 - [ ] 1.2 Update Gateway endpoint selection and daemon registration, dispatch and steering checks. Exercise both upgrade directions, a proxy filtering the new offer, base enrollment and the original steering, sessions and runtime variants in the connection tests.
 - [ ] 1.3 Document the peer matrix in `docs/architecture.md` and use the public-docs skill to update `public-docs/daemon-setup.md` with proxy offers and upgrade order. Check the examples against both legacy and upgraded registrations.
 
-## 2. Build the private Pi runtime
+## 2. Build Pi inside the daemon package
 
-- [ ] 2.1 Create `apps/runtime-pi` as a private TypeScript app with the Pi SDK, workspace ACP SDK and `vp pack`. Adapt only the required upstream sources with attribution, marked modifications, Apache license and notices. Verify a frozen install under the current release-age policy and a root `pnpm build` with only two public packages.
+- [ ] 2.1 Add `apps/daemon/src/runtimes/pi/index.ts` as the private Pi entry point. Add the Pi SDK to `apps/daemon/package.json` and reuse the daemon's ACP SDK. Adapt only the required upstream sources with attribution, marked modifications, Apache license and notices. Verify a frozen install under the current release-age policy.
 - [ ] 2.2 Implement ACP initialization, isolated session creation, persistence, resume, load and replay. Run a stdio fixture through two simultaneous conversations and fresh processes. Verify distinct contexts, correct replay and an identified missing-session error.
 - [ ] 2.3 Implement the provider adapter and in-memory bootstrap. Capture streaming requests at a local OpenAI-compatible test endpoint. Assert the exact URL, model, all four auth modes, proxy headers, no unintended Bearer value, literal expressions, cancellation and safe handling of redirects and provider errors.
 - [ ] 2.4 Disable host resource discovery, native tools, title calls and slash handlers. Assert captured system text for Append, Replace and absence on new, resume, load and after compaction. Test hostile workspace defaults, shell requests and literal `/status` with no extra model call.
-- [ ] 2.5 Wire the daemon build to include the runtime tree, required assets and notices. Test direct execution from an extracted package with no checkout or global Pi and run the development launcher before a build. Verify normal daemon help and version still need no credentials.
+- [ ] 2.5 Configure `vp pack` in `apps/daemon` to build `dist/index.mjs` and `dist/runtimes/pi/index.mjs` with the required assets, licenses and notices. Verify a root `pnpm build` retains only two public packages. Test the Pi entry from an extracted daemon archive without a checkout or global Pi and run the development launcher before a build. Verify daemon help and version work without credentials or loading the Pi SDK.
 
 ## 3. Expose and install Pi on the host
 
@@ -33,7 +33,7 @@
 ## 5. Deliver agent settings on real turns
 
 - [ ] 5.1 Extend admission and dispatch with the private conversation snapshot and current Pi settings. Test Web and Telegram rejection on unsupported peers, bounded UTF-8 payloads, obsolete owners, duplicate starts, missing secrets and reconnects without replay or disclosure.
-- [ ] 5.2 Launch only the packaged Pi entry with its private bootstrap pipe and validated private workspace. Test path substitution, a spoofed ACP identity, incompatible session storage, equivalent upgrades and isolation from external children. Inspect arguments, environment, state files, check records and logs for sentinel secrets.
+- [ ] 5.2 For `builtin:pi`, launch the bundled Pi entry as a daemon child process with ACP over stdio, a private bootstrap pipe and a validated private workspace. Verify the child's entry path and process ID. Test path substitution, a spoofed ACP identity, incompatible session storage, equivalent upgrades and isolation from external children. Inspect arguments, environment, state files, check records and logs for sentinel secrets.
 - [ ] 5.3 Refresh Pi settings before warm reuse and confirmed fresh starts. Rotate a key, change a header and reassign a model between turns. Verify the next request uses current values with preserved context, and failed refresh cannot use a cached key.
 - [ ] 5.4 Apply live system prompt capabilities in the pool and prompt handler. Verify native new, resume and load requests, unsupported Replace, changed capabilities, rejected setup and blank settings with scripted external ACP programs.
 - [ ] 5.5 For context delivery, assert one instruction block followed by the original input on the first prompt of each new session only. Cover warm reuse, resume, load, steering, attributed Telegram input, cancellation, reconciliation and confirmed fresh context. Check transcript, title and preview for duplicate or synthetic messages.

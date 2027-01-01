@@ -19,11 +19,13 @@ The daemon launches one ACP process per active conversation. Its pool checks the
 
 ## Decisions
 
-### 1. Package a private ACP executable with the daemon
+### 1. Build two entry points in the daemon package
 
-Build `apps/runtime-pi` as a private TypeScript workspace app with `vp pack`. Declare the workspace build edge from the daemon. Include a self-contained `dist/runtimes/pi/` entry, assets and notices alongside the daemon entry in its existing archive. The root build must populate this tree because release packing skips lifecycle scripts. Docker already unpacks this archive. Resolve the child from the running distribution with `process.execPath` and absolute paths. The development launcher runs the checkout's TypeScript through the existing Vite+ loader without a prior build.
+Keep the Pi SDK integration and ACP adapter in `apps/daemon/src/runtimes/pi/` and declare their dependencies in `apps/daemon/package.json`. Pi ships and upgrades with the daemon, so both entries share one workspace package. Use `vp pack` to build `src/index.ts` into `dist/index.mjs` and `src/runtimes/pi/index.ts` into `dist/runtimes/pi/index.mjs`. Only the daemon CLI is public. Keep Pi SDK imports confined to the Pi entry and its modules so ordinary CLI commands never load the SDK.
 
-A single daemon bundle would tie unrelated CLI startup to Pi's module graph and asset paths. A Registry recipe would require a download or a preinstalled Pi. Keep the existing daemon CLI as the public entry and use the sibling executable over stdio. Validate the built tree early against an empty home and offline package cache, including dynamically loaded provider code and package metadata. Record size and cold start on both target architectures.
+The daemon resolves the Pi entry relative to its own installed location and launches it as a child process with `process.execPath` and the absolute entry path. Use ACP over stdio so the existing session pool manages Pi and external runtimes alike. In development, launch the TypeScript entry as a child through the existing Vite+ loader without a prior build.
+
+The root build must populate `dist/runtimes/pi/` with the self-contained runtime, assets, licenses and notices because release packing skips lifecycle scripts. The daemon npm archive includes both entries and Docker unpacks that same archive. Validate the built tree against an empty home and offline package cache, including dynamically loaded provider code and package metadata. Record size and cold start on both target architectures.
 
 Stage a complete immutable installation under the account's private bin directory, check required files and switch the service to it only after staging succeeds. Keep the old tree until startup succeeds. Update `setup`'s existing online fast path to compare distribution identity and completeness. Test both launchd and systemd service paths after removing the original package.
 
