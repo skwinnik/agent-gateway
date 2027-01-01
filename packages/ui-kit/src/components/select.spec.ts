@@ -27,6 +27,7 @@ function mount(disabled = false) {
             disabled,
             options: [
               { value: "first", label: "Developer", detail: "Local" },
+              { value: "locked", label: "Unavailable", disabled: true },
               { value: "second", label: "Developer", detail: "Remote" },
             ],
             onChange: change,
@@ -71,5 +72,14 @@ test("disabled controls cannot open the list", () => {
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
   expect(screen.queryByRole("listbox")).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+});
+
+test("disabled choices are labelled and cannot be selected", async () => {
+  const { trigger, change } = mount();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const locked = await screen.findByRole("option", { name: "Unavailable" });
+  expect(locked.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(locked);
   expect(change).not.toHaveBeenCalled();
 });

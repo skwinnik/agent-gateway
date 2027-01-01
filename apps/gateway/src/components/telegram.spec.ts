@@ -40,7 +40,16 @@ const change = (label: string, value: string) =>
 test.each([true, false])("Telegram deep link survives reload on mobile=%s", async (mobile) => {
   history.replaceState(null, "", "/#/gateways/telegram/" + id);
   const close = vi.fn();
-  render(createElement(AppSidebar, { mobile, open: true, close }));
+  render(
+    createElement(AppSidebar, {
+      mobile,
+      open: true,
+      close,
+      home: vi.fn(),
+      rail: false,
+      toggleRef: { current: null },
+    }),
+  );
   const link = await screen.findByRole("link", { name: "Telegram" });
   expect(link.getAttribute("aria-current")).toBe("page");
   expect(link.getAttribute("href")).toBe("#/gateways/telegram");

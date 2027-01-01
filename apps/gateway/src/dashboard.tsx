@@ -1,15 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { Server } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+
 import { ChatsSkeleton } from "./components/chat-layout";
-import { LoadFailure, TableSkeleton } from "./components/loading";
+import { TableSkeleton } from "./components/loading";
 import { client } from "./client";
 import type { Daemon } from "./contract";
 import { AppSidebar } from "./components/app-sidebar";
 import { DataTable } from "./components/data-table";
 import { Runtimes } from "./components/runtimes";
 import { SiteHeader } from "./components/site-header";
-import { AddDaemon } from "./components/add-daemon";
-import { EmptyState } from "@agent-gateway/ui-kit";
 import { useIsMobile } from "./hooks/use-mobile";
 import { useNavigation } from "./navigation";
 
@@ -23,36 +21,32 @@ const AgentDetail = lazy(async () => ({
 const Agents = lazy(async () => ({ default: (await import("./components/agents")).Agents }));
 const Chats = lazy(async () => ({ default: (await import("./components/chats")).Chats }));
 
-function Empty() {
-  return (
-    <EmptyState
-      title="No daemons yet"
-      className="min-h-84"
-      icon={
-        <div className="relative mb-4 grid h-20 w-52 place-items-center" aria-hidden="true">
-          <div className="absolute inset-0 mask-radial-from-20% mask-radial-to-75% bg-[radial-gradient(#bbc9e9_1px,transparent_1px)] bg-size-[10px_10px]" />
-          <span className="relative grid size-15 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-md shadow-blue-100">
-            <Server className="size-7" strokeWidth={1.6} />
-          </span>
-        </div>
-      }
-    >
-      Add your first daemon to connect a macOS or Linux host to this gateway.
-    </EmptyState>
-  );
-}
-
 export function Dashboard() {
   const route = useNavigation();
   const mobile = useIsMobile();
-  const [sidebar, setSidebar] = useState(true);
+  const [rail, setRail] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const [drawer, setDrawer] = useState(false);
   const [daemons, setDaemons] = useState<Daemon[]>();
   const [live, setLive] = useState<boolean>();
-  const [lastCreated, setLastCreated] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string>();
-  const host = daemons?.find((d) => d.daemonId === selected);
+  useEffect(() => {
+    if (!mobile) setDrawer(false);
+  }, [mobile]);
+  function home() {
+    setSelected(undefined);
+    setDrawer(false);
+  }
+  const [agentCount, setAgentCount] = useState<number>();
+  useEffect(() => {
+    if (route.page !== "daemons") setSelected(undefined);
+  }, [route.page]);
+  const host = route.page === "daemons" ? daemons?.find((d) => d.daemonId === selected) : undefined;
+  const main = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (main.current) main.current.scrollTop = 0;
+  }, [route.page, route.id, host?.daemonId]);
   function refresh() {
     setAttempt((n) => n + 1);
   }
@@ -67,24 +61,39 @@ export function Dashboard() {
   }, [attempt]);
 
   return (
-    <div className="flex min-h-svh">
-      <AppSidebar mobile={mobile} open={mobile ? drawer : sidebar} close={() => setDrawer(false)} />
-      <div className="min-w-0 flex-1">
+    <div className="flex h-dvh">
+      <AppSidebar
+        mobile={mobile}
+        open={drawer}
+        rail={rail}
+        home={home}
+        toggleRef={toggleRef}
+        close={() => setDrawer(false)}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
         <SiteHeader
-          toggle={() => (mobile ? setDrawer(!drawer) : setSidebar(!sidebar))}
+          route={route}
+          home={home}
+          host={host?.name}
+          total={
+            route.page === "daemons"
+              ? daemons?.length
+              : route.page === "agents"
+                ? agentCount
+                : undefined
+          }
+          toggleRef={toggleRef}
+          expanded={mobile ? drawer : !rail}
+          toggle={() => (mobile ? setDrawer(!drawer) : setRail(!rail))}
           live={live}
         />
-        <main
-          className={
-            route.page === "chats" ? "" : "mx-auto max-w-7xl px-4 py-7 sm:px-8 sm:py-10 lg:px-11"
-          }
-        >
+        <main ref={main} className="@container min-h-0 flex-1 overflow-y-auto">
           {route.page === "telegram-directory" ? (
             <Suspense fallback={<TableSkeleton label="users and groups" />}>
               <TelegramDirectory />
             </Suspense>
           ) : route.page === "telegram" ? (
-            <Suspense fallback={<TableSkeleton label="bots" />}>
+            <Suspense fallback={<TableSkeleton label={route.id ? "bot details" : "bots"} />}>
               <Telegram
                 key={[route.id, route.returnAgentId].join("/")}
                 id={route.id}
@@ -92,7 +101,7 @@ export function Dashboard() {
               />
             </Suspense>
           ) : route.page === "agents" ? (
-            <Suspense fallback={<TableSkeleton label="agents" />}>
+            <Suspense fallback={<TableSkeleton label={route.id ? "agent" : "agents"} />}>
               {route.id ? (
                 <AgentDetail
                   key={route.id}
@@ -102,7 +111,7 @@ export function Dashboard() {
                   daemons={daemons}
                 />
               ) : (
-                <Agents daemons={daemons} />
+                <Agents daemons={daemons} onCount={setAgentCount} />
               )}
             </Suspense>
           ) : route.page === "chats" ? (
@@ -117,51 +126,7 @@ export function Dashboard() {
               back={() => setSelected(undefined)}
             />
           ) : (
-            <>
-              <div className="mb-7 flex items-center justify-between gap-2">
-                <div>
-                  <h1 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight sm:text-[30px]">
-                    Daemons
-                    {daemons && (
-                      <span className="rounded-md bg-muted px-2 py-0.5 text-sm font-medium tracking-normal text-muted-foreground">
-                        {daemons.length}
-                      </span>
-                    )}
-                  </h1>
-                  <p className="mt-1.5 hidden text-sm text-muted-foreground sm:block">
-                    Connect hosts and monitor their availability.
-                  </p>
-                </div>
-                <AddDaemon
-                  daemons={daemons ?? []}
-                  live={live === true}
-                  refresh={refresh}
-                  onCreated={setLastCreated}
-                />
-              </div>
-              {live === false && (
-                <LoadFailure className="mb-5" retry={refresh}>
-                  {daemons
-                    ? "Live updates interrupted. These records may be stale."
-                    : "Could not load daemons. Reconnecting…"}
-                </LoadFailure>
-              )}
-              {daemons ? (
-                daemons.length ? (
-                  <DataTable
-                    key={lastCreated}
-                    daemons={daemons}
-                    open={setSelected}
-                    live={live === true}
-                    refresh={refresh}
-                  />
-                ) : (
-                  <Empty />
-                )
-              ) : (
-                live === undefined && <TableSkeleton label="daemons" />
-              )}
-            </>
+            <DataTable daemons={daemons} open={setSelected} live={live} refresh={refresh} />
           )}
         </main>
       </div>

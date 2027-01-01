@@ -1,9 +1,101 @@
+@import "@fontsource-variable/geist";
+
+body {
+  font:
+    0.875rem/1.25rem "Geist Variable",
+    sans-serif;
+  color: #19212e;
+}
+
+#reference
+  .swagger-ui
+  :is(
+    h2,
+    h3,
+    h4,
+    h5,
+    p,
+    button,
+    label,
+    select,
+    .opblock-summary-description,
+    .opblock-tag,
+    .title
+  ) {
+  font-family: inherit;
+}
+
+#reference .swagger-ui {
+  font: inherit;
+  color: inherit;
+}
+
+#reference .swagger-ui .info {
+  margin: 1.25rem 0;
+}
+
+#reference .swagger-ui .info .title {
+  font-size: 1.25rem;
+  color: #19212e;
+}
+
+#reference .swagger-ui .opblock-tag {
+  padding: 0.5rem;
+  font-size: 1rem;
+  border-color: #e1e6ed;
+}
+
+#reference .swagger-ui .opblock {
+  margin-bottom: 0.5rem;
+  border-radius: 0.375rem;
+  box-shadow: none;
+}
+
+#reference .swagger-ui .opblock-summary {
+  flex-wrap: wrap;
+  min-height: 2.5rem;
+}
+#reference .swagger-ui .opblock-summary-control {
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 0.25rem;
+}
+#reference .swagger-ui .opblock-summary-path {
+  min-width: 0;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+#reference .swagger-ui .btn {
+  min-height: 2.25rem;
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  box-shadow: none;
+}
+#reference .swagger-ui .btn.execute {
+  border-color: #325adc;
+  background-color: #325adc;
+}
+#reference .swagger-ui :focus-visible {
+  outline: 2px solid #6386ff;
+  outline-offset: 2px;
+}
+#reference[role="alert"],
+#reference .swagger-ui .errors-wrapper {
+  margin: 1rem 1.25rem;
+  padding: 0.75rem;
+  border: 1px solid #e1e6ed;
+  border-radius: 0.375rem;
+  color: #b42318;
+  background: #f5f7fa;
+  overflow-wrap: anywhere;
+}
+
 /* Keep the same placeholder while Swagger UI loads the OpenAPI document. */
 .reference-skeleton {
   display: none;
-  margin: 3rem auto;
+  margin: 1.25rem auto;
   width: min(91rem, 100% - 2.5rem);
-  color: #e6ebf2;
+  color: #e1e6ed;
 }
 
 #reference:empty + .reference-skeleton,
@@ -25,17 +117,17 @@
 
 .reference-skeleton::before {
   width: min(24rem, 75%);
-  height: 2rem;
-  margin-bottom: 3rem;
+  height: 1.5rem;
+  margin-bottom: 1.25rem;
 }
 
 .reference-skeleton::after {
-  height: 3rem;
+  height: 2.5rem;
   box-shadow:
-    0 4rem,
-    0 8rem,
-    0 12rem,
-    0 16rem;
+    0 3rem,
+    0 6rem,
+    0 9rem,
+    0 12rem;
 }
 
 @media (prefers-reduced-motion: no-preference) {

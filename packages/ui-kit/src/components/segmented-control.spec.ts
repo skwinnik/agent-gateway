@@ -27,3 +27,21 @@ test("switches sources only on a new selection and does not submit", () => {
   expect(change).toHaveBeenCalledExactlyOnceWith("Registry");
   expect(submit).not.toHaveBeenCalled();
 });
+
+test("underlined filters move focus and selection with the keyboard", () => {
+  const change = vi.fn();
+  render(
+    h(SegmentedControl, {
+      label: "Status",
+      options: ["All", "Offline", "Online"],
+      value: "All",
+      variant: "underline",
+      onChange: change,
+    }),
+  );
+  const current = screen.getByRole("button", { pressed: true });
+  current.focus();
+  fireEvent.keyDown(current, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Online" }));
+  expect(change).toHaveBeenCalledExactlyOnceWith("Online");
+});

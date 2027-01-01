@@ -17,10 +17,13 @@ export function LoadFailure({
   return (
     <Alert
       tone="warning"
-      className={cn("flex min-w-0 items-center gap-3 border border-amber-200 text-sm", className)}
+      className={cn(
+        "mx-4 my-2 flex min-w-0 flex-wrap items-center gap-2 border border-amber-200 text-sm sm:mx-5",
+        className,
+      )}
     >
       <CircleAlert className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1 wrap-anywhere">{children}</span>
+      <span className="min-w-0 flex-1 basis-36 wrap-anywhere">{children}</span>
       {retry && (
         <Button type="button" variant="outline" size="sm" onClick={retry}>
           {retryLabel}
@@ -50,53 +53,36 @@ function Loading({
 export function TableSkeleton({
   label,
 }: {
-  label: "daemons" | "agents" | "runtimes" | "bots" | "users and groups";
+  label: "agents" | "runtimes" | "bots" | "users and groups" | "agent" | "bot details";
 }) {
-  const runtimes = label === "runtimes";
-  const agents = label === "agents";
+  const detail = label === "agent" || label === "bot details";
+  const filters = label === "agents";
   return (
-    <Loading label={label}>
-      {!runtimes && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-          <Skeleton className="h-9 w-64 max-w-full rounded-lg" />
-          <Skeleton className="h-9 w-full rounded-lg sm:w-60" />
+    <Loading label={label} className="@container">
+      {label !== "runtimes" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 sm:px-5">
+          <Skeleton className={filters ? "h-control w-72 max-w-full" : "h-5 w-32"} />
+          <div className="flex flex-1 justify-end gap-2">
+            {filters && <Skeleton className="h-control min-w-32 flex-1 @2xl:max-w-56" />}
+            <Skeleton className="h-control w-32" />
+          </div>
         </div>
       )}
-      <div className="@container divide-y overflow-hidden rounded-xl border shadow-xs">
-        <div
-          className={cn(
-            "flex items-center justify-between bg-slate-50 px-4",
-            runtimes ? "h-13" : "h-10",
-            agents && "@max-4xl:hidden",
-          )}
-        >
-          <Skeleton className="h-3 w-24" />
-          {runtimes && <Skeleton className="h-7 w-20" />}
-        </div>
+      <div className="divide-y border-b">
+        {filters && (
+          <div className="flex h-9 items-center px-2 @2xl:px-4">
+            <Skeleton className="h-3 w-16" />
+          </div>
+        )}
         {[0, 1, 2, 3].map((row) => (
-          <div
-            key={row}
-            className={cn("flex items-center gap-4 p-4", agents && "@max-4xl:flex-wrap")}
-          >
-            {label === "daemons" && <Skeleton className="hidden size-9 rounded-lg lg:block" />}
-            <div className={cn("grid min-w-0 flex-1 gap-2 py-1", agents && "@max-4xl:basis-full")}>
+          <div key={row} className="flex min-h-14 items-center gap-3 px-4 py-1">
+            <div className="grid min-w-0 flex-1 gap-1">
               <Skeleton className={row % 2 ? "h-3.5 w-1/3" : "h-3.5 w-1/2"} />
-              {!agents && label !== "daemons" && <Skeleton className="h-2.5 w-5/6 max-w-64" />}
+              <Skeleton className="h-3 w-5/6 max-w-64" />
             </div>
-            {agents && (
-              <div className="grid flex-1 gap-2 @max-4xl:basis-full">
-                <Skeleton className="h-3.5 w-1/3" />
-                <Skeleton className="h-2.5 w-2/3" />
-              </div>
-            )}
-            <Skeleton className="h-5 w-16 rounded-full" />
-            {label === "daemons" && (
-              <>
-                <Skeleton className="mx-auto hidden h-3 w-[10%] @xl:block" />
-                <Skeleton className="mx-auto hidden h-3 w-[10%] @xl:block" />
-              </>
-            )}
-            <Skeleton className="ml-auto h-7 w-20 @max-xl:w-7" />
+            {!detail && <Skeleton className="h-4 w-16" />}
+
+            <Skeleton className="ml-auto h-7 w-24 @max-sm:w-7" />
           </div>
         ))}
       </div>
@@ -108,7 +94,7 @@ export function ChoicesSkeleton() {
   return (
     <Loading label="choices" className="grid gap-2">
       {[0, 1, 2].map((row) => (
-        <div className="flex items-center gap-3 rounded-lg border p-3" key={row}>
+        <div className="flex items-center gap-2 rounded-md border p-2" key={row}>
           <Skeleton className="size-4 rounded-full" />
           <Skeleton className={row % 2 ? "h-4 w-2/5" : "h-4 w-3/5"} />
         </div>
@@ -119,9 +105,9 @@ export function ChoicesSkeleton() {
 
 export function ChatListSkeleton() {
   return (
-    <Loading label="chats" className="min-h-0 space-y-1 overflow-hidden p-2">
+    <Loading label="chats" className="min-h-0 space-y-0.5 overflow-hidden p-1.5">
       {[0, 1, 2, 3, 4].map((row) => (
-        <div className="grid gap-2 p-3" key={row}>
+        <div className="grid gap-1.5 px-2.5 py-2" key={row}>
           <div className="flex items-center justify-between">
             <Skeleton className={row % 2 ? "h-4 w-1/3" : "h-4 w-1/2"} />
             <Skeleton className="h-3 w-12" />
@@ -138,14 +124,14 @@ export function HistorySkeleton() {
   return (
     <Loading
       label="history"
-      className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-7 overflow-hidden px-5 py-6 sm:px-8"
+      className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4 sm:px-5"
     >
       {[0, 1].map((row) => (
-        <div key={row} className="grid gap-7">
+        <div key={row} className="grid gap-4">
           <div className="grid justify-items-end gap-2">
             <Skeleton className="h-3 w-20" />
             <Skeleton
-              className={cn("h-10 rounded-2xl rounded-tr-sm bg-secondary", row ? "w-2/5" : "w-3/5")}
+              className={cn("h-10 rounded-lg rounded-tr-sm bg-secondary", row ? "w-2/5" : "w-3/5")}
             />
           </div>
           <div className="grid gap-2">

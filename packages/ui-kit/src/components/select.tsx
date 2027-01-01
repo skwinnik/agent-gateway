@@ -2,11 +2,18 @@ import { Check, ChevronDown } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
 import { Button } from "./button";
 
-export type SelectOption<T extends string> = { value: T; label: string; detail?: string };
+export type SelectOption<T extends string> = {
+  value: T;
+  label: string;
+  detail?: string;
+  disabled?: boolean;
+};
 
 export function Select<T extends string>({
   label,
   placeholder,
+  invalid,
+  describedBy,
   disabled,
   value,
   options,
@@ -14,6 +21,8 @@ export function Select<T extends string>({
 }: {
   label: string;
   placeholder?: string;
+  invalid?: boolean;
+  describedBy?: string;
   disabled?: boolean;
   value?: T;
   options: SelectOption<T>[];
@@ -26,13 +35,14 @@ export function Select<T extends string>({
       disabled={disabled || !options.length}
       onValueChange={(next) => {
         const option = options.find((item) => item.value === next);
-        if (option) onChange(option.value);
+        if (option && !option.disabled) onChange(option.value);
       }}
     >
       <SelectPrimitive.Trigger asChild aria-label={label}>
         <Button
           variant="outline"
-          size="lg"
+          aria-invalid={invalid}
+          aria-describedby={describedBy}
           className="w-full min-w-0 justify-between border-input font-normal disabled:bg-muted"
           title={selected?.detail ? `${selected.label} · ${selected.detail}` : selected?.label}
         >
@@ -52,15 +62,16 @@ export function Select<T extends string>({
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          className="z-50 max-h-[min(20rem,var(--radix-select-content-available-height))] w-(--radix-select-trigger-width) overflow-hidden rounded-lg border bg-popover shadow-md"
+          className="z-50 max-h-[min(20rem,var(--radix-select-content-available-height))] w-(--radix-select-trigger-width) max-w-[calc(100vw-1rem)] overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md"
         >
           <SelectPrimitive.Viewport className="p-1">
             {options.map((item) => (
               <SelectPrimitive.Item
                 key={item.value}
                 value={item.value}
+                disabled={item.disabled}
                 textValue={item.label}
-                className="relative flex cursor-pointer items-center rounded-md py-2 pr-8 pl-2 text-sm wrap-anywhere outline-none select-none data-highlighted:bg-muted data-[state=checked]:text-primary"
+                className="relative flex cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm wrap-anywhere outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-50 data-highlighted:bg-secondary data-[state=checked]:text-primary"
               >
                 <SelectPrimitive.ItemText>
                   {item.label}

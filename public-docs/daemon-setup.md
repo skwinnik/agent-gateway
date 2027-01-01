@@ -243,11 +243,15 @@ docker rm gateway
 
 ## Add a daemon in the dashboard
 
+Use **All**, **Online**, **Pending** or **Offline** above the table to filter
+hosts. Search by name or daemon ID. If two rows have the same name, paste
+the full ID and choose **All** to find the right host in any state.
+
 The command contains a private, single-use token. Use a private terminal
 on the host and keep the command out of logs and shared shell history.
 
 1. Open the [Daemons page](http://127.0.0.1:8080/) on the gateway host
-   or through your SSH tunnel. Choose **Add daemon** and enter a name.
+   or through your SSH tunnel. Choose **Add daemon** above the table and enter a name.
 2. Choose **Run in foreground** (`run`) for a terminal or container, or
    **Install as a service** (`setup`) for automatic startup. For a service,
    [check the prerequisites](#install-a-background-service) first.
@@ -453,7 +457,7 @@ To keep the ID and chat permissions for later recovery,
 [revoke access](#check-or-restore-access) instead.
 
 1. On the **Daemons** page, search for the full ID. Names can repeat.
-2. Choose **Delete daemon** (the trash icon). Check the name and ID in
+2. Choose **Delete daemon** at the end of the row (the trash icon). Check the name and ID in
    the confirmation dialog.
 3. Choose **Cancel** to keep the record or **Delete daemon** to remove it.
    The row disappears from all connected dashboards. Any open connection

@@ -16,7 +16,12 @@ export const Alerts = {
     <div className="grid gap-3 text-sm">
       <Alert>Changes saved.</Alert>
       <Alert tone="warning">Updates have been interrupted.</Alert>
-      <Alert tone="danger">Unable to save changes.</Alert>
+      <Alert tone="danger" className="flex flex-wrap items-center justify-between gap-2">
+        Unable to save changes.
+        <Button variant="outline" size="sm">
+          Retry
+        </Button>
+      </Alert>
     </div>
   ),
 };
@@ -24,9 +29,11 @@ export const Alerts = {
 export const Badges = {
   render: () => (
     <div className="flex flex-wrap gap-2">
-      <Badge>Offline</Badge>
+      <Badge variant="dot">Offline</Badge>
       <Badge tone="info">Checking</Badge>
-      <Badge tone="success">Online</Badge>
+      <Badge variant="dot" tone="success">
+        Online
+      </Badge>
       <Badge tone="warning">Pending</Badge>
       <Tooltip content="The check failed. Review the settings and try again.">
         <Badge tone="danger">Error</Badge>

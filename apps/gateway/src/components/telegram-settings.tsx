@@ -22,9 +22,9 @@ import {
   DialogFooter,
 } from "@agent-gateway/ui-kit";
 
-const panel = "grid min-w-0 gap-4 rounded-xl border p-4 shadow-xs sm:p-6";
-const grid = "grid min-w-0 gap-4 md:grid-cols-2";
-const note = "text-xs leading-5 text-muted-foreground";
+const panel = "grid min-w-0 grid-cols-1 gap-3 border-t pt-3";
+const grid = "grid min-w-0 grid-cols-1 gap-3 @xl:grid-cols-2";
+const note = "text-xs leading-4 wrap-anywhere text-muted-foreground";
 const approval = {
   everyone: "Everyone with access",
   author: "Request author only",
@@ -51,7 +51,7 @@ function Choice<T extends string>(
   const items = (Object.keys(options) as T[]).map((key) => ({ value: key, label: options[key] }));
   const inherit = "inherit" in props && props.inherit;
   return (
-    <label className="grid min-w-0 grid-cols-1 content-start gap-1.5 font-medium">
+    <label className="grid min-w-0 grid-cols-1 content-start gap-1 font-medium">
       {label}
       <Select<T | "inherit">
         label={label}
@@ -104,7 +104,7 @@ function DirectoryPicker({
   }
   return (
     <>
-      <label ref={trigger} className="grid min-w-0 grid-cols-1 gap-1.5 font-medium">
+      <label ref={trigger} className="grid min-w-0 grid-cols-1 gap-1 font-medium">
         {label}
         <Select
           label={label}
@@ -163,7 +163,7 @@ function Users({
           {ids.map((id) => (
             <li
               key={id}
-              className="flex max-w-full items-center gap-1 rounded-lg bg-secondary py-1 pr-1 pl-2.5 text-sm"
+              className="flex max-w-full items-center gap-1 rounded-md bg-secondary py-1 pr-1 pl-2 text-label"
             >
               <span className="wrap-anywhere">{names.get(id)}</span>
               <Button
@@ -215,7 +215,7 @@ function Rules({
           <p className={note}>Any accepted private follow-up can steer.</p>
         ) : (
           steer && (
-            <div className="grid gap-3 rounded-lg bg-muted/60 p-4">
+            <div className="grid gap-3 rounded-md bg-muted/60 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <strong>Group steering</strong>
                 {parent &&
@@ -357,7 +357,13 @@ function Audience({
           set={(users) => set({ audience: { kind: "selected", users } })}
         />
       )}
-      <p className={a.kind === "everyone" ? "rounded-lg bg-amber-50 p-3 text-amber-900" : note}>
+      <p
+        className={
+          a.kind === "everyone"
+            ? "rounded-md bg-amber-50 px-3 py-2 text-label text-amber-900"
+            : note
+        }
+      >
         {"topicScope" in rule && rule.topicScope === "selected" ? (
           <>
             Default audience for selected topics · {members}. Only listed topics can grant access.
@@ -479,9 +485,12 @@ export function SettingsEditor({
       value={{ labels, bot, reload: directory.reload, stale: stale || blocked }}
     >
       <ReadinessPanel key={bot.revision} bot={bot} agentId={connection.agentId} labels={labels} />
-      <fieldset disabled={saving} className="grid min-w-0 gap-5">
+      <fieldset
+        disabled={saving}
+        className="@container grid min-w-0 grid-cols-1 gap-3 wrap-anywhere"
+      >
         <header className="grid gap-1">
-          <h2 className="text-xl font-semibold">Settings · @{bot.identity.usernames[0]}</h2>
+          <h2 className="text-base font-medium">Settings · @{bot.identity.usernames[0]}</h2>
           <p className="wrap-anywhere">
             {agent?.name ?? "Deleted agent"}
             {!agent?.available && " · Unavailable"}
@@ -501,12 +510,12 @@ export function SettingsEditor({
           </Alert>
         )}
         <section className={panel}>
-          <h2 className="text-lg font-semibold">Connection defaults</h2>
+          <h2 className="font-semibold">Connection defaults</h2>
           <Rules rule={s} set={set} />
         </section>
         <section className={panel}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold">Private chats</h2>
+            <h2 className="font-semibold">Private chats</h2>
             <label className="flex items-center gap-2">
               <Checkbox
                 checked={privateRule.enabled}
@@ -534,8 +543,8 @@ export function SettingsEditor({
         </section>
         <section className={panel}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold">Allowed chats</h2>
-            <div className="w-full sm:w-72">
+            <h2 className="font-semibold">Allowed chats</h2>
+            <div className="w-full @lg:w-64">
               <DirectoryPicker
                 label="Choose group"
                 kind="group"
@@ -549,7 +558,7 @@ export function SettingsEditor({
             access. Select all topics for a group without topics.
           </p>
           {bot.identity.privacy !== false && (
-            <p className="rounded-lg bg-amber-50 p-3 text-amber-900">
+            <p className="rounded-md bg-amber-50 px-3 py-2 text-label text-amber-900">
               Privacy mode may hide plain text and original replies. Check membership and privacy
               before enabling.
             </p>
@@ -558,8 +567,8 @@ export function SettingsEditor({
             const change = (v: Partial<Group>) =>
               set({ groups: replace(s.groups, i, { ...g, ...v }) });
             return (
-              <section key={i} className="grid min-w-0 gap-4 border-t pt-5">
-                <div className="flex items-center justify-between gap-2">
+              <section key={i} className="grid min-w-0 gap-3 border-t pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-semibold">Group {i + 1}</h3>
                   <Button
                     variant="ghost"
@@ -603,7 +612,7 @@ export function SettingsEditor({
                   return (
                     <div
                       key={t.topicId}
-                      className="grid min-w-0 gap-4 rounded-lg border-l-4 border-secondary bg-slate-50 p-4"
+                      className="grid min-w-0 gap-3 rounded-md border-l-2 border-secondary bg-muted/50 p-3"
                     >
                       <div className="flex flex-wrap items-end gap-3">
                         <strong className="min-w-0 flex-1 self-center wrap-anywhere">
@@ -663,10 +672,7 @@ export function SettingsEditor({
               if (!saving) showReview(v);
             }}
           >
-            <DialogContent
-              className="max-h-[90svh] grid-cols-1 overflow-y-auto p-6"
-              showCloseButton={!saving}
-            >
+            <DialogContent showCloseButton={!saving}>
               <DialogHeader>
                 <DialogTitle>
                   {plan.moves.length ? "Move assignments" : "Release topics"}
@@ -677,7 +683,7 @@ export function SettingsEditor({
                 </DialogDescription>
               </DialogHeader>
               {[...plan.warnings, ...plan.released].map((line) => (
-                <p className="rounded-lg bg-muted p-3 text-sm wrap-anywhere" key={line}>
+                <p className="rounded-md bg-muted p-3 text-sm wrap-anywhere" key={line}>
                   {line}
                 </p>
               ))}
@@ -693,9 +699,9 @@ export function SettingsEditor({
           </Dialog>
         )}
         {draft && (
-          <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-end gap-3 rounded-xl border bg-background p-3 shadow-lg">
+          <div className="sticky bottom-0 z-10 flex max-h-[45dvh] flex-wrap items-center justify-end gap-2 overflow-y-auto border-t bg-background py-2">
             {(error || stale) && (
-              <Alert tone="danger" className="min-w-0 flex-1">
+              <Alert tone="danger" className="min-w-0 flex-1 basis-52">
                 {stale ? "This bot changed. Discard edits and review the current revision." : error}
               </Alert>
             )}

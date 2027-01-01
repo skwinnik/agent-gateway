@@ -90,7 +90,7 @@ export function ChatMenu({ chat, changed }: { chat: Summary; changed: (id: strin
           {error && <Alert>Check the current title and archive state before trying again.</Alert>}
           {rename && (
             <form
-              className="grid gap-5"
+              className="grid gap-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (name.safeParse(title).success) void save({ title });
@@ -99,6 +99,7 @@ export function ChatMenu({ chat, changed }: { chat: Summary; changed: (id: strin
               <label className="grid gap-2">
                 Chat title
                 <Input
+                  aria-invalid={!name.safeParse(title).success}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   maxLength={128}

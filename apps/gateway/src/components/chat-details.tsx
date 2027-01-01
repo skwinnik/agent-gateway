@@ -39,7 +39,7 @@ function reason(chat: Conversation) {
 
 export function Locked({ chat, start }: { chat: Conversation; start: () => void }) {
   return (
-    <div className="flex flex-wrap items-center justify-center gap-3 border-t bg-muted p-5 text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-center gap-2 border-t bg-muted p-3 text-muted-foreground">
       <LockKeyhole className="size-4" />
       <p>{reason(chat)}</p>
       {chat.agentAvailable && chat.source === "web" && (
@@ -59,13 +59,13 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
   return (
     <Sheet onOpenChange={() => setCopy("Copy ID")}>
       <SheetTrigger asChild>
-        <Button size="icon" variant="ghost" title="Chat details" aria-label="Chat details">
-          <Info className="size-5" />
+        <Button size="icon-sm" variant="ghost" title="Chat details" aria-label="Chat details">
+          <Info />
         </Button>
       </SheetTrigger>
-      <SheetContent aria-describedby={undefined} className="overflow-y-auto p-5">
-        <SheetTitle className="mb-1 text-lg font-semibold">Chat details</SheetTitle>
-        <div className="rounded-lg border bg-muted/50 p-3">
+      <SheetContent aria-describedby={undefined} className="p-4">
+        <SheetTitle>Chat details</SheetTitle>
+        <div className="rounded-md border bg-muted/50 p-3">
           <p className="mb-1 text-xs text-muted-foreground">Conversation ID</p>
           <code className="block text-xs break-all select-all">{chat.conversationId}</code>
           <Button
@@ -85,7 +85,7 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
             {copy}
           </Button>
         </div>
-        <dl className="grid gap-3">
+        <dl className="grid gap-2">
           {[
             ["Agent", chat.agentName + (chat.agentDeleted ? " (deleted)" : "")],
             ["Agent ID", chat.agentId],
@@ -106,10 +106,10 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
             The agent can change files on this host and incur provider charges.
           </p>
         ) : (
-          <p className="rounded-lg bg-amber-50 p-3 text-amber-900">{reason(chat)}</p>
+          <p className="rounded-md bg-amber-50 p-3 text-amber-900">{reason(chat)}</p>
         )}
         {audit && (
-          <section className="grid gap-3 border-t pt-4 text-sm wrap-anywhere">
+          <section className="grid gap-2 border-t pt-3 text-sm wrap-anywhere">
             <h3 className="font-semibold">Telegram activity</h3>
             <p>
               @{audit.username} · {audit.chatId} · {audit.topicId} ·{" "}
@@ -117,7 +117,7 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
             </p>
             <code className="text-xs">{audit.botId}</code>
             {audit.inputs.map((i) => (
-              <div key={i.requestId} className="rounded-lg bg-muted p-3">
+              <div key={i.requestId} className="rounded-md bg-muted p-3">
                 <strong>{senders.get(i.senderId)}</strong>
                 <p>{i.disposition}</p>
                 <p className="whitespace-pre-wrap">{i.text}</p>
@@ -137,8 +137,8 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
             ))}
           </section>
         )}
-        <h3 className="border-t pt-4 font-semibold">Original environment</h3>
-        <dl className="grid gap-3">
+        <h3 className="border-t pt-3 font-semibold">Original environment</h3>
+        <dl className="grid gap-2">
           {[
             ["Daemon", env.daemonName],
             ["Daemon ID", env.daemonId],
@@ -148,7 +148,7 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
           ].map(([label, value]) => (
             <div key={label}>
               <dt className="mb-1 text-xs text-muted-foreground">{label}</dt>
-              <dd className="font-mono text-[13px] wrap-anywhere">{value}</dd>
+              <dd className="font-mono text-label wrap-anywhere">{value}</dd>
             </div>
           ))}
         </dl>

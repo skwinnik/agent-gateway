@@ -32,6 +32,14 @@ export const Disabled: Story = { args: { disabled: true } };
 Change the story's args for a new variant. Use a render function for
 controlled inputs, keyboard interactions or a combination of controls.
 
+## Compact controls
+
+The shared theme sets Geist at 14/20 px. Default buttons, icon actions, inputs, search, selects and field placeholders align at 36 px. Use `size="sm"` for row actions and `size="icon-sm"` with an accessible name for icon actions. Tables use 12 px headers, fine separators and wrapping cells. Give action columns enough room for their controls.
+
+Use the underlined filter group in a list toolbar. Keep the filled group for form choices. Tab to a filter and use Space or Enter to select it. Left and Right move the selection, and Home and End select the first and last choices. Use `disabled` on individual select options to explain unavailable choices. Associate validation feedback with `invalid` and `describedBy` on Select or the corresponding ARIA attributes on native fields.
+
+Dialogs and sheets scroll within the viewport. Keep long forms inside the content and put completion actions in the footer. Escape dismisses an open menu or select before the enclosing overlay.
+
 ## Filter and select
 
 The caller keeps the query, status and selected ID. Set `value` to a stable, nonempty ID and use `detail` to distinguish duplicate names. A feature decides which options to include, how to encode inheritance and when a missing value blocks submission.
@@ -39,7 +47,7 @@ The caller keeps the query, status and selected ID. Set `value` to a stable, non
 ```tsx
 import { SearchInput, SegmentedControl, Select } from "@agent-gateway/ui-kit";
 
-<SegmentedControl label="Status" options={["All", "Online"]} value={status} onChange={setStatus} />
+<SegmentedControl variant="underline" label="Status" options={["All", "Online"]} value={status} onChange={setStatus} />
 <SearchInput label="Search hosts" value={query} onChange={(e) => setQuery(e.target.value)} />
 <Select label="Host" placeholder="Choose a host" value={id} onChange={setId}
   options={hosts.map((host) => ({ value: host.id, label: host.name, detail: host.id }))} />
@@ -97,14 +105,14 @@ import {
 
 ## Loading and feedback
 
-The caller maps request state to views and status to tone. `FieldSkeleton` announces a loading field. Wrap groups of decorative `Skeleton` elements in a single status region.
+Use a dot with a visible status label in a dense row. The default pill adds emphasis to a standalone badge. The caller maps request state to views and status to tone. `FieldSkeleton` announces a loading field. Wrap groups of decorative `Skeleton` elements in a single status region.
 
 ```tsx
 import { Alert, Badge, Button, EmptyState, FieldSkeleton, Skeleton } from "@agent-gateway/ui-kit";
 
 <FieldSkeleton label="hosts" />
 <div role="status"><span className="sr-only">Loading details…</span><Skeleton className="h-4 w-24" /></div>
-<Badge tone={online ? "success" : "neutral"}>{status}</Badge>
+<Badge variant="dot" tone={online ? "success" : "neutral"}>{status}</Badge>
 <Alert tone="danger">{message}</Alert>
 <EmptyState title="No hosts" action={<Button type="button" onClick={add}>Add host</Button>}>
   Connect your first host.

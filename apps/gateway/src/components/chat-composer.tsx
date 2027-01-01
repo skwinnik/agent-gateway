@@ -96,7 +96,7 @@ export function MessageInput({
         }}
         maxLength={16384}
         rows={1}
-        className="max-h-40 min-h-9 min-w-0 flex-1 resize-none px-2 py-2 text-base outline-none sm:text-sm"
+        className="max-h-[min(10rem,24dvh)] min-h-9 min-w-0 flex-1 resize-none px-2 py-2 text-sm outline-none"
       />
       {enqueue && (
         <Button
@@ -105,11 +105,11 @@ export function MessageInput({
           title="Queue message (Enter)"
           disabled={disabled || empty}
           variant="outline"
-          size="icon-lg"
-          className="rounded-xl"
+          size="icon"
+
           onClick={() => void add()}
         >
-          <ListPlus className="size-5" />
+          <ListPlus />
         </Button>
       )}
     </>
@@ -130,8 +130,8 @@ export function MessageQueue({
   available: boolean;
 }) {
   return (
-    <section aria-label="Message queue" className="mb-2 rounded-xl border bg-muted/50 px-3 py-2">
-      <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+    <section aria-label="Message queue" className="mb-2 rounded-md border bg-muted/50 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
         <span aria-live="polite">
           {resume ? "Queue paused" : "Queued"} · {items.length}
         </span>
@@ -147,11 +147,11 @@ export function MessageQueue({
           </Button>
         )}
       </div>
-      <ol className="mt-1 max-h-[20svh] overflow-y-auto">
+      <ol className="mt-1 max-h-[20dvh] overflow-y-auto">
         {items.map(({ requestId, text }, index) => (
-          <li className="flex items-center gap-2 text-sm" key={requestId}>
+          <li className="flex items-start gap-2 py-0.5 text-label" key={requestId}>
             <span className="text-xs text-muted-foreground">{index + 1}.</span>
-            <span className="min-w-0 flex-1 truncate" title={text}>
+            <span className="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap" title={text}>
               {text}
             </span>
             <Button

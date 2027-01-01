@@ -6,7 +6,7 @@ import {
   telegramAuditFixture,
   type ChatSource,
 } from "../catalog/chat";
-import { agentFixtures } from "../catalog/fixtures";
+import { fixtureId, agentFixtures } from "../catalog/fixtures";
 import { page } from "../catalog/page";
 import { chatLink } from "../navigation";
 
@@ -20,15 +20,43 @@ const empty = () => ({
 });
 
 export const Empty = page({ route: chatLink(), data: empty });
-export const InitialFailure = page({ route: chatLink(), data: empty, backend: "Disconnected" });
+export const InitialFailure = page({
+  route: chatLink(),
+  backend: "Disconnected",
+  data() {
+    const chat = chatFixture("stopped");
+    const { host, agent } = agentFixtures();
+    return {
+      daemons: [host],
+      chat,
+      responses: {
+        listAgents: () => ({ agents: [agent] }),
+        listConversations: () => ({ conversations: [chat.conversation] }),
+        getConversation: () => chat.conversation,
+      },
+    };
+  },
+});
 
-function thread(state: Parameters<typeof chatFixture>[0], source: ChatSource = "web") {
+function thread(
+  state: Parameters<typeof chatFixture>[0],
+  source: ChatSource = "web",
+  queued = false,
+) {
   const telegram = source === "telegram";
   return page({
     route: chatLink(conversationId, telegram ? { status: "read-only" } : {}),
     data() {
       const { host, agent } = agentFixtures();
       const chat = chatFixture(state, source);
+      if (queued)
+        chat.queue = [
+          {
+            requestId: fixtureId(40),
+            text: "Check the migration notes and summarize the changes for reviewers.",
+          },
+          { requestId: fixtureId(41), text: "Include the test results." },
+        ];
       return {
         daemons: [host],
         chat,
@@ -66,4 +94,5 @@ export const History = thread("stopped");
 export const TelegramReadOnly = thread("stopped", "telegram");
 export const StreamingReply = thread("running");
 export const PermissionRequested = thread("awaiting_permission");
+export const Queued = thread("running", "web", true);
 export const FailedTurn = thread("failed");

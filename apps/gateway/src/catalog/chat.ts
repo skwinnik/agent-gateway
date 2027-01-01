@@ -57,7 +57,8 @@ export function chatFixture(
               tool: {
                 toolCallId: "tests",
                 title: "Run workspace tests",
-                command: "pnpm test",
+                command:
+                  "pnpm test apps/gateway/src/components/runtime-wizard.spec.ts apps/gateway/src/dashboard.spec.ts",
                 paths: [agent.workspace],
               },
               options: [

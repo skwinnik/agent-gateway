@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, MessageSquarePlus, Plus, Pencil, Trash2 } from "lucide-react";
 import { useStartChat } from "../hooks/use-start-chat";
+import { listLabels } from "./list-labels";
 import { AgentStatus, agentStatus } from "./agent-status";
 import { AgentDialog, type AgentAction } from "./agent-dialog";
 import { LoadFailure, TableSkeleton } from "./loading";
@@ -22,8 +23,18 @@ import {
   TableRow,
 } from "@agent-gateway/ui-kit";
 
-export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
+export function Agents({
+  daemons,
+  onCount,
+}: {
+  daemons: Daemon[] | undefined;
+  onCount?: (count?: number) => void;
+}) {
   const { data, failed, reload } = useResource(client.listAgents);
+  useEffect(() => {
+    onCount?.(data?.agents.length);
+    return () => onCount?.(undefined);
+  }, [data?.agents.length, onCount]);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("All");
   const { start, starting, error } = useStartChat(reload);
@@ -34,6 +45,7 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
     previous.current = daemons;
   }, [daemons, reload]);
   const hosts = new Map(daemons?.map((d) => [d.daemonId, d]));
+  const labels = listLabels(data?.agents.map((a) => [a.agentId, a.name]) ?? []);
   const search = query.trim().toLowerCase();
   const matches = data?.agents
     .map((agent) => {
@@ -43,31 +55,13 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
     .filter(
       ({ agent: a, host, readiness }) =>
         (status === "All" || status === readiness) &&
-        [a.name, a.agentId, a.daemonId, a.workspace, a.runtimeId, host?.name]
+        [labels.get(a.agentId), a.agentId, a.daemonId, a.workspace, a.runtimeId, host?.name]
           .join(" ")
           .toLowerCase()
           .includes(search),
     );
   return (
     <>
-      <div className="mb-7 flex items-center justify-between gap-2">
-        <div>
-          <h1 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight sm:text-[30px]">
-            Agents
-            {data && (
-              <span className="rounded-md bg-muted px-2 py-0.5 text-sm font-medium tracking-normal text-muted-foreground">
-                {data.agents.length}
-              </span>
-            )}
-          </h1>
-          <p className="mt-1.5 hidden text-sm text-muted-foreground sm:block">
-            Manage workspaces and start chats.
-          </p>
-        </div>
-        <Button size="lg" onClick={() => setAction({ kind: "add" })}>
-          <Plus /> Add agent
-        </Button>
-      </div>
       {action && (
         <AgentDialog
           action={
@@ -85,141 +79,139 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
         />
       )}
       {error && (
-        <Alert tone="danger" className="mb-4 text-sm">
+        <Alert tone="danger" className="mx-4 my-2 text-sm">
           {error}
         </Alert>
+      )}
+      {(data || failed) && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 py-2 sm:px-5">
+          {!!data?.agents.length && (
+            <SegmentedControl
+              variant="underline"
+              label="Agent status"
+              options={["All", "Ready", "Not ready", "Error"]}
+              value={status}
+              onChange={setStatus}
+            />
+          )}
+          <div className="flex flex-1 flex-wrap items-center justify-end gap-2 @max-2xl:basis-full">
+            {!!data?.agents.length && (
+              <SearchInput
+                className="min-w-36 flex-1 @2xl:max-w-56"
+                label="Search agents"
+                placeholder="Search agents"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            )}
+            <Button onClick={() => setAction({ kind: "add" })}>
+              <Plus /> Add agent
+            </Button>
+          </div>
+        </div>
       )}
       {failed ? (
         <LoadFailure retry={reload}>Could not load agents.</LoadFailure>
       ) : !data ? (
         <TableSkeleton label="agents" />
       ) : !data.agents.length ? (
-        <EmptyState
-          title="No agents yet"
-          icon={
-            <span className="mb-3 grid size-14 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-md shadow-blue-100">
-              <Bot className="size-7" />
-            </span>
-          }
-        >
+        <EmptyState title="No agents yet" icon={<Bot className="size-6 text-primary" />}>
           Add an agent with a configured runtime and a workspace on its daemon.
         </EmptyState>
       ) : (
-        <>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-            <SegmentedControl
-              label="Agent status"
-              className="max-w-full flex-wrap [&_button]:normal-case"
-              options={["All", "Ready", "Not ready", "Error"]}
-              value={status}
-              onChange={setStatus}
-            />
-            <SearchInput
-              className="w-full sm:w-60"
-              label="Search agents"
-              placeholder="Search agents"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-          <div className="@container overflow-hidden rounded-xl border shadow-xs">
-            <Table aria-label="Agents" className="table-fixed @max-4xl:block">
-              <TableHeader className="bg-slate-50 @max-4xl:sr-only [&_th]:px-4 [&_th]:text-xs [&_th]:text-muted-foreground">
-                <TableRow>
-                  <TableHead>Agent</TableHead>
-                  <TableHead>Environment</TableHead>
-                  <TableHead className="w-36">Status</TableHead>
-                  <TableHead className="w-20">Chats</TableHead>
-                  <TableHead className="w-32">
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className="@max-4xl:block">
-                {matches?.map(({ agent: a, host, readiness }) => (
-                  <TableRow
-                    key={a.agentId}
-                    className="@max-4xl:grid @max-4xl:grid-cols-2 @max-4xl:gap-y-2 @max-4xl:p-4 [&_td]:wrap-anywhere [&_td]:whitespace-normal @max-4xl:[&_td]:p-0 @4xl:[&_td]:p-4"
+        <Table aria-label="Agents" className="table-fixed @max-3xl:block">
+          <TableHeader className="@max-3xl:sr-only">
+            <TableRow>
+              <TableHead>Agent</TableHead>
+              <TableHead>Environment</TableHead>
+              <TableHead className="w-36">Status</TableHead>
+              <TableHead className="w-20">Chats</TableHead>
+              <TableHead className="w-36">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody className="@max-3xl:block">
+            {matches?.map(({ agent: a, host, readiness }) => (
+              <TableRow
+                key={a.agentId}
+                className="@max-3xl:grid @max-3xl:grid-cols-[minmax(0,1fr)_auto] @max-3xl:items-center @max-3xl:gap-x-2 @max-3xl:gap-y-1 @max-3xl:px-4 @max-3xl:py-2"
+              >
+                <TableCell className="@max-3xl:h-auto @max-3xl:p-0">
+                  <a
+                    href={agentLink(a.agentId)}
+                    className="font-medium hover:text-primary hover:underline"
                   >
-                    <TableCell className="col-span-2">
-                      <a
-                        href={agentLink(a.agentId)}
-                        className="font-medium hover:text-primary hover:underline"
-                      >
-                        {a.name}
-                      </a>
-                    </TableCell>
-                    <TableCell className="col-span-2">
-                      <div>{host?.name ?? "Daemon"}</div>
-                      <div className="mt-1 font-mono text-xs text-muted-foreground">
-                        {a.runtimeId} · {a.workspace}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <AgentStatus status={readiness} />
-                    </TableCell>
-                    <TableCell className="@max-4xl:text-right">
-                      <a
-                        className="font-medium text-primary hover:underline"
-                        href={chatLink(undefined, { agentId: a.agentId })}
-                      >
-                        {a.chatCount}
-                        <span className="@4xl:sr-only">
-                          {a.chatCount === 1 ? " chat" : " chats"}
-                        </span>
-                      </a>
-                    </TableCell>
-                    <TableCell className="col-span-2">
-                      <div className="flex items-center gap-1 @4xl:justify-end">
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label="New chat"
-                          title="New chat"
-                          aria-busy={starting === a.agentId}
-                          disabled={!a.available || !!starting}
-                          onClick={() => start(a.agentId)}
-                        >
-                          {starting === a.agentId ? (
-                            <LoaderCircle className="animate-spin" />
-                          ) : (
-                            <MessageSquarePlus />
-                          )}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label="Edit agent"
-                          title="Edit agent"
-                          onClick={() => setAction({ kind: "edit", agent: a })}
-                        >
-                          <Pencil />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className="text-muted-foreground hover:text-destructive"
-                          aria-label="Delete agent"
-                          title="Delete agent"
-                          onClick={() => setAction({ kind: "delete", agent: a })}
-                        >
-                          <Trash2 />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {!matches?.length && (
-                  <TableRow>
-                    <TableCell colSpan={5} className="h-36 text-center text-muted-foreground">
-                      No matching agents
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </>
+                    {labels.get(a.agentId)}
+                  </a>
+                </TableCell>
+                <TableCell className="col-span-2 @max-3xl:h-auto @max-3xl:p-0 @max-3xl:text-label">
+                  <div>{host?.name ?? "Daemon"}</div>
+                  <div className="font-mono text-xs text-muted-foreground">
+                    {a.runtimeId} · {a.workspace}
+                  </div>
+                </TableCell>
+                <TableCell className="@max-3xl:col-start-2 @max-3xl:row-start-1 @max-3xl:h-auto @max-3xl:p-0 @max-3xl:text-right">
+                  <AgentStatus status={readiness} />
+                </TableCell>
+                <TableCell className="@max-3xl:h-auto @max-3xl:p-0">
+                  <a
+                    className="font-medium text-primary hover:underline"
+                    href={chatLink(undefined, { agentId: a.agentId })}
+                  >
+                    {a.chatCount}
+                    <span className="@3xl:sr-only">{a.chatCount === 1 ? " chat" : " chats"}</span>
+                  </a>
+                </TableCell>
+                <TableCell className="@max-3xl:h-auto @max-3xl:p-0">
+                  <div className="flex items-center justify-end gap-1">
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="New chat"
+                      title="New chat"
+                      aria-busy={starting === a.agentId}
+                      disabled={!a.available || !!starting}
+                      onClick={() => start(a.agentId)}
+                    >
+                      {starting === a.agentId ? (
+                        <LoaderCircle className="animate-spin" />
+                      ) : (
+                        <MessageSquarePlus />
+                      )}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Edit agent"
+                      title="Edit agent"
+                      onClick={() => setAction({ kind: "edit", agent: a })}
+                    >
+                      <Pencil />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:text-destructive"
+                      aria-label="Delete agent"
+                      title="Delete agent"
+                      onClick={() => setAction({ kind: "delete", agent: a })}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+            {!matches?.length && (
+              <TableRow>
+                <TableCell colSpan={5} className="h-36 text-center text-muted-foreground">
+                  No matching agents
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
       )}
     </>
   );

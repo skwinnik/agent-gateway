@@ -46,7 +46,13 @@ The exception ends with the request. When Boris's queued request starts, he owns
 
 After you [register a bot](#connect-a-bot), you can save entries before creating an agent. The directory is shared by all Telegram bots on this gateway. Saving a person or location grants no access.
 
-1. Open **Gateways > Telegram > Users & Groups**. Choose **Add user**, **Add group** or **Add topic**. If you have several bots, select the one that should receive the command.
+Open **Users & Groups** from the sidebar.
+
+- With labels visible, use the arrow beside **Telegram** under **Gateways** to reveal **Users & Groups**. The **Telegram** label opens the bot list.
+- On the icon rail, select the Telegram paper plane and choose **Users & Groups** from the menu.
+- On a phone, choose **Toggle sidebar** and follow the labelled path.
+
+1. Choose **Add user**, **Add group** or **Add topic**. If you have several bots, select the one that should receive the command.
 2. Choose **Copy command**. Within five minutes, have the intended person send the command to the bot privately, or send the bot-addressed command in the exact group or forum topic. An idle bot listens temporarily for setup.
 3. Choose **Check for match**. Verify the name and ID. The first valid match stays fixed. If the wrong person used the command, cancel and start again.
 4. Choose **Save user**, **Save group** or **Save topic**. A topic also saves its parent group. Adding a group or topic does not add its members.
@@ -128,6 +134,8 @@ The first valid response wins. A resolution notice appears in the original conve
 
 ## Find settings again
 
-Open the sidebar on desktop or use **Toggle sidebar** on mobile. Choose **Gateways > Telegram**, then select the bot by username. Check the numeric ID on its detail page. Under **Connected agents**, follow the link for the intended agent to open its settings. Use the dropdowns to choose entries or start detection. Review saved identities under **Users & Groups**. For a new group or topic, select the audience separately.
+Choose **Telegram** in the sidebar or its icon menu. From **Users & Groups** or **Bot details**, choose **Telegram** in the header to return to the bot list.
+
+Select the bot by username and check its numeric ID and polling status. Under **Connected agents**, select the intended agent to open its connection settings. Review **Connection defaults**, **Private chats** and **Allowed chats**. For each new group or topic, select the audience separately. Choose **Save settings** at the bottom of the screen to apply your edits.
 
 Choose **Inherit** in a field or **Reset to inherit** for steering triggers to follow the parent again. Check the effective audience and save settings before running **Check readiness**. If the bot changed during your edit, choose **Discard edits** and review the saved rules again.

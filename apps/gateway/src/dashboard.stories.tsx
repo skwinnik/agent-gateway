@@ -12,6 +12,13 @@ function data() {
 export const Populated = page({ data });
 export const Empty = page({ data: () => ({}) });
 export const Loading = page({ data, backend: "Connecting" });
+export const Interrupted = page({
+  data,
+  backend: "Disconnected",
+  async prepare() {
+    await within(document.body).findByRole("table", { name: "Daemons" });
+  },
+});
 export const InitialFailure = page({ data, backend: "Disconnected" });
 
 async function openForm() {

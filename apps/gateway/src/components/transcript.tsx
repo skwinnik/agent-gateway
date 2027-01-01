@@ -51,7 +51,7 @@ function Entry({
   const content = message.content[0];
   return (
     <MessagePrimitive.Root
-      className={`flex min-w-0 flex-col gap-1.5 ${user ? "items-end" : "items-start"}`}
+      className={`flex min-w-0 flex-col gap-1 ${user ? "items-end" : "items-start"}`}
     >
       {turn?.freshContext && turn.userMessageId === message.id && user && (
         <div className="mb-4 flex w-full items-center gap-3 self-center text-xs font-medium text-secondary-foreground before:flex-1 before:border-t after:flex-1 after:border-t">
@@ -84,7 +84,9 @@ function Entry({
       </div>
       <div
         className={
-          user ? "max-w-[90%] rounded-2xl rounded-tr-sm bg-secondary px-4 py-2.5" : "max-w-full"
+          user
+            ? "max-w-[90%] rounded-lg rounded-tr-sm bg-secondary px-3 py-2 wrap-anywhere"
+            : "max-w-full"
         }
       >
         {content?.type === "text" && (
@@ -235,8 +237,8 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
   });
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b bg-muted/60 px-4 py-2 text-xs sm:px-6">
+      <ThreadPrimitive.Root className="flex min-h-48 min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b bg-muted/60 px-4 py-1.5 text-xs wrap-anywhere sm:px-5">
           <Server className="size-3.5 text-muted-foreground" />
           <span className="font-medium wrap-anywhere">{visible(daemonName)}</span>
           <span aria-hidden="true">/</span>
@@ -244,22 +246,20 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
           <code className="text-muted-foreground wrap-anywhere">{visible(workspace)}</code>
         </div>
         {audit && (
-          <div className="flex flex-wrap gap-2 border-b px-4 py-2 text-xs sm:px-6">
+          <div className="flex flex-wrap gap-2 border-b px-4 py-1.5 text-xs wrap-anywhere sm:px-5">
             <strong>@{audit.username}</strong> ·{" "}
             {audit.retired ? "Retired" : audit.active ? "Active route" : "Disabled"}
           </div>
         )}
-        <ThreadPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-6 px-5 py-6 sm:px-8">
+        <ThreadPrimitive.Viewport className="min-h-24 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 py-4 sm:px-5">
             {!chat.messages.length && (
               <div className="my-auto grid justify-items-center gap-2 text-center">
-                <span className="mb-2 grid size-14 place-items-center rounded-2xl bg-secondary text-primary">
-                  <Bot className="size-7" />
+                <span className="grid size-9 place-items-center rounded-md bg-secondary text-primary">
+                  <Bot className="size-5" />
                 </span>
-                <h3 className="text-xl font-semibold tracking-tight wrap-anywhere">
-                  {chat.agentName}
-                </h3>
-                <p className="max-w-72 leading-6 text-muted-foreground">
+                <h3 className="text-base font-medium wrap-anywhere">{chat.agentName}</h3>
+                <p className="max-w-72 text-muted-foreground">
                   {writable
                     ? "Send a message to start a live session in this workspace."
                     : "No messages in this chat."}
@@ -294,7 +294,7 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
                 {current.state === "awaiting_context" && (
                   <section
                     aria-label="Fresh context"
-                    className="grid gap-3 rounded-xl border bg-muted p-4"
+                    className="grid gap-2 rounded-md border bg-muted p-3"
                   >
                     <h3 className="font-semibold">Start with fresh context?</h3>
                     <p>
@@ -328,7 +328,7 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
           </Alert>
         )}
         {controls && (
-          <div className="mx-auto w-full max-w-3xl px-4 pb-4 sm:px-8">
+          <div className="mx-auto w-full max-w-3xl px-3 pb-3 sm:px-5">
             {!available && (
               <p className="mb-2 text-sm text-amber-900" role="status">
                 {disconnected
@@ -374,7 +374,7 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
                 </Button>
               )
             ) : (
-              <ComposerPrimitive.Root className="flex flex-wrap items-end gap-2 rounded-2xl border border-input bg-white p-2 shadow-xs focus-within:ring-2 focus-within:ring-ring/40">
+              <ComposerPrimitive.Root className="flex flex-wrap items-end gap-1 rounded-lg border border-input bg-background p-1.5 focus-within:ring-2 focus-within:ring-ring/40">
                 <MessageInput
                   afterDemo={chat.messages.at(-1)?.simulated === true}
                   enqueue={queueMode ? enqueue : undefined}
@@ -384,8 +384,8 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
                     type="button"
                     aria-label={stopping ? "Stopping…" : "Stop"}
                     title="Stop the agent. Stopping cannot undo earlier tool effects."
-                    size="icon-lg"
-                    className="rounded-xl"
+                    size="icon"
+
                     disabled={pending || stopping}
                     onClick={() => void control(() => client.cancelTurn(id, current.turnId))}
                   >
@@ -398,8 +398,8 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
                 ) : (
                   !queueMode && (
                     <ComposerPrimitive.Send asChild>
-                      <Button aria-label="Send message" size="icon-lg" className="rounded-xl">
-                        <ArrowUp className="size-5" />
+                      <Button aria-label="Send message" size="icon">
+                        <ArrowUp />
                       </Button>
                     </ComposerPrimitive.Send>
                   )

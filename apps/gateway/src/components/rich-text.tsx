@@ -11,6 +11,7 @@ export default memo(function RichText({ text }: { text: string }) {
         remarkPlugins={[remarkBreaks]}
         rehypePlugins={[rehypeHighlight]}
         components={{
+          h1: ({ children }) => <h3>{children}</h3>,
           a: ({ href, children }) => (
             <a target="_blank" rel="noreferrer" href={href}>
               {children}

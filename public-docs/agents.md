@@ -16,14 +16,16 @@ prompt. A live message can change files and consume paid provider resources.
 4. Enter an absolute **Workspace** such as `/srv/app`. The gateway checks
    path syntax and reads the runtime list. It never opens the directory,
    checks the program or launches it when saving an agent.
-5. Choose **Create agent**. Check **Environment** if names repeat.
+5. Choose **Create agent**. If names repeat, the list numbers them before
+   filtering. Check the daemon, runtime and workspace beside or below the name.
    Select the **New chat** icon (a speech bubble with a plus sign) to
    start a Web chat. Select the chat count to browse this agent's history.
    The count includes read-only and archived chats.
 
 If the host is offline, reconnect it before creating a binding. If it
 cannot list runtimes, [check the versions and proxy](daemon-setup.md#start-the-gateway).
-The **Status** filter uses the same labels as the agent page.
+Use the filters above the list to check readiness. Search by name, ID, daemon,
+runtime or workspace. Select **All** to clear the readiness filter.
 
 - **Ready** means the agent has a valid binding and the daemon reports online.
 - **Not ready** means the gateway has no online report for the daemon.
@@ -40,7 +42,9 @@ environment, search by agent ID or check the ID in the agent page URL.
 to open Chats filtered to this agent. Opening the agent doesn't start a
 chat or change access.
 
-Under **Configuration**, the **Basics** card shows the name, daemon,
+Select **Agents** in the header to return to the list.
+
+Under **Configuration**, **Basics** shows the name, daemon,
 runtime and workspace. You can bookmark either tab or a particular bot's settings.
 
 ## Rename or change the environment
@@ -64,7 +68,7 @@ makes affected agents unavailable. A temporary disconnect or a key change
 leaves chat access intact.
 
 1. Filter **Agents** by **Error**. Open the agent and choose **Configuration** then **Repair environment**.
-2. Choose **Rebind**. Select a connected daemon, a configured runtime and
+2. Choose **Rebind** in the edit dialog. Select a connected daemon, a configured runtime and
    the workspace. Review all three even if you recreated the same runtime ID.
 3. Choose **Rebind agent**, then **New chat**. Earlier chats remain read-only
    with their original environment details.
