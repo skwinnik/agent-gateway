@@ -8,7 +8,7 @@ Let operators connect several Telegram bots to agents and control who can start,
 
 ### Requirement: Manage independent Telegram bots
 
-**Gateways > Telegram** SHALL list bots by verified identity and polling status in a tree table. **Add bot** MUST require only a token. A new bot starts idle with no connections or grants. Account controls MUST be limited to credentials, shared checks, removal and the managed bot operations below. The page MUST link to connected agents and offer no bot-wide activation switch, agent picker or connection editor.
+**Gateways > Telegram** SHALL list bots by verified identity and polling status in a tree table. **Add bot** MUST group **Add by token** (only a token required) and **Create managed bot** in one menu. A new bot starts idle with no connections or grants. Account controls MUST be limited to credentials, shared checks, removal and the managed bot operations below. The page MUST link to connected agents and offer no bot-wide activation switch, agent picker or connection editor.
 
 #### Scenario: Connect two bots
 
@@ -20,8 +20,8 @@ Let operators connect several Telegram bots to agents and control who can start,
 #### Scenario: Follow a connection from a shared bot
 
 - **WHEN** an operator opens a bot serving Developer and DevOps
-- **THEN** the bot page lists both agents by name, distinguishes duplicate names and links to their respective connections without displaying IDs
-- **AND** choosing DevOps opens that bot on the DevOps **Integrations** tab without changing either connection
+- **THEN** the Agents tab lists both agents directly under the tabs, distinguishes duplicate names and links to their respective connections without displaying IDs
+- **AND** activating the DevOps row opens that bot on the DevOps **Integrations** tab without changing either connection
 - **AND** the bot page offers no controls for connecting, editing, toggling or disconnecting individual agents
 
 #### Scenario: Warn about delivery limitations
@@ -30,22 +30,46 @@ Let operators connect several Telegram bots to agents and control who can start,
 - **THEN** settings show the bot's private topic support and warn when Telegram privacy or membership may prevent delivery of the requested messages
 - **AND** an operator can see when Steer falls back to Queue
 
+#### Scenario: Choose a registration method
+
+- **WHEN** an operator opens the empty or populated Telegram list
+- **THEN** the toolbar shows only **Add bot** without a setup paragraph or separate creation button
+- **AND** opening its menu offers token verification and managed creation
+- **AND** while a ready manager is missing or management data is unavailable, the managed option is disabled with a brief explanation inside the menu and token registration remains available
+
+#### Scenario: Inspect connected agents
+
+- **WHEN** a bot has saved connections, including a disabled one
+- **THEN** each current agent row shows only the agent icon, disambiguated name and the same readiness as the Agents list in `domain/gateway-agents`
+- **AND** hovering over, focusing or tapping **Error** or **Not ready** shows the same cause and recovery guidance as the Agents list without opening the connection
+- **AND** clicking the rest of the row, including **Ready**, or activating the name by keyboard opens the corresponding agent and bot connection
+- **AND** the tab omits the duplicate **Connected agents** heading, the idle setup instruction and management actions
+- **AND** a retained connection for a deleted agent keeps its **Deleted agent** label and cleanup link
+
+#### Scenario: Choose an agent when none are connected
+
+- **WHEN** the bot has no connected agents
+- **THEN** the empty state links to the agent list and explains that the operator can choose an agent to connect to this bot
+- **AND** the instruction avoids tab names, button labels and step-by-step menu paths
+
 ### Requirement: Inspect bots by manager
 
-The **Gateways > Telegram** table SHALL show each registered bot once, with **Bot**, **Status**, **Polling**, **Management** and **Agents** columns. Standalone bots and managers with no parent belong at the top level. Each managed bot MUST appear under its immediate manager, including when it manages other bots. Branches SHALL start expanded and support keyboard operation at any depth.
+The **Gateways > Telegram** table SHALL show each registered bot once, with **Bot**, **Status**, **Polling**, **Management** and **Agents** columns. Standalone bots and managers with no parent belong at the top level. Each managed bot MUST appear under its immediate manager, including when it manages other bots. Branches SHALL start expanded and support keyboard operation at any depth. The **Status** column MUST carry any collapsed branch attention count.
 
 #### Scenario: Trace a nested manager
 
 - **WHEN** Studio manages Team, Team manages Ops and Support has no manager
 - **THEN** Studio and Support are the roots, Team appears under Studio and Ops appears under Team
 - **AND** each row shows the verified username linked to the account and its connected agent names or an empty state
+- **AND** usernames have no decorative Telegram icon and the hierarchy retains its disclosure arrows and indentation
 - **AND** expanding or collapsing a branch leaves the operator on the list and preserves the other branches across refreshes
 
 #### Scenario: Find issues inside a collapsed branch
 
-- **WHEN** a collapsed branch contains a bot needing both connection review and token recovery and a request awaiting review
-- **THEN** its manager shows two hidden rows needing attention, including those under nested managers
+- **WHEN** a collapsed branch contains one bot with a polling failure and a connection review, plus one registration request awaiting review
+- **THEN** its manager shows **2 need attention** in **Status** beside its own status, counting distinct hidden rows including those under nested managers
 - **AND** the count updates on refresh without changing the manager's own status or expanding the branch
+- **AND** expanding the branch removes that summary from the manager and the **Bot** cell never contains it
 
 #### Scenario: Disable and then remove a manager
 
@@ -55,20 +79,29 @@ The **Gateways > Telegram** table SHALL show each registered bot once, with **Bo
 
 ### Requirement: Explain each bot's status in the list
 
-Each bot row SHALL show its own operating status and any action needed in text. Ordinary polling and readiness to manage other bots MUST remain separately visible. An unavailable manager MUST NOT make a working child appear offline. **Ready** for ordinary polling MUST NOT imply that an agent, audience or delivery check passed.
+Each bot row SHALL show text badges for its own operating status and separate review states. The corresponding badge tooltips MUST contain diagnostic explanations and next steps in place of inline descriptions. Ordinary polling and readiness to manage other bots MUST remain separately visible. An unavailable manager MUST NOT make a working child appear offline. **Ready** for ordinary polling MUST NOT imply that an agent, audience or delivery check passed.
 
 #### Scenario: Distinguish polling from management
 
 - **WHEN** an idle manager is ready to register bots and its child is polling normally
 - **THEN** the manager shows **Idle** for ordinary work and **Ready** for management, and the child shows **Ready** with **Polling**
-- **AND** if management fails, the manager shows the error and reason while the child retains its own status
+- **AND** if management fails, the **Management** cell shows **Error** and its tooltip gives the reason while the child retains its own status
 
 #### Scenario: Identify a bot that needs intervention
 
-- **WHEN** polling fails or a token needs recovery
-- **THEN** the affected row shows **Not ready** and the reason, including **Token recovery** when required
-- **AND** a reported user change shows **Review connections** on the registered bot even if token recovery is also required
+- **WHEN** polling fails, including when a rejected credential cannot be synchronized
+- **THEN** the affected row shows **Not ready** and its tooltip explains the problem without directing the operator to **Recover token**
+- **AND** a reported user change still shows **Review connections** on the registered bot
 - **AND** the row continues to show the actual polling state, including **Idle** for paused connections and **Connecting** during startup
+
+#### Scenario: Inspect overlapping diagnostics
+
+- **WHEN** a managed bot has a polling diagnostic and requires connection review
+- **THEN** the **Not ready** tooltip explains the diagnostic while **Review connections** remains visible
+- **AND** hover, keyboard focus or a tap on a diagnostic badge reveals the associated details without navigating or changing any bot
+- **AND** closing the tooltip leaves the status, polling state and branch unchanged
+- **AND** the row contributes once to hidden attention counts and successful synchronization cannot dismiss a connection review
+- **AND** no **Token recovery** badge, hint or count remains and an unconfirmed rotation alone does not make a working bot appear offline
 
 ### Requirement: Follow registration in the manager's branch
 
@@ -89,13 +122,13 @@ The table SHALL show each live registration request as a distinct **Request** ro
 
 ### Requirement: Choose a manager explicitly
 
-On **Gateways > Telegram**, an operator SHALL be able to enable or disable **Bot Management Mode** for a registered bot, see its management status separately from ordinary polling and identify the bots it manages. Explain that the manager can obtain and revoke their tokens. This role MUST grant no gateway administration through Telegram and MUST leave the bot's own agent connections unchanged.
+On **Gateways > Telegram**, a registered bot's Configure tab SHALL offer one **Bot Management Mode** switch for the saved setting. Operators MUST be able to distinguish management readiness from ordinary polling and identify the bots it manages. Explain that the manager can obtain and revoke their tokens. This role MUST grant no gateway administration through Telegram and MUST leave the bot's own agent connections unchanged.
 
 #### Scenario: Start with a single token
 
 - **WHEN** an operator registers the first bot or upgrades a gateway with existing bots
 - **THEN** no bot becomes a gateway manager automatically, even if it supports management in Telegram
-- **AND** the operator can still add a bot by token and can see how to enable a manager before using **Create managed bot**
+- **AND** the operator can still add a bot by token and can see the manager prerequisite inside **Add bot** before using **Create managed bot**
 
 #### Scenario: Enable a manager without an agent
 
@@ -104,9 +137,23 @@ On **Gateways > Telegram**, an operator SHALL be able to enable or disable **Bot
 - **AND** nobody can list gateway agents, configure connections or authorize registration by messaging it
 - **AND** a failure to verify the mode shows a remedy and leaves manual registration available
 
+#### Scenario: Review a management change
+
+- **WHEN** the operator activates the management switch
+- **THEN** the dashboard opens confirmation with the token authority for enablement or the effects and affected bots for disablement
+- **AND** the switch shows the saved setting throughout review and there is no separate on/off badge or enable/disable button
+- **AND** cancelling leaves the bot unchanged and a confirmed change applies only to the reviewed account and revision
+
+#### Scenario: Distinguish management health from the saved setting
+
+- **WHEN** the saved mode is enabled but management is connecting or has failed
+- **THEN** the switch stays on and management health remains identifiable separately
+- **AND** the operator can inspect a failure and retry management without changing ordinary connections
+- **AND** the dashboard blocks changes based on a mismatched account revision
+
 ### Requirement: Review a new bot before registration
 
-Operators SHALL be able to start **Create managed bot** from **Gateways > Telegram** or an available agent's **Integrations > Connect > Telegram bot**. Choose a manager and request a name and username. Offer a link to Telegram's creation form. After the user confirms in Telegram, the operator MUST review the observed bot and creator before registering it. Neither the creator nor the manager's audience acquires access.
+Operators SHALL be able to start **Create managed bot** from **Gateways > Telegram > Add bot** or an available agent's **Integrations > Connect > Telegram bot**. Choose a manager and request a name and username. Offer a link to Telegram's creation form. After the user confirms in Telegram, the operator MUST review the observed bot and creator before registering it. Neither the creator nor the manager's audience acquires access.
 
 #### Scenario: Create from a selected agent
 
@@ -117,7 +164,7 @@ Operators SHALL be able to start **Create managed bot** from **Gateways > Telegr
 
 #### Scenario: Create before configuring agents
 
-- **WHEN** the operator starts on the Telegram page and a user accepts the creation link
+- **WHEN** the operator selects **Add bot > Create managed bot** with a ready manager and a user accepts the creation link
 - **THEN** the operator can compare the actual username, numeric bot ID and creator's name and numeric ID with the intended identities
 - **AND** registration requires no agent and shows the verified bot and its manager on success
 
@@ -130,13 +177,40 @@ Operators SHALL be able to start **Create managed bot** from **Gateways > Telegr
 
 ### Requirement: Maintain managed credentials independently
 
-Operators SHALL be able to rotate a managed bot's token with explicit confirmation and recover the current token through its manager without displaying it. The dashboard MUST distinguish recovery from revocation and explain the effects of disabling a manager or removing an account. Ordinary token replacement for the same bot MUST remain available.
+The dashboard SHALL select credential actions by the bot's immediate manager relationship. Only **Rotate token** is offered for a linked bot. It MUST require explicit confirmation of revocation, with no disclosure of credentials. For accounts without a parent, the manual replacement button beside **Bot token** MUST read **Change**. The dashboard MUST explain the effects of disabling a manager or removing an account.
+
+#### Scenario: Choose the action at any depth
+
+- **WHEN** Studio manages Team and Team manages Ops
+- **THEN** Studio's **Configure** tab offers only **Change** under **Bot token** and selecting it opens the **Change token** dialog
+- **AND** Team and Ops offer only **Rotate token** on **Configure** and on the corresponding agent **Integrations** cards
+- **AND** neither linked account offers manual entry, **Recover token**, a recovery dialog or a link to manual replacement
+
+#### Scenario: Wait for an authoritative relationship
+
+- **WHEN** the management summary is loading, missing, stale or failed
+- **THEN** the operator cannot submit a credential change based on an assumed root or a stale dialog
+- **AND** a failed read offers a retry and leaves existing connections and token registration available
+
+#### Scenario: Confirm revocation
+
+- **WHEN** an operator selects **Rotate token** for a linked bot with a ready manager
+- **THEN** the confirmation identifies that bot and warns that other clients using the current token will lose access immediately
+- **AND** cancelling leaves the token untouched and repeated clicks while pending submit only once
+- **AND** the dashboard reports success only for a confirmed rotation under `system/telegram-management-api`
 
 #### Scenario: Recover after a lost response
 
-- **WHEN** Telegram may have revoked the old token and the gateway cannot confirm the replacement
-- **THEN** the operator sees an uncertain outcome and can recover the current token without revoking another one
-- **AND** successful same-bot recovery preserves connections, assignments and eligible history
+- **WHEN** Telegram may have revoked the old token and the gateway or dashboard cannot confirm the result
+- **THEN** the initiating view reports an unconfirmed outcome and can explicitly confirm another rotation after refreshing current state
+- **AND** the warning explains that another rotation revokes the then-current token
+- **AND** automatic synchronization under `system/telegram-delivery` preserves connections, assignments and eligible history and never reports rotation success
+
+#### Scenario: Lose access to the manager
+
+- **WHEN** the immediate manager is off, connecting or unavailable while the link remains
+- **THEN** **Rotate token** is disabled on both surfaces with guidance to restore the manager
+- **AND** a working child can keep using its own token and no manual fallback appears
 
 #### Scenario: Stop using a manager
 
@@ -144,6 +218,7 @@ Operators SHALL be able to rotate a managed bot's token with explicit confirmati
 - **THEN** the operator sees the affected managed bots before confirmation and loses the corresponding manager actions
 - **AND** the other accounts retain their own credentials, connections and history, and can continue using valid tokens
 - **AND** removing a managed account removes its local credentials and connections without deleting the Telegram bot or affecting siblings
+- **AND** disabling preserves the links while removing the manager makes **Change** available to its direct children once their unlinked state is known
 
 ### Requirement: Check readiness before use
 
@@ -476,7 +551,7 @@ Connection settings SHALL use dropdowns for private users, selected group and to
 
 ### Requirement: Manage connections independently
 
-A bot SHALL support multiple agents and an agent multiple bots, with one connection per pair. Under **Integrations** in `domain/gateway-agents`, **Connect > Telegram bot** MUST keep the available agent fixed and offer registered bots without an existing connection to it. Each connection starts disabled with no grants. Operators MUST be able to inspect, edit, enable, disable and disconnect it there. Access and behavior settings inherit only within that connection.
+A bot SHALL support multiple agents and an agent multiple bots, with one connection per pair. Under **Integrations** in `domain/gateway-agents`, **Connect > Telegram bot** MUST keep the available agent fixed and offer registered bots without an existing connection to it. Each connection starts disabled with no grants. Each pair MUST offer inspection, editing, disconnection and a switch to review turning it on or off. Access and behavior settings inherit only within that connection.
 
 #### Scenario: Choose the first bot
 
@@ -491,7 +566,7 @@ A bot SHALL support multiple agents and an agent multiple bots, with one connect
 - **THEN** that bot remains selectable on DevOps and cannot be connected twice to Developer
 - **AND** each agent's card identifies the bot, its polling status, the connection's enabled state, assigned users and group or topic coverage
 - **AND** opening Settings identifies both endpoints and lets the operator set users, groups, topics, response conditions, Queue or Steer and approval rights without an agent selector
-- **AND** before confirming **Enable**, the operator sees the agent, effective audience and topic exceptions, including reservations held by disabled connections
+- **AND** before confirming enablement, the operator sees the agent, effective audience and topic exceptions, including reservations held by disabled connections
 
 #### Scenario: Enable the first connection
 
@@ -518,3 +593,17 @@ A bot SHALL support multiple agents and an agent multiple bots, with one connect
 - **THEN** the bot returns to idle and accepts no ordinary requests, even from previously allowed users
 - **AND** each connection keeps its settings and reservations
 - **AND** enabling one connection again leaves the others disabled
+
+#### Scenario: Switch one connection during review
+
+- **WHEN** the operator activates the switch for one agent and bot
+- **THEN** the existing review opens for that pair and the switch continues to show its saved value
+- **AND** the connection has no separate enabled badge or enable/disable button and its bot polling status stays visible
+- **AND** cancellation sends no change, stale review cannot authorize a change and a failed save never presents an unconfirmed state as saved
+- **AND** confirmation applies once to the reviewed pair without changing another pair
+
+#### Scenario: Keep disabled and retained connections safe
+
+- **WHEN** the agent is unavailable or deleted
+- **THEN** an inactive connection cannot be enabled
+- **AND** an enabled connection can still be disabled with confirmation and a retained connection can be disconnected after review

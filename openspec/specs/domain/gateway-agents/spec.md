@@ -8,12 +8,12 @@ Let operators configure reusable gateway agents and change their environments wi
 
 ### Requirement: Manage agents from the dashboard
 
-The dashboard SHALL keep Daemons as its landing page and provide separate Agents and Chats navigation alongside the API reference. The Agents table MUST identify each agent, its daemon, runtime, workspace, availability and chat count. It MUST support search, status filtering and actions to edit, delete, start a chat and view that agent's chats. Selecting an agent's name MUST open its detail page by ID.
+The dashboard SHALL open on Daemons and offer separate Agents, Chats and API reference links. The Agents table MUST show each agent, daemon, runtime, availability and chat count. It MUST support search, including by hidden workspace path, status filtering and actions to edit, delete, start a chat and view that agent's chats. Selecting the name or a passive part of the row MUST open that agent's details by ID.
 
 #### Scenario: Find a specific assistant
 
 - **WHEN** an operator filters Agents by readiness and searches for a name
-- **THEN** matching rows show names and environments without displaying agent IDs
+- **THEN** matching rows show agent names and only the daemon and runtime in **Environment**, without displaying agent IDs or workspace paths
 - **AND** searching by agent ID selects the matching row even when names repeat
 - **AND** the filter and single-line badges distinguish a valid binding on an online daemon (**Ready**), a valid binding without an online daemon (**Not ready**) and a lost binding (**Error**)
 - **AND** choosing a chat count opens Chats filtered to the selected agent, with archived chats accessible under the same filter
@@ -28,6 +28,27 @@ The dashboard SHALL keep Daemons as its landing page and provide separate Agents
 - **WHEN** an operator selects the second agent's name
 - **THEN** its header shows the selected agent's name, readiness, daemon and runtime without the agent ID
 - **AND** the chat count, New chat and delete actions target only that agent
+
+#### Scenario: Open an agent from a compact row
+
+- **WHEN** an operator views the Agents table on desktop or mobile
+- **THEN** each name has an agent icon in the position reserved for an avatar
+- **AND** selecting the icon, environment, **Ready** badge or row whitespace opens the same agent as activating its name by keyboard
+- **AND** two matching names remain distinguishable and lead to different IDs
+
+#### Scenario: Inspect agent readiness
+
+- **WHEN** an operator hovers over, focuses or taps a status other than **Ready** in the Agents table or agent header
+- **THEN** a tooltip explains the cause and the next step without navigating or changing the filter
+- **AND** **Not ready** distinguishes an offline daemon, a pending first connection and an unknown daemon state
+- **AND** **Error** identifies the missing binding and directs the operator to repair it
+- **AND** **Ready** has no tooltip or separate keyboard stop
+
+#### Scenario: Use a row action independently
+
+- **WHEN** the operator selects the chat count, New chat, Edit, Delete or another interactive target inside a row
+- **THEN** only that target's action can run and the agent detail page does not open
+- **AND** pressing a disabled control does nothing
 
 ### Requirement: Choose an agent's environment
 
@@ -83,7 +104,7 @@ Confirmed deletion of the bound daemon or loss of the runtime as defined by `sys
 
 ### Requirement: Delete an agent and retain history
 
-The dashboard SHALL ask for confirmation with the selected agent and affected chat count. Deletion MUST remove the agent from management and new chat choices, retain its last name for audit and make all its chats permanently read-only. Other agents sharing the runtime MUST remain unaffected.
+The dashboard SHALL ask for confirmation with the selected agent, affected chat count and a concise explanation of the effect on new chats and history. Deletion MUST remove the agent from management and new chat choices, retain its last name for audit and make all its chats permanently read-only. Other agents sharing the runtime MUST remain unaffected.
 
 #### Scenario: Retire an agent with archived chats
 
@@ -96,9 +117,16 @@ The dashboard SHALL ask for confirmation with the selected agent and affected ch
 - **WHEN** the operator dismisses confirmation
 - **THEN** the agent and its chats remain unchanged
 
+#### Scenario: Review the consequences of deletion
+
+- **WHEN** the operator starts deletion from the list or agent details
+- **THEN** the confirmation identifies the agent by name and ID, explains that new chats will be unavailable and history will remain, and shows how many chats will permanently become read-only
+- **AND** the description omits the Telegram assignment explanation
+- **AND** retained connections still follow `domain/telegram-gateway`
+
 ### Requirement: Configure an agent from its detail page
 
-An agent's page SHALL open **Integrations** by default and offer **Configuration** alongside it. Each tab MUST have a link that restores the selected agent and tab on reload. **Integrations** MUST show that agent's connections as defined in `domain/telegram-gateway` across the available width. **Configuration** MUST show the agent’s name, daemon, runtime and workspace together under **Basics** with an **Edit** action.
+An agent's page SHALL open **Integrations** by default and offer **Configuration** alongside it. Each tab MUST have a link that restores the selected agent and tab on reload. Both panels MUST use the full available content width. **Integrations** MUST show that agent's connections as defined in `domain/telegram-gateway` without repeating the tab title. **Configuration** MUST show the agent’s name, daemon, runtime and workspace together under **Basics** with an **Edit** action.
 
 #### Scenario: Review an agent's integrations and chats
 
@@ -130,4 +158,24 @@ An agent's page SHALL open **Integrations** by default and offer **Configuration
 
 - **WHEN** an operator opens an agent that lost its runtime or daemon
 - **THEN** its configuration, binding repair action, existing connections and chat history remain accessible
+- **AND** hovering over, focusing or tapping **Error** in the agent header on either tab explains the loss and how to repair it through **Configuration**, **Edit** and **Rebind**
+- **AND** **Configuration** omits the separate binding warning above **Basics**
+- **AND** **Basics** shows a dot beside each daemon and runtime value, with status text in tooltips accessible by hover, keyboard focus and tap
+- **AND** a removed runtime reports **Removed** while the daemon retains its own status
+- **AND** a deleted daemon reports **Deleted** and the runtime reports **Unavailable**
 - **AND** starting a chat and connecting a new bot remain unavailable until the binding is repaired
+
+#### Scenario: Distinguish an offline daemon from a lost binding
+
+- **WHEN** an operator opens **Configuration** with a valid binding
+- **THEN** the daemon tooltip in **Basics** shows its reported state or **Unknown** if no matching snapshot is available
+- **AND** the runtime tooltip shows **Bound** even while the daemon is offline
+- **AND** the runtime status describes the saved binding without implying that the program passed a compatibility check
+
+#### Scenario: Align both tab panels
+
+- **WHEN** an operator opens Integrations on a wide screen and then switches to Configuration
+- **THEN** both panels align with the left and right content edges of the tab bar
+- **AND** Connect aligns with the right edge when displayed and the empty integration message is centered across the panel
+- **AND** populated connections and the Basics section use the same available width
+- **AND** narrowing the page keeps the controls reachable and long workspace paths readable
