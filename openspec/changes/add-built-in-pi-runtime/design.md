@@ -1,0 +1,98 @@
+# Design
+
+## Context
+
+The daemon launches one ACP process per active conversation. Its pool checks the launch definition on every turn, reuses warm processes and prefers resume to load. Gateway stores a conversation's environment when Web or Telegram creates it. Today both agent inputs and the WSS session protocol are strict, the runtime list describes only editable entries, and a complete list can permanently invalidate a missing binding. See [the proposal](proposal.md) for user outcomes.
+
+## Goals / Non-Goals
+
+**Goals**
+
+- Use one session lifecycle for bundled and external processes. Keep instruction delivery independent of provider credentials.
+- Keep the npm archive self-contained for offline installation, both image architectures and services that outlive the npx cache.
+- Keep the distinction between permanent binding loss, temporary configuration errors and an unavailable session.
+
+**Non-Goals**
+
+- No general-purpose secret delivery to external programs. No changes to host login, MCP grants, managed memory, skills or channel routing.
+- No inference relay, host allowlist, automatic key selection, provider failover or new public runtime package.
+
+## Decisions
+
+### 1. Package a private ACP executable with the daemon
+
+Build `apps/runtime-pi` as a private TypeScript workspace app with `vp pack`. Declare the workspace build edge from the daemon. Include a self-contained `dist/runtimes/pi/` entry, assets and notices alongside the daemon entry in its existing archive. The root build must populate this tree because release packing skips lifecycle scripts. Docker already unpacks this archive. Resolve the child from the running distribution with `process.execPath` and absolute paths. The development launcher runs the checkout's TypeScript through the existing Vite+ loader without a prior build.
+
+A single daemon bundle would tie unrelated CLI startup to Pi's module graph and asset paths. A Registry recipe would require a download or a preinstalled Pi. Keep the existing daemon CLI as the public entry and use the sibling executable over stdio. Validate the built tree early against an empty home and offline package cache, including dynamically loaded provider code and package metadata. Record size and cold start on both target architectures.
+
+Stage a complete immutable installation under the account's private bin directory, check required files and switch the service to it only after staging succeeds. Keep the old tree until startup succeeds. Update `setup`'s existing online fast path to compare distribution identity and completeness. Test both launchd and systemd service paths after removing the original package.
+
+### 2. Separate built-in identity from executable discovery
+
+Reserve `builtin:pi` for reads, checks, bindings and execution. The colon is outside the current editable ID grammar. Keep the existing validator for custom IDs, discovery and `runtimes.json`. Resolve a discriminated built-in descriptor before command resolution and merge it into the effective list. Never synthesize a writable launch definition or infer identity from a name, command or ACP advertisement. Preserve external revision checks and the failure behavior of malformed files.
+
+Return the daemon's private absolute Pi workspace root in the built-in descriptor. Gateway derives a stable path under that root from the agent UUID when saving the binding. Pi launch validates the root, ownership and path components and creates the private directory on first use. This retains absolute paths in agent records and chat snapshots without a workspace picker. External programs keep their current workspace contract. Keep session files separate under the selected daemon's private state directory, including container volumes and worktrees. Never resolve a session by choosing the most recent file in a workspace.
+
+Use a stable logical Pi identity and session format generation for binding evidence. Keep installation paths, provider settings, secrets and build versions out of this evidence. Cache built-in check results by build identity separately. This permits compatible upgrades and key rotation without invalidating chats.
+
+### 3. Manage providers and bind named keys in Gateway
+
+Use management resources under `/api/v1/providers` and nested `/{providerId}/keys`, with public schemas and the existing access checks. Store provider metadata, encrypted header values and named key rows with stable IDs. Factor the owner-only vault used by Telegram into a reusable helper with a separate `providers.key`, binding ciphertext to its purpose, record and generation. Keep existing Telegram ciphertext readable. Only explicit writes supply secrets. Reads expose IDs, names, header names and presence. Editing preserves unchanged values by reference, and replacing a value never requires revealing it.
+
+Use one OpenAI-compatible Chat Completions endpoint per provider. Enter the model ID as text so setup also works when only the daemon can reach the endpoint. Support Bearer, X-API-Key, a custom key header with optional literal prefix and no key. Additional headers are independent and may carry reverse proxy credentials. Reject duplicate names including generated auth, routing or framing overrides, control characters and invalid URLs. Prevent redirect forwarding and require fresh secret entry when retargeting the base URL. A simple URL edit must never redirect stored keys to another endpoint.
+
+A Pi binding selects `{providerId, keyId, model}`, with a null key only for no-key auth. Validate membership and references transactionally. Referenced providers and keys cannot be removed. Validate dependent agents before changing authentication. External agents have no such selection. Resolve the active selection for each turn. In-flight requests finish with their original settings. Model or key edits take effect on the next turn without changing the environment revision. Secret versions remain independent of agent and instruction revisions.
+
+### 4. Negotiate extensions and deliver credentials only to Pi
+
+Add `agent-gateway.v1.sessions.assistants` ahead of the existing steering variant on registration. Include steering, runtime management and sessions. Retain the prior offers and base enrollment. Gate new runtime summaries and strict session frames on negotiation. Keep legacy remote lists in the old shape and use an explicit version for the local runtime socket so old clients cannot misparse new replies. A legacy listing is authoritative only for external definitions. Scope reconciliation in `Bindings.list` accordingly. Reject admission for an unsupported turn before saving a user message or dispatching secrets. Never omit required instructions to make a turn fit an old peer.
+
+For upgraded peers, extend `sessions.start` with the chat's instruction snapshot and a Pi-only launch payload. Build the latter just before dispatch in the coordinator, outside the generic turn projection also used by steering and reconciliation. Use the existing owner, generation, instance, conversation, environment and turn checks. Validate encoded sizes against the 256 KiB frame before sending. Bound provider settings and instruction text explicitly and allow larger agent/provider management bodies than the current 4 KiB default only on those routes.
+
+```text
+Gateway -- authenticated WSS --> daemon -- private child pipe --> Pi
+                                  daemon <-- ACP stdio --------> Pi
+                                                                 |
+                                                                 +--> provider
+```
+
+Resolve only the chosen credential and provider headers. Separate secrets from retained start data, progress buffers, deduplication records, checks and binding fingerprints. Pass them to the verified bundled entry over an inherited one-way pipe, never via ACP prompt data, command arguments, process-wide environment or files. Discard setup material after handoff or a failed attempt. If context is lost, resolve it again for the authorized Pi-only `sessions.continue` payload. The child uses in-memory auth. No new network listener is required.
+
+Compare a non-secret version of the resolved selection, endpoint, headers and key before warm reuse. On change, retire the idle process and recover the same session with the new configuration. Never reuse stale credentials after a failed refresh. No provider traffic crosses Gateway. An external program claiming the same ACP name receives no bootstrap channel.
+
+### 5. Constrain the Pi process
+
+Use the unmodified [Pi SDK](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/sdk.md) with an explicit model, isolated settings, session manager and empty resource loader. Adapt only session, stream, cancellation and replay code from [pi-acp 0.3.6](https://github.com/wenzewoo/pi-acp/tree/v0.3.6). Port it to the workspace ACP SDK and retain Apache-2.0, upstream NOTICE including OpenMA, attribution and change markers. The upstream CLI resolves an existing installation and registers extra tools.
+
+Disable local and discovered tools, extensions, templates, project instructions, slash handlers and automatic title calls. Use a minimal assistant default for Append and no-instruction sessions. For Replace enforce the exact system text at the final model context transformation, including after compaction. Test captured requests rather than relying on a prompt prefix. Keep ACP stdout protocol-only. Use an explicit request adapter to set the final literal headers and suppress SDK default authorization in non-Bearer modes. Never interpret Pi configuration expressions such as `!command` or `$NAME` in Gateway values. Disable ambient credential lookup and redirects. Keep credentials and provider headers out of Pi's serialized model and session records.
+
+### 6. Freeze instructions at conversation creation
+
+Add optional `instructions: {text, mode}` to agents and a private copy to conversations. Store the copy, including absence, in the same transaction as `History.createConversation`. Both Web and Telegram reach this path. Never join to current instructions when starting or restoring a turn. Existing conversations start with no instructions. A fresh context in the same conversation keeps the copy. Telegram `/new` causes the next admitted message to create a different conversation.
+
+Use a shared negotiation function for runtime checks and live initialization. Preserve verified support in the last successful check for the matching definition. Show unknown for missing, failed or stale checks and offer an explicit Check. Opening a form never launches a program. Default to Append. Map the UI label Replace to ACP `override`. Treat context delivery as a derived behavior, with no third selectable mode. Store the default Append preference when the selector is hidden. Recover a context-only session without adding either a new prefix or a native system prompt even if the program later gains capabilities.
+
+| Live ACP advertisement                                                | Delivery for nonempty instructions                                                         |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `sessionCapabilities.systemPrompt.mode.override` present and non-null | Send the selected mode on new, resume and load.                                            |
+| `systemPrompt` present without override                               | Allow Append. Disable Replace and fail before prompting if a saved Replace is unsupported. |
+| Missing or null `systemPrompt`                                        | Omit that field. Prepend a separate text block once to the first prompt after new.         |
+
+Track whether setup actually created a new session. Prefix only the first dispatched `session/prompt` of that session, including a confirmed replacement. Keep the original text or attributed Telegram input as the second block. Never prefix warm prompts, steering, resume or load. Preserve delivery metadata with the session binding so recovery cannot silently switch a previously native prompt to an unsupported mode or duplicate a context prefix. Fail safely on incompatible recovery without automatic replacement or retry. A failed initialization is distinct from a successful handshake advertising no prompt support. See [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup#system-prompt).
+
+### 7. Fit the existing dashboard
+
+Expose Providers as a management destination. Use the existing agent dialogs and Configuration tab for Pi settings and optional instructions. Use UI Kit Select, Textarea, Input and action menus with the existing responsive navigation. Clear stale selections when the daemon, runtime or provider changes. Show a short explanation of context delivery only where applicable. Keep the current environment warning exclusively for real binding moves. Exclude instructions from transcript, chat details and change notices.
+
+## Risks / Trade-offs
+
+- A trusted daemon can read the selected key in memory. Document this boundary and protect management access. A process boundary alone provides no host sandbox.
+- A provider may echo credentials in errors. Return safe failure codes and verify redaction with sentinel secrets in persisted files, API responses, logs and process diagnostics.
+- External runtimes control context retention and compaction. A fallback text block has user-level precedence and may disappear during compaction. Never reinsert it on recovery.
+- Pi dependencies and assets can increase size and startup time. Exercise a real packaged session against a deterministic local endpoint before publication and enforce existing setup deadlines.
+
+## Migration Plan
+
+1. Back up the stopped database and matching secret files. Add provider tables and nullable agent, conversation and session metadata. Preserve all IDs, existing bindings, checks, messages and Telegram routes.
+2. Allow the new WSS variant through proxies and roll out Gateway and daemons in either order. Enable new behavior per negotiated connection. Verify clean and upgraded service installs and an external turn across versions.
+3. For rollback, stop new Pi work and retain the new database, key and daemon state together. Roll back daemons first. Older peers keep ordinary external turns. Restore the matching pre-upgrade Gateway backup only after reconciling later activity and Telegram receipts to avoid lost updates or repeated delivery.

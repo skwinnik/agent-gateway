@@ -1,0 +1,56 @@
+# Tasks
+
+## 1. Negotiate the extended protocol
+
+- [ ] 1.1 Add TypeScript schemas in `packages/protocol` for the assistants variant, built-in runtime identity, instruction modes and Pi-only provider settings. Test unknown fields, external launches with Pi settings, credential-free instructions, limits and unchanged legacy frames.
+- [ ] 1.2 Update Gateway endpoint selection and daemon registration, dispatch and steering checks. Exercise both upgrade directions, a proxy filtering the new offer, base enrollment and the original steering, sessions and runtime variants in the connection tests.
+- [ ] 1.3 Document the peer matrix in `docs/architecture.md` and use the public-docs skill to update `public-docs/daemon-setup.md` with proxy offers and upgrade order. Check the examples against both legacy and upgraded registrations.
+
+## 2. Build the private Pi runtime
+
+- [ ] 2.1 Create `apps/runtime-pi` as a private TypeScript app with the Pi SDK, workspace ACP SDK and `vp pack`. Adapt only the required upstream sources with attribution, marked modifications, Apache license and notices. Verify a frozen install under the current release-age policy and a root `pnpm build` with only two public packages.
+- [ ] 2.2 Implement ACP initialization, isolated session creation, persistence, resume, load and replay. Run a stdio fixture through two simultaneous conversations and fresh processes. Verify distinct contexts, correct replay and an identified missing-session error.
+- [ ] 2.3 Implement the provider adapter and in-memory bootstrap. Capture streaming requests at a local OpenAI-compatible test endpoint. Assert the exact URL, model, all four auth modes, proxy headers, no unintended Bearer value, literal expressions, cancellation and safe handling of redirects and provider errors.
+- [ ] 2.4 Disable host resource discovery, native tools, title calls and slash handlers. Assert captured system text for Append, Replace and absence on new, resume, load and after compaction. Test hostile workspace defaults, shell requests and literal `/status` with no extra model call.
+- [ ] 2.5 Wire the daemon build to include the runtime tree, required assets and notices. Test direct execution from an extracted package with no checkout or global Pi and run the development launcher before a build. Verify normal daemon help and version still need no credentials.
+
+## 3. Expose and install Pi on the host
+
+- [ ] 3.1 Separate built-in lookup from editable definitions across list, check, launch, CLI wizard and the private socket. Test a clean account, a custom `pi`, prohibited mutations, invalid files, legacy clients and independent worktree identities.
+- [ ] 3.2 Extend explicit checks and saved results with prompt support. Cover missing, null, empty, Append and override advertisements, failed and stale checks, replacement, legacy results and a one-request handshake without provider access.
+- [ ] 3.3 Extend runtime management API, OpenAPI and binding reconciliation. Test read-only conflicts, editable revisions, concurrent lists, returned workspace roots and a downgrade that preserves Pi chats while still reconciling missing external IDs.
+- [ ] 3.4 Stage a complete versioned service distribution and validate the online fast path. Exercise launchd and systemd installation, failed staging, same-version no-op, upgrade and restart with the original package and npx cache unavailable. Verify private data and identity survive.
+- [ ] 3.5 Use the public-docs skill for `public-docs/runtimes.md`, `public-docs/daemon-setup.md` and `public-docs/management-api.md`. Verify clean-host lists, checks, external-only editing, supported modes, service upgrades and volume instructions against the packaged CLI and API.
+
+## 4. Store provider and agent settings
+
+- [ ] 4.1 Add the provider and named-key store with separately encrypted secrets and protected key material. Test database reopen, rotation, unavailable keys, ciphertext isolation, redaction and compatibility with existing Telegram tokens.
+- [ ] 4.2 Implement provider and key management routes, client methods and OpenAPI. Test CRUD, header preservation and replacement, casing conflicts, unsafe input, base URL changes, referenced-resource conflicts, origin checks, no-store responses and safe readback.
+- [ ] 4.3 Migrate agents to optional instructions and explicit Pi selections. Extend agent API schemas and transactions. Test two distinct keys, shared keys, no-key providers, missing or foreign IDs, external rebinding, managed paths, edits without an environment change and rollback on invalid input.
+- [ ] 4.4 Copy instruction settings atomically at Web and Telegram conversation creation. Reopen an upgraded database twice and verify older chats remain unchanged. Test edits before first send, clears, active and queued work, archived chats and Telegram `/new`.
+- [ ] 4.5 Use the public-docs skill to add `public-docs/providers.md` and update `public-docs/management-api.md`. Exercise sanitized API examples for proxy headers, auth modes, key selection, rotation, deletion conflicts and restoring a database with its matching key.
+
+## 5. Deliver agent settings on real turns
+
+- [ ] 5.1 Extend admission and dispatch with the private conversation snapshot and current Pi settings. Test Web and Telegram rejection on unsupported peers, bounded UTF-8 payloads, obsolete owners, duplicate starts, missing secrets and reconnects without replay or disclosure.
+- [ ] 5.2 Launch only the packaged Pi entry with its private bootstrap pipe and validated private workspace. Test path substitution, a spoofed ACP identity, incompatible session storage, equivalent upgrades and isolation from external children. Inspect arguments, environment, state files, check records and logs for sentinel secrets.
+- [ ] 5.3 Refresh Pi settings before warm reuse and confirmed fresh starts. Rotate a key, change a header and reassign a model between turns. Verify the next request uses current values with preserved context, and failed refresh cannot use a cached key.
+- [ ] 5.4 Apply live system prompt capabilities in the pool and prompt handler. Verify native new, resume and load requests, unsupported Replace, changed capabilities, rejected setup and blank settings with scripted external ACP programs.
+- [ ] 5.5 For context delivery, assert one instruction block followed by the original input on the first prompt of each new session only. Cover warm reuse, resume, load, steering, attributed Telegram input, cancellation, reconciliation and confirmed fresh context. Check transcript, title and preview for duplicate or synthetic messages.
+- [ ] 5.6 Update `docs/architecture.md` for direct inference and the session lifecycle. Use the public-docs skill for `public-docs/chats.md` and `public-docs/telegram.md`. Verify the examples distinguish a recovered session, confirmed fresh context and a new conversation.
+
+## 6. Expose the settings in the dashboard
+
+- [ ] 6.1 Add Providers navigation, management forms and named-key actions with shared UI Kit controls. Verify masked edits, independent proxy headers, auth modes, conflicts, keyboard focus and mobile navigation using synthetic data.
+- [ ] 6.2 Update Runtimes, Add agent, Edit agent and Configuration. Test built-in restrictions, external workspaces, model and key visibility, stale responses, cleared dependent selections and a manual model ID when Gateway cannot reach the provider.
+- [ ] 6.3 Add the multiline Instructions editor for every runtime. Verify Append and Replace, disabled Replace, unknown support with explicit Check, context delivery without a mode selector, and clearing without a chat warning. Preserve the existing environment change confirmation.
+- [ ] 6.4 Update Storybook navigation and Providers stories for empty, populated, key rotation, masked headers and conflict states. Add Runtimes built-in-only and mixed lists, retain the legacy empty state and verify no built-in edit or removal actions. Inspect keyboard navigation, mobile width and reconnects in `pnpm storybook`.
+- [ ] 6.5 Update Storybook Agents create, edit and Configuration stories for Pi, external, no-key, missing provider, unknown support, both modes, disabled Replace and context delivery. Update Chats failure and recovery stories. Verify selector resets, no instruction-change notice and safe errors on desktop and mobile after reconnecting.
+- [ ] 6.6 Use the public-docs skill to update `public-docs/overview.md`, `public-docs/agents.md` and `public-docs/providers.md`. Follow the first-chat and two-key examples from a clean daemon and compare all actions and supported modes with the dashboard.
+
+## 7. Verify distribution and end-to-end behavior
+
+- [ ] 7.1 Extend `scripts/release/pack.ts` and release fixtures to exercise Pi from the installed offline npm archive. Assert the two public package identities, license files, startup cost, installed size and a streamed reply with no downloads.
+- [ ] 7.2 Extend `scripts/release/smoke.ts` for Linux amd64 and arm64. Verify the non-root packaged pair against a local model endpoint, replacement with the same volume, resumed context, absent local secrets and previous-stable registration. Keep release helpers in TypeScript under `scripts/`.
+- [ ] 7.3 Use the public-docs skill to update `public-docs/releases.md` and align `docs/releasing.md` with packaged checks and rollback. Verify documented release commands against the CI workflow without publishing.
+- [ ] 7.4 Run an end-to-end matrix with two Pi agents on different keys and an external ACP agent on the same host. Verify direct requests, instruction isolation, mid-chat rotation, eviction, cancellation, mixed peers and no credential crossover. Run `pnpm check`, `pnpm test` and `pnpm build` from the root.

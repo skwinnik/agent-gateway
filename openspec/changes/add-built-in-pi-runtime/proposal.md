@@ -1,0 +1,44 @@
+# Proposal
+
+## Why
+
+A fresh daemon needs a separately installed ACP program and host credentials before an operator can chat. Shipping Pi with the daemon lets operators configure a working assistant from Gateway and reuse the same instructions feature with external ACP programs.
+
+## What Changes
+
+- Include a checkable, read-only Pi runtime in the daemon npm package, Docker image and installed service. A clean host can run it without installing Pi, editing a launch file or choosing a workspace.
+- Let operators manage OpenAI-compatible endpoints, authentication formats, additional HTTP headers and multiple named keys in Gateway. Each Pi agent selects its provider, key when required, and model. Pi calls the endpoint directly from the trusted daemon host.
+- Offer optional instructions for every runtime. Show which of Append and Replace the program supports. If it supports neither, prefix only the first prompt of a new ACP session with the instructions.
+- Freeze instructions when a Web or Telegram conversation starts. Editing instructions leaves existing chats usable with their original instructions, without change warnings.
+- Retain external launches, host authentication and ordinary turns across mixed versions. Negotiate extended features before using them.
+- Leave MCP connections and grants, managed memory, skills, provider restrictions by daemon, key pooling and inference proxying outside this change.
+
+## Capabilities
+
+### New Capabilities
+
+- `domain/model-providers` lets operators manage reusable providers and named keys.
+- `system/model-provider-api` defines management operations, validation and secret handling.
+- `system/pi-runtime` defines the bundled ACP program, direct model access and session isolation.
+
+### Modified Capabilities
+
+- `domain/runtime-onboarding` makes Pi available immediately and exposes prompt support.
+- `domain/gateway-agents` adds Pi model selection, managed workspaces and instructions for all agents.
+- `domain/agent-chats` fixes instruction text and mode at conversation creation.
+- `system/gateway-agent-api` extends agent reads, creation and editing.
+- `system/runtime-discovery` separates installed Pi from editable definitions.
+- `system/runtime-management-api` exposes built-in identity, check results and mutation rules.
+- `system/acp-connection` records supported instruction modes during checks.
+- `system/daemon-connection` negotiates and scopes instruction and provider delivery.
+- `system/acp-sessions` applies the conversation's instructions on creation and recovery.
+- `system/daemon-service` keeps the full distribution usable after installation and upgrade.
+- `system/release-distribution` verifies Pi in packaged and containerized releases.
+
+## Impact
+
+Operators can connect a new daemon, add a provider, choose a key and start a chat entirely from the dashboard. The selected daemon receives the actual key and header values in memory. All enrolled hosts remain trusted. Existing external agents keep their settings and history.
+
+The change touches Gateway storage, management API, dashboard and Storybook, the shared protocol, daemon CLI and service, a private `apps/runtime-pi` application with Pi SDK and ACP adapter sources, and release verification. The two public packages and images remain the distribution channels.
+
+Add `public-docs/providers.md`. Update `public-docs/overview.md`, `public-docs/daemon-setup.md`, `public-docs/runtimes.md`, `public-docs/agents.md`, `public-docs/chats.md`, `public-docs/telegram.md`, `public-docs/management-api.md` and `public-docs/releases.md` for setup, trust, instruction delivery, recovery and upgrades.
