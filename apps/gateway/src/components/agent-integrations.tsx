@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Cable, ChevronDown, Plus, Send } from "lucide-react";
 import {
   Alert,
-  Badge,
+  Switch,
   Button,
   DropdownMenu,
   DropdownMenuContent,
@@ -17,14 +17,16 @@ import {
   DialogHeader,
   DialogFooter,
 } from "@agent-gateway/ui-kit";
-import type { Agent, BotAccount, ConnectionRecord } from "../resources";
+import type { Agent, BotAccount, BotManagement, ConnectionRecord } from "../resources";
+import { ManagedRegistration } from "./managed-registration";
+import { ManagedCredentials, ChangedUser } from "./managed-credentials";
 import { SettingsEditor } from "./telegram-settings";
 import { directoryLabels } from "./telegram-labels";
 import { assignmentLabels, coverage, releases } from "./telegram-assignments";
 import { client, ManagementError } from "../client";
 import { LoadFailure } from "./loading";
 import { useResource } from "../hooks/use-resource";
-import { agentLink } from "../navigation";
+import { agentLink, telegramBotLink } from "../navigation";
 
 type Props = {
   agent: Agent;
@@ -34,26 +36,31 @@ type Props = {
 };
 export function AgentIntegrations({ agent, connections, selected, refresh }: Props) {
   const bots = useResource(client.listBots);
+  const management = useResource(client.getBotManagement);
+  const { reload: refreshManagement } = management;
   async function reload() {
-    await Promise.all([refresh(), bots.reload()]);
+    await Promise.all([refresh(), bots.reload(), refreshManagement()]);
   }
   const { reload: refreshBots } = bots;
   useEffect(() => {
     const timer = setInterval(() => {
       void refreshBots();
+      void refreshManagement();
       void refresh();
     }, 10000);
     return () => clearInterval(timer);
-  }, [refresh, refreshBots]);
+  }, [refresh, refreshBots, refreshManagement]);
   const accounts = bots.data?.bots;
   const missing = selected && !connections.some((c) => c.botId === selected);
   return (
-    <section aria-label="Integrations" className="grid min-w-0 max-w-5xl grid-cols-1 gap-2">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
-        <h2 className="font-medium">Integrations</h2>
+    <section aria-label="Integrations" className="grid min-w-0 grid-cols-1 gap-2">
+      <div className="flex min-h-9 flex-wrap items-center justify-end gap-2">
         {bots.data && (
           <ConnectBot
             agent={agent}
+            allBots={bots.data.bots}
+            accounts={management.data?.accounts ?? []}
+            refreshManagement={refreshManagement}
             bots={bots.data.bots.filter((b) => !connections.some((c) => c.botId === b.botId))}
             reload={reload}
           />
@@ -79,6 +86,7 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
               key={c.botId}
               bot={bot}
               connection={c}
+              accounts={management.data?.accounts}
               open={selected === c.botId}
               agent={agent}
               reload={reload}
@@ -94,6 +102,7 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
   );
 }
 type CardProps = {
+  accounts?: BotManagement[];
   bot: BotAccount;
   connection: ConnectionRecord;
   open: boolean;
@@ -101,8 +110,16 @@ type CardProps = {
   reload: () => Promise<void>;
 };
 type Operation = "Enable" | "Disable" | "Disconnect";
-export function ConnectionCard({ bot, connection: c, open, agent, reload }: CardProps) {
-  const [action, show] = useState<{ operation: Operation; pair: ConnectionRecord }>();
+export function ConnectionCard({ bot, connection: c, open, agent, reload, accounts }: CardProps) {
+  const [action, show] = useState<{
+    operation: Operation;
+    pair: ConnectionRecord;
+    trigger: Element | null;
+  }>();
+  const account = accounts?.find((a) => a.botId === bot.botId);
+  function review(operation: Operation) {
+    show({ operation, pair: c, trigger: document.activeElement });
+  }
   const { groups, private: direct } = c.settings;
   return (
     <article className="grid min-w-0 grid-cols-1 gap-2.5 border-t py-3">
@@ -114,18 +131,29 @@ export function ConnectionCard({ bot, connection: c, open, agent, reload }: Card
           <div className="grid min-w-0 gap-1">
             <a
               className="font-medium wrap-anywhere hover:text-primary hover:underline"
-              href={"#/gateways/telegram/" + bot.botId}
+              href={telegramBotLink(bot.botId)}
             >
               @{bot.identity.usernames[0]}
             </a>
             <span className="text-xs text-muted-foreground">Bot {bot.status}</span>
           </div>
         </div>
-        <Badge variant="dot" tone={c.enabled ? "success" : "neutral"}>
-          {c.enabled ? "Enabled" : "Disabled"}
-        </Badge>
+        <Switch
+          label={`Connection to @${bot.identity.usernames[0]}`}
+          checked={c.enabled}
+          disabled={!!action || (!c.enabled && !agent?.available)}
+          onCheckedChange={(enabled) => review(enabled ? "Enable" : "Disable")}
+        />
       </div>
       {bot.diagnostic && <Alert tone="warning">{bot.diagnostic}</Alert>}
+      {accounts && (
+        <ManagedCredentials
+          bot={bot}
+          accounts={accounts}
+          accountHref={telegramBotLink(bot.botId)}
+          reload={reload}
+        />
+      )}
       <div className="@container flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs @sm:flex @sm:flex-wrap">
           {(
@@ -151,21 +179,11 @@ export function ConnectionCard({ bot, connection: c, open, agent, reload }: Card
               {open ? "Close settings" : "Settings"}
             </a>
           )}
-          {(c.enabled || agent) && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!c.enabled && !agent?.available}
-              onClick={() => show({ operation: c.enabled ? "Disable" : "Enable", pair: c })}
-            >
-              {c.enabled ? "Disable" : "Enable"}
-            </Button>
-          )}
           <Button
             size="sm"
             variant="ghost"
             className="text-destructive"
-            onClick={() => show({ operation: "Disconnect", pair: c })}
+            onClick={() => review("Disconnect")}
           >
             Disconnect
           </Button>
@@ -176,6 +194,14 @@ export function ConnectionCard({ bot, connection: c, open, agent, reload }: Card
               close={() => show(undefined)}
               reload={reload}
               deleted={!agent}
+              account={account}
+              stale={
+                action.pair.revision !== c.revision ||
+                action.pair.revision !== bot.revision ||
+                (account !== undefined && account.revision !== c.revision) ||
+                action.pair.enabled !== c.enabled ||
+                (action.operation === "Enable" && !agent?.available)
+              }
             />
           )}
         </div>
@@ -195,10 +221,16 @@ function failure(e: unknown) {
 function ConnectBot({
   agent,
   bots,
+  allBots,
+  accounts,
+  refreshManagement,
   reload,
 }: {
   agent: Agent;
   bots: BotAccount[];
+  allBots: BotAccount[];
+  accounts: BotManagement[];
+  refreshManagement: () => Promise<void>;
   reload: () => Promise<void>;
 }) {
   const [open, show] = useState(false),
@@ -206,6 +238,23 @@ function ConnectBot({
     [pending, setPending] = useState(false),
     [error, fail] = useState("");
   const bot = bots.find((b) => b.botId === selected);
+  const [unavailable, setUnavailable] = useState<string>();
+  async function registered(id: string) {
+    const origin = location.hash;
+    const [current, child] = await Promise.all([
+      client.getAgent(agent.agentId).catch(() => null),
+      client.getBot(id),
+    ]);
+    await reload();
+    if (location.hash !== origin) return;
+    if (!current?.available || current.agentId !== agent.agentId || child.botId !== id) {
+      select("");
+      setUnavailable(id);
+      return;
+    }
+    select(child.botId);
+    fail("");
+  }
   async function connect() {
     if (!bot || pending || !agent.available) return;
     const origin = location.hash;
@@ -237,6 +286,7 @@ function ConnectBot({
           <DropdownMenuItem
             onSelect={() => {
               fail("");
+              setUnavailable(undefined);
               select("");
               show(true);
             }}
@@ -258,7 +308,14 @@ function ConnectBot({
               <DialogTitle>Connect Telegram bot</DialogTitle>
               <DialogDescription className="wrap-anywhere">{agent.name}</DialogDescription>
             </DialogHeader>
-            {bots.length ? (
+            {unavailable ? (
+              <Alert tone="warning">
+                Agent unavailable. The bot is idle.{" "}
+                <a className="underline" href={telegramBotLink(unavailable)}>
+                  Open bot
+                </a>
+              </Alert>
+            ) : bots.length ? (
               <Select
                 label="Telegram bot"
                 placeholder="Select a bot"
@@ -281,6 +338,23 @@ function ConnectBot({
                 </a>
               </p>
             )}
+            {!unavailable && !pending && agent.available && (
+              <ManagedRegistration
+                bots={allBots}
+                accounts={accounts}
+                refresh={refreshManagement}
+                registered={registered}
+              />
+            )}
+            {!accounts.some((a) => a.status === "ready") && (
+              <p className="text-sm text-muted-foreground">
+                Enable Bot Management Mode on a{" "}
+                <a className="text-primary underline" href="#/gateways/telegram">
+                  Telegram account
+                </a>{" "}
+                to create a managed bot.
+              </p>
+            )}
             {error && <Alert tone="danger">{error}</Alert>}
             <DialogFooter>
               <Button variant="outline" disabled={pending} onClick={() => show(false)}>
@@ -297,6 +371,9 @@ function ConnectBot({
   );
 }
 function ConnectionDialog({
+  trigger,
+  stale,
+  account,
   operation,
   pair,
   bot,
@@ -305,6 +382,9 @@ function ConnectionDialog({
   deleted,
 }: {
   operation: Operation;
+  trigger: Element | null;
+  stale: boolean;
+  account?: BotManagement;
   pair: ConnectionRecord;
   bot: BotAccount;
   close: () => void;
@@ -316,12 +396,15 @@ function ConnectionDialog({
   const { botId, agentId, revision } = pair;
   const preview = useResource(
     useCallback(async () => {
-      if (operation === "Disable") return [];
-      const [summary, { agents }] = await Promise.all([
+      if (operation === "Disable") return { lines: [] };
+      const [summary, { agents }, management] = await Promise.all([
         client.getAssignments(botId),
         client.listAgents(),
+        operation === "Enable" ? client.getBotManagement() : undefined,
       ]);
       if (summary.revision !== revision || summary.botId !== botId) throw Error();
+      const current = management?.accounts.find((a) => a.botId === botId);
+      if (current && current.revision !== revision) throw Error();
       const directory = summary.assignments.length
         ? await client.getDirectory().catch(() => undefined)
         : undefined;
@@ -331,31 +414,36 @@ function ConnectionDialog({
         directoryLabels(directory, summary.assignments),
       );
       if (operation === "Disconnect")
-        return releases(
-          pair,
-          summary.assignments.filter((a) => a.ownerId !== agentId),
-          labels,
-        );
+        return {
+          lines: releases(
+            pair,
+            summary.assignments.filter((a) => a.ownerId !== agentId),
+            labels,
+          ),
+        };
       const lines = coverage(
         summary.assignments.map((a) => (a.ownerId === agentId ? { ...a, enabled: true } : a)),
         agentId,
         labels,
       );
-      return [labels.agent(agentId), ...(lines.length ? lines : ["No access grants."])];
+      return {
+        current,
+        lines: [labels.agent(agentId), ...(lines.length ? lines : ["No access grants."])],
+      };
     }, [operation, agentId, botId, revision, pair, bot.connectedAgentIds]),
   );
   async function confirm() {
-    if (!preview.data || pending || error) return;
+    if (!preview.data || pending || error || stale) return;
     const origin = location.hash;
     setPending(true);
     try {
       if (operation === "Disconnect") await client.deleteConnection(agentId, botId, revision);
       else
         await client.editConnection(agentId, botId, { revision, enabled: operation === "Enable" });
-      close();
       await reload();
+      close();
       if (operation === "Disconnect" && location.hash === origin)
-        location.hash = deleted ? "#/gateways/telegram/" + botId : agentLink(agentId);
+        location.hash = deleted ? telegramBotLink(botId, "agents") : agentLink(agentId);
     } catch (e) {
       fail(failure(e));
       await reload();
@@ -370,7 +458,12 @@ function ConnectionDialog({
         if (!v && !pending) close();
       }}
     >
-      <DialogContent showCloseButton={!pending}>
+      <DialogContent
+        showCloseButton={!pending}
+        onCloseAutoFocus={() => {
+          if (trigger instanceof HTMLElement) trigger.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{operation} connection</DialogTitle>
           <DialogDescription className="wrap-anywhere">
@@ -382,12 +475,17 @@ function ConnectionDialog({
                 : "Review who can reach this agent. Once enabled, participants can run commands on the host and incur charges."}
           </DialogDescription>
         </DialogHeader>
-        {preview.failed ? (
+        {operation === "Enable" && <ChangedUser account={preview.data?.current ?? account} />}
+        {stale && !pending ? (
+          <Alert tone="warning">
+            This connection changed. Cancel and review the current settings.
+          </Alert>
+        ) : preview.failed ? (
           <LoadFailure>Could not verify the current assignments. Cancel and reload.</LoadFailure>
         ) : !preview.data ? (
           <p role="status">Checking assignments…</p>
         ) : (
-          preview.data.map((line) => (
+          preview.data.lines.map((line) => (
             <p key={line} className="rounded-md bg-muted p-2.5 text-sm wrap-anywhere">
               {operation === "Disconnect" && "After release · "}
               {line}
@@ -401,7 +499,7 @@ function ConnectionDialog({
           </Button>
           <Button
             variant={operation === "Disconnect" ? "destructive" : "default"}
-            disabled={pending || !preview.data || !!error}
+            disabled={pending || stale || !preview.data || !!error}
             onClick={confirm}
           >
             Confirm

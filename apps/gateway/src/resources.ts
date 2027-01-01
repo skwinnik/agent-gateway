@@ -8,11 +8,23 @@ import {
   promptText,
 } from "@agent-gateway/protocol";
 import { z } from "zod";
-import { assignment, bot, connection, move, settings, groupId } from "./telegram/policy";
+import { assignment, bot, connection, move, settings, groupId, numericId } from "./telegram/policy";
 import { name } from "./contract";
 import { directory, directoryEntry } from "./telegram/directory";
 
 export const telegramFailures = {
+  telegram_rotation_uncertain: [
+    503,
+    "Telegram may have revoked the token. Recover the current token before rotating again.",
+  ],
+  telegram_recovery_required: [409, "Recover the current token before rotating again."],
+  telegram_managed_request_conflict: [409, "A live request already uses this username."],
+  telegram_managed_request_invalid: [
+    409,
+    "This request cannot be used. Check the identities or start again.",
+  ],
+  telegram_managed_request_not_found: [404, "No request with that ID belongs to this manager."],
+  telegram_manager_unavailable: [409, "Check the manager's token and retry Bot Management Mode."],
   telegram_bot_not_found: [404, "No Telegram bot has that ID."],
   invalid_bot_token: [400, "Telegram rejected the token. Check it in BotFather."],
   telegram_unavailable: [503, "Cannot verify this bot. Check connectivity and retry."],
@@ -183,6 +195,52 @@ export const assignmentSummary = connectionRecord.pick({ botId: true, revision: 
   assignments: z.array(assignment),
 });
 export type BotAccount = z.infer<typeof botAccount>;
+export const botManagement = z.strictObject({
+  botId: resourceId,
+  revision: bot.shape.revision,
+  managerMode: z.boolean(),
+  status: z.enum(["off", "connecting", "ready", "error"]),
+  diagnostic: z.string().nullable(),
+  requestIds: z.array(resourceId),
+  managedBy: z
+    .strictObject({ managerBotId: resourceId, reportedUserId: numericId, userChanged: z.boolean() })
+    .nullable(),
+  recoveryRequired: z.boolean(),
+});
+export type BotManagement = z.infer<typeof botManagement>;
+export const startManaged = z.strictObject({
+  revision: bot.shape.revision,
+  name: z
+    .string()
+    .min(1)
+    .refine((name) => !/\p{Cs}/u.test(name) && Array.from(name).length <= 64)
+    .meta({ maxLength: 64 }),
+  username: z.string().regex(/^[A-Za-z0-9_]{2,29}[Bb][Oo][Tt]$/),
+});
+export const managedRequest = startManaged.extend({
+  requestId: resourceId,
+  botId: resourceId,
+  expiresAt: z.iso.datetime(),
+  state: z.enum(["waiting", "matched", "cancelled", "invalidated", "expired", "confirmed"]),
+  candidate: z
+    .strictObject({
+      telegramBotId: numericId,
+      username: z.string(),
+      creatorUserId: numericId,
+      name: z.string().nullable(),
+      creatorName: z.string().nullable(),
+    })
+    .nullable(),
+  registeredBotId: resourceId.nullable(),
+});
+export type ManagedRequest = z.infer<typeof managedRequest>;
+export type ManagedStart = z.infer<typeof startManaged>;
+export const confirmManaged = z.strictObject({
+  revision: bot.shape.revision,
+  telegramBotId: numericId,
+  creatorUserId: numericId,
+});
+export type ManagedConfirmation = z.infer<typeof confirmManaged>;
 export type ConnectionRecord = z.infer<typeof connectionRecord>;
 export type AssignmentSummary = z.infer<typeof assignmentSummary>;
 const token = z.string().max(256).meta({ writeOnly: true });
@@ -303,7 +361,79 @@ const audit = z.strictObject({
   ),
 });
 export type Audit = z.infer<typeof audit>;
+const managedRequests = byBot + "/managed-bot-requests",
+  byRequest = managedRequests + "/{requestId}";
+const tokenAction = z.strictObject({
+  revision: bot.shape.revision,
+  managerRevision: bot.shape.revision,
+});
 export const resources = {
+  rotateManagedToken: {
+    path: byBot + "/rotate-token",
+    method: "POST",
+    status: 200,
+    summary: "Revoke and replace a managed token once. Recover after an uncertain result.",
+    input: tokenAction,
+    example: { revision: 1, managerRevision: 2 },
+    result: botAccount,
+  },
+  recoverManagedToken: {
+    path: byBot + "/recover-token",
+    method: "POST",
+    status: 200,
+    summary: "Verify and store the current token without revoking it",
+    input: tokenAction,
+    example: { revision: 1, managerRevision: 2 },
+    result: botAccount,
+  },
+  getBotManagement: {
+    path: "/api/v1/gateways/telegram/bot-management",
+    method: "GET",
+    status: 200,
+    summary: "List manager readiness, live requests, relationships and recovery warnings",
+    result: z.strictObject({ accounts: z.array(botManagement) }),
+  },
+  setManagementMode: {
+    path: byBot + "/management-mode",
+    method: "PATCH",
+    status: 200,
+    summary: "Verify and change Bot Management Mode without granting agent access",
+    input: botManagement.pick({ revision: true, managerMode: true }),
+    example: { revision: 1, managerMode: true },
+    result: botManagement,
+  },
+  startManagedRequest: {
+    path: managedRequests,
+    method: "POST",
+    status: 201,
+    summary: "Issue a five-minute request and editable Telegram creation link",
+    input: startManaged,
+    example: { revision: 2, name: "Developer", username: "Example_DevBot" },
+    result: managedRequest.extend({ creationUrl: z.url() }),
+  },
+  getManagedRequest: {
+    path: byRequest,
+    method: "GET",
+    status: 200,
+    summary: "Review observed identities or retrieve the confirmed account ID",
+    result: managedRequest,
+  },
+  cancelManagedRequest: {
+    path: byRequest,
+    method: "DELETE",
+    status: 204,
+    summary: "Cancel local registration without deleting a bot in Telegram",
+    result: z.void(),
+  },
+  confirmManagedRequest: {
+    path: byRequest + "/confirm",
+    method: "POST",
+    status: 201,
+    summary: "Verify both reviewed IDs and register an idle account",
+    input: confirmManaged,
+    example: { revision: 2, telegramBotId: "12345", creatorUserId: "98765" },
+    result: botAccount,
+  },
   telegramAudit: {
     method: "GET",
     path: byChat + "/telegram",

@@ -122,6 +122,19 @@ export class TelegramApi {
     }
   }
   async verify(token: string, signal?: AbortSignal) {
+    return (await this.inspect(token, signal)).identity;
+  }
+  async managedToken(token: string, id: string) {
+    try {
+      const value = await this.call(token, "getManagedBotToken", { user_id: Number(id) });
+      if (typeof value === "string") return value;
+    } catch (error) {
+      if (error instanceof TelegramFailure && [400, 403].includes(error.code))
+        throw new HistoryError("telegram_manager_unavailable");
+    }
+    throw new HistoryError("telegram_unavailable");
+  }
+  async inspect(token: string, signal?: AbortSignal) {
     if (!/^[1-9]\d{0,19}:[a-zA-Z0-9_-]{1,200}$/.test(token))
       throw new HistoryError("invalid_bot_token");
     try {
@@ -129,6 +142,7 @@ export class TelegramApi {
         .object({
           id: z.int().positive(),
           is_bot: z.literal(true),
+          can_manage_bots: z.boolean().optional(),
           username: z.string().optional(),
           active_usernames: z.array(z.string()).optional(),
           can_read_all_group_messages: z.boolean().optional(),
@@ -136,16 +150,19 @@ export class TelegramApi {
           has_topics_enabled: z.boolean().optional(),
         })
         .parse(await this.call(token, "getMe", {}, signal));
-      return identity.parse({
-        id: String(me.id),
-        usernames: [
-          ...new Set([...(me.username ? [me.username] : []), ...(me.active_usernames ?? [])]),
-        ],
-        privacy:
-          me.can_read_all_group_messages === undefined ? null : !me.can_read_all_group_messages,
-        canJoin: me.can_join_groups ?? null,
-        privateTopics: me.has_topics_enabled ?? null,
-      });
+      return {
+        canManage: me.can_manage_bots === true,
+        identity: identity.parse({
+          id: String(me.id),
+          usernames: [
+            ...new Set([...(me.username ? [me.username] : []), ...(me.active_usernames ?? [])]),
+          ],
+          privacy:
+            me.can_read_all_group_messages === undefined ? null : !me.can_read_all_group_messages,
+          canJoin: me.can_join_groups ?? null,
+          privateTopics: me.has_topics_enabled ?? null,
+        }),
+      };
     } catch (error) {
       throw new HistoryError(
         error instanceof TelegramFailure && [400, 401, 404].includes(error.code)
@@ -153,5 +170,34 @@ export class TelegramApi {
           : "telegram_unavailable",
       );
     }
+  }
+  async manager(
+    token: string,
+    account: string,
+    change?: { enabled: boolean; beforeWrite: () => void },
+  ) {
+    const read = async () => {
+      const current = await this.inspect(token);
+      if (current.identity.id !== account) throw new HistoryError("telegram_identity_mismatch");
+      return current;
+    };
+    let current = await read();
+    if (change && change.enabled !== current.canManage) {
+      change.beforeWrite();
+      try {
+        if ((await this.call(token, "setMySettings", { can_manage_bots: change.enabled })) !== true)
+          throw new TelegramFailure(0);
+      } catch (error) {
+        throw new HistoryError(
+          error instanceof TelegramFailure && [400, 403].includes(error.code)
+            ? "telegram_manager_unavailable"
+            : "telegram_unavailable",
+        );
+      }
+      current = await read();
+    }
+    if (current.canManage !== (change?.enabled ?? true))
+      throw new HistoryError("telegram_manager_unavailable");
+    return current.identity;
   }
 }

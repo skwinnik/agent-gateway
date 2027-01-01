@@ -30,16 +30,27 @@ async function harness() {
   const calls: { method: string; body: Record<string, unknown>; account: number }[] = [];
   const batches = new Map<number, unknown[][]>();
   let conflict = false;
+  const managers = new Set([1, 2]);
   const api = new TelegramApi(async (url, init) => {
     const path = url as string,
       account = path.includes("bot2:") ? 2 : 1,
       method = path.split("/").at(-1)!;
     const body = JSON.parse(init?.body as string);
     calls.push({ account, method, body });
+    if (method === "setMySettings") {
+      if (body.can_manage_bots) managers.add(account);
+      else managers.delete(account);
+      return Response.json({ ok: true, result: true });
+    }
     if (method === "getUpdates" && conflict) return Response.json({ ok: false, error_code: 409 });
     const result =
       method === "getMe"
-        ? { is_bot: true, id: account, username: "test_bot" }
+        ? {
+            is_bot: true,
+            id: account,
+            username: "test_bot",
+            can_manage_bots: managers.has(account),
+          }
         : method === "getWebhookInfo"
           ? { url: "" }
           : method === "getUpdates"
@@ -496,4 +507,204 @@ it("shares active polling with both setup flows and invalidates directory codes 
   expect(bots.discovery.getDirectory(botId, a.id).state).toBe("cancelled");
   bots.remove(botId);
   expect(bots.db.prepare("SELECT * FROM telegramDirectoryDiscoveries").all()).toEqual([]);
+});
+
+it("shares management demand with discovery and agent work and stops on last disable", async () => {
+  const { f, batches, calls, service } = await harness(),
+    { bots } = f.store;
+  const { botId: id } = await bots.create("2:new");
+  batches.set(2, [
+    [
+      update(1),
+      update(2, { text: "/agents" }),
+      { update_id: 3, callback_query: { data: "admin" } },
+    ],
+  ]);
+  const { revision } = await bots.managers.mode(id, 1, true);
+  await expect.poll(() => bots.row(id).offset).toBe(4);
+  expect(bots.managers.entry(id).status).toBe("ready");
+  expect(bots.get(id).status).toBe("idle");
+  expect(f.send).not.toHaveBeenCalled();
+  expect(calls.filter((c) => c.account === 2).map((c) => c.method)).not.toContain("sendMessage");
+  const polls = () => calls.filter((c) => c.account === 2 && c.method === "getUpdates");
+  expect(polls()[0].body.allowed_updates).toContain("managed_bot");
+  const d = bots.discovery.startDirectory(id, { kind: "user", revision });
+  bots.discovery.cancelDirectory(id, d.id);
+  expect(bots.managers.entry(id).status).toBe("ready");
+  expect((await bots.managers.mode(id, revision, true)).status).toBe("ready");
+  expect(calls.filter((c) => c.account === 2 && c.method === "getWebhookInfo")).toHaveLength(1);
+  f.connectAgent(f.agent.agentId, id);
+  f.update(f.settings, f.agent.agentId, id, true);
+  batches.set(2, [[update(4)]]);
+  await expect.poll(() => f.store.history.conversations()).toHaveLength(1);
+  const off = f.update(f.settings, f.agent.agentId, id, false);
+  await expect.poll(() => bots.managers.entry(id).status).toBe("ready");
+  service.close();
+  const api = bots.api;
+  f.reopen();
+  f.store.bots.api = api;
+  const restarted = new Telegram(f.store, f.sessions);
+  onTestFinished(() => restarted.close());
+  await expect.poll(() => f.store.bots.managers.entry(id).status).toBe("ready");
+  expect(polls().at(-1)?.body.offset).toBe(5);
+  await f.store.bots.managers.mode(id, off.revision, false);
+  const count = polls().length;
+  await delay(150);
+  expect(polls()).toHaveLength(count);
+});
+
+it("fences stale manager batches and reports a webhook separately from idle status", async () => {
+  const f = await setup(),
+    { bots } = f.store,
+    id = f.b.botId;
+  const { revision } = f.update(f.settings, f.agent.agentId, id, false);
+  let resolve!: (r: Response) => void;
+  const batch = new Promise<Response>((done) => (resolve = done));
+  let webhook = false;
+  f.fake.mockImplementation(async (url) => {
+    if ((url as string).endsWith("getUpdates")) return batch;
+    return Response.json({
+      ok: true,
+      result: {
+        is_bot: true,
+        id: 1,
+        username: "test_bot",
+        can_manage_bots: true,
+        url: webhook ? "configured" : "",
+      },
+    });
+  });
+  const reader = new Telegram(f.store, f.sessions);
+  onTestFinished(() => reader.close());
+  await bots.managers.mode(id, revision, true);
+  await expect.poll(() => bots.managers.entry(id).status).toBe("ready");
+  webhook = true;
+  f.update(f.settings);
+  resolve(Response.json({ ok: true, result: [update(6)] }));
+  await expect.poll(() => bots.managers.entry(id).diagnostic).toContain("conflict");
+  expect(bots.row(id).offset).toBeNull();
+  expect(bots.get(id).status).toBe("idle");
+  expect(f.fake.mock.calls.some(([url]) => (url as string).endsWith("deleteWebhook"))).toBe(false);
+});
+
+function managed(update_id: number, bot = 3, creator = 10, username = "Child_Bot") {
+  return {
+    update_id,
+    managed_bot: {
+      user: { id: creator, is_bot: false, first_name: "Anne" },
+      bot: { id: bot, is_bot: true, username, first_name: "New name" },
+    },
+  };
+}
+it("commits only scoped observations with receipts, never admitting service messages", async () => {
+  const { f, consume, calls } = await harness(),
+    { bots } = f.store,
+    id = f.b.botId;
+  const { revision } = await bots.managers.mode(id, f.b.revision, true);
+  await expect.poll(() => bots.managers.entry(id).status).toBe("ready");
+  const manager = bots.get(id);
+  const input = { revision, name: "Child", username: "child_bot" };
+  const request = await bots.requests.start(id, input);
+  const read = () => bots.requests.get(id, request.requestId);
+  const d = bots.discovery.startDirectory(id, { kind: "topic", revision });
+  for (const raw of [
+    managed(1, 1),
+    managed(2, 3, 10, "otherbot"),
+    managed(3, 3, -1),
+    update(4, { managed_bot_created: {} }),
+    { ...update(5), managed_bot: {} },
+    { ...update(6), managed_bot: { ...managed(6).managed_bot, user: { id: 10, is_bot: true } } },
+  ])
+    await consume(raw, manager);
+  expect(read().state).toBe("waiting");
+  bots.db.exec(
+    "CREATE TRIGGER stop BEFORE UPDATE OF offset ON telegramBots BEGIN SELECT RAISE(ABORT,'stop'); END",
+  );
+  await expect(consume(managed(7), manager)).rejects.toThrow("stop");
+  expect(read().state).toBe("waiting");
+  bots.db.exec("DROP TRIGGER stop");
+  await consume(managed(7), manager);
+  await consume(managed(7, 4), manager);
+  const renamed = managed(8);
+  renamed.managed_bot.user.first_name = "Changed";
+  await consume(renamed, manager);
+  expect(read().candidate).toEqual({
+    telegramBotId: "3",
+    creatorUserId: "10",
+    username: "Child_Bot",
+    name: "New name",
+    creatorName: "Anne",
+  });
+  expect(bots.row(id).offset).toBe(9);
+  expect(f.store.history.conversations()).toEqual([]);
+  expect(f.send).not.toHaveBeenCalled();
+  expect(bots.list()).toHaveLength(1);
+  expect(readDirectory(bots.db)).toEqual({ users: [], groups: [] });
+  expect(calls.some((c) => /Token|Reaction/.test(c.method))).toBe(false);
+  await consume(managed(9, 3, 11), manager);
+  expect(read()).toMatchObject({ state: "invalidated", candidate: null });
+  const late = await bots.requests.start(id, input);
+  bots.db
+    .prepare("UPDATE telegramManagedRequests SET expires=? WHERE requestId=?")
+    .run(Date.now(), late.requestId);
+  await consume(managed(10), manager);
+  expect(bots.requests.get(id, late.requestId).state).toBe("expired");
+  const next = await bots.requests.start(id, input);
+  await consume(managed(11), manager);
+  await consume(managed(12, 4), manager);
+  expect(bots.requests.get(id, next.requestId).state).toBe("invalidated");
+  await consume(directoryMessage(13, d.command), manager);
+  await consume(update(14), manager);
+  expect(bots.discovery.getDirectory(id, d.id).state).toBe("matched");
+  expect(f.store.history.conversations()).toHaveLength(1);
+  expect(bots.row(id).offset).toBe(15);
+});
+
+it("replaces a managed credential on the shared reader without losing a route or cursor", async () => {
+  const f = await setup(),
+    { bots } = f.store,
+    id = f.b.botId;
+  const manager = (await bots.create("2:manager")).botId;
+  const siblingSignals: AbortSignal[] = [];
+  const polls: { signal: AbortSignal; offset: number }[] = [];
+  f.fake.mockImplementation(async (url, init) => {
+    const path = url as string,
+      account = path.includes("bot2:") ? 2 : 1;
+    if (path.endsWith("getUpdates")) {
+      const signal = init!.signal!;
+      if (account === 1) polls.push({ signal, offset: JSON.parse(init?.body as string).offset });
+      else siblingSignals.push(signal);
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(Error("closed"))),
+      );
+    }
+    return Response.json({
+      ok: true,
+      result: path.endsWith("replaceManagedBotToken")
+        ? "1:replaced"
+        : { is_bot: true, id: account, username: "test_bot", url: "", can_manage_bots: true },
+    });
+  });
+  const { revision } = await bots.managers.mode(manager, 1, true);
+  bots.db.prepare("INSERT INTO telegramManagedBots VALUES(?,?,'10',0)").run(id, manager);
+  bots.db.prepare("UPDATE telegramBots SET offset=90 WHERE botId=?").run(id);
+  const reader = new Telegram(f.store, f.sessions);
+  onTestFinished(() => reader.close());
+  await expect.poll(() => polls.length + siblingSignals.length).toBe(2);
+  const chat = f.start();
+  f.ready(chat);
+  await bots.managedToken(id, f.b.revision, revision, "rotate");
+  await expect.poll(() => polls.length).toBe(2);
+  expect(polls[0].signal.aborted).toBe(true);
+  expect(polls[1].offset).toBe(90);
+  expect(siblingSignals).toHaveLength(1);
+  expect(siblingSignals[0].aborted).toBe(false);
+  expect(f.start()).toBe(chat);
+  expect(bots.row(id).generation).toBe(2);
+  expect(bots.row(id).secret).not.toContain("1:replaced");
+  reader.close();
+  f.reopen();
+  expect(f.store.bots.token(id)).toBe("1:replaced");
+  expect(f.store.bots.row(id).offset).toBe(90);
+  expect(f.store.routes.allowed(chat)).toBe(true);
 });

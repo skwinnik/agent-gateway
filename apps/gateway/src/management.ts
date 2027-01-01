@@ -137,6 +137,7 @@ export function management(
           throw new InvalidBody();
         const id = match[1] ? resourceId.parse(match[1]) : "";
         const botId = match.groups?.botId ? resourceId.parse(match.groups.botId) : "";
+        const managedId = match.groups?.requestId ? resourceId.parse(match.groups.requestId) : "";
         const agentId = match.groups?.agentId ? resourceId.parse(match.groups.agentId) : "";
         const discoveryId = match.groups?.discoveryId
           ? resourceId.parse(match.groups.discoveryId)
@@ -147,6 +148,58 @@ export function management(
             : undefined;
         const turnId = route.path.includes("{turnId}") ? resourceId.parse(match[2]) : "";
         switch (operation) {
+          case "rotateManagedToken":
+          case "recoverManagedToken": {
+            const { revision, managerRevision } = resources[operation].input.parse(body);
+            return json(
+              res,
+              200,
+              account(
+                await store.bots.managedToken(
+                  botId,
+                  revision,
+                  managerRevision,
+                  operation === "rotateManagedToken" ? "rotate" : "recover",
+                ),
+              ),
+            );
+          }
+          case "getBotManagement":
+            store.bots.requests.expire();
+            return json(res, 200, {
+              accounts: store.bots.list().map((b) => store.bots.managers.entry(b.botId)),
+            });
+          case "setManagementMode": {
+            const { revision, managerMode } = resources.setManagementMode.input.parse(body);
+            return json(res, 200, await store.bots.managers.mode(botId, revision, managerMode));
+          }
+          case "startManagedRequest":
+            return json(
+              res,
+              201,
+              await store.bots.requests.start(
+                botId,
+                resources.startManagedRequest.input.parse(body),
+              ),
+            );
+          case "getManagedRequest":
+            return json(res, 200, store.bots.requests.get(botId, managedId));
+          case "cancelManagedRequest":
+            store.bots.requests.cancel(botId, managedId);
+            res.writeHead(204).end();
+            return;
+          case "confirmManagedRequest":
+            return json(
+              res,
+              201,
+              account(
+                await store.bots.requests.confirm(
+                  botId,
+                  managedId,
+                  resources.confirmManagedRequest.input.parse(body),
+                ),
+              ),
+            );
           case "telegramAudit":
             return json(res, 200, store.routes.audit(id));
           case "getDirectory":

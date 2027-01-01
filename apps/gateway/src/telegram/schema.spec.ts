@@ -38,6 +38,13 @@ it("keeps the edit revision and settings separate from storage version and activ
     )
     .run(saved.botId, "9", JSON.stringify(saved), JSON.stringify({ [c.agentId]: 30 }));
   function check() {
+    for (const table of [
+      "telegramManagers",
+      "telegramManagedBots",
+      "telegramManagedRequests",
+      "telegramRotations",
+    ])
+      expect(store.bots.db.prepare(`SELECT * FROM ${table}`).all()).toEqual([]);
     const row = store.bots.row(saved.botId);
     expect(row.policyVersion).toBe(3);
     expect(store.bots.activated(row, c.agentId)).toBe(30);

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Skeleton,
   Badge,
@@ -14,6 +15,40 @@ import {
 } from "@agent-gateway/ui-kit";
 
 export default { title: "UI Kit/Layout" };
+
+export const RowActions = {
+  parameters: { layout: "fullscreen" },
+  render: function Actions() {
+    const [action, setAction] = useState("Choose a workspace");
+    return (
+      <>
+        <Table aria-label="Workspaces">
+          <TableBody>
+            <TableRow primaryAction>
+              <TableCell>
+                <Button data-row-primary variant="link" onClick={() => setAction("Opened")}>
+                  Studio
+                </Button>
+              </TableCell>
+              <TableCell>Online</TableCell>
+              <TableCell className="text-right">
+                <Button variant="ghost" size="sm" onClick={() => setAction("Editing")}>
+                  Edit
+                </Button>
+                <Button variant="ghost" size="sm" disabled>
+                  Delete
+                </Button>
+              </TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+        <p className="p-4 text-sm" role="status">
+          {action}
+        </p>
+      </>
+    );
+  },
+};
 
 export const Dividers = {
   render: () => (

@@ -409,6 +409,36 @@ POST to `/api/v1/gateways/telegram/bots` with a token to register an idle bot (2
 
 GET the collection for `bots` or append `/{botId}` for the verified identity, polling status, revision and `connectedAgentIds`. The bot reports `idle`, `connecting`, `polling` or `error`. Read `enabled` on each agent connection. Every successful account PATCH or connection write advances the same bot revision once. Always use the current value.
 
+### Create another bot through a manager
+
+The manager can obtain and revoke tokens for the bots it manages. Protect its token and keep the management listener private. Registration alone leaves Bot Management Mode off.
+
+PATCH `/api/v1/gateways/telegram/bots/{botId}/management-mode` with the first bot's ID and current revision.
+
+```json
+{ "revision": 1, "managerMode": true }
+```
+
+GET `/api/v1/gateways/telegram/bot-management` and find the manager in `accounts`. Wait for management `status` to reach `ready`. Ordinary polling can remain `idle`. For `error`, check `diagnostic`, correct the problem and repeat the PATCH at the current revision. A verified change advances the revision once.
+
+POST to `/api/v1/gateways/telegram/bots/{botId}/managed-bot-requests` with the manager's new revision. Choose a name of 1–64 characters and a username of 5–32 ASCII letters, digits or underscores ending in `bot`.
+
+```json
+{ "revision": 2, "name": "Developer", "username": "Example_DevBot" }
+```
+
+Save the returned `requestId` and show `creationUrl` to the intended creator. They have five minutes to open the form and confirm in Telegram while you review and register the bot. If they change the username beyond capitalization, the request won't match. Use token registration for the resulting bot. Neither cancellation nor expiry deletes a bot in Telegram.
+
+Any management client can find live `requestIds` in the summary and GET `/api/v1/gateways/telegram/bots/{botId}/managed-bot-requests/{requestId}`. The creation URL appears only in the initial response. Wait for `waiting` to become `matched`. Compare the candidate's actual name, username, numeric bot ID and creator's name and numeric ID with the intended identities. DELETE the same URL to cancel a waiting or matched request (204). Start again after cancellation, expiry or invalidation. Editing the manager invalidates live requests.
+
+If both IDs match, POST the reviewed decimal strings and original manager revision to `/api/v1/gateways/telegram/bots/{botId}/managed-bot-requests/{requestId}/confirm`.
+
+```json
+{ "revision": 2, "telegramBotId": "12345", "creatorUserId": "98765" }
+```
+
+The response (201) contains an idle bot at revision 1. If the response is lost, read the request again and use `registeredBotId` when the state is `confirmed`. Use that local UUID as `botId` for the separate connection steps below. The creator gets no permissions. The gateway leaves Telegram user restrictions unchanged.
+
 ### Save a reusable Telegram identity
 
 Use the shared directory to save a user before creating an agent. The directory starts empty, including on gateways with existing rules. It never imports IDs from rules or chats.
@@ -508,6 +538,30 @@ PATCH `/api/v1/gateways/telegram/bots/{botId}` with the current revision and a r
 ```json
 { "revision": 5, "token": "REDACTED" }
 ```
+
+### Rotate or recover a managed token
+
+Read both current revisions from the management summary. Follow the child's `managedBy.managerBotId` to the ready manager. If `userChanged` is true, the gateway has disabled the connections. Review the reported ID and assignments before explicitly enabling each intended connection at its latest revision.
+
+Rotation revokes the existing token. POST to `/api/v1/gateways/telegram/bots/{botId}/rotate-token` using the child's local ID. This example follows the direct detection and enablement steps above.
+
+```json
+{ "revision": 5, "managerRevision": 2 }
+```
+
+After a lost response or `telegram_rotation_uncertain`, read the summary again. Never repeat the revocation to recover a missing response. If `recoveryRequired` is true, POST to `/api/v1/gateways/telegram/bots/{botId}/recover-token` with the latest revisions. Recovery retrieves the current token without revoking it. A verified manual replacement also clears the warning.
+
+```json
+{ "revision": 5, "managerRevision": 2 }
+```
+
+Both operations return the updated account (200) without a token. Resolve warnings before disabling the manager. PATCH its management mode with its current revision.
+
+```json
+{ "revision": 2, "managerMode": false }
+```
+
+Disabling invalidates live requests and suspends manager actions while retaining links. DELETE `/api/v1/gateways/telegram/bots/{botId}` to remove one local account and its connections. Removing a manager unlinks the children. Their own valid tokens continue to work. Removing an account locally cannot delete a bot or withdraw Telegram-side authority.
 
 ### Move a topic in one edit
 

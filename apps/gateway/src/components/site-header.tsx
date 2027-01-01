@@ -17,7 +17,7 @@ function Breadcrumbs({ route, host, total, home }: Trail) {
     page === "telegram-directory"
       ? links[page].label
       : host
-        ? host + " runtimes"
+        ? "Daemon details"
         : id && page === "agents"
           ? "Agent details"
           : id && page === "chats"

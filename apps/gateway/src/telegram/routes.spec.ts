@@ -237,3 +237,60 @@ it("confines commands, cancellation and pending work to the selected pair", asyn
   f.progress(other, { kind: "stopped", reason: "end_turn" });
   expect(f.store.routes.active(other)?.requestId).toBe(kept);
 });
+
+it("pauses every linked connection once when its own manager reports a different user", async () => {
+  const f = await setup(),
+    { bots, routes } = f.store,
+    child = f.b.botId;
+  const manager = await bots.create("2:manager");
+  bots.db.prepare("INSERT INTO telegramManagers VALUES(?,1,NULL)").run(manager.botId);
+  bots.db.prepare("INSERT INTO telegramManagedBots VALUES(?,?,'10',0)").run(child, manager.botId);
+  const a = f.another();
+  f.connectAgent(a);
+  const before = f.exception(a, "8");
+  const id = f.start();
+  f.ready(id);
+  f.start({ text: "queued" });
+  const turn = routes.active(id)!;
+  bots.db
+    .prepare(
+      "INSERT INTO telegramDecisions(id,conversationId,turnId,expires,state) VALUES('review',?,?,?,'pending')",
+    )
+    .run(id, turn.turnId, Date.now() + 10000);
+  f.store.outbox.queue(child, f.message(), "pending", "command");
+  const report = (user: number) =>
+    bots.requests.observe(manager, {
+      user: { id: user, is_bot: false },
+      bot: { id: 1, is_bot: true, username: "test_bot" },
+    });
+  report(10);
+  bots.reportUser(child, crypto.randomUUID(), "23");
+  expect(bots.get(child)).toEqual(before);
+  report(23);
+  report(23);
+  const paused = bots.get(child);
+  expect(paused.revision).toBe(before.revision + 1);
+  expect(paused.connections).toEqual(before.connections.map((c) => ({ ...c, enabled: false })));
+  expect(bots.summary(child).assignments.length).toBeGreaterThan(0);
+  expect(routes.allowed(id)).toBe(false);
+  expect(f.store.turns.queue(id)).toEqual([]);
+  expect(f.store.reviews.get("review")?.state).toBe("cancelled");
+  expect(f.store.turns.row(turn.turnId)?.state).toMatch(/cancel/);
+  expect(
+    bots.db.prepare("SELECT 1 FROM telegramDelivery WHERE state='pending'").get(),
+  ).toBeUndefined();
+  f.reopen();
+  const next = f.store.bots;
+  expect(next.managers.entry(child).managedBy).toMatchObject({
+    reportedUserId: "23",
+    userChanged: true,
+  });
+  expect(() =>
+    next.update(f.agent.agentId, child, { revision: before.revision, enabled: true }),
+  ).toThrow(/changed/);
+  next.update(f.agent.agentId, child, { revision: paused.revision, enabled: true });
+  expect(next.managers.entry(child).managedBy?.userChanged).toBe(false);
+  expect(f.store.routes.allowed(id)).toBe(true);
+  expect(f.store.history.conversation(id).messages[0].text).toBe("hello");
+  expect(f.pair(a).enabled).toBe(false);
+});

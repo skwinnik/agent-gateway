@@ -17,7 +17,8 @@ prompt. A live message can change files and consume paid provider resources.
    path syntax and reads the runtime list. It never opens the directory,
    checks the program or launches it when saving an agent.
 5. Choose **Create agent**. If names repeat, the list numbers them before
-   filtering. Check the daemon, runtime and workspace beside or below the name.
+   filtering. Check the daemon and runtime in the row. To see the workspace,
+   open the agent and choose **Configuration**.
    Select the **New chat** icon (a speech bubble with a plus sign) to
    start a Web chat. Select the chat count to browse this agent's history.
    The count includes read-only and archived chats.
@@ -32,20 +33,30 @@ runtime or workspace. Select **All** to clear the readiness filter.
   You can still create chats. Reconnect the host before sending messages.
 - **Error** means the agent lost its daemon or runtime. [Repair the binding](#repair-an-unavailable-agent) to start new chats.
 
-These labels do not report ACP compatibility. Check that separately in **Runtimes**.
+In the table or the agent's header, hover over **Not ready** or **Error**,
+focus the status with Tab or tap it to see the cause and next step.
+Check ACP compatibility separately under [Configured runtimes](runtimes.md#interpret-a-check).
 
 ## Open an agent
 
-Select the agent's name in **Agents**. If several agents share a name and
+In **Agents**, select a name or click the icon, environment, **Ready** badge or blank
+space in its row. The chat count opens the agent's history. **New chat**,
+**Edit agent** and **Delete agent** act directly on that agent.
+
+If several agents share a name and
 environment, search by agent ID or check the ID in the agent page URL.
-**Integrations** opens first. Select the chat count in the header
+**Integrations** opens first and lists the agent's connections. Choose **Connect**
+to add an integration. Select the chat count in the header
 to open Chats filtered to this agent. Opening the agent doesn't start a
 chat or change access.
 
 Select **Agents** in the header to return to the list.
 
-Under **Configuration**, **Basics** shows the name, daemon,
-runtime and workspace. You can bookmark either tab or a particular bot's settings.
+Under **Configuration**, **Basics** shows the name, daemon, runtime and
+workspace. Hover over a dot, focus it with Tab or tap it to see the daemon's
+connection status or the runtime's binding status. **Bound** means the agent
+still has its saved binding, even when the daemon is offline. You can bookmark
+either tab or a particular bot's settings.
 
 ## Rename or change the environment
 
@@ -67,22 +78,25 @@ Deleting a daemon or [losing a runtime](runtimes.md#recover-after-removal)
 makes affected agents unavailable. A temporary disconnect or a key change
 leaves chat access intact.
 
-1. Filter **Agents** by **Error**. Open the agent and choose **Configuration** then **Repair environment**.
-2. Choose **Rebind** in the edit dialog. Select a connected daemon, a configured runtime and
-   the workspace. Review all three even if you recreated the same runtime ID.
-3. Choose **Rebind agent**, then **New chat**. Earlier chats remain read-only
+1. Filter **Agents** by **Error**. Inspect the error in the row, then
+   select the agent's name.
+2. Open **Configuration**. In **Basics**, choose **Edit**, then **Rebind**.
+3. If the daemon was deleted, select a connected daemon and one of
+   its runtimes. If the runtime was removed, you can keep the daemon
+   and select a runtime on it. Review the workspace even if you recreated
+   the same runtime ID.
+4. Choose **Rebind agent**, then **New chat**. Earlier chats remain read-only
    with their original environment details.
 
 ## Delete an agent
 
-Deletion keeps chat history under the agent's last name and permanently
-closes its chats to messages. Other agents sharing the runtime keep their
+Deleting an agent removes it from new chat choices. Its history stays in
+**Chats** under its last name. All its chats become permanently read-only. Other agents sharing the runtime keep their
 settings and permissions. Telegram assignments stay reserved. To release
-them later, follow the **Deleted agent** link under **Connected agents** on
-the bot page and review the effects of **Disconnect**.
+them later, follow the **Deleted agent** link on the bot's **Agents** tab
+and review the effects of **Disconnect**.
 
-Choose **Delete agent** in the header or on the row. Check the name, ID and affected chat
-count. Choose **Cancel** to keep the agent or **Delete agent** to confirm.
+Choose **Delete agent** in the header or on the row. Check the name, ID and how many chats will become read-only. Choose **Cancel** to keep the agent or **Delete agent** to confirm.
 Open **Chats** and select **Read-only** or **Archived** to review the retained history.
 
 See [Run and review chats](chats.md) for message permissions, original
@@ -90,9 +104,15 @@ environment details and restoring an archived conversation.
 
 ## Route Telegram requests
 
-Register each [Telegram bot](telegram.md#connect-a-bot) once with its token.
-Open the agent's **Integrations** tab, choose **Connect > Telegram bot** and select
-the verified username. Choose **Connect**. In **Settings**,
+[Register the first bot](telegram.md#connect-a-bot) with its token.
+Open the agent's **Integrations** tab and choose **Connect > Telegram bot**.
+Select an existing bot or choose [Create managed bot](telegram.md#create-a-managed-bot).
+You can use a ready manager even if it already serves this agent. Check the
+bot and creator IDs before choosing **Register bot**. If the agent becomes
+unavailable, the registered bot stays idle under **Gateways > Telegram**.
+
+Check the selected username and choose **Connect**. The connection starts
+disabled with no grants. In **Settings**,
 choose users, groups and topics from the [shared directory](telegram.md#save-users-groups-and-topics).
 You can select a user saved through a different bot without asking them
 to repeat the setup command. If names match, use **Add user** to verify the person in Telegram.
@@ -101,9 +121,20 @@ If a topic is missing, select the group and open **Choose topic**.
 Choose **Add topic**, send the displayed command in that topic and choose
 **Check for match**. Verify the group and topic, then choose **Save topic**.
 The topic is selected in your draft. Set its audience and choose **Save settings**.
-Choose **Check readiness**, then **Enable** on the connection. Review the
-audience and topic exceptions before confirming. Each connection has its
-own permissions.
+Choose **Check readiness**, then turn on the switch beside the bot name.
+Review the audience and topic exceptions and choose **Confirm**. The switch
+shows the saved value until the change succeeds. **Cancel** keeps it unchanged.
+Turning it off stops active work and discards queued requests after confirmation.
+
+On a bot's **Agents** tab, select the agent's name to return to this connection.
+A **Ready** agent can have a disabled connection. The bot may still poll for
+other agents. The separate **Bot Management Mode** switch on **Configure**
+controls [managed bot registration](telegram.md#create-a-managed-bot).
+
+If Telegram reports a different user for a managed bot, the gateway pauses
+all of that bot's connections. Verify the reported identity and review the
+audience before enabling each connection again. [Recovering a token](telegram.md#maintain-managed-bots)
+does not authorize the reported user or resume a paused connection.
 
 For example, give Anna private access to Developer. All her private topics
 reach Developer, each with a separate history. Give Developer **All topics**

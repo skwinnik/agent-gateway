@@ -176,6 +176,41 @@ export const client = {
     ),
   checkBot: (id: string) => request(resources.checkBot, path(resources.checkBot.path, id)),
   listBots: () => request(resources.listBots, resources.listBots.path),
+  rotateManagedToken: (id: string, revision: number, managerRevision: number) =>
+    request(resources.rotateManagedToken, path(resources.rotateManagedToken.path, id), {
+      revision,
+      managerRevision,
+    }),
+  recoverManagedToken: (id: string, revision: number, managerRevision: number) =>
+    request(resources.recoverManagedToken, path(resources.recoverManagedToken.path, id), {
+      revision,
+      managerRevision,
+    }),
+  getBotManagement: () => request(resources.getBotManagement, resources.getBotManagement.path),
+  setManagementMode: (id: string, revision: number, managerMode: boolean) =>
+    request(resources.setManagementMode, path(resources.setManagementMode.path, id), {
+      revision,
+      managerMode,
+    }),
+  startManagedRequest: (id: string, input: import("./resources").ManagedStart) =>
+    request(resources.startManagedRequest, path(resources.startManagedRequest.path, id), input),
+  getManagedRequest: (id: string, requestId: string) =>
+    request(resources.getManagedRequest, path(resources.getManagedRequest.path, id, requestId)),
+  cancelManagedRequest: (id: string, requestId: string) =>
+    request(
+      resources.cancelManagedRequest,
+      path(resources.cancelManagedRequest.path, id, requestId),
+    ),
+  confirmManagedRequest: (
+    id: string,
+    requestId: string,
+    input: import("./resources").ManagedConfirmation,
+  ) =>
+    request(
+      resources.confirmManagedRequest,
+      path(resources.confirmManagedRequest.path, id, requestId),
+      input,
+    ),
   getBot: (id: string) => request(resources.getBot, path(resources.getBot.path, id)),
   createBot: (token: string) => request(resources.createBot, resources.createBot.path, { token }),
   editBot: (id: string, input: import("./resources").BotEdit) =>

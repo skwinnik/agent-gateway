@@ -1,12 +1,12 @@
 import { fireEvent, within } from "@testing-library/dom";
 import { page } from "./catalog/page";
-import { daemonFixtures } from "./catalog/fixtures";
+import { daemonFixtures, runtimeFixtures } from "./catalog/fixtures";
 
 export default { title: "Pages/Daemons" };
 
 function data() {
   const { online, pending, offline } = daemonFixtures();
-  return { daemons: [online, pending, offline] };
+  return { daemons: [online, pending, offline], runtimes: runtimeFixtures() };
 }
 
 export const Populated = page({ data });

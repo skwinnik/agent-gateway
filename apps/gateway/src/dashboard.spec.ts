@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Dashboard } from "./dashboard";
 import { RuntimeError } from "@agent-gateway/protocol";
 import { client, DaemonNotFound } from "./client";
-import { daemonFixtures } from "./catalog/fixtures";
+import { agentFixtures, daemonFixtures } from "./catalog/fixtures";
 
+beforeEach(() => {
+  vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts: [] });
+});
 afterEach(() => {
   cleanup();
   history.replaceState(null, "", "/");
@@ -121,7 +124,7 @@ function daemonRow(state: string) {
 }
 function openRuntime(state: string) {
   const row = daemonRow(state);
-  fireEvent.click(row.getAllByText("Runtimes")[0]);
+  fireEvent.click(row.getByRole("button", { name: "Build Mac" }));
 }
 function showRuntimes() {
   const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
@@ -141,7 +144,7 @@ test("switch between identically named hosts during loading, refresh on reconnec
   openRuntime("online");
   const loading = (await screen.findByText(/Loading runtimes/)).closest('[role="status"]')!;
   expect(loading.querySelector('[data-slot="skeleton"]')).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Build Mac runtimes", level: 1 })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Daemon details", level: 1 })).toBeTruthy();
   expect(screen.queryByText(online.daemonId)).toBeNull();
   expect(screen.getByText("online")).toBeTruthy();
   expect(screen.queryByText(/Each runtime saves/)).toBeNull();
@@ -161,6 +164,26 @@ test("switch between identically named hosts during loading, refresh on reconnec
   await screen.findByText("No runtimes configured");
   expect(api).toHaveBeenLastCalledWith(pending.daemonId, "runtimes.list", {});
 });
+test("a passive cell selects the correct stale daemon and reconnect only reads its list", async () => {
+  const api = vi.spyOn(client, "runtimes").mockResolvedValue(runtimes);
+  const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  render(createElement(Dashboard));
+  const [snapshot, fail] = watch.mock.calls[0];
+  act(() => snapshot([pending, online]));
+  expect(screen.queryByRole("button", { name: "Runtimes" })).toBeNull();
+  act(fail);
+  fireEvent.click(daemonRow("online").getByText("linux"));
+  expect(screen.getByText("Build Mac")).toBeTruthy();
+  expect(screen.getByText(/Waiting for live updates/)).toBeTruthy();
+  for (const name of ["Refresh", "Add runtime"]) {
+    expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(true);
+  }
+  expect(api).not.toHaveBeenCalled();
+  act(() => snapshot([online, pending]));
+  await screen.findByText("worker");
+  expect(api).toHaveBeenCalledExactlyOnceWith(online.daemonId, "runtimes.list", {});
+});
+
 test("retrying a runtime list failure reloads only the list", async () => {
   const api = vi
     .spyOn(client, "runtimes")
@@ -247,20 +270,106 @@ test("check all keeps per-ID failures and clears old results after a revision ch
   ).toBeTruthy();
   const status = screen.getByRole("status", { name: "ACP v1 check for second" });
   expect(status.textContent).toBe("Unknown");
-  expect(status.nextElementSibling?.textContent).toBe("Check");
+  expect(screen.queryByRole("button", { name: "Check" })).toBeNull();
   fireEvent.click(checkAll);
   await screen.findByText("Ready");
   expect(status.textContent).toBe("Ready");
   expect(screen.getByRole("status", { name: "ACP v1 check for worker" }).textContent).toBe("Error");
   expect(screen.queryByText(/Example adapter|loadSession|Checks run software/)).toBeNull();
   expect(screen.queryByText(/auth_required/)).toBeNull();
-  fireEvent.click(screen.getByText("Error"));
+  fireEvent.focus(screen.getByRole("button", { name: "Check worker · Error" }));
   expect((await screen.findByRole("tooltip")).textContent).toContain("auth_required");
-  fireEvent.click(screen.getAllByText("Check")[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Check worker · Error" }));
   await screen.findByText(/stale_revision/);
   expect(screen.queryByText("Ready")).toBeNull();
   expect(api).toHaveBeenCalledTimes(4);
 });
+test.each(["Ready", "Error", "Unknown"])(
+  "inspect %s and start exactly one check",
+  async (status) => {
+    const reply = deferred<{
+      runtimeId: string;
+      revision: string;
+      check: { protocolVersion: 1; capabilities: [] };
+    }>();
+    const lastCheck =
+      status === "Ready"
+        ? { status: "passed" as const }
+        : status === "Error"
+          ? { status: "failed" as const, code: "protocol_error" as const }
+          : undefined;
+    const api = vi
+      .spyOn(client, "runtimes")
+      .mockResolvedValueOnce({
+        revision,
+        runtimes: [
+          { ...runtimes.runtimes[0], lastCheck },
+          { runtimeId: "other", command: "tool" },
+        ],
+      })
+      .mockReturnValueOnce(reply.promise);
+    showRuntimes();
+    openRuntime("online");
+    const button = await screen.findByRole("button", { name: "Check worker · " + status });
+    fireEvent.focus(button);
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      status === "Ready"
+        ? "ACP v1 compatibility"
+        : status === "Error"
+          ? "protocol_error · Invalid ACP response"
+          : "No current check result",
+    );
+    expect(api).toHaveBeenCalledTimes(1);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(api).toHaveBeenLastCalledWith(online.daemonId, "runtimes.check", {
+      runtimeId: "worker",
+    });
+    for (const name of [
+      "Check worker · Checking",
+      "Check other · Unknown",
+      "Refresh",
+      "Check all",
+      "Edit runtime worker",
+      "Remove runtime worker",
+    ]) {
+      expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(true);
+    }
+    await act(async () =>
+      reply.resolve({
+        runtimeId: "worker",
+        revision,
+        check: { protocolVersion: 1, capabilities: [] },
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Check worker · Ready" })).toBe(button);
+    expect(screen.getByRole("button", { name: "Check other · Unknown" })).toBeTruthy();
+    expect(api).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("cancel runtime icon actions without writing or checking", async () => {
+  const api = vi
+    .spyOn(client, "runtimes")
+    .mockResolvedValueOnce(runtimes)
+    .mockResolvedValueOnce({ candidates: [], hints: [] });
+  showRuntimes();
+  openRuntime("online");
+  for (const action of ["Edit", "Remove"]) {
+    const trigger = await screen.findByRole("button", { name: action + " runtime worker" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("heading").textContent).toContain(action);
+    fireEvent.click(await dialog.findByText("Cancel"));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  }
+  expect(api.mock.calls.map(([, method]) => method)).toEqual([
+    "runtimes.list",
+    "runtimes.discover",
+  ]);
+});
+
 test("a lost removal reply requires refresh without replay", async () => {
   const api = vi
     .spyOn(client, "runtimes")
@@ -269,7 +378,7 @@ test("a lost removal reply requires refresh without replay", async () => {
     .mockResolvedValue({ revision, runtimes: [] });
   showRuntimes();
   openRuntime("online");
-  fireEvent.click(await screen.findByText("Remove"));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove runtime worker" }));
   fireEvent.click(screen.getByText("Remove runtime"));
   await screen.findByText(/outcome_unknown/);
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
@@ -474,7 +583,7 @@ test("custom replacement masks environment values and submits only the reviewed 
     .mockReturnValueOnce(reply.promise);
   showRuntimes();
   openRuntime("online");
-  fireEvent.click(await screen.findByText("Edit"));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit runtime worker" }));
   expect(screen.getByRole("dialog", { name: "Edit runtime" })).toBeTruthy();
   fireEvent.click(screen.getByText("Custom"));
   fireEvent.change(screen.getByLabelText("Executable"), { target: { value: "tool" } });
@@ -532,6 +641,7 @@ test("deletion confirms the exact ID, supports cancellation and sends only once"
   expect(dialog.getByText(/service and saved configuration/)).toBeTruthy();
   fireEvent.click(dialog.getByText("Cancel"));
   expect(remove).not.toHaveBeenCalled();
+  expect(screen.getByRole("table", { name: "Daemons" }).contains(trigger)).toBe(true);
   fireEvent.click(trigger);
   const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Delete daemon" });
   fireEvent.click(confirm);
@@ -646,15 +756,12 @@ test.each([390, 1280])(
 );
 
 test("agent tabs and a specific missing bot survive direct links, reload and browser history", async () => {
-  const agentId = crypto.randomUUID(),
-    botId = crypto.randomUUID(),
-    href = "#/agents/" + agentId;
+  const { agent } = agentFixtures();
+  const { agentId } = agent;
+  const botId = crypto.randomUUID();
+  const href = "#/agents/" + agentId;
   vi.spyOn(client, "watch").mockReturnValue(vi.fn());
-  vi.spyOn(client, "getAgent").mockResolvedValue({
-    agentId,
-    name: "Developer",
-    available: true,
-  } as import("./resources").Agent);
+  vi.spyOn(client, "getAgent").mockResolvedValue(agent);
   vi.spyOn(client, "listConnections").mockResolvedValue({ connections: [] });
   vi.spyOn(client, "listBots").mockResolvedValue({ bots: [] });
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
@@ -674,6 +781,7 @@ test("agent tabs and a specific missing bot survive direct links, reload and bro
     window.dispatchEvent(new Event("hashchange"));
   });
   await current("Configuration");
+  expect(screen.getByText(agent.workspace)).toBeTruthy();
   expect(screen.queryByText(/no longer connected/)).toBeNull();
   act(() => history.back());
   expect(await screen.findByText(/no longer connected/)).toBeTruthy();

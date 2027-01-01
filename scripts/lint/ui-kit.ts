@@ -40,6 +40,7 @@ export const reserved = new Set([
   "SheetTitle",
   "SheetTrigger",
   "Skeleton",
+  "Switch",
   "Table",
   "TableBody",
   "TableCaption",

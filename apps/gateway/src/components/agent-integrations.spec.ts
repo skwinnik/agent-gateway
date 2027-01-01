@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { client } from "../client";
 import type { Agent, BotAccount, ConnectionRecord } from "../resources";
 import { defaults } from "../telegram/policy";
-import { AgentIntegrations } from "./agent-integrations";
+import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
 import { Telegram } from "./telegram";
 
 afterEach(() => {
@@ -38,6 +38,7 @@ const pair: ConnectionRecord = {
   settings: defaults(),
 };
 function mount(bots: BotAccount[], connections: ConnectionRecord[] = [], available = true) {
+  vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts: [] });
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
   vi.spyOn(client, "listBots").mockResolvedValue({ bots });
   const refresh = vi.fn().mockResolvedValue(undefined);
@@ -47,7 +48,9 @@ function mount(bots: BotAccount[], connections: ConnectionRecord[] = [], availab
 }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 async function chooseTelegram() {
-  const trigger = await screen.findByRole("button", { name: "Connect" });
+  const panel = within(screen.getByRole("region", { name: "Integrations" }));
+  const trigger = await panel.findByRole("button", { name: "Connect" });
+  expect(panel.queryByRole("heading", { name: "Integrations" })).toBeNull();
   fireEvent.keyDown(trigger, { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Telegram bot" }));
   await screen.findByRole("dialog", { name: "Connect Telegram bot", description: agent.name });
@@ -98,15 +101,22 @@ test("enables, disables and disconnects the selected pair independently", async 
   const remove = vi.spyOn(client, "deleteConnection").mockResolvedValue();
   const ui = mount([bot], [pair]);
   await screen.findByText("@test_bot");
-  expect(screen.getByText("Disabled")).toBeTruthy();
+  const control = screen.getByRole("switch", { name: "Connection to @test_bot", checked: false });
+  expect(screen.queryByText(/^(Enabled|Disabled|Enable|Disable)$/)).toBeNull();
   expect(screen.getByRole("article").textContent).not.toContain(bot.identity.id);
   expect(screen.getByText("0 (off)")).toBeTruthy();
-  click("Enable");
+  fireEvent.click(screen.getByRole("switch", { checked: false }));
   await screen.findByText(/No access grants/);
+  expect(control.getAttribute("aria-checked")).toBe("false");
+  click("Cancel");
+  expect(edit).not.toHaveBeenCalled();
+  fireEvent.click(control);
   await confirm();
   expect(edit).toHaveBeenCalledWith(agentId, botId, { revision: 1, enabled: true });
   ui.rerender(ui.view([{ ...pair, enabled: true }]));
-  click("Disable");
+  fireEvent.click(screen.getByRole("switch", { checked: true }));
+  expect(screen.getByRole("dialog").textContent).toContain("Stop active work");
+  expect(control.getAttribute("aria-checked")).toBe("true");
   await confirm();
   expect(edit).toHaveBeenLastCalledWith(agentId, botId, { revision: 1, enabled: false });
   click("Disconnect");
@@ -146,7 +156,7 @@ test("reviews the audience and reserved exceptions before enabling only the pair
   });
   mount([bot], [pair]);
   await screen.findByText(/Bot idle/);
-  click("Enable");
+  fireEvent.click(screen.getByRole("switch", { checked: false }));
   await screen.findByText(/Exception.*General.*Disabled.*Robin/);
   expect(screen.getByText(/All topics.*Everyone/)).toBeTruthy();
   expect(screen.getByText(/Developer/)).toBeTruthy();
@@ -163,7 +173,7 @@ test("blocks activation when the preview belongs to a different revision", async
   vi.spyOn(client, "getAssignments").mockResolvedValue({ botId, revision: 2, assignments: [] });
   mount([bot], [pair]);
   await screen.findByText("@test_bot");
-  click("Enable");
+  fireEvent.click(screen.getByRole("switch", { checked: false }));
   await screen.findByText(/Could not verify the current assignments/);
   expect(screen.getByText("Confirm").hasAttribute("disabled")).toBe(true);
   expect(edit).not.toHaveBeenCalled();
@@ -171,9 +181,14 @@ test("blocks activation when the preview belongs to a different revision", async
 
 test("unavailable agents keep access to their saved connections but cannot add a bot", async () => {
   vi.spyOn(client, "getAssignments").mockResolvedValue({ botId, revision: 1, assignments: [] });
-  mount([bot], [pair], false);
+  const ui = mount([bot], [pair], false);
   await screen.findByText("@test_bot");
   expect(screen.getByRole("button", { name: "Connect" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("switch").hasAttribute("disabled")).toBe(true);
+  ui.rerender(ui.view([{ ...pair, enabled: true }]));
+  fireEvent.click(screen.getByRole("switch", { checked: true }));
+  expect(screen.getByRole("dialog", { name: "Disable connection" })).toBeTruthy();
+  click("Cancel");
   expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe(
     "#/agents/" + agentId + "?bot=" + botId,
   );
@@ -181,11 +196,55 @@ test("unavailable agents keep access to their saved connections but cannot add a
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
 
+test("rejects a stale disable review after refresh", async () => {
+  const write = vi.spyOn(client, "editConnection");
+  const active = { ...pair, enabled: true };
+  const ui = mount([bot], [active]);
+  fireEvent.click(await screen.findByRole("switch"));
+  ui.rerender(ui.view([{ ...active, revision: 2 }]));
+  await screen.findByText(/This connection changed/);
+  expect(screen.getByRole("button", { name: "Confirm" }).hasAttribute("disabled")).toBe(true);
+  expect(write).not.toHaveBeenCalled();
+});
+
+test("a rejected write leaves both saved switches unchanged", async () => {
+  const secondId = crypto.randomUUID();
+  const second = {
+    ...bot,
+    botId: secondId,
+    identity: { ...bot.identity, usernames: ["other_bot"] },
+  };
+  const write = vi.spyOn(client, "editConnection").mockRejectedValue(Error());
+  vi.spyOn(client, "getAssignments").mockResolvedValue({ botId, revision: 1, assignments: [] });
+  mount([bot, second], [pair, { ...pair, botId: secondId, enabled: true }]);
+  const first = await screen.findByRole("switch", { name: "Connection to @test_bot" });
+  const other = screen.getByRole("switch", { name: "Connection to @other_bot" });
+  fireEvent.click(first);
+  await screen.findByText(/No access grants/);
+  const confirm = screen.getByRole("button", { name: "Confirm" });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  await screen.findByText(/Could not confirm the change/);
+  expect(confirm.hasAttribute("disabled")).toBe(true);
+  expect(write).toHaveBeenCalledExactlyOnceWith(agentId, botId, { revision: 1, enabled: true });
+  click("Cancel");
+  expect(first.getAttribute("aria-checked")).toBe("false");
+  expect(other.getAttribute("aria-checked")).toBe("true");
+});
+
+test("retained connections allow cleanup without reactivation or settings", () => {
+  render(createElement(ConnectionCard, { bot, connection: pair, open: false, reload: vi.fn() }));
+  expect(screen.getByRole("switch", { checked: false }).hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Disconnect" }).hasAttribute("disabled")).toBe(false);
+});
+
 function selectedCard() {
   vi.spyOn(client, "getDirectory").mockResolvedValue({ users: [], groups: [] });
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
   vi.spyOn(client, "getAssignments").mockResolvedValue({ botId, revision: 1, assignments: [] });
   vi.spyOn(client, "listBots").mockResolvedValue({ bots: [bot] });
+  vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts: [] });
   render(
     createElement(AgentIntegrations, {
       agent,
@@ -309,4 +368,128 @@ test("filters readiness to the selected pair and shared bot checks", async () =>
   expect(screen.getByText("Review group privacy").textContent).toContain("General");
   expect(screen.queryByText(/-5\/general/)).toBeNull();
   expect(screen.queryByText("Other agent")).toBeNull();
+});
+
+test.each(["return", "lost", "navigated"])(
+  "reviews a managed bot with an already connected manager and an existing choice on %s",
+  async (outcome) => {
+    const child = {
+      ...bot,
+      botId: crypto.randomUUID(),
+      identity: { ...bot.identity, id: "200", usernames: ["child_bot"] },
+      connectedAgentIds: [],
+    };
+    const existing = {
+      ...child,
+      botId: crypto.randomUUID(),
+      identity: { ...bot.identity, id: "300", usernames: ["existing_bot"] },
+    };
+    const requestId = crypto.randomUUID();
+    const connect = vi
+      .spyOn(client, "createConnection")
+      .mockResolvedValue({ ...pair, botId: child.botId, revision: 2 });
+    const edit = vi.spyOn(client, "editConnection");
+    const read = vi
+      .spyOn(client, "getAgent")
+      .mockResolvedValue({ ...agent, available: outcome !== "lost" });
+    vi.spyOn(client, "getBot").mockResolvedValue(child);
+    vi.spyOn(client, "getManagedRequest").mockResolvedValue({
+      requestId,
+      botId,
+      revision: 1,
+      expiresAt: new Date().toISOString(),
+      state: "matched",
+      registeredBotId: null,
+      name: "Child",
+      username: "child_bot",
+      candidate: {
+        creatorUserId: "55",
+        telegramBotId: "200",
+        name: "Child",
+        creatorName: "Anne",
+        username: "child_bot",
+      },
+    });
+    const register = vi.spyOn(client, "confirmManagedRequest").mockImplementation(async () => {
+      vi.mocked(client.listBots).mockResolvedValue({ bots: [bot, existing, child] });
+      if (outcome === "navigated") location.hash = "#/chats";
+      return child;
+    });
+    location.hash = "#/agents/" + agentId;
+    mount([bot, existing], [pair]);
+    vi.mocked(client.getBotManagement).mockResolvedValue({
+      accounts: [
+        {
+          botId,
+          managerMode: true,
+          revision: 1,
+          status: "ready",
+          diagnostic: null,
+          managedBy: null,
+          recoveryRequired: false,
+          requestIds: [requestId],
+        },
+      ],
+    });
+    fireEvent.focus(window);
+    await chooseTelegram();
+    expect(screen.getByRole("combobox", { name: "Telegram bot" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /Review request.*test_bot/ }));
+    fireEvent.click(await screen.findByText("Register bot"));
+    await waitFor(() => expect(register).toHaveBeenCalledOnce());
+    expect(connect).not.toHaveBeenCalled();
+    if (outcome === "return") {
+      await waitFor(() =>
+        expect(screen.getByRole("combobox", { name: "Telegram bot" }).textContent).toContain(
+          "@child_bot",
+        ),
+      );
+      expect(read).toHaveBeenCalledWith(agentId);
+      click("Connect");
+      await waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith(agentId, child.botId, 1));
+      expect(await connect.mock.results[0].value).toMatchObject({
+        enabled: false,
+        settings: defaults(),
+      });
+    } else if (outcome === "lost") {
+      expect((await screen.findByText("Open bot")).getAttribute("href")).toBe(
+        "#/gateways/telegram/" + child.botId,
+      );
+      expect(screen.getByRole("button", { name: "Connect" }).hasAttribute("disabled")).toBe(true);
+    } else expect(location.hash).toBe("#/chats");
+    expect(edit).not.toHaveBeenCalled();
+  },
+);
+
+test("rechecks the audience at the paused revision and warns before enabling", async () => {
+  mount([bot], [pair]);
+  vi.mocked(client.getBotManagement).mockResolvedValue({
+    accounts: [
+      {
+        botId,
+        revision: 1,
+        status: "off",
+        managerMode: false,
+        diagnostic: null,
+        managedBy: { managerBotId: crypto.randomUUID(), reportedUserId: "99", userChanged: true },
+        requestIds: [],
+        recoveryRequired: false,
+      },
+    ],
+  });
+  fireEvent.focus(window);
+  const preview = vi
+    .spyOn(client, "getAssignments")
+    .mockResolvedValue({ botId, revision: 2, assignments: [] });
+  const edit = vi.spyOn(client, "editConnection");
+  await screen.findByText(/different user ID \(99\)/);
+  expect(screen.getByRole("link", { name: /Replace the token/ }).getAttribute("href")).toBe(
+    "#/gateways/telegram/" + botId,
+  );
+  fireEvent.click(screen.getByRole("switch", { checked: false }));
+  await screen.findByText(/Could not verify the current assignments/);
+  expect(screen.getByRole("dialog").textContent).toContain("different user ID (99)");
+  expect(screen.getByText("Confirm").hasAttribute("disabled")).toBe(true);
+  expect(preview).toHaveBeenCalledWith(botId);
+  expect(edit).not.toHaveBeenCalled();
 });

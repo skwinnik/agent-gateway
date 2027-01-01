@@ -1,30 +1,28 @@
 import { within } from "@testing-library/dom";
-import { daemonFixtures } from "../catalog/fixtures";
+import { daemonFixtures, runtimeFixtures } from "../catalog/fixtures";
 import { page } from "../catalog/page";
 
 export default { title: "Pages/Runtimes" };
 
 async function prepare() {
   const view = within(document.body);
-  (await view.findByRole("button", { name: "Runtimes" })).click();
-  await view.findByRole("heading", { name: /runtimes$/, level: 1 });
+  (await view.findByRole("button", { name: /Build Mac|Staging/ })).click();
+  await view.findByRole("heading", { name: "Daemon details", level: 1 });
 }
 
 export const Empty = page({ data: () => ({ daemons: [daemonFixtures().online] }), prepare });
-export const Populated = page({
-  data: () => ({
-    daemons: [daemonFixtures().online],
-    runtimes: [
-      { runtimeId: "work", command: "agent --acp", lastCheck: { status: "passed" } },
-      {
-        runtimeId: "review",
-        command: "review-agent",
-        lastCheck: { status: "failed", code: "protocol_error" },
-      },
-      { runtimeId: "local", command: "local-agent" },
-    ],
-  }),
-  prepare,
+function data() {
+  return { daemons: [daemonFixtures().online], runtimes: runtimeFixtures() };
+}
+export const Populated = page({ data, prepare });
+export const Checking = page({
+  data: () => ({ ...data(), pending: "runtimes.check" }),
+  async prepare() {
+    await prepare();
+    const view = within(document.body);
+    (await view.findByRole("button", { name: "Check local · Unknown" })).click();
+    await view.findByText("Checking");
+  },
 });
 
 export const Wizard = page({

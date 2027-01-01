@@ -20,12 +20,16 @@ runtimes for the same program with different arguments and environment settings.
 
 [Configure runtimes on a host](runtimes.md) before enrollment or
 [use the dashboard](runtimes.md#use-the-dashboard) after the host connects.
+On **Daemons**, select a host row to open **Daemon details**. Hover over a
+runtime status, focus it or press and hold to read the result. **Refresh**
+reads the list without launching programs. Clicking or tapping the status
+runs a check. Use the pencil to edit a runtime or the trash icon to review removal.
 You can also [manage runtimes over HTTP](management-api.md#manage-runtimes-on-one-connected-host).
 A successful check confirms ACP v1 compatibility. The daemon closes the
 program without opening a session or checking provider access.
 
 [Configure an agent](agents.md) to use a runtime and workspace on that host.
-Open [Agents](http://127.0.0.1:8080/#/agents) and select an agent by name.
+Open [Agents](http://127.0.0.1:8080/#/agents) and select an agent by name or click its row.
 Use **Configuration** to manage its environment and **Integrations** to
 manage its connections. Select the chat count to see the agent's history.
 Choose **New chat** for an independent Web chat. **Sending now runs the configured program on the host.**
@@ -62,16 +66,31 @@ the daemon list may show the last known state of each host.
 
 ## Connect Telegram
 
-[Register a bot](telegram.md#connect-a-bot) with its token under **Gateways > Telegram**.
+Under **Gateways > Telegram**, choose **Add bot > Add by token** to
+[register your first bot](telegram.md#connect-a-bot). Once you have a
+[ready manager](telegram.md#create-a-managed-bot), you can also choose
+**Add bot > Create managed bot**. Review the bot and creator IDs before registering. Neither registration method grants access.
+
+On the [bot list](telegram.md#read-the-bot-table), **Status** counts hidden
+rows needing attention when you collapse a manager. Hover over, focus or tap
+a diagnostic badge in **Status** or **Management** to see the reason.
+
 Before you create an agent, you can [save users, groups and topics](telegram.md#save-users-groups-and-topics)
 under **Gateways > Telegram > Users & Groups**. Each entry is available to
 every bot on this gateway. Saving an entry grants no access.
 
-Open the agent's **Integrations** tab and choose **Connect > Telegram bot**. In **Settings**,
+Open the agent's **Integrations** tab, choose **Connect > Telegram bot**, select the bot and choose **Connect**. In **Settings**,
 pick saved entries from the lists or add a missing one from the same dropdown.
 Set access and approval rights for this connection and choose **Save settings**.
-Check readiness, choose **Enable** on the connection and review the audience.
-Confirm to start receiving requests through that connection.
+Check readiness and turn on the switch beside the bot name. Review the
+audience and topic exceptions, then choose **Confirm**. The switch keeps
+its saved position until the change succeeds.
+
+Open a bot's **Agents** tab and select an agent's name to return to that connection.
+A **Ready** agent can have its connection off while the bot polls for other
+agents. On **Configure**, the **Bot Management Mode** switch controls
+management of other bots. Review its token permissions before confirming.
+Wait for management to show **Ready** before creating a managed bot.
 
 If you're [upgrading from a default agent](telegram.md#upgrade-from-a-default-agent),
 back up the stopped database and its matching key separately before upgrading.

@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 import { DaemonNotFound, ManagementError } from "../client";
-import { daemonFixtures } from "./fixtures";
+import { daemonFixtures, runtimeFixtures } from "./fixtures";
 import { createSession } from "./session";
 import { chatFixture } from "./chat";
 
@@ -91,4 +91,27 @@ test("streaming pauses offline and cannot publish after leaving a chat", () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("runtime checks stay local and pending checks never replay after reconnection", async () => {
+  const { online } = daemonFixtures();
+  const data = { daemons: [online], runtimes: runtimeFixtures() };
+  const { client } = createSession(data);
+  const check = (runtimeId: string) =>
+    client.runtimes(online.daemonId, "runtimes.check", { runtimeId });
+  await expect(check("review")).rejects.toMatchObject({ code: "protocol_error" });
+  await expect(check("local")).resolves.toMatchObject({ runtimeId: "local" });
+  expect(
+    (await client.runtimes(online.daemonId, "runtimes.list", {})).runtimes[2].lastCheck,
+  ).toEqual({ status: "passed" });
+  const session = createSession({ ...data, pending: "runtimes.check" });
+  const request = session.client.runtimes(online.daemonId, "runtimes.check", {
+    runtimeId: "local",
+  });
+  session.connect("Disconnected");
+  await expect(request).rejects.toThrow("disconnected");
+  session.connect("Connected");
+  expect((await session.client.runtimes(online.daemonId, "runtimes.list", {})).runtimes).toEqual(
+    runtimeFixtures(),
+  );
 });

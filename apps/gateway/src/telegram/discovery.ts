@@ -13,6 +13,10 @@ function invalid(): never {
 export class Discoveries {
   private attempts = new Map<string, { until: number; count: number }>();
   constructor(private bots: Bots) {}
+  private refreshIdle(b: Bot) {
+    if (!hasEnabledConnection(b) && this.bots.managers.entry(b.botId).status !== "ready")
+      this.bots.changed?.(b.botId);
+  }
   start(
     botId: string,
     { agentId, kind, revision }: Pick<Discovery, "agentId" | "kind" | "revision">,
@@ -39,7 +43,7 @@ export class Discoveries {
     this.bots.db
       .prepare(`INSERT INTO ${table} VALUES(?,?,?,?,?,?,NULL,'waiting',?)`)
       .run(id, botId, revision, kind, digest(code), now + 300000, agentId ?? chatId);
-    if (!hasEnabledConnection(b)) this.bots.changed?.(botId);
+    this.refreshIdle(b);
     return {
       id,
       command: "/connect" + (kind === "user" ? "" : "@" + b.identity.usernames[0]) + " " + code,
@@ -81,7 +85,7 @@ export class Discoveries {
         "UPDATE telegramDirectoryDiscoveries SET state='cancelled',digest=NULL,candidate=NULL WHERE id=?",
       )
       .run(id);
-    if (!hasEnabledConnection(this.bots.get(botId))) this.bots.changed?.(botId);
+    this.refreshIdle(this.bots.get(botId));
   }
   confirmDirectory(botId: string, id: string, revision: number) {
     return this.bots.history.transaction(() => {
@@ -140,7 +144,7 @@ export class Discoveries {
     this.bots.db
       .prepare("UPDATE telegramDiscoveries SET state='cancelled',digest=NULL WHERE id=?")
       .run(id);
-    if (!hasEnabledConnection(this.bots.get(botId))) this.bots.changed?.(botId);
+    this.refreshIdle(this.bots.get(botId));
   }
   observe(b: Bot, m: Incoming) {
     if (m.command !== "connect" || !m.argument) return;

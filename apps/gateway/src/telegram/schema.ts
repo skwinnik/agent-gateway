@@ -5,6 +5,28 @@ CREATE TABLE IF NOT EXISTS telegramBots(
  secret TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER,
  lastUpdate INTEGER, policyVersion INTEGER NOT NULL DEFAULT 3, activations TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
+CREATE TABLE IF NOT EXISTS telegramManagers(
+ botId TEXT PRIMARY KEY REFERENCES telegramBots ON DELETE CASCADE,
+ enabled INTEGER NOT NULL, diagnostic TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramManagedBots(
+ botId TEXT PRIMARY KEY REFERENCES telegramBots ON DELETE CASCADE,
+ managerBotId TEXT NOT NULL REFERENCES telegramBots ON DELETE CASCADE,
+ reportedUserId TEXT NOT NULL, userChanged INTEGER NOT NULL DEFAULT 0,
+ CHECK(botId != managerBotId)
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramManagedRequests(
+ requestId TEXT PRIMARY KEY, botId TEXT NOT NULL REFERENCES telegramBots ON DELETE CASCADE,
+ revision INTEGER NOT NULL, name TEXT NOT NULL, username TEXT NOT NULL COLLATE NOCASE,
+ expires INTEGER NOT NULL, state TEXT NOT NULL, candidate TEXT, registeredBotId TEXT
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS live_managed_username ON telegramManagedRequests(botId,username)
+ WHERE state IN ('waiting','matched');
+CREATE TABLE IF NOT EXISTS telegramRotations(
+ botId TEXT PRIMARY KEY REFERENCES telegramBots ON DELETE CASCADE,
+ operationId TEXT UNIQUE NOT NULL, revision INTEGER NOT NULL,
+ managerBotId TEXT NOT NULL, managerRevision INTEGER NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS telegramUsers(
  userId TEXT PRIMARY KEY, name TEXT
 ) STRICT;
