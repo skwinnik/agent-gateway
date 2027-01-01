@@ -9,7 +9,7 @@ and make decisions. Keep secrets out of the conversation.
 ## Start a Web chat
 
 1. Choose **New chat** or use the icon on an agent's row. Select an available
-   agent and check the daemon ID, runtime and workspace.
+   agent and check the daemon name, runtime and workspace.
 2. Choose **Start chat**. Creating or opening a chat runs nothing. Each chat
    has separate history and agent context, even for the same agent.
 3. Check **Web**, the original host, runtime and workspace above the messages.
@@ -109,7 +109,7 @@ history even if the conversation is active in its own channel.
 
 ## Review Telegram decisions
 
-Choose **Read-only** in Chats and open the Telegram thread. Check the bot, chat ID, topic and route status. Open **Chat details** to inspect senders, queued and steered messages, delivery results and decision sources. Active routes allow Stop, queue removal and manual resume. Retired routes keep their transcript. Send new requests from Telegram.
+Choose **Read-only** in Chats and open the Telegram thread. Check the bot and route status. Open **Chat details** to inspect the chat ID, topic, senders, queued and steered messages, delivery results and decision sources. Active routes allow Stop, queue removal and manual resume. Retired routes keep their transcript. Send new requests from Telegram.
 
 Check the author and pending request. Review the full operation before choosing an offered permission. Persistent grants and refusals may affect later requests. If context is lost, continue only if sending the pending message alone is safe. Decline or stop to avoid starting a new session.
 

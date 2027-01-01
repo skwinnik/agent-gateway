@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronRight, Plus, Send } from "lucide-react";
 import { client, ManagementError } from "../client";
-import { agentLabel } from "./telegram-assignments";
+import { agentLabels } from "./telegram-labels";
 import { agentLink } from "../navigation";
 import { ReadinessPanel } from "./telegram-checks";
 import type { BotAccount } from "../resources";
+import { LoadFailure } from "./loading";
 import { useResource } from "../hooks/use-resource";
 import {
   Alert,
@@ -55,7 +56,8 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
   function show(action: Action) {
     setDialog({ action, bot });
   }
-  const agentName = (id: string) => all.find((a) => a.agentId === id)?.name ?? "Unavailable";
+  const names = agentLabels(all, data?.bots.flatMap((b) => b.connectedAgentIds) ?? []);
+  const agentName = (id: string) => (agents.data ? names.get(id) : "Agent");
   useEffect(() => {
     const timer = setInterval(() => void reload(), 10000);
     return () => clearInterval(timer);
@@ -114,18 +116,14 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
         </a>
       )}
       {failed || agents.failed ? (
-        <Alert>
-          Could not load Telegram accounts.{" "}
-          <Button
-            variant="outline"
-            onClick={() => {
-              void reload();
-              void agents.reload();
-            }}
-          >
-            Retry
-          </Button>
-        </Alert>
+        <LoadFailure
+          retry={() => {
+            void reload();
+            void agents.reload();
+          }}
+        >
+          Could not load Telegram accounts.
+        </LoadFailure>
       ) : !data || !agents.data ? (
         <p role="status">Loading Telegram…</p>
       ) : !id ? (
@@ -165,7 +163,6 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
                   <div className="min-w-0 flex-1">
                     <strong className="block truncate">@{b.identity.usernames[0]}</strong>
                     <p className="truncate text-muted-foreground">
-                      {b.identity.id} ·{" "}
                       {b.connectedAgentIds.length
                         ? b.connectedAgentIds.map(agentName).join(", ")
                         : "No connected agents"}
@@ -206,7 +203,7 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
                 <a href="#/agents" className="text-primary underline">
                   Agents
                 </a>{" "}
-                and choose Connect bot on the Integrations tab.
+                and choose Connect → Telegram bot on the Integrations tab.
               </EmptyState>
             ) : (
               <div className="divide-y rounded-xl border">
@@ -221,7 +218,10 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
                     href={agentLink(agentId, bot.botId)}
                     className="flex items-center justify-between gap-3 p-4 hover:bg-muted"
                   >
-                    <span className="wrap-anywhere">{agentLabel(all, agentId)}</span>
+                    <span className="wrap-anywhere">
+                      {agentName(agentId)}
+                      {!all.find((a) => a.agentId === agentId)?.available && " · Unavailable"}
+                    </span>
                     <ChevronRight size={16} className="shrink-0" />
                   </a>
                 ))}

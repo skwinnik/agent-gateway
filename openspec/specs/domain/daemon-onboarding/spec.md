@@ -153,7 +153,7 @@ The dashboard SHALL let the operator enter a daemon name, see the available laun
 
 ### Requirement: Monitor all daemon connections in the dashboard
 
-The dashboard SHALL show each known daemon's name, stable ID and availability, plus the OS and software version of a live registration when available. It MUST reflect changes without a manual refresh and distinguish loss of dashboard updates from loss of a daemon connection.
+The dashboard SHALL list each known daemon's name and availability, plus the OS and software version of a live registration when available. It MUST support search by stable ID without displaying the ID in the table or selection lists. It MUST reflect changes without a manual refresh and distinguish loss of dashboard updates from loss of a daemon connection.
 
 #### Scenario: Start with no records
 
@@ -163,7 +163,7 @@ The dashboard SHALL show each known daemon's name, stable ID and availability, p
 #### Scenario: Follow multiple hosts
 
 - **WHEN** a CLI-created daemon and a dashboard-created daemon have the same name and only one registers
-- **THEN** both records remain distinguishable by ID and only the registered one appears online
+- **THEN** searching by either ID finds the corresponding row and only the registered daemon appears online
 - **AND** when that host disconnects and reconnects, its row follows the new state and registration details while the other stays pending
 
 #### Scenario: Live updates stop

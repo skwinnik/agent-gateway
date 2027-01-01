@@ -119,8 +119,8 @@ In a second terminal at the same worktree root, start the daemon.
 pnpm dev:daemon
 ```
 
-The first run creates **Local** and registers it automatically. Check the ID
-and **Online** on the Daemons page. Repeat the same command after stopping
+The first run creates **Local** and registers it automatically. Check that
+**Local** shows **Online** on the Daemons page. Repeat the same command after stopping
 the daemon to reuse its key, ID and [runtimes](runtimes.md#manage-runtimes-in-a-worktree).
 If the gateway restarts on a new port, running daemons find it again.
 Open the new dashboard URL if it changed.
@@ -158,7 +158,7 @@ pnpm dev:daemon --id '<manual-id>'
 #### Recover a worktree connection
 
 If the token expires, enrollment is interrupted or a key is rejected,
-find the existing ID in **Daemons**. Stop the affected daemon. From the
+look up the existing ID in the [daemon records](management-api.md#create-and-inspect-a-daemon). Stop the affected daemon. From the
 same worktree, request a replacement and run the new command privately.
 
 ```sh
@@ -251,21 +251,22 @@ on the host and keep the command out of logs and shared shell history.
 2. Choose **Run in foreground** (`run`) for a terminal or container, or
    **Install as a service** (`setup`) for automatic startup. For a service,
    [check the prerequisites](#install-a-background-service) first.
-3. Choose **Create daemon**. Save the ID shown under **Waiting for host**.
-   Names can repeat, so use the ID to identify the host.
+3. Choose **Create daemon**. Keep the **Waiting for host** dialog open.
 4. Choose **Copy** and run the complete command on the host before the
    displayed expiry, 15 minutes after creation. If the browser blocks copying,
    copy the selected text manually.
-5. Wait for **Daemon registered**. The command disappears. Choose **Done**
-   and confirm the same ID shows **Online** with the host OS and version.
+5. Wait for **Daemon registered** and save the ID. Choose **Done**
+   and search for that ID in **Daemons**. Confirm that the row shows
+   **Online** with the host OS and version.
 
 Closing the dialog or refreshing the page discards the command. If the
-request failed or the command expired, look for the pending ID first.
+request failed or the command expired, look up the pending ID in the
+[daemon records](management-api.md#create-and-inspect-a-daemon) first.
 [Get a replacement with the CLI](#check-or-restore-access) for that ID.
 Creating another daemon assigns a new ID.
 
 If live updates stop, the table keeps the last reported states. Wait for
-**Live updates** to return or choose **Retry** to obtain a fresh snapshot.
+the dashboard header to show **Online** or choose **Retry** to obtain a fresh snapshot.
 
 ## Create a daemon on the gateway with the CLI
 
@@ -451,7 +452,7 @@ Their existing chats, including archived chats, become permanently read-only.
 To keep the ID and chat permissions for later recovery,
 [revoke access](#check-or-restore-access) instead.
 
-1. On the **Daemons** page, find the row by its full ID. Names can repeat.
+1. On the **Daemons** page, search for the full ID. Names can repeat.
 2. Choose **Delete daemon** (the trash icon). Check the name and ID in
    the confirmation dialog.
 3. Choose **Cancel** to keep the record or **Delete daemon** to remove it.

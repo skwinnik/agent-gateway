@@ -55,21 +55,23 @@ test("renders loading, failure, empty, live, stale and restored snapshots by ID"
   expect(screen.getByRole("alert").textContent).toContain("Could not load");
   act(() => snapshot([]));
   expect(screen.getByText(/Add your first daemon/)).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Online");
   act(() => snapshot([pending, online]));
   expect(screen.getAllByText("Build Mac")).toHaveLength(2);
-  const row = (id: string) => within(screen.getByText(id).closest("tr")!);
-  expect(row(pending.daemonId).getByText("pending")).toBeTruthy();
-  expect(row(online.daemonId).getByText("online")).toBeTruthy();
-  expect(row(online.daemonId).getByText("linux")).toBeTruthy();
-  expect(row(online.daemonId).getByText("0.2.3")).toBeTruthy();
+  const table = screen.getByRole("table", { name: "Daemons" });
+  expect(table.textContent).not.toContain(pending.daemonId);
+  expect(table.textContent).not.toContain(online.daemonId);
+  expect(daemonRow("pending").getByText("Build Mac")).toBeTruthy();
+  expect(daemonRow("online").getByText("linux")).toBeTruthy();
+  expect(daemonRow("online").getByText("0.2.3")).toBeTruthy();
   act(fail);
   expect(screen.getByRole("alert").textContent).toContain("stale");
-  expect(row(online.daemonId).getByText("online")).toBeTruthy();
+  expect(daemonRow("online").getByText("Build Mac")).toBeTruthy();
   act(() => snapshot([{ ...pending, daemonId: online.daemonId, state: "offline" }]));
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.queryByText(pending.daemonId)).toBeNull();
+  expect(screen.queryByRole("row", { name: /pending/ })).toBeNull();
   expect(screen.queryByText("linux")).toBeNull();
-  expect(row(online.daemonId).getByText("offline")).toBeTruthy();
+  expect(daemonRow("offline").getByText("Build Mac")).toBeTruthy();
   view.unmount();
   expect(close).toHaveBeenCalledOnce();
 });
@@ -79,11 +81,11 @@ test("filtering and searching by ID operate on the latest snapshot", () => {
   render(createElement(Dashboard));
   act(() => watch.mock.calls[0][0]([pending, online]));
   fireEvent.click(screen.getByRole("button", { name: "pending" }));
-  expect(screen.queryByText(online.daemonId)).toBeNull();
+  expect(screen.queryByRole("row", { name: /online/ })).toBeNull();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: online.daemonId } });
   expect(screen.getByText("No matching daemons")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "all" }));
-  expect(screen.getByText(online.daemonId)).toBeTruthy();
+  expect(daemonRow("online").getByText("Build Mac")).toBeTruthy();
 });
 
 test("creating a daemon reveals the new row even when a filter was active", async () => {
@@ -109,12 +111,15 @@ test("creating a daemon reveals the new row even when a filter was active", asyn
   await screen.findByText("Waiting for host");
   act(() => snapshot([online, pending]));
   fireEvent.click(screen.getByText("Close"));
-  expect(screen.getByText(pending.daemonId)).toBeTruthy();
+  expect(daemonRow("pending").getByText("Build Mac")).toBeTruthy();
 });
 const revision = "a".repeat(64);
 const runtimes = { revision, runtimes: [{ runtimeId: "worker", command: "/bin/agent" }] };
-function openRuntime(id: string) {
-  const row = within(screen.getByText(id).closest("tr")!);
+function daemonRow(state: string) {
+  return within(screen.getByRole("row", { name: new RegExp(state) }));
+}
+function openRuntime(state: string) {
+  const row = daemonRow(state);
   fireEvent.click(row.getAllByText("Runtimes")[0]);
 }
 function showRuntimes() {
@@ -132,14 +137,16 @@ test("switch between identically named hosts during loading, refresh on reconnec
     .mockRejectedValueOnce(new RuntimeError("unsupported_daemon"))
     .mockResolvedValueOnce({ revision, runtimes: [] });
   const snapshot = showRuntimes();
-  openRuntime(online.daemonId);
+  openRuntime("online");
   const loading = (await screen.findByText(/Loading runtimes/)).closest('[role="status"]')!;
   expect(loading.querySelector('[data-slot="skeleton"]')).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Runtimes" })).toBeTruthy();
-  expect(screen.getByText(online.daemonId)).toBeTruthy();
+  expect(screen.queryByText(online.daemonId)).toBeNull();
+  expect(screen.getByText("online")).toBeTruthy();
+  expect(screen.queryByText(/Each runtime saves/)).toBeNull();
   expect(api).toHaveBeenCalledWith(online.daemonId, "runtimes.list", {});
   fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
-  openRuntime(pending.daemonId);
+  openRuntime("pending");
   expect(document.body.contains(loading)).toBe(false);
   expect(screen.getByText(/Waiting for this host/)).toBeTruthy();
   await act(async () => delayed.resolve(runtimes));
@@ -152,6 +159,19 @@ test("switch between identically named hosts during loading, refresh on reconnec
   act(() => snapshot([{ ...pending, state: "online" }]));
   await screen.findByText("No runtimes configured");
   expect(api).toHaveBeenLastCalledWith(pending.daemonId, "runtimes.list", {});
+});
+test("retrying a runtime list failure reloads only the list", async () => {
+  const api = vi
+    .spyOn(client, "runtimes")
+    .mockRejectedValueOnce(new RuntimeError("daemon_unavailable"))
+    .mockResolvedValue(runtimes);
+  showRuntimes();
+  openRuntime("online");
+  const panel = within(await screen.findByRole("alert"));
+  fireEvent.click(panel.getByRole("button", { name: "Retry" }));
+  await screen.findByText("worker");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(api.mock.calls.map(([, method]) => method)).toEqual(["runtimes.list", "runtimes.list"]);
 });
 test("refresh and reopening show the daemon's last checks without launching any runtimes", async () => {
   const saved = {
@@ -172,18 +192,23 @@ test("refresh and reopening show the daemon's last checks without launching any 
     .mockResolvedValueOnce(saved)
     .mockResolvedValue(runtimes);
   showRuntimes();
-  openRuntime(online.daemonId);
-  await screen.findByText("Passed");
-  expect(screen.getByText("Failed")).toBeTruthy();
-  expect(screen.getByText(/protocol_error/)).toBeTruthy();
-  expect(screen.getByText("Unchecked")).toBeTruthy();
+  openRuntime("online");
+  await screen.findByText("Ready");
+  expect(screen.getByText("Error")).toBeTruthy();
+  expect(screen.queryByText(/protocol_error/)).toBeNull();
+  fireEvent.focus(screen.getByText("Error").closest("button")!);
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "protocol_error · Invalid ACP response",
+  );
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.getByText("Unknown")).toBeTruthy();
   fireEvent.click(screen.getByText("Refresh"));
-  await screen.findByText("Passed");
-  expect(screen.getByText("Failed")).toBeTruthy();
+  await screen.findByText("Ready");
+  expect(screen.getByText("Error")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
-  openRuntime(online.daemonId);
-  await screen.findByText("Unchecked");
-  expect(screen.queryByText("Passed")).toBeNull();
+  openRuntime("online");
+  await screen.findByText("Unknown");
+  expect(screen.queryByText("Ready")).toBeNull();
   expect(api.mock.calls.map(([, method]) => method)).toEqual([
     "runtimes.list",
     "runtimes.list",
@@ -214,25 +239,25 @@ test("check all keeps per-ID failures and clears old results after a revision ch
       check: { protocolVersion: 1, capabilities: [] },
     });
   showRuntimes();
-  openRuntime(online.daemonId);
+  openRuntime("online");
   const checkAll = await screen.findByText("Check all");
   expect(
     within(screen.getByRole("heading", { name: "Configured runtimes 2" })).getByText("2"),
   ).toBeTruthy();
   const status = screen.getByRole("status", { name: "ACP v1 check for second" });
-  expect(status.textContent).toBe("Unchecked");
+  expect(status.textContent).toBe("Unknown");
   expect(status.nextElementSibling?.textContent).toBe("Check");
   fireEvent.click(checkAll);
-  await screen.findByText("Passed");
-  expect(status.textContent).toBe("Passed");
-  expect(screen.getByRole("status", { name: "ACP v1 check for worker" }).textContent).toBe(
-    "Failed",
-  );
+  await screen.findByText("Ready");
+  expect(status.textContent).toBe("Ready");
+  expect(screen.getByRole("status", { name: "ACP v1 check for worker" }).textContent).toBe("Error");
   expect(screen.queryByText(/Example adapter|loadSession|Checks run software/)).toBeNull();
-  expect(screen.getByText(/auth_required/)).toBeTruthy();
+  expect(screen.queryByText(/auth_required/)).toBeNull();
+  fireEvent.click(screen.getByText("Error"));
+  expect((await screen.findByRole("tooltip")).textContent).toContain("auth_required");
   fireEvent.click(screen.getAllByText("Check")[0]);
   await screen.findByText(/stale_revision/);
-  expect(screen.queryByText("Passed")).toBeNull();
+  expect(screen.queryByText("Ready")).toBeNull();
   expect(api).toHaveBeenCalledTimes(4);
 });
 test("a lost removal reply requires refresh without replay", async () => {
@@ -242,10 +267,11 @@ test("a lost removal reply requires refresh without replay", async () => {
     .mockRejectedValueOnce(new RuntimeError("outcome_unknown"))
     .mockResolvedValue({ revision, runtimes: [] });
   showRuntimes();
-  openRuntime(online.daemonId);
+  openRuntime("online");
   fireEvent.click(await screen.findByText("Remove"));
   fireEvent.click(screen.getByText("Remove runtime"));
   await screen.findByText(/outcome_unknown/);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(api).toHaveBeenLastCalledWith(online.daemonId, "runtimes.remove", {
     runtimeId: "worker",
     revision,
@@ -264,7 +290,7 @@ test("review puts missing, invalid and duplicate ID errors under the Runtime ID 
       hints: [],
     });
   showRuntimes();
-  openRuntime(online.daemonId);
+  openRuntime("online");
   await screen.findByText("worker");
   fireEvent.click(screen.getByText("Add runtime"));
   expect(
@@ -314,7 +340,7 @@ test("detected CLIs without ACP appear as unavailable items and link to their ad
       })),
     });
   showRuntimes();
-  openRuntime(online.daemonId);
+  openRuntime("online");
   await screen.findByText("worker");
   fireEvent.click(screen.getByText("Add runtime"));
   await screen.findByText("claude");
@@ -353,7 +379,7 @@ test("registry links use the pinned package version even when the runner is miss
       ],
     });
   showRuntimes();
-  openRuntime(online.daemonId);
+  openRuntime("online");
   await screen.findByText("worker");
   fireEvent.click(screen.getByText("Add runtime"));
   fireEvent.click(screen.getByText("ACP Registry"));
@@ -388,7 +414,7 @@ test("registry binaries link to the release and keep archive details for review"
       ],
     });
   showRuntimes();
-  openRuntime(online.daemonId);
+  openRuntime("online");
   await screen.findByText("worker");
   fireEvent.click(screen.getByText("Add runtime"));
   fireEvent.change(screen.getByLabelText("Runtime ID"), { target: { value: "another" } });
@@ -421,7 +447,7 @@ test("rescan, unavailable tools and digest review do not execute software on can
       ],
     });
   showRuntimes();
-  openRuntime(online.daemonId);
+  openRuntime("online");
   await screen.findByText("worker");
   fireEvent.click(screen.getByText("Add runtime"));
   fireEvent.change(screen.getByLabelText("Runtime ID"), { target: { value: "another" } });
@@ -446,7 +472,7 @@ test("custom replacement masks environment values and submits only the reviewed 
     .mockResolvedValueOnce({ candidates: [], hints: [] })
     .mockReturnValueOnce(reply.promise);
   showRuntimes();
-  openRuntime(online.daemonId);
+  openRuntime("online");
   fireEvent.click(await screen.findByText("Edit"));
   expect(screen.getByRole("dialog", { name: "Edit runtime" })).toBeTruthy();
   fireEvent.click(screen.getByText("Custom"));
@@ -485,7 +511,7 @@ function openDeletion() {
   const view = render(createElement(Dashboard));
   const snapshot = watch.mock.calls[0][0];
   act(() => snapshot([pending, online]));
-  const row = within(screen.getByText(online.daemonId).closest("tr")!);
+  const row = daemonRow("online");
   const trigger = row.getByRole("button", { name: "Delete daemon" });
   fireEvent.click(trigger);
   const dialog = within(screen.getByRole("dialog"));
@@ -521,8 +547,8 @@ test("deletion confirms the exact ID, supports cancellation and sends only once"
   expect(screen.queryByRole("dialog")).toBeNull();
   for (const tab of [view, second]) {
     const table = within(tab.container);
-    expect(table.queryByText(online.daemonId)).toBeNull();
-    expect(table.getByText(pending.daemonId)).toBeTruthy();
+    expect(table.queryByRole("row", { name: /online/ })).toBeNull();
+    expect(table.getByRole("row", { name: /pending/ })).toBeTruthy();
   }
 });
 
@@ -533,7 +559,7 @@ test("a failed deletion reports the problem and keeps the row while refreshing",
   expect((await dialog.findByRole("alert")).textContent).toContain("Could not confirm deletion");
   expect(watch).toHaveBeenCalledTimes(2);
   act(() => watch.mock.calls[1][0]([pending, online]));
-  expect(within(view.container).getByText(online.daemonId)).toBeTruthy();
+  expect(within(view.container).getByText("linux")).toBeTruthy();
 });
 
 test("an already deleted ID closes the dialog and reconciles stale data", async () => {
@@ -760,10 +786,12 @@ test.each([390, 1280])(
       groups: [{ chatId: "-5", name: "Team", topics: [{ topicId: "8", name: "Builds" }] }],
     });
     const ui = render(createElement(Dashboard));
-    expect(await screen.findByText("123")).toBeTruthy();
+    expect(await screen.findByText("Unnamed user")).toBeTruthy();
+    expect(screen.queryByText("123")).toBeNull();
     const group = within(screen.getByRole("region", { name: "Groups" }));
     expect(group.getByText("Builds")).toBeTruthy();
-    expect(group.getByText("-5")).toBeTruthy();
+    expect(group.queryByText("-5")).toBeNull();
+    expect(group.queryByText("8")).toBeNull();
     expect(screen.getByRole("link", { name: "Add bot" }).getAttribute("href")).toBe(
       "#/gateways/telegram",
     );

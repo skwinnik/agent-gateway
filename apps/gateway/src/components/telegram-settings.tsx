@@ -1,12 +1,14 @@
 import { createContext, useContext, useRef, useState } from "react";
-import type { Directory } from "../telegram/directory";
+import { listLabels } from "./list-labels";
+import { directoryLabels, type DirectoryLabels } from "./telegram-labels";
+import { LoadFailure } from "./loading";
 import { useResource } from "../hooks/use-resource";
 import { Trash2, X } from "lucide-react";
 import { client, ManagementError } from "../client";
 import type { Agent, BotAccount, ConnectionRecord, AssignmentSummary } from "../resources";
 import { settings, type Group, type Settings, type Topic } from "../telegram/policy";
-import { agentLabel, conflictLabel, exceptions, planSettings } from "./telegram-assignments";
-import { DirectoryDialog } from "./telegram-checks";
+import { assignmentLabels, conflictLabel, exceptions, planSettings } from "./telegram-assignments";
+import { DirectoryDialog, ReadinessPanel } from "./telegram-checks";
 import {
   Alert,
   Button,
@@ -39,9 +41,6 @@ const triggers = {
 };
 type Trigger = keyof typeof triggers;
 type Common = Pick<Settings, "busy" | "whoCanApprove" | "steering">;
-function list(ids: string[]) {
-  return ids.join(", ") || "Nobody";
-}
 function Choice<T extends string>(
   props: { label: string; options: Record<T, string> } & (
     | { value: T; set: (value: T) => void }
@@ -57,7 +56,7 @@ function Choice<T extends string>(
       <Select<T | "inherit">
         label={label}
         value={value ?? "inherit"}
-        options={inherit ? [{ value: "inherit", label: "Inherit · " + inherit }, ...items] : items}
+        options={inherit ? [{ value: "inherit", label: "Inherit: " + inherit }, ...items] : items}
         onChange={(next) => {
           if ("setOverride" in props) props.setOverride(next === "inherit" ? undefined : next);
           else if (next !== "inherit") props.set(next);
@@ -67,14 +66,11 @@ function Choice<T extends string>(
   );
 }
 const DirectoryContext = createContext<{
-  data?: Directory;
+  labels: DirectoryLabels;
   bot: BotAccount;
   reload: () => Promise<void>;
   stale: boolean;
 } | null>(null);
-function display(name: string | null | undefined, id: string) {
-  return name && name !== id ? name + " · " + id : id;
-}
 function DirectoryPicker({
   label,
   kind,
@@ -90,24 +86,15 @@ function DirectoryPicker({
   used: string[];
   onChoose: (id: string) => void;
 }) {
-  const { data: directory, bot, reload, stale } = useContext(DirectoryContext)!;
+  const { labels, bot, reload, stale } = useContext(DirectoryContext)!;
   const [origin, open] = useState<BotAccount>();
   const [duplicate, warn] = useState(false);
   const trigger = useRef<HTMLLabelElement>(null);
-  const opts =
-    kind === "user"
-      ? directory?.users.map((u) => ({ value: u.userId, label: display(u.name, u.userId) }))
-      : kind === "group"
-        ? directory?.groups.map((g) => ({ value: g.chatId, label: display(g.name, g.chatId) }))
-        : directory?.groups
-            .find((g) => g.chatId === chatId)
-            ?.topics.map((t) => ({
-              value: t.topicId,
-              label: t.topicId === "general" ? "General" : display(t.name, t.topicId),
-            }));
-  const options = (opts ?? []).filter((o) => o.value === selected || !used.includes(o.value));
+  const options = labels
+    .options(kind, chatId)
+    .filter((o) => o.value === selected || !used.includes(o.value));
   if (selected && !options.some((o) => o.value === selected))
-    options.push({ value: selected, label: selected });
+    options.push({ value: selected, label: labels.group(selected) });
   if (!stale) options.push({ value: "add", label: "Add " + kind });
   function choose(id: string) {
     warn(false);
@@ -166,8 +153,8 @@ function Users({
   ids: string[];
   set: (ids: string[]) => void;
 }) {
-  const { data: directory } = useContext(DirectoryContext)!;
-  const names = new Map(directory?.users.map((u) => [u.userId, u.name]));
+  const { labels } = useContext(DirectoryContext)!;
+  const names = listLabels(ids.map((id) => [id, labels.user(id)]));
   return (
     <div className="grid min-w-0 gap-2">
       <DirectoryPicker label={label} kind="user" used={ids} onChoose={(id) => set([...ids, id])} />
@@ -178,11 +165,11 @@ function Users({
               key={id}
               className="flex max-w-full items-center gap-1 rounded-lg bg-secondary py-1 pr-1 pl-2.5 text-sm"
             >
-              <span className="wrap-anywhere">{display(names.get(id), id)}</span>
+              <span className="wrap-anywhere">{names.get(id)}</span>
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={"Remove user " + id}
+                aria-label={"Remove user " + names.get(id)}
                 onClick={() => set(ids.filter((value) => value !== id))}
               >
                 <X />
@@ -219,7 +206,7 @@ function Rules({
           label="While agent is busy"
           value={rule.busy}
           options={modes}
-          inherit={parent && owner + " · " + modes[parent.busy]}
+          inherit={parent && modes[parent.busy]}
           setOverride={(busy) => set({ busy })}
         />
       </div>
@@ -298,13 +285,7 @@ function Rules({
           label="Who can approve in Telegram"
           value={rule.whoCanApprove?.kind}
           options={approval}
-          inherit={
-            reviewer &&
-            owner +
-              " · " +
-              approval[reviewer.kind] +
-              (reviewer.kind === "selected" ? " · " + list(reviewer.users) : "")
-          }
+          inherit={reviewer && approval[reviewer.kind]}
           setOverride={(kind) =>
             set({
               whoCanApprove: !kind
@@ -343,7 +324,10 @@ function Audience({
   parent?: Group;
   set: (changes: Partial<Topic>) => void;
 }) {
+  const { labels } = useContext(DirectoryContext)!;
   const a = rule.audience ?? parent!.audience;
+  const members =
+    a.kind === "selected" ? a.users.map(labels.user).join(", ") || "Nobody" : "Everyone";
   return (
     <>
       <div className={grid}>
@@ -351,7 +335,7 @@ function Audience({
           label="Allowed users"
           options={audiences}
           value={rule.audience?.kind}
-          inherit={parent && "group · " + audiences[parent.audience.kind]}
+          inherit={parent && audiences[parent.audience.kind]}
           setOverride={(kind) =>
             set({
               audience: !kind ? undefined : kind === "everyone" ? { kind } : { kind, users: [] },
@@ -362,7 +346,7 @@ function Audience({
           label="Respond to"
           options={responses}
           value={rule.response}
-          inherit={parent && "group · " + responses[parent.response]}
+          inherit={parent && responses[parent.response]}
           setOverride={(response) => set({ response })}
         />
       </div>
@@ -376,16 +360,13 @@ function Audience({
       <p className={a.kind === "everyone" ? "rounded-lg bg-amber-50 p-3 text-amber-900" : note}>
         {"topicScope" in rule && rule.topicScope === "selected" ? (
           <>
-            Default audience for selected topics ·{" "}
-            {a.kind === "everyone" ? "Everyone" : list(a.users)}. Only listed topics can grant
-            access. Check each topic’s overrides.
+            Default audience for selected topics · {members}. Only listed topics can grant access.
+            Check each topic’s overrides.
           </>
         ) : (
           <>
             Effective audience ·{" "}
-            {a.kind === "everyone"
-              ? "Everyone in this location can request work."
-              : list(a.users) + "."}{" "}
+            {a.kind === "everyone" ? "Everyone in this location can request work." : members + "."}{" "}
             Anyone with access can stop another participant’s request and reset idle history.
           </>
         )}
@@ -421,6 +402,7 @@ export function SettingsEditor({
   reload: () => Promise<void>;
 }) {
   const directory = useResource(client.getDirectory);
+  const agent = agents.find((a) => a.agentId === connection.agentId);
   const [draft, update] = useState<{ revision: number; settings: Settings }>();
   const [saving, pending] = useState(false),
     [error, fail] = useState("");
@@ -434,10 +416,12 @@ export function SettingsEditor({
     bot.revision !== connection.revision ||
     summary.revision !== connection.revision ||
     (!!draft && draft.revision !== connection.revision);
+  const labels = directoryLabels(directory.data, summary.assignments);
+  const assignments = assignmentLabels(agents, bot.connectedAgentIds, labels);
   const parsed = settings.safeParse(s);
   const plan =
     draft && parsed.success && !stale
-      ? planSettings(summary.assignments, connection, parsed.data, agents)
+      ? planSettings(summary.assignments, connection, parsed.data, assignments)
       : undefined;
   const confirm = plan && (plan.moves.length > 0 || plan.released.length > 0);
   const set = (change: Partial<Settings>) => {
@@ -475,7 +459,7 @@ export function SettingsEditor({
       ) {
         block(true);
         fail(
-          (e.conflict ? conflictLabel(e.conflict, agents) : e.message.replace(/\.$/, "")) +
+          (e.conflict ? conflictLabel(e.conflict, assignments) : e.message.replace(/\.$/, "")) +
             ". Discard edits and reload to review the saved assignments.",
         );
         return;
@@ -492,20 +476,21 @@ export function SettingsEditor({
   }
   return (
     <DirectoryContext.Provider
-      value={{ data: directory.data, bot, reload: directory.reload, stale: stale || blocked }}
+      value={{ labels, bot, reload: directory.reload, stale: stale || blocked }}
     >
+      <ReadinessPanel key={bot.revision} bot={bot} agentId={connection.agentId} labels={labels} />
       <fieldset disabled={saving} className="grid min-w-0 gap-5">
         <header className="grid gap-1">
           <h2 className="text-xl font-semibold">Settings · @{bot.identity.usernames[0]}</h2>
-          <p className="wrap-anywhere">{agentLabel(agents, connection.agentId)}</p>
+          <p className="wrap-anywhere">
+            {agent?.name ?? "Deleted agent"}
+            {!agent?.available && " · Unavailable"}
+          </p>
         </header>
         {directory.failed && (
-          <Alert>
-            Could not load saved users and groups.{" "}
-            <Button variant="link" onClick={directory.reload}>
-              Retry directory
-            </Button>
-          </Alert>
+          <LoadFailure retry={directory.reload} retryLabel="Retry directory">
+            Could not load saved users and groups.
+          </LoadFailure>
         )}
         {stale && !draft && (
           <Alert tone="warning">
@@ -539,9 +524,7 @@ export function SettingsEditor({
             ids={privateRule.users}
             set={(users) => set({ private: { ...privateRule, users } })}
           />
-          <p className={note}>
-            Private audience · {privateRule.enabled ? list(privateRule.users) : "Disabled"}
-          </p>
+          {!privateRule.enabled && <p className={note}>Private audience · Disabled</p>}
           <Rules
             rule={privateRule}
             parent={s}
@@ -605,7 +588,7 @@ export function SettingsEditor({
                   />
                 </div>
                 {g.topicScope === "all" &&
-                  exceptions(plan?.assignments ?? summary.assignments, g.chatId, agents).map(
+                  exceptions(plan?.assignments ?? summary.assignments, g.chatId, assignments).map(
                     (line) => (
                       <p className="wrap-anywhere text-amber-900" key={line}>
                         Reserved exception · {line}
@@ -624,14 +607,7 @@ export function SettingsEditor({
                     >
                       <div className="flex flex-wrap items-end gap-3">
                         <strong className="min-w-0 flex-1 self-center wrap-anywhere">
-                          {t.topicId === "general"
-                            ? "General"
-                            : display(
-                                directory.data?.groups
-                                  .find((group) => group.chatId === g.chatId)
-                                  ?.topics.find((topic) => topic.topicId === t.topicId)?.name,
-                                t.topicId,
-                              )}
+                          {labels.topic(g.chatId, t.topicId)}
                         </strong>
                         <Button
                           variant="ghost"

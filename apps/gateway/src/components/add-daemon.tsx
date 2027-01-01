@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleCheck, Clock, Copy, Plus, Settings, Terminal } from "lucide-react";
 import { client, DaemonNotFound } from "../client";
-import { creation, type Created, type Creation, type Daemon } from "../contract";
+import { LoadFailure } from "./loading";
+import { api, creation, type Created, type Creation, type Daemon } from "../contract";
 import {
   Alert,
   Button,
@@ -69,11 +70,13 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
   const [name, setName] = useState("");
   const [mode, setMode] = useState<Creation["mode"]>("run");
   const [invalid, setInvalid] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [worktree, setWorktree] = useState<boolean | "loading" | "failed">(
     import.meta.env.DEV ? "loading" : false,
   );
   useEffect(() => {
     if (!import.meta.env.DEV) return;
+    setWorktree("loading");
     const controller = new AbortController();
     client
       .worktreeGateway(controller.signal)
@@ -84,7 +87,7 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
         if (!controller.signal.aborted) setWorktree("failed");
       });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
   const [sending, setSending] = useState(false);
   const submitted = useRef(false);
   const observed = useRef(false);
@@ -176,7 +179,9 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
           {worktree === "loading" ? (
             <p role="status">Checking launch modes…</p>
           ) : worktree === "failed" ? (
-            <Alert tone="danger">Could not load launch modes. Reopen this dialog to retry.</Alert>
+            <LoadFailure retry={() => setAttempt((n) => n + 1)}>
+              Could not load launch modes.
+            </LoadFailure>
           ) : worktree ? (
             <p className="flex items-center gap-2 text-sm">
               <Terminal className="size-4" />
@@ -256,11 +261,24 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
               : "Command expired"}
         </DialogTitle>
         <DialogDescription>
-          {registered
-            ? `${name} has registered with this gateway.`
-            : uncertain
-              ? "The request may have succeeded. Check the refreshed list for the new ID before trying again. A new request creates a duplicate."
-              : "The record is still pending. Request a replacement for this ID."}
+          {registered ? (
+            `${name} has registered with this gateway.`
+          ) : uncertain ? (
+            <>
+              The request may have succeeded. Check the{" "}
+              <a
+                className="text-primary underline"
+                href={api.list.path}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                daemon records
+              </a>{" "}
+              for the new ID before trying again. A new request creates a duplicate.
+            </>
+          ) : (
+            "The record is still pending. Request a replacement for this ID."
+          )}
         </DialogDescription>
       </DialogHeader>
       {registered ? (
@@ -340,9 +358,6 @@ function Command({ created, live }: { created: Created; live: boolean }) {
           <span className="size-2 rounded-full bg-amber-500" />
           {live ? "Waiting for host" : "Updates interrupted. Reconnecting…"}
         </p>
-        <code className="mt-1 block text-xs break-all text-muted-foreground">
-          {created.daemonId}
-        </code>
       </div>
     </>
   );

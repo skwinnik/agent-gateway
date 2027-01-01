@@ -12,15 +12,15 @@ import { chatLink } from "../navigation";
 
 export default { title: "Pages/Chats" };
 
-export const Empty = page({
-  route: chatLink(),
-  data: () => ({
-    responses: {
-      listAgents: () => ({ agents: [] }),
-      listConversations: () => ({ conversations: [] }),
-    },
-  }),
+const empty = () => ({
+  responses: {
+    listAgents: () => ({ agents: [] }),
+    listConversations: () => ({ conversations: [] }),
+  },
 });
+
+export const Empty = page({ route: chatLink(), data: empty });
+export const InitialFailure = page({ route: chatLink(), data: empty, backend: "Disconnected" });
 
 function thread(state: Parameters<typeof chatFixture>[0], source: ChatSource = "web") {
   const telegram = source === "telegram";

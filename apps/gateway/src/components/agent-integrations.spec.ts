@@ -46,6 +46,12 @@ function mount(bots: BotAccount[], connections: ConnectionRecord[] = [], availab
   return { ...render(view(connections)), view, refresh };
 }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+async function chooseTelegram() {
+  const trigger = await screen.findByRole("button", { name: "Connect" });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Telegram bot" }));
+  await screen.findByRole("dialog", { name: "Connect Telegram bot", description: agent.name });
+}
 async function confirm() {
   const button = await screen.findByRole("button", { name: "Confirm" });
   await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
@@ -56,8 +62,7 @@ test("returns from first registration without creating a connection", async () =
   const connect = vi.spyOn(client, "createConnection");
   vi.spyOn(client, "createBot").mockResolvedValue({ ...bot, connectedAgentIds: [] });
   const view = mount([]);
-  await screen.findByText("Connect bot");
-  click("Connect bot");
+  await chooseTelegram();
   expect(screen.getByRole("link", { name: "Add bot" }).getAttribute("href")).toBe(
     "#/gateways/telegram?agent=" + agentId,
   );
@@ -77,12 +82,12 @@ test("offers shared accounts, excludes this agent's pairs and connects the selec
   const connect = vi.spyOn(client, "createConnection").mockResolvedValue({ ...pair, revision: 2 });
   mount([other, bot], [{ ...pair, botId: other.botId }]);
   await screen.findByText("@other_bot");
-  click("Connect bot");
+  await chooseTelegram();
   const picker = screen.getByRole("combobox", { name: "Telegram bot" });
   fireEvent.keyDown(picker, { key: "ArrowDown" });
   const list = within(await screen.findByRole("listbox"));
   expect(list.getAllByRole("option")).toHaveLength(1);
-  fireEvent.click(list.getByRole("option", { name: /test_bot.*100/ }));
+  fireEvent.click(list.getByRole("option", { name: "@test_bot" }));
   click("Connect");
   await waitFor(() => expect(location.hash).toBe("#/agents/" + agentId + "?bot=" + botId));
   expect(connect).toHaveBeenCalledExactlyOnceWith(agentId, botId, 1);
@@ -94,6 +99,7 @@ test("enables, disables and disconnects the selected pair independently", async 
   const ui = mount([bot], [pair]);
   await screen.findByText("@test_bot");
   expect(screen.getByText("Disabled")).toBeTruthy();
+  expect(screen.getByRole("article").textContent).not.toContain(bot.identity.id);
   expect(screen.getByText("0 (off)")).toBeTruthy();
   click("Enable");
   await screen.findByText(/No access grants/);
@@ -111,6 +117,10 @@ test("enables, disables and disconnects the selected pair independently", async 
   expect(remove).toHaveBeenCalledExactlyOnceWith(agentId, botId, 1);
 });
 test("reviews the audience and reserved exceptions before enabling only the pair", async () => {
+  vi.spyOn(client, "getDirectory").mockResolvedValue({
+    users: [{ userId: "32", name: "Robin" }],
+    groups: [{ chatId: "-5", name: "Team", topics: [] }],
+  });
   const accountEdit = vi.spyOn(client, "editBot");
   const edit = vi.spyOn(client, "editConnection").mockResolvedValue({ ...pair, enabled: true });
   const read = vi.spyOn(client, "getAssignments").mockResolvedValue({
@@ -137,7 +147,7 @@ test("reviews the audience and reserved exceptions before enabling only the pair
   mount([bot], [pair]);
   await screen.findByText(/Bot idle/);
   click("Enable");
-  await screen.findByText(/Exception.*General.*Disabled.*32/);
+  await screen.findByText(/Exception.*General.*Disabled.*Robin/);
   expect(screen.getByText(/All topics.*Everyone/)).toBeTruthy();
   expect(screen.getByText(/Developer/)).toBeTruthy();
   expect(screen.queryByText(/enabled bot/i)).toBeNull();
@@ -163,7 +173,7 @@ test("unavailable agents keep access to their saved connections but cannot add a
   vi.spyOn(client, "getAssignments").mockResolvedValue({ botId, revision: 1, assignments: [] });
   mount([bot], [pair], false);
   await screen.findByText("@test_bot");
-  expect(screen.getByRole("button", { name: "Connect bot" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "Connect" }).hasAttribute("disabled")).toBe(true);
   expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe(
     "#/agents/" + agentId + "?bot=" + botId,
   );
@@ -230,7 +240,7 @@ test.each(["topic", "user", "group"] as const)(
         groups: [{ chatId: "-5", name: "Team", topics: [] }],
       });
       fireEvent.focus(window);
-      await pick("Choose group", "Team · -5");
+      await pick("Choose group", "Team");
     }
     const label =
       kind === "topic" ? "Choose topic" : kind === "user" ? "Private users" : "Choose group";
@@ -296,6 +306,7 @@ test("filters readiness to the selected pair and shared bot checks", async () =>
   click("Check readiness");
   await screen.findByText("Polling verified");
   expect(client.checkConnection).toHaveBeenCalledExactlyOnceWith(agentId, botId);
-  expect(screen.getByText("Review group privacy")).toBeTruthy();
+  expect(screen.getByText("Review group privacy").textContent).toContain("General");
+  expect(screen.queryByText(/-5\/general/)).toBeNull();
   expect(screen.queryByText("Other agent")).toBeNull();
 });

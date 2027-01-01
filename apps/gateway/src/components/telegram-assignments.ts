@@ -1,3 +1,4 @@
+import { agentLabels, type DirectoryLabels } from "./telegram-labels";
 import type { Agent } from "../resources";
 import {
   claims,
@@ -10,69 +11,77 @@ import {
   type Settings,
 } from "../telegram/policy";
 
-export function agentLabel(agents: Agent[], id: string) {
-  const found = agents.find((a) => a.agentId === id);
-  return [found?.name ?? "Deleted agent", id, found?.available ? "" : "Unavailable"]
-    .filter(Boolean)
-    .join(" · ");
+export function assignmentLabels(agents: Agent[], connected: string[], directory: DirectoryLabels) {
+  const names = agentLabels(agents, connected);
+  const available = new Set(agents.filter((a) => a.available).map((a) => a.agentId));
+  return {
+    agent(id: string) {
+      return (names.get(id) ?? "Deleted agent") + (available.has(id) ? "" : " · Unavailable");
+    },
+    audience(a: Group["audience"]) {
+      return a.kind === "everyone"
+        ? "Everyone"
+        : a.users.map(directory.user).join(", ") || "Nobody";
+    },
+    location(a: Assignment | AssignmentConflict) {
+      if (a.kind === "private") return "Private user · " + directory.user(a.userId);
+      return (
+        directory.group(a.chatId) +
+        " · " +
+        (a.kind === "all" ? "All topics" : directory.topic(a.chatId, a.topicId))
+      );
+    },
+  };
 }
-export function audienceLabel(a: Group["audience"]) {
-  return a.kind === "everyone" ? "Everyone" : a.users.join(", ") || "Nobody";
-}
-function location(a: Assignment | AssignmentConflict) {
-  if (a.kind === "private") return "Private user " + a.userId;
-  return (
-    a.chatId +
-    " · " +
-    (a.kind === "all" ? "All topics" : a.topicId === "general" ? "General" : "Topic " + a.topicId)
-  );
-}
-function destination(agents: Agent[], a: Assignment) {
+type Labels = ReturnType<typeof assignmentLabels>;
+function destination(labels: Labels, a: Assignment) {
   const audience =
     a.kind === "private" && !a.privateEnabled
       ? "Private chats disabled"
-      : audienceLabel(a.audience);
-  return [agentLabel(agents, a.ownerId), a.enabled ? "Enabled" : "Disabled", audience].join(" · ");
+      : labels.audience(a.audience);
+  return [labels.agent(a.ownerId), a.enabled ? "Enabled" : "Disabled", audience].join(" · ");
 }
-export function conflictLabel(conflict: AssignmentConflict, agents: Agent[]) {
-  return location(conflict) + " is reserved by " + agentLabel(agents, conflict.ownerId);
+export function conflictLabel(conflict: AssignmentConflict, labels: Labels) {
+  return labels.location(conflict) + " is reserved by " + labels.agent(conflict.ownerId);
 }
-export function exceptions(rows: Assignment[], chatId: string, agents: Agent[]) {
+export function exceptions(rows: Assignment[], chatId: string, labels: Labels) {
   return rows.flatMap((a) =>
-    a.kind === "topic" && a.chatId === chatId ? [location(a) + " → " + destination(agents, a)] : [],
+    a.kind === "topic" && a.chatId === chatId
+      ? [labels.location(a) + " → " + destination(labels, a)]
+      : [],
   );
 }
-export function coverage(rows: Assignment[], id: string, agents: Agent[]) {
+export function coverage(rows: Assignment[], id: string, labels: Labels) {
   return rows
     .filter((a) => a.ownerId === id)
     .flatMap((a) => [
-      location(a) +
+      labels.location(a) +
         " · " +
         (a.kind === "private" && !a.privateEnabled
           ? "Private chats disabled"
-          : audienceLabel(a.audience)),
+          : labels.audience(a.audience)),
       ...(a.kind === "all"
         ? exceptions(
             rows.filter((t) => t.ownerId !== id),
             a.chatId,
-            agents,
+            labels,
           ).map((line) => "Exception · " + line)
         : []),
     ]);
 }
-export function releases(saved: Connection, next: Assignment[], agents: Agent[]) {
+export function releases(saved: Connection, next: Assignment[], labels: Labels) {
   const after = new Map(next.map((a) => [scopeKey(a), a]));
   return claims(saved).flatMap((a) => {
     if (a.kind !== "topic" || after.has(scopeKey(a))) return [];
     const fallback = after.get(scopeKey({ kind: "all", chatId: a.chatId }));
-    return [location(a) + " → " + (fallback ? destination(agents, fallback) : "No access")];
+    return [labels.location(a) + " → " + (fallback ? destination(labels, fallback) : "No access")];
   });
 }
 export function planSettings(
   rows: Assignment[],
   selected: Connection,
   settings: Settings,
-  agents: Agent[],
+  labels: Labels,
 ) {
   const next = new Map(
     rows.filter((a) => a.ownerId !== selected.agentId).map((a) => [scopeKey(a), a]),
@@ -88,15 +97,15 @@ export function planSettings(
       else if (a.kind === "all") moves.push({ fromAgentId, kind: a.kind, chatId: a.chatId });
       else moves.push({ fromAgentId, kind: a.kind, chatId: a.chatId, topicId: a.topicId });
       warnings.push(
-        location(a) +
+        labels.location(a) +
           " is reserved by " +
-          destination(agents, before) +
+          destination(labels, before) +
           " → " +
-          destination(agents, a),
+          destination(labels, a),
       );
     }
     next.set(key, a);
   }
   const assignments = [...next.values()];
-  return { moves, warnings, assignments, released: releases(selected, assignments, agents) };
+  return { moves, warnings, assignments, released: releases(selected, assignments, labels) };
 }

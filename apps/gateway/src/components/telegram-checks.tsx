@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import type { DirectoryLabels } from "./telegram-labels";
+import { LoadFailure } from "./loading";
 import { Activity } from "lucide-react";
 import { client, ManagementError } from "../client";
 import type { DirectoryEntry } from "../telegram/directory";
@@ -15,7 +17,24 @@ import {
   DialogTitle,
 } from "@agent-gateway/ui-kit";
 
-export function ReadinessPanel({ bot, agentId }: { bot: BotAccount; agentId?: string }) {
+export function ReadinessPanel({
+  bot,
+  agentId,
+  labels,
+}: {
+  bot: BotAccount;
+  agentId?: string;
+  labels?: DirectoryLabels;
+}) {
+  function location(scope: string) {
+    const [chatId, topicId] = scope.split("/");
+    if (!labels || !topicId) return null;
+    return (
+      labels.group(chatId) +
+      " · " +
+      (topicId === "all" ? "All topics" : labels.topic(chatId, topicId))
+    );
+  }
   const [report, set] = useState<Readiness>();
   const [state, status] = useState<"idle" | "checking" | "error">("idle");
   async function run() {
@@ -39,11 +58,17 @@ export function ReadinessPanel({ bot, agentId }: { bot: BotAccount; agentId?: st
           <Activity size={17} className="text-primary" />
           {agentId ? "Connection readiness" : "Bot readiness"}
         </h2>
-        <Button variant="outline" disabled={state === "checking"} onClick={run}>
-          {state === "checking" ? "Checking…" : state === "error" ? "Retry" : "Check readiness"}
-        </Button>
+        {state !== "error" && (
+          <Button variant="outline" disabled={state === "checking"} onClick={run}>
+            {state === "checking" ? "Checking…" : "Check readiness"}
+          </Button>
+        )}
       </div>
-      {state === "error" && <Alert>Could not verify the saved settings. Refresh and retry.</Alert>}
+      {state === "error" && (
+        <LoadFailure retry={run}>
+          Could not verify the saved settings. Refresh and retry.
+        </LoadFailure>
+      )}
       {report && (
         <>
           <p className="text-xs text-muted-foreground">
@@ -74,10 +99,7 @@ export function ReadinessPanel({ bot, agentId }: { bot: BotAccount; agentId?: st
                   </dt>
                   <dd className="wrap-anywhere">
                     {r.message}
-                    <code className="block text-xs text-muted-foreground">
-                      {r.agentId && r.agentId !== r.scope ? r.agentId + " · " : ""}
-                      {r.scope}
-                    </code>
+                    <span className="block text-xs text-muted-foreground">{location(r.scope)}</span>
                   </dd>
                 </div>
               ))}
@@ -146,7 +168,6 @@ export function DirectoryDialog({ bots, target, onClose, onSave, returnFocus }: 
                 options={bots.map((b) => ({
                   value: b.botId,
                   label: "@" + b.identity.usernames[0],
-                  detail: b.identity.id,
                 }))}
                 onChange={(id) => choose(bots.find((b) => b.botId === id))}
               />

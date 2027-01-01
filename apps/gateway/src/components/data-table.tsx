@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Monitor } from "lucide-react";
 import type { Daemon } from "../contract";
 import { DeleteDaemon } from "./delete-daemon";
+import { DaemonStatus } from "./daemon-status";
 import {
-  Badge,
   Button,
   SearchInput,
   SegmentedControl,
@@ -14,8 +14,6 @@ import {
   TableHeader,
   TableRow,
 } from "@agent-gateway/ui-kit";
-
-const badges = { pending: "warning", online: "success", offline: "neutral" } as const;
 
 export function DataTable({
   daemons,
@@ -75,9 +73,6 @@ export function DataTable({
                     </span>
                     <div className="min-w-0">
                       <div className="font-medium wrap-anywhere">{name}</div>
-                      <div className="mt-1 font-mono text-xs break-all text-muted-foreground">
-                        {daemonId}
-                      </div>
                       {os && (
                         <div className="mt-1 text-xs wrap-anywhere text-muted-foreground @xl:hidden">
                           {os} · {version}
@@ -94,9 +89,7 @@ export function DataTable({
                   </div>
                 </TableCell>
                 <TableCell>
-                  <Badge tone={badges[state]} className="capitalize">
-                    {state}
-                  </Badge>
+                  <DaemonStatus state={state} />
                 </TableCell>
                 <TableCell className="hidden @xl:table-cell">{os ?? "—"}</TableCell>
                 <TableCell className="hidden font-mono text-xs wrap-anywhere whitespace-normal @xl:table-cell">

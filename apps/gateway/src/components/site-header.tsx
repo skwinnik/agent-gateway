@@ -22,7 +22,7 @@ export function SiteHeader({ toggle, live }: { toggle: () => void; live: boolean
         <span
           className={`size-2 rounded-full ${live ? "bg-emerald-500 ring-3 ring-emerald-50" : "bg-amber-500"}`}
         />
-        {live === undefined ? "Connecting" : live ? "Live updates" : "Reconnecting"}
+        {live === undefined ? "Connecting" : live ? "Online" : "Reconnecting"}
       </span>
     </header>
   );

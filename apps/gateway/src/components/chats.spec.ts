@@ -118,6 +118,21 @@ async function chooseFilter(label: string, name: string | RegExp) {
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 }
 
+test("retry restores the chat list after a failed read without changing the filters", async () => {
+  vi.mocked(client.listConversations).mockRejectedValueOnce(Error());
+  vi.mocked(client.listAgents).mockRejectedValueOnce(Error());
+  navigate(chatLink(undefined, { agentId: agent.agentId, q: "Review" }));
+  render(createElement(Chats));
+  const alert = within(await screen.findByRole("alert"));
+  expect(alert.getByText("Could not load chats.")).toBeTruthy();
+  fireEvent.click(alert.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Review");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Build")).toBeNull();
+  expect(client.listConversations).toHaveBeenCalledTimes(2);
+  expect(client.listAgents).toHaveBeenCalledTimes(2);
+});
+
 test("the list and history show independent skeletons until each request settles", async () => {
   let finish!: (chat: Conversation) => void;
   vi.mocked(client.getConversation).mockReturnValue(
@@ -149,8 +164,10 @@ test("the agent dropdown distinguishes duplicate names and clears only the agent
   navigate(chatLink(undefined, { status: "active", q: "i" }));
   render(createElement(Chats));
   await screen.findByText("Build");
-  await chooseFilter("Filter by agent", new RegExp(second.agentId.slice(0, 8)));
-  expect(screen.getByLabelText("Filter by agent").textContent).toBe(second.name);
+  const list = within(screen.getByLabelText("Chat list"));
+  expect(list.getByText("Developer (2)")).toBeTruthy();
+  await chooseFilter("Filter by agent", "Developer (2)");
+  expect(screen.getByLabelText("Filter by agent").textContent).toBe("Developer (2)");
   expect(screen.queryByText("Review")).toBeNull();
   expect(screen.getByText("Build")).toBeTruthy();
   expect(location.hash).toContain(second.agentId);
@@ -242,7 +259,9 @@ test("New chat offers available agents only and starts independent threads", asy
     const list = within(await screen.findByRole("listbox"));
     expect(list.getAllByRole("option")).toHaveLength(1);
     fireEvent.click(list.getByRole("option", { name: /Developer.*work · \/app/ }));
-    expect(picker.textContent).toBe(agent.name);
+    expect(picker.textContent).toBe("Developer (1)");
+    expect(picker.title).not.toContain(agent.agentId.slice(0, 8));
+    expect(screen.getByRole("dialog").textContent).not.toContain(agent.daemonId);
     expect(dialog.getByText("work · /app")).toBeTruthy();
     fireEvent.click(dialog.getByText("Start chat"));
     await waitFor(() => expect(location.hash).toContain(record.conversationId));
@@ -784,7 +803,8 @@ test("Telegram shows authors and controls without a composer, revokes them on re
   publish(thread, [{ ...turn, state: "awaiting_context" }], "available", [
     { text: "waiting", requestId: crypto.randomUUID() },
   ]);
-  expect(await screen.findByText(/Anna · 12/)).toBeTruthy();
+  expect(await screen.findByText("Anna · started")).toBeTruthy();
+  expect(screen.queryByText(/Anna · 12/)).toBeNull();
   expect(screen.getByText("Start fresh and send")).toBeTruthy();
   expect(screen.getByLabelText("Message queue")).toBeTruthy();
   expect(screen.queryByLabelText("Message")).toBeNull();

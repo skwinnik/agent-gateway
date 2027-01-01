@@ -20,7 +20,7 @@ import {
   SearchInput,
   SegmentedControl,
 } from "@agent-gateway/ui-kit";
-import { ChoicesSkeleton } from "./loading";
+import { ChoicesSkeleton, LoadFailure } from "./loading";
 
 type Choice = {
   input: Selection;
@@ -256,9 +256,7 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
         <DialogTitle className="text-xl font-semibold">
           {review ? "Review runtime" : replace ? "Edit runtime" : "Add runtime"}
         </DialogTitle>
-        <DialogDescription>
-          {host.name} · {host.daemonId}
-        </DialogDescription>
+        <DialogDescription>{host.name}</DialogDescription>
       </div>
       <div hidden={review}>
         <label className="grid gap-1.5 font-medium">
@@ -391,7 +389,12 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
           </p>
         </>
       )}
-      {error && <Alert tone="danger">{error}</Alert>}
+      {error &&
+        (source !== "Custom" && !choices ? (
+          <LoadFailure retry={() => change(source, filter)}>{error}</LoadFailure>
+        ) : (
+          <Alert tone="danger">{error}</Alert>
+        ))}
       <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
         <Button disabled={busy} variant="ghost" onClick={cancel}>
           Cancel

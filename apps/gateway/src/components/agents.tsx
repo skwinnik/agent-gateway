@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, MessageSquarePlus, Plus, Pencil, Trash2 } from "lucide-react";
 import { useStartChat } from "../hooks/use-start-chat";
+import { AgentStatus, agentStatus } from "./agent-status";
 import { AgentDialog, type AgentAction } from "./agent-dialog";
-import { TableSkeleton } from "./loading";
+import { LoadFailure, TableSkeleton } from "./loading";
 import { client } from "../client";
 import { agentLink, chatLink } from "../navigation";
 import type { Daemon } from "../contract";
 import { useResource } from "../hooks/use-resource";
 import {
   Alert,
-  Badge,
   Button,
   EmptyState,
   SearchInput,
@@ -25,7 +25,7 @@ import {
 export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
   const { data, failed, reload } = useResource(client.listAgents);
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
+  const [status, setStatus] = useState("All");
   const { start, starting, error } = useStartChat(reload);
   const [action, setAction] = useState<AgentAction>();
   const previous = useRef(daemons);
@@ -33,21 +33,21 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
     if (daemons !== previous.current) void reload();
     previous.current = daemons;
   }, [daemons, reload]);
-  const matches = data?.agents.filter(
-    (a) =>
-      (status === "all" || a.available === (status === "available")) &&
-      [
-        a.name,
-        a.agentId,
-        a.daemonId,
-        a.workspace,
-        a.runtimeId,
-        daemons?.find((d) => d.daemonId === a.daemonId)?.name,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
-  );
+  const hosts = new Map(daemons?.map((d) => [d.daemonId, d]));
+  const search = query.trim().toLowerCase();
+  const matches = data?.agents
+    .map((agent) => {
+      const host = hosts.get(agent.daemonId);
+      return { agent, host, readiness: agentStatus(agent, host) };
+    })
+    .filter(
+      ({ agent: a, host, readiness }) =>
+        (status === "All" || status === readiness) &&
+        [a.name, a.agentId, a.daemonId, a.workspace, a.runtimeId, host?.name]
+          .join(" ")
+          .toLowerCase()
+          .includes(search),
+    );
   return (
     <>
       <div className="mb-7 flex items-center justify-between gap-2">
@@ -90,12 +90,7 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
         </Alert>
       )}
       {failed ? (
-        <Alert className="flex items-center gap-3 text-sm">
-          Could not load agents.{" "}
-          <Button variant="outline" onClick={reload}>
-            Retry
-          </Button>
-        </Alert>
+        <LoadFailure retry={reload}>Could not load agents.</LoadFailure>
       ) : !data ? (
         <TableSkeleton label="agents" />
       ) : !data.agents.length ? (
@@ -114,7 +109,8 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
             <SegmentedControl
               label="Agent status"
-              options={["all", "available", "unavailable"]}
+              className="max-w-full flex-wrap [&_button]:normal-case"
+              options={["All", "Ready", "Not ready", "Error"]}
               value={status}
               onChange={setStatus}
             />
@@ -132,7 +128,7 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
                 <TableRow>
                   <TableHead>Agent</TableHead>
                   <TableHead>Environment</TableHead>
-                  <TableHead className="w-32">Status</TableHead>
+                  <TableHead className="w-36">Status</TableHead>
                   <TableHead className="w-20">Chats</TableHead>
                   <TableHead className="w-32">
                     <span className="sr-only">Actions</span>
@@ -140,7 +136,7 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
                 </TableRow>
               </TableHeader>
               <TableBody className="@max-4xl:block">
-                {matches?.map((a) => (
+                {matches?.map(({ agent: a, host, readiness }) => (
                   <TableRow
                     key={a.agentId}
                     className="@max-4xl:grid @max-4xl:grid-cols-2 @max-4xl:gap-y-2 @max-4xl:p-4 [&_td]:wrap-anywhere [&_td]:whitespace-normal @max-4xl:[&_td]:p-0 @4xl:[&_td]:p-4"
@@ -152,25 +148,15 @@ export function Agents({ daemons }: { daemons: Daemon[] | undefined }) {
                       >
                         {a.name}
                       </a>
-                      <div className="mt-1 font-mono text-xs text-muted-foreground">
-                        {a.agentId}
-                      </div>
                     </TableCell>
                     <TableCell className="col-span-2">
-                      <div title={a.daemonId}>
-                        {daemons?.find((d) => d.daemonId === a.daemonId)?.name ?? "Daemon"}{" "}
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {a.daemonId.slice(0, 8)}
-                        </span>
-                      </div>
+                      <div>{host?.name ?? "Daemon"}</div>
                       <div className="mt-1 font-mono text-xs text-muted-foreground">
                         {a.runtimeId} · {a.workspace}
                       </div>
                     </TableCell>
                     <TableCell>
-                      <Badge tone={a.available ? "success" : "warning"}>
-                        {a.available ? "Available" : "Unavailable"}
-                      </Badge>
+                      <AgentStatus status={readiness} />
                     </TableCell>
                     <TableCell className="@max-4xl:text-right">
                       <a

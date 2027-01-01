@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { CircleAlert, Server } from "lucide-react";
+import { Server } from "lucide-react";
 import { ChatsSkeleton } from "./components/chat-layout";
-import { TableSkeleton } from "./components/loading";
+import { LoadFailure, TableSkeleton } from "./components/loading";
 import { client } from "./client";
 import type { Daemon } from "./contract";
 import { AppSidebar } from "./components/app-sidebar";
@@ -9,7 +9,7 @@ import { DataTable } from "./components/data-table";
 import { Runtimes } from "./components/runtimes";
 import { SiteHeader } from "./components/site-header";
 import { AddDaemon } from "./components/add-daemon";
-import { Alert, Button, EmptyState } from "@agent-gateway/ui-kit";
+import { EmptyState } from "@agent-gateway/ui-kit";
 import { useIsMobile } from "./hooks/use-mobile";
 import { useNavigation } from "./navigation";
 
@@ -107,7 +107,7 @@ export function Dashboard() {
             </Suspense>
           ) : route.page === "chats" ? (
             <Suspense fallback={<ChatsSkeleton hasThread={!!route.id} />}>
-              <Chats />
+              <Chats daemons={daemons} />
             </Suspense>
           ) : host ? (
             <Runtimes
@@ -140,18 +140,11 @@ export function Dashboard() {
                 />
               </div>
               {live === false && (
-                <Alert
-                  tone="warning"
-                  className="mb-5 flex items-center gap-3 border border-amber-200 text-sm"
-                >
-                  <CircleAlert className="size-4 shrink-0" />
+                <LoadFailure className="mb-5" retry={refresh}>
                   {daemons
                     ? "Live updates interrupted. These records may be stale."
                     : "Could not load daemons. Reconnecting…"}
-                  <Button className="ml-auto" variant="outline" size="sm" onClick={refresh}>
-                    Retry
-                  </Button>
-                </Alert>
+                </LoadFailure>
               )}
               {daemons ? (
                 daemons.length ? (

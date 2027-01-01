@@ -27,7 +27,8 @@ program without opening a session or checking provider access.
 [Configure an agent](agents.md) to use a runtime and workspace on that host.
 Open [Agents](http://127.0.0.1:8080/#/agents) and select an agent by name.
 Use **Configuration** to manage its environment and **Integrations** to
-see its bots and recent chats. Choose **New chat** for an independent Web chat. **Sending now runs the configured program on the host.**
+manage its connections. Select the chat count to see the agent's history.
+Choose **New chat** for an independent Web chat. **Sending now runs the configured program on the host.**
 It can change files and incur provider charges. Back up the stopped gateway's
 database before upgrading. Upgrade the dashboard and gateway together, then
 upgrade daemons for live sends. Older daemons can still connect.
@@ -50,7 +51,7 @@ Before you create an agent, you can [save users, groups and topics](telegram.md#
 under **Gateways > Telegram > Users & Groups**. Each entry is available to
 every bot on this gateway. Saving an entry grants no access.
 
-Open the agent's **Integrations** tab and choose **Connect bot**. In **Settings**,
+Open the agent's **Integrations** tab and choose **Connect > Telegram bot**. In **Settings**,
 pick saved entries from the lists or add a missing one from the same dropdown.
 Set access and approval rights for this connection and choose **Save settings**.
 Check readiness, choose **Enable** on the connection and review the audience.

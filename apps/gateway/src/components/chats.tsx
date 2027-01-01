@@ -4,6 +4,8 @@ import { client } from "../client";
 import { chatLink, useNavigation } from "../navigation";
 import { useResource } from "../hooks/use-resource";
 import type { Snapshot, Agent, Filters, Summary, Conversation } from "../resources";
+import type { Daemon } from "../contract";
+import { listLabels } from "./list-labels";
 import { ChatLayout } from "./chat-layout";
 import { Transcript } from "./transcript";
 import { ChatMenu } from "./chat-menu";
@@ -21,7 +23,7 @@ import {
   Select,
   Skeleton,
 } from "@agent-gateway/ui-kit";
-import { ChatListSkeleton, HistorySkeleton } from "./loading";
+import { ChatListSkeleton, HistorySkeleton, LoadFailure } from "./loading";
 import { Details, isWritable, Locked, sourceLabel } from "./chat-details";
 
 const emptyList = {
@@ -44,12 +46,16 @@ function time(value: string) {
 
 function NewChat({
   agents,
+  labels,
+  daemons,
   failed,
   refresh,
   close,
   initial,
 }: {
   agents?: Agent[];
+  labels: Map<string, string>;
+  daemons?: Daemon[];
   failed: boolean;
   refresh: () => void;
   close: () => void;
@@ -59,6 +65,7 @@ function NewChat({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const choices = agents?.filter((a) => a.available);
+  const hosts = new Map(daemons?.map((d) => [d.daemonId, d.name]));
   const agent = choices?.find((a) => a.agentId === id);
   async function start() {
     if (!agent || pending) return;
@@ -94,12 +101,7 @@ function NewChat({
           </DialogDescription>
         </DialogHeader>
         {failed ? (
-          <Alert>
-            Could not load agents.{" "}
-            <Button variant="link" onClick={refresh}>
-              Retry
-            </Button>
-          </Alert>
+          <LoadFailure retry={refresh}>Could not load agents.</LoadFailure>
         ) : !choices ? (
           <div className="grid gap-2 font-medium">
             Agent
@@ -124,17 +126,18 @@ function NewChat({
                 value={agent?.agentId}
                 options={choices.map((a) => ({
                   value: a.agentId,
-                  label: a.name,
-                  detail: `${a.agentId.slice(0, 8)} · ${a.runtimeId} · ${a.workspace}`,
+                  label: labels.get(a.agentId)!,
+                  detail: [hosts.get(a.daemonId), a.runtimeId, a.workspace]
+                    .filter(Boolean)
+                    .join(" · "),
                 }))}
                 onChange={setId}
               />
             </label>
             {agent && (
               <div className="grid gap-1 rounded-lg border bg-muted/50 p-3 text-xs wrap-anywhere">
-                <b>{agent.name}</b>
-                <code>{agent.agentId}</code>
-                <span>Daemon · {agent.daemonId}</span>
+                <b>{labels.get(agent.agentId)}</b>
+                {hosts.has(agent.daemonId) && <span>Daemon · {hosts.get(agent.daemonId)}</span>}
                 <code>
                   {agent.runtimeId} · {agent.workspace}
                 </code>
@@ -158,11 +161,13 @@ function NewChat({
 
 function ChatRow({
   chat,
+  agentName,
   selected,
   filters,
   changed,
 }: {
   chat: Summary;
+  agentName: string;
   selected: boolean;
   filters: Filters;
   changed: (id: string) => void;
@@ -185,7 +190,7 @@ function ChatRow({
           </time>
         </div>
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="truncate">{chat.agentName}</span> · {sourceLabel(chat.source)}
+          <span className="truncate">{agentName}</span> · {sourceLabel(chat.source)}
           {!isWritable(chat) && (
             <span className="inline-flex shrink-0 items-center gap-1 text-amber-800">
               <LockKeyhole className="size-3" />
@@ -286,23 +291,17 @@ function Thread({
         {chat && <ChatMenu chat={chat} changed={changed} />}
       </div>
       {failed && !chat ? (
-        <Alert className="p-5">
-          Could not open this chat.{" "}
-          <Button onClick={reload} variant="outline">
-            Retry
-          </Button>
-        </Alert>
+        <LoadFailure className="m-4" retry={reload}>
+          Could not open this chat.
+        </LoadFailure>
       ) : !chat ? (
         <HistorySkeleton />
       ) : (
         <>
           {telegram && audit.failed && (
-            <Alert className="p-3 text-sm">
-              Telegram activity unavailable.{" "}
-              <Button variant="link" onClick={reloadAudit}>
-                Retry
-              </Button>
-            </Alert>
+            <LoadFailure className="m-4" retry={reloadAudit}>
+              Telegram activity unavailable.
+            </LoadFailure>
           )}
           <Transcript
             audit={details}
@@ -322,7 +321,7 @@ function Thread({
   );
 }
 
-export function Chats() {
+export function Chats({ daemons }: { daemons?: Daemon[] }) {
   const { id, filters } = useNavigation();
   const { archived, agentId, status, q } = filters;
   const view = archived ? "archived" : (status ?? "active");
@@ -346,8 +345,11 @@ export function Chats() {
   useEffect(() => setQuery(q ?? ""), [q]);
   const names = new Map(agents.data?.agents.map((a) => [a.agentId, a.name]));
   const chats = list.data?.conversations;
-  for (const chat of chats ?? []) names.set(chat.agentId, chat.agentName);
+  for (const chat of chats ?? []) {
+    if (!names.has(chat.agentId)) names.set(chat.agentId, chat.agentName);
+  }
   if (agentId && !names.has(agentId)) names.set(agentId, "Agent");
+  const labels = listLabels(names);
   const matches = chats?.filter(
     (c) =>
       (!agentId || agentId === c.agentId) &&
@@ -407,11 +409,7 @@ export function Chats() {
               value={agentId ?? "all"}
               options={[
                 { value: "all", label: "All agents" },
-                ...Array.from(names, ([value, label]) => ({
-                  value,
-                  label,
-                  detail: value.slice(0, 8),
-                })),
+                ...Array.from(labels, ([value, label]) => ({ value, label })),
               ]}
               onChange={(next) => change({ agentId: next === "all" ? undefined : next })}
             />
@@ -433,12 +431,9 @@ export function Chats() {
           </div>
         </div>
         {list.failed ? (
-          <Alert className="p-4">
-            Could not load chats.{" "}
-            <Button onClick={list.reload} variant="outline">
-              Retry
-            </Button>
-          </Alert>
+          <LoadFailure className="m-4" retry={agents.failed ? refresh : list.reload}>
+            Could not load chats.
+          </LoadFailure>
         ) : !matches ? (
           <ChatListSkeleton />
         ) : !matches.length ? (
@@ -452,6 +447,7 @@ export function Chats() {
                 key={chat.conversationId}
                 changed={changed}
                 chat={chat}
+                agentName={labels.get(chat.agentId)!}
                 filters={filters}
                 selected={id === chat.conversationId}
               />
@@ -461,6 +457,8 @@ export function Chats() {
       </ChatLayout>
       {creating && (
         <NewChat
+          labels={labels}
+          daemons={daemons}
           agents={agents.data?.agents}
           failed={agents.failed}
           refresh={refresh}

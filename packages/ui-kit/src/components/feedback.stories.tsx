@@ -1,4 +1,12 @@
-import { Alert, Badge, Button, EmptyState, FieldSkeleton, Skeleton } from "@agent-gateway/ui-kit";
+import {
+  Alert,
+  Badge,
+  Button,
+  EmptyState,
+  FieldSkeleton,
+  Skeleton,
+  Tooltip,
+} from "@agent-gateway/ui-kit";
 import { useState } from "react";
 
 export default { title: "UI Kit/Feedback" };
@@ -20,7 +28,9 @@ export const Badges = {
       <Badge tone="info">Checking</Badge>
       <Badge tone="success">Online</Badge>
       <Badge tone="warning">Pending</Badge>
-      <Badge tone="danger">Failed</Badge>
+      <Tooltip content="The check failed. Review the settings and try again.">
+        <Badge tone="danger">Error</Badge>
+      </Tooltip>
     </div>
   ),
 };

@@ -1,18 +1,11 @@
 import { useState } from "react";
 import { DirectoryDialog, type DirectoryTarget } from "./telegram-checks";
 import { Plus, Hash, UserRound, UsersRound, ArrowLeft } from "lucide-react";
-import { Alert, Button } from "@agent-gateway/ui-kit";
+import { Button } from "@agent-gateway/ui-kit";
 import { client } from "../client";
+import { LoadFailure } from "./loading";
 import { useResource } from "../hooks/use-resource";
-
-function Identity({ name, id }: { name: string | null; id: string }) {
-  return (
-    <div className="min-w-0 flex-1 wrap-anywhere">
-      {name && <div className="font-medium">{name}</div>}
-      <code className={name ? "text-xs text-muted-foreground" : "text-sm"}>{id}</code>
-    </div>
-  );
-}
+import { directoryLabels } from "./telegram-labels";
 
 const panel = "min-w-0 divide-y rounded-xl border shadow-xs";
 const heading = "flex flex-wrap items-center justify-between gap-2 px-5 py-4";
@@ -21,6 +14,7 @@ const empty = "px-5 py-8 text-center text-muted-foreground";
 
 export function TelegramDirectory() {
   const { data, failed, reload } = useResource(client.getDirectory);
+  const labels = directoryLabels(data);
   const accounts = useResource(client.listBots);
   const [target, select] = useState<DirectoryTarget>();
   const bots = accounts.data?.bots ?? [];
@@ -47,12 +41,9 @@ export function TelegramDirectory() {
         </p>
       </header>
       {accounts.failed ? (
-        <Alert>
-          Could not load bots.{" "}
-          <Button variant="outline" onClick={accounts.reload}>
-            Retry bots
-          </Button>
-        </Alert>
+        <LoadFailure retry={accounts.reload} retryLabel="Retry bots">
+          Could not load bots.
+        </LoadFailure>
       ) : (
         accounts.data &&
         !accounts.data.bots.length && (
@@ -68,12 +59,7 @@ export function TelegramDirectory() {
         )
       )}
       {failed ? (
-        <Alert>
-          Could not load users and groups.{" "}
-          <Button variant="outline" onClick={reload}>
-            Retry
-          </Button>
-        </Alert>
+        <LoadFailure retry={reload}>Could not load users and groups.</LoadFailure>
       ) : !data ? (
         <p role="status">Loading users and groups…</p>
       ) : (
@@ -91,7 +77,9 @@ export function TelegramDirectory() {
                 <span className="rounded-full bg-secondary p-2 text-primary">
                   <UserRound size={17} />
                 </span>
-                <Identity name={u.name} id={u.userId} />
+                <span className="min-w-0 flex-1 font-medium wrap-anywhere">
+                  {labels.user(u.userId)}
+                </span>
               </div>
             ))}
           </section>
@@ -112,7 +100,9 @@ export function TelegramDirectory() {
                   <span className="rounded-lg bg-secondary p-2 text-primary">
                     <UsersRound size={18} />
                   </span>
-                  <Identity name={g.name} id={g.chatId} />
+                  <span className="min-w-0 flex-1 font-medium wrap-anywhere">
+                    {labels.group(g.chatId)}
+                  </span>
                   {add("topic", g.chatId)}
                 </div>
                 {!!g.topics.length && (
@@ -123,7 +113,9 @@ export function TelegramDirectory() {
                         className="flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2"
                       >
                         <Hash size={15} className="text-muted-foreground" />
-                        <Identity name={t.name} id={t.topicId} />
+                        <span className="min-w-0 wrap-anywhere">
+                          {labels.topic(g.chatId, t.topicId)}
+                        </span>
                       </li>
                     ))}
                   </ul>

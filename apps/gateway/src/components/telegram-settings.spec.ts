@@ -72,10 +72,10 @@ test.each([
   expect(screen.getByText(/Privacy mode/)).toBeTruthy();
   await choose("Who can approve in Telegram", label);
   expect(screen.getAllByText(/Decisions can always/).length).toBeGreaterThan(0);
-  await choose("Private users", "Anna · 1");
-  await choose("Private users", "Anna · 2");
+  await choose("Private users", "Anna (1)");
+  await choose("Private users", "Anna (2)");
   click("Enable private chats");
-  await choose("Choose group", "Work · -10");
+  await choose("Choose group", "Work");
   await choose("While agent is busy", "Queue", 2);
   await choose("Allowed users", "Everyone");
   await choose("Respond to", "All messages");
@@ -110,18 +110,22 @@ test("keeps unavailable agents visible and restores inheritance after explicit o
       reload: vi.fn(),
     }),
   );
-  expect(screen.getByText(/Unavailable/).textContent).toContain(bot.connections[0].agentId);
+  expect(screen.getByText("Deleted agent · Unavailable")).toBeTruthy();
+  expect(screen.queryByText(new RegExp(pair.agentId))).toBeNull();
+  expect(picker("Who can approve in Telegram", 1).textContent).toBe(
+    "Inherit: Everyone with access",
+  );
   expect(screen.queryByRole("combobox", { name: "Default agent" })).toBeNull();
   await choose("While agent is busy", "Queue", 1);
-  await choose("While agent is busy", "Inherit · connection · Steer", 1);
+  await choose("While agent is busy", "Inherit: Steer", 1);
   await choose("While agent is busy", "Queue");
-  expect(picker("While agent is busy", 1).textContent).toBe("Inherit · connection · Queue");
-  await choose("Choose group", "Work · -10");
+  expect(picker("While agent is busy", 1).textContent).toBe("Inherit: Queue");
+  await choose("Choose group", "Work");
   await choose("Topic scope", "All topics");
   expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
   await choose("Choose topic", "General");
   await choose("Respond to", "All messages", 1);
-  await choose("Respond to", "Inherit · group · Mentions and replies", 1);
+  await choose("Respond to", "Inherit: Mentions and replies", 1);
   click("Save settings");
   await waitFor(() => expect(edit).toHaveBeenCalledOnce());
   const [agentId, botId, editBody] = edit.mock.calls[0];
@@ -197,7 +201,8 @@ test("previews a disabled unavailable owner and submits one confirmed move", asy
   const { source, target, view } = shared();
   const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
   render(view(target));
-  expect(screen.getByText(/Reserved exception/).textContent).toContain(source.agentId);
+  expect(screen.getByText(/Reserved exception/).textContent).toContain("Deleted agent");
+  expect(screen.getByText(/Reserved exception/).textContent).not.toContain(source.agentId);
   await choose("Choose topic", "General");
   click("Review move");
   const dialog = within(screen.getByRole("dialog"));
@@ -244,9 +249,11 @@ test("requires reload after a server conflict and never resubmits the draft", as
     }),
   );
   render(view());
-  await choose("Private users", "Anna · 12");
+  await choose("Private users", "Anna (3)");
   click("Save settings");
-  expect((await screen.findByRole("alert")).textContent).toContain(ownerId);
+  const warning = await screen.findByRole("alert");
+  expect(warning.textContent).toContain("Anna (3) is reserved by Deleted agent");
+  expect(warning.textContent).not.toContain(ownerId);
   click("Save settings");
   click("Discard edits");
   expect(edit).toHaveBeenCalledOnce();
@@ -264,7 +271,7 @@ test("blocks a mismatched assignment revision even before a draft is created", a
     }),
   );
   expect(screen.getByText("Reload assignments")).toBeTruthy();
-  await choose("Private users", "Anna · 99");
+  await choose("Private users", "Anna (4)");
   expect(screen.getByText("Save settings").hasAttribute("disabled")).toBe(true);
   expect(edit).not.toHaveBeenCalled();
 });
@@ -280,7 +287,7 @@ test("an account refresh cannot give a draft based on older settings a newer rev
       reload: vi.fn(),
     }),
   );
-  await choose("Private users", "Anna · 99");
+  await choose("Private users", "Anna (4)");
   ui.rerender(view(2));
   expect(screen.getByText("Save settings").hasAttribute("disabled")).toBe(true);
   click("Save settings");
@@ -300,18 +307,20 @@ test("selects named users independently in private and reviewer lists, preservin
       reload: vi.fn(),
     }),
   );
-  await choose("Private users", "Anna · 1");
-  expect(screen.getByText("74")).toBeTruthy();
+  await choose("Private users", "Anna (1)");
+  expect(screen.getByText("Unknown user")).toBeTruthy();
+  expect(screen.getByText("Anna (1)")).toBeTruthy();
+  expect(screen.queryByText("74")).toBeNull();
   const trigger = picker("Private users");
   fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
   const list = within(await screen.findByRole("listbox"));
-  expect(list.queryByRole("option", { name: "Anna · 1" })).toBeNull();
-  fireEvent.click(list.getByRole("option", { name: "Anna · 2" }));
-  fireEvent.click(screen.getByRole("button", { name: "Remove user 1" }));
+  expect(list.queryByRole("option", { name: "Anna (1)" })).toBeNull();
+  fireEvent.click(list.getByRole("option", { name: "Anna (2)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove user Anna (1)" }));
   await choose("Who can approve in Telegram", "Selected users");
-  await choose("Selected approvers", "Anna · 2");
+  await choose("Selected approvers", "Anna (2)");
   await choose("Who can approve in Telegram", "Selected users", 1);
-  await choose("Selected approvers", "Anna · 1", 1);
+  await choose("Selected approvers", "Anna (1)", 1);
   click("Save settings");
   await waitFor(() => expect(edit).toHaveBeenCalledOnce());
   expect(edit.mock.calls[0][2].settings).toMatchObject({
@@ -323,13 +332,13 @@ test("selects group and topic audiences and reviewers independently", async () =
   const { source, view } = shared();
   const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
   render(view(source));
-  await choose("Audience members", "Anna · 1");
+  await choose("Audience members", "Anna (1)");
   await choose("Allowed users", "Selected users", 1);
-  await choose("Audience members", "Anna · 2", 1);
+  await choose("Audience members", "Anna (2)", 1);
   await choose("Who can approve in Telegram", "Selected users", 2);
-  await choose("Selected approvers", "Anna · 1");
+  await choose("Selected approvers", "Anna (1)");
   await choose("Who can approve in Telegram", "Selected users", 3);
-  await choose("Selected approvers", "Anna · 2", 1);
+  await choose("Selected approvers", "Anna (2)", 1);
   click("Save settings");
   await waitFor(() => expect(edit).toHaveBeenCalledOnce());
   expect(edit.mock.calls[0][2].settings?.groups[0]).toMatchObject({
@@ -342,16 +351,16 @@ test("selects group and topic audiences and reviewers independently", async () =
 test("limits topics to the current group and resets overrides when replacing that group", async () => {
   const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
   render(view());
-  await choose("Choose group", "Work · -10");
+  await choose("Choose group", "Work");
   expect(screen.queryByRole("textbox")).toBeNull();
-  await choose("Choose topic", "Production · 8");
+  await choose("Choose topic", "Production");
   await choose("Respond to", "All messages", 1);
-  await choose("Group", "Team · -5");
-  expect(screen.queryByText("Production · 8")).toBeNull();
+  await choose("Group", "Team");
+  expect(screen.queryByText("Production")).toBeNull();
   fireEvent.pointerDown(picker("Choose topic"), { button: 0, pointerType: "mouse" });
   const list = within(await screen.findByRole("listbox"));
   expect(list.queryByRole("option", { name: /Production/ })).toBeNull();
-  fireEvent.click(list.getByRole("option", { name: "Builds · 8" }));
+  fireEvent.click(list.getByRole("option", { name: "Builds" }));
   click("Save settings");
   await waitFor(() => expect(edit).toHaveBeenCalledOnce());
   expect(edit.mock.calls[0][2].settings?.groups).toEqual([
@@ -369,7 +378,7 @@ test("keeps an existing group and topic outside the directory without importing 
   const { source, view } = shared();
   const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
   render(view(source));
-  expect(picker("Group").textContent).toBe("-5");
+  expect(picker("Group").textContent).toBe("Unknown group");
   expect(screen.getByText("General")).toBeTruthy();
   click("Enable private chats");
   click("Save settings");
@@ -410,11 +419,11 @@ test("discards a draft after adding a user but keeps the directory choice", asyn
   await screen.findByText(d.command);
   click("Check for match");
   fireEvent.click(await screen.findByText("Save user"));
-  await screen.findByText("Robin · 41");
+  await screen.findByText("Robin");
   click("Discard edits");
-  expect(screen.queryByText("Robin · 41")).toBeNull();
-  await choose("Private users", "Robin · 41");
-  expect(screen.getByText("Robin · 41")).toBeTruthy();
+  expect(screen.queryByText("Robin")).toBeNull();
+  await choose("Private users", "Robin");
+  expect(screen.getByText("Robin")).toBeTruthy();
   expect(edit).not.toHaveBeenCalled();
 });
 test("a new bot revision cancels an outstanding command and ignores its late response", async () => {
