@@ -113,7 +113,6 @@ const checkedState = { lastCheck: lastCheck.optional() };
 const piSummary = z.strictObject({
   runtimeId: z.literal(piId),
   builtin: z.literal(true),
-  workspaceRoot: absolute,
   ...checkedState,
 });
 const effectiveList = list.extend({

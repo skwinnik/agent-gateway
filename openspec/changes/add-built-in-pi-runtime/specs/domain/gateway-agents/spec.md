@@ -4,7 +4,7 @@
 
 ### Requirement: Choose an agent's environment
 
-Creation and editing SHALL use modal dialogs with name, daemon and a runtime listed on that host. External programs MUST require an absolute host workspace. Pi MUST use a daemon-managed workspace without requiring a path from the operator. Creating or changing a binding MUST NOT run a check, access the workspace or start a program.
+Creation and editing SHALL use modal dialogs with name, daemon, a runtime listed on that host and a **Workspace** selector. Every daemon MUST offer **None** and **Host path** for both Pi and external runtimes. New agents MUST default to **None**. Only **Host path** requires an absolute path on the selected daemon. Creating or changing a binding MUST NOT run a check, access the workspace or start a program.
 
 #### Scenario: Share a runtime
 
@@ -18,11 +18,29 @@ Creation and editing SHALL use modal dialogs with name, daemon and a runtime lis
 - **THEN** the dialog clears the old selection and ignores late results for the previous daemon
 - **AND** an offline host, an unsupported host or an empty list explains why a new binding cannot be saved
 
+#### Scenario: Leave Workspace set to None
+
+- **WHEN** an operator selects Pi or an external program on any daemon in Add agent
+- **THEN** Workspace shows **None** without a path field, hint or tooltip
+- **AND** after saving, Configuration and Edit agent display only **None** as the workspace value
+
+#### Scenario: Choose Host path
+
+- **WHEN** the operator selects Host path for either runtime kind
+- **THEN** a required path field appears and a blank or relative path prevents saving
+- **AND** Configuration and Edit agent show Host path and the saved absolute path after reload
+
+#### Scenario: Switch back to None
+
+- **WHEN** the operator switches from **Host path** to **None**
+- **THEN** the path field and its validation disappear and the submitted choice contains no stale path
+- **AND** changing the saved mode or host path triggers the existing warning about chats that will become read-only
+
 #### Scenario: Choose Pi on a new daemon
 
 - **WHEN** an operator chooses the built-in Pi entry
-- **THEN** the form offers provider, key and model selection without requesting a workspace
-- **AND** Configuration shows the resulting workspace and the saved model selection without any secret values
+- **THEN** the form offers provider, key and model selection with either workspace choice
+- **AND** Configuration shows the saved workspace choice and model selection without any secret values
 
 ## ADDED Requirements
 

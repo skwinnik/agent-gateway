@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer as modelServer } from "node:http";
-import { workspaceRoot } from "../../daemon/src/runtimes/builtin";
 import { createServer } from "node:https";
 import { join } from "node:path";
 import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync, statSync } from "node:fs";
@@ -13,6 +12,9 @@ import { testHost } from "../../daemon/src/runtimes/test-host";
 import { attach, type SessionPeer } from "./endpoint";
 import { Coordinator } from "./coordinator";
 import { Store } from "./store";
+import { TelegramApi } from "./telegram/api";
+import { defaults } from "./telegram/policy";
+import { normalize } from "./telegram/normalize";
 
 async function pair() {
   const host = testHost(),
@@ -104,21 +106,23 @@ async function pair() {
   let link = wire();
   let paused = false;
   const controller = new AbortController();
-  const daemon = runDaemon(
-    { ...credentials, url: "wss://localhost:" + port + "/ws", headers: [] },
-    "run",
-    controller.signal,
-    () => {},
-    {
-      host,
-      ca,
-      sleep: async () => {
-        do {
-          await new Promise((r) => setTimeout(r, 30));
-        } while (paused && !controller.signal.aborted);
+  const connectDaemon = (host: ReturnType<typeof testHost>, identity: typeof credentials) =>
+    runDaemon(
+      { ...identity, url: "wss://localhost:" + port + "/ws", headers: [] },
+      "run",
+      controller.signal,
+      () => {},
+      {
+        host,
+        ca,
+        sleep: async () => {
+          do {
+            await new Promise((r) => setTimeout(r, 30));
+          } while (paused && !controller.signal.aborted);
+        },
       },
-    },
-  );
+    );
+  const daemons = [connectDaemon(host, credentials)];
   const shutdown = () => {
     link.sessions.close();
     link.endpoint.close();
@@ -127,7 +131,7 @@ async function pair() {
   };
   onTestFinished(async () => {
     controller.abort();
-    await daemon;
+    await Promise.all(daemons);
     shutdown();
   });
   const online = () =>
@@ -136,6 +140,15 @@ async function pair() {
   return {
     id,
     host,
+    async addDaemon() {
+      const other = testHost();
+      const { daemonId, token } = store.create("Other");
+      daemons.push(connectDaemon(other, store.redeem(token)));
+      await expect
+        .poll(() => link.sessions.availability(daemonId), { timeout: 4000 })
+        .toBe("available");
+      return { daemonId, host: other };
+    },
     agent,
     events,
     get store() {
@@ -384,6 +397,37 @@ test.each(["lost", "replace", "complete", "legacy"])(
   },
 );
 
+test("legacy Web peers accept host paths but reject Scratch before admission", () => {
+  const db = new Store(":memory:");
+  const { daemonId, token } = db.create("Host");
+  const identity = { ...db.authenticate(db.redeem(token)), instanceId: crypto.randomUUID() };
+  const send = vi.fn<SessionPeer["send"]>(() => true);
+  const sessions = new Coordinator(db, () => true);
+  onTestFinished(() => {
+    sessions.close();
+    db.close();
+  });
+  sessions.connected({ identity, send, assistants: false, steering: true });
+  const chat = (workspace: string) => {
+    const agent = db.history.createAgent({ daemonId, name: "Work", runtimeId: "work", workspace });
+    return db.history.createConversation(agent.agentId).conversationId;
+  };
+  const id = chat("scratch");
+  const requestId = crypto.randomUUID();
+  expect(() => sessions.submit(id, requestId, "Hello")).toThrow(
+    expect.objectContaining({ code: "unsupported_daemon" }),
+  );
+  expect(() => sessions.enqueue(id, { requestId, text: "Hello" })).toThrow();
+  expect(db.history.conversation(id).messages).toEqual([]);
+  expect(db.turns.queue(id)).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  sessions.submit(chat("/srv/app"), crypto.randomUUID(), "Hello");
+  expect(send.mock.calls[0][0]).toMatchObject({
+    method: "sessions.start",
+    params: { workspace: "/srv/app" },
+  });
+});
+
 test("assistant admission fences older peers and credentials never enter replay or turn views", () => {
   const db = new Store(":memory:");
   const { daemonId, token } = db.create("Host");
@@ -404,10 +448,13 @@ test("assistant admission fences older peers and credentials never enter replay 
   const { keyId } = db.providers.createKey(providerId, { name: "Work", secret: "key-sentinel" });
   const modelSelection = { providerId, keyId, model: "test" };
   const instructions = { mode: "append" as const, text: "chat-snapshot" };
-  const agent = db.history.createAgent(
-    { daemonId, runtimeId: "builtin:pi", modelSelection, name: "Pi", instructions },
-    "/private",
-  );
+  const agent = db.history.createAgent({
+    daemonId,
+    runtimeId: "builtin:pi",
+    modelSelection,
+    name: "Pi",
+    instructions,
+  });
   const id = db.history.createConversation(agent.agentId).conversationId;
   const requestId = crypto.randomUUID();
   const submit = () => sessions.submit(id, requestId, "Hello");
@@ -428,7 +475,7 @@ test("assistant admission fences older peers and credentials never enter replay 
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0][0]).toMatchObject({
     method: "sessions.start",
-    params: { instructions, pi: { key: "key-sentinel" } },
+    params: { workspace: "scratch", instructions, pi: { key: "key-sentinel" } },
   });
   const row = db.turns.row(turn.turnId)!;
   expect(JSON.stringify([row, db.turns.start(row), db.history.conversation(id)])).not.toMatch(
@@ -460,16 +507,14 @@ test("rejects oversized encoded assistant frames without saving the Web message"
     headers: Array.from({ length: 6 }, (_, i) => ({ name: "X-" + i, value: "a".repeat(4096) })),
   });
   const text = "x" + "\u0001".repeat(16383);
-  const agent = db.history.createAgent(
-    {
-      daemonId,
-      runtimeId: "builtin:pi",
-      modelSelection: { providerId, keyId: null, model: "test" },
-      name: "Pi",
-      instructions: { mode: "append", text },
-    },
-    "/" + "界".repeat(16000),
-  );
+  const agent = db.history.createAgent({
+    daemonId,
+    runtimeId: "builtin:pi",
+    modelSelection: { providerId, keyId: null, model: "test" },
+    name: "Pi",
+    workspace: "/" + "界".repeat(16000),
+    instructions: { mode: "append", text },
+  });
   const id = db.history.createConversation(agent.agentId).conversationId;
   expect(() => sessions.submit(id, crypto.randomUUID(), text)).toThrow(
     expect.objectContaining({ code: "invalid_request" }),
@@ -477,9 +522,7 @@ test("rejects oversized encoded assistant frames without saving the Web message"
   expect(db.history.conversation(id).messages).toEqual([]);
 });
 
-test("real WSS isolates two Pi keys and an external agent through eviction, rotation, fresh setup and stop", async () => {
-  const p = await pair(),
-    { history, providers, turns } = p.store;
+async function localModel() {
   const requests: {
     auth?: string;
     proxy?: string | string[];
@@ -489,7 +532,8 @@ test("real WSS isolates two Pi keys and an external agent through eviction, rota
   const server = modelServer(async (req, res) => {
     let raw = "";
     for await (const part of req) raw += part;
-    const { model, messages } = JSON.parse(raw);
+    const { model, messages, tools } = JSON.parse(raw);
+    expect(tools).toBeUndefined();
     requests.push({
       auth: req.headers.authorization,
       proxy: req.headers["x-proxy"],
@@ -517,6 +561,93 @@ test("real WSS isolates two Pi keys and an external agent through eviction, rota
     server.close();
   });
   const baseUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/v1";
+  return { baseUrl, requests };
+}
+
+test("two connected daemons isolate Web and Telegram sessions in both workspace modes", async () => {
+  const p = await pair();
+  const second = await p.addDaemon();
+  vi.stubEnv("TMPDIR", p.host.home);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { baseUrl, requests } = await localModel();
+  const { bots, providers, history, routes, turns } = p.store;
+  const { providerId } = providers.create({ name: "Local", baseUrl, auth: { mode: "none" } });
+  bots.api = new TelegramApi(async () =>
+    Response.json({ ok: true, result: { is_bot: true, id: 1, username: "test_bot" } }),
+  );
+  const { botId } = await bots.create("1:token");
+  const sessions = new Set<string>();
+  for (const builtin of [false, true]) {
+    const { daemonId, host } = builtin ? second : { daemonId: p.agent.daemonId, host: p.host };
+    for (const workspace of ["scratch", host.home]) {
+      const user = 10 + sessions.size;
+      const agent = history.createAgent({
+        daemonId,
+        name: "Agent " + user,
+        workspace,
+        ...(builtin
+          ? { runtimeId: "builtin:pi", modelSelection: { providerId, keyId: null, model: "test" } }
+          : { runtimeId: "local" }),
+      });
+      const { agentId } = agent;
+      bots.connect(agentId, botId, bots.get(botId).revision);
+      bots.update(agentId, botId, {
+        revision: bots.get(botId).revision,
+        enabled: true,
+        settings: { ...defaults(), private: { enabled: true, users: [String(user)] } },
+      });
+      const message = normalize(
+        {
+          message_id: 1,
+          from: { id: user, is_bot: false },
+          chat: { id: user, type: "private" },
+          date: Math.floor(Date.now() / 1000),
+          text: "telegram " + user,
+        },
+        bots.get(botId).identity,
+      )!;
+      const telegram = routes.receive(botId, message, p.sessions)!.conversationId!;
+      const web = history.createConversation(agentId).conversationId;
+      p.sessions.submit(web, crypto.randomUUID(), "web " + user);
+      for (const id of [telegram, web]) {
+        await expect.poll(() => turns.list(id).at(-1)?.state, { timeout: 10000 }).toBe("stopped");
+        expect(history.conversation(id)).toMatchObject({
+          source: id === web ? "web" : "telegram",
+          snapshot: { daemonId, workspace },
+          messageCount: 2,
+        });
+        const row = bots.db
+          .prepare(
+            "SELECT sessionId FROM agentSessions WHERE conversationId=? AND retiredAt IS NULL",
+          )
+          .get(id)!;
+        sessions.add(String(row.sessionId));
+      }
+    }
+    const dirs = readdirSync(host.dir)
+      .filter((file) => file.startsWith("scratch-"))
+      .map((file) => JSON.parse(readFileSync(join(host.dir, file), "utf8")).cwd);
+    expect(dirs).toHaveLength(2);
+    expect(new Set(dirs).size).toBe(2);
+  }
+  expect(sessions.size).toBe(8);
+  expect(requests).toHaveLength(4);
+  expect(requests.every((r) => r.messages.filter((m) => m.role === "user").length === 1)).toBe(
+    true,
+  );
+  expect(p.trace().filter((r) => r.method === "session/new")).toHaveLength(4);
+}, 30000);
+
+test("real WSS isolates two Pi keys and an external agent through eviction, rotation, fresh setup and stop", async () => {
+  const p = await pair(),
+    { history, providers, turns } = p.store;
+  vi.stubEnv("TMPDIR", p.host.home);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { baseUrl, requests } = await localModel();
   const { providerId } = providers.create({
     name: "Test",
     baseUrl,
@@ -525,16 +656,14 @@ test("real WSS isolates two Pi keys and an external agent through eviction, rota
   });
   const make = (name: string) => {
     const { keyId } = providers.createKey(providerId, { name, secret: name + "-sentinel" });
-    const agent = history.createAgent(
-      {
-        daemonId: p.agent.daemonId,
-        name,
-        runtimeId: "builtin:pi",
-        modelSelection: { providerId, keyId, model: "original" },
-        instructions: { mode: "replace", text: "Policy " + name },
-      },
-      workspaceRoot(p.host),
-    );
+    const agent = history.createAgent({
+      daemonId: p.agent.daemonId,
+      name,
+      workspace: name === "A" ? "scratch" : p.host.home,
+      runtimeId: "builtin:pi",
+      modelSelection: { providerId, keyId, model: "original" },
+      instructions: { mode: "replace", text: "Policy " + name },
+    });
     return { agent, keyId, id: history.createConversation(agent.agentId).conversationId };
   };
   const a = make("A"),
@@ -547,7 +676,11 @@ test("real WSS isolates two Pi keys and an external agent through eviction, rota
     send(id, text);
     await wait(id);
   };
+  const scratch = () =>
+    readdirSync(p.host.home).filter((file) => file.startsWith("agent-gateway-"));
   await run(a.id, "one");
+  const before = scratch();
+  expect(before).toHaveLength(1);
   await run(b.id, "two");
   expect(requests.map((r) => [r.auth, r.messages[0].content])).toEqual([
     ["Bearer A-sentinel", "Policy A"],
@@ -572,6 +705,7 @@ test("real WSS isolates two Pi keys and an external agent through eviction, rota
   await run(a.id, "refresh");
   expect(requests.at(-1)).toMatchObject({ model: "different", proxy: "next-sentinel" });
   expect(requests.at(-1)?.messages[0].content).toBe("Policy A");
+  expect(scratch()).toEqual(before);
   const key = join(p.host.home, "providers.key");
   renameSync(key, key + ".save");
   expect(() => send(a.id, "blocked")).toThrow("providers.key");
@@ -583,6 +717,8 @@ test("real WSS isolates two Pi keys and an external agent through eviction, rota
   providers.editKey(providerId, a.keyId, { secret: "confirmed-sentinel" });
   p.sessions.confirm(a.id, pending);
   await wait(a.id);
+  expect(scratch()).toHaveLength(1);
+  expect(scratch()).not.toEqual(before);
   expect(requests.at(-1)?.auth).toBe("Bearer confirmed-sentinel");
   expect(requests.at(-1)?.messages.map((m) => m.content)).toEqual(["Policy A", "fresh"]);
   const stop = send(a.id, "hold");

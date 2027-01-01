@@ -91,7 +91,12 @@ The management API SHALL accept the literal or percent-encoded form of a runtime
 
 ### Requirement: Expose runtime origin and instruction support
 
-On capable registrations `GET /runtimes` SHALL include a distinct built-in Pi summary with its stable ID and managed workspace root. The check endpoint and current successful last check MUST report supported instruction modes per `system/acp-connection`. Unsupported or stale metadata MUST remain distinguishable from a successful check reporting no modes.
+On capable registrations `GET /runtimes` SHALL include a distinct built-in Pi summary with its stable ID. Runtime summaries MUST omit `workspaceRoot` and session directories. The check endpoint and current successful last check MUST report supported instruction modes per `system/acp-connection`. Unsupported or stale metadata MUST remain distinguishable from a successful check reporting no modes.
+
+#### Scenario: List runtimes before choosing a workspace
+
+- **WHEN** a client lists Pi and an editable runtime on the same host
+- **THEN** neither summary supplies a workspace root and either runtime can be selected with either workspace choice under `system/gateway-agent-api`
 
 #### Scenario: Read a checked list after reload
 

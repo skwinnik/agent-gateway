@@ -16,6 +16,12 @@ The daemon SHALL launch the bundled Pi entry point as a child process and commun
 - **THEN** each saved session ID recovers only that conversation, including after daemon restart
 - **AND** resume produces no replay and load replay adds no duplicate visible messages
 
+#### Scenario: Keep session records independent of the workspace
+
+- **WHEN** Pi runs with Scratch or Host path under `system/acp-sessions`
+- **THEN** it keeps session records in private daemon storage outside the working directory
+- **AND** clearing temporary files or sharing a host directory with another agent cannot select another conversation's session
+
 #### Scenario: Stop a streamed reply
 
 - **WHEN** a provider is streaming and the daemon sends `session/cancel`

@@ -1,8 +1,11 @@
-import { Fragment, useCallback, useState } from "react";
+import { workspaceLabel } from "./workspace";
+import { useCallback, useState } from "react";
 import {
   Cable,
   Settings2,
   Bot,
+  Box,
+  FileText,
   Folder,
   Server,
   SquareTerminal,
@@ -158,15 +161,29 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
                   {
                     label: "Workspace",
                     icon: Folder,
-                    value: (
-                      <code className="text-label">
-                        {a.workspace.split(/(?<=\/)/).map((part, index) => (
-                          <Fragment key={index}>
-                            {part}
-                            <wbr />
-                          </Fragment>
-                        ))}
-                      </code>
+                    value: workspaceLabel(a.workspace),
+                  },
+                  ...(a.modelSelection
+                    ? [
+                        {
+                          label: "Model",
+                          icon: Box,
+                          value: <ModelSummary selection={a.modelSelection} />,
+                        },
+                      ]
+                    : []),
+                  {
+                    label: "Instructions",
+                    icon: FileText,
+                    value: a.instructions ? (
+                      <div className="min-w-0 whitespace-pre-wrap">
+                        <span className="mb-1 block font-medium">
+                          {a.instructions.mode === "append" ? "Append" : "Replace"}
+                        </span>
+                        {a.instructions.text}
+                      </div>
+                    ) : (
+                      "None"
                     ),
                   },
                 ].map(({ label, icon: Icon, value, status }) => (
@@ -184,29 +201,6 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
                     </dd>
                   </div>
                 ))}
-                {a.modelSelection && (
-                  <div className="grid gap-2 py-3 @md:grid-cols-[10rem_1fr]">
-                    <dt className="text-muted-foreground">Model, provider and key</dt>
-                    <dd>
-                      <ModelSummary selection={a.modelSelection} />
-                    </dd>
-                  </div>
-                )}
-                <div className="grid min-w-0 gap-2 py-3 @md:grid-cols-[10rem_1fr]">
-                  <dt className="text-muted-foreground">Instructions</dt>
-                  <dd className="min-w-0 whitespace-pre-wrap wrap-anywhere">
-                    {a.instructions ? (
-                      <>
-                        <span className="mb-1 block font-medium">
-                          {a.instructions.mode === "append" ? "Append" : "Replace"}
-                        </span>
-                        {a.instructions.text}
-                      </>
-                    ) : (
-                      "None"
-                    )}
-                  </dd>
-                </div>
               </dl>
             </section>
           ) : (

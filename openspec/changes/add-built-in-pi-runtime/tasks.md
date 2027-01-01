@@ -1,5 +1,7 @@
 # Tasks
 
+Sections 1–7 record the original implementation. Sections 8–10 revise the provider and key copy and replace the Pi-specific workspace handling from tasks 3.3, 4.3, 5.2 and 6.2.
+
 ## 1. Negotiate the extended protocol
 
 - [x] 1.1 Add TypeScript schemas in `packages/protocol` for the assistants variant, built-in runtime identity, instruction modes and Pi-only provider settings. Test unknown fields, external launches with Pi settings, credential-free instructions, limits and unchanged legacy frames.
@@ -59,3 +61,25 @@
 - [x] 7.2 Extend `scripts/release/smoke.ts` for Linux amd64 and arm64. Verify the non-root packaged pair against a local model endpoint, replacement with the same volume, resumed context, absent local secrets and previous-stable registration. Keep release helpers in TypeScript under `scripts/`.
 - [x] 7.3 Use the public-docs skill to update `public-docs/releases.md` and align `docs/releasing.md` with packaged checks and rollback. Verify documented release commands against the CI workflow without publishing.
 - [x] 7.4 Run an end-to-end matrix with two Pi agents on different keys and an external ACP agent on the same host. Verify direct requests, instruction isolation, mid-chat rotation, eviction, cancellation, mixed peers and no credential crossover. Run `pnpm check`, `pnpm test` and `pnpm build` from the root.
+
+## 8. Revise provider and key wording
+
+- [x] 8.1 Remove Pi and daemon references from Providers and named key interface text, including the page description, empty state and endpoint hint. Test visible and accessible text, preserved operator names, secret masking, rotation and assignment conflicts.
+- [x] 8.2 Update the Providers stories in Storybook for empty and populated lists, add and edit dialogs, key rotation and removal conflicts. In `pnpm storybook`, check the revised wording and keyboard navigation on desktop and mobile after reconnecting.
+- [x] 8.3 Use the public-docs skill to align `public-docs/providers.md` with the revised provider and key controls. Follow the add and rotate steps and verify that the guide still explains endpoint reachability and credential trust.
+
+## 9. Resolve workspaces for every runtime
+
+- [x] 9.1 Remove `workspaceRoot` from runtime schemas, daemon lists, CLI, local socket and Gateway responses. Accept `scratch` or an absolute path in `sessions.start` on the assistants protocol. Test Pi and external frames, legacy Host path turns and rejection of unsupported Scratch turns before Web or Telegram admission.
+- [x] 9.2 Update agent validation, storage, OpenAPI and conversation snapshots. Test both choices for both runtime kinds, omitted workspace on creation, invalid paths, model selection, atomic environment changes and existing absolute paths after a database upgrade. Verify that saving a binding touches no workspace.
+- [x] 9.3 Resolve one working directory for child launch and ACP setup on the daemon. Test distinct private Scratch directories under the OS temporary directory, shared Host paths, unavailable paths and Pi session storage independent of either workspace. Verify neither mode changes Pi tools or exposes credentials to external programs.
+- [x] 9.4 Save the Scratch path with the session binding in private daemon state. Test warm reuse, eviction, credential refresh, restart, resume, load, confirmed fresh context, temporary file loss and unsafe paths. Verify cleanup never touches Host paths or recoverable sessions.
+- [x] 9.5 Update `docs/architecture.md` and use the public-docs skill for `public-docs/management-api.md`, `public-docs/runtimes.md` and `public-docs/daemon-setup.md`. Check API examples for both choices, mixed versions, host permissions and the distinction between temporary files and persistent session records against a running pair.
+
+## 10. Show workspace choices in Agents and Chats
+
+- [x] 10.1 Use UI Kit Select and Input in Add agent and Edit agent for every daemon and runtime. Map **None** to `scratch` on save and back on read. Test the **None** default, conditional **Host path** input, validation, clearing stale paths, switching runtimes and environment warnings.
+- [x] 10.2 Show the choice in Configuration, New chat, the thread and chat details. Verify **None** appears alone without a path or explanation. Test Host path search, long paths and unchanged Web and Telegram snapshots after an agent moves.
+- [x] 10.3 Update Storybook Agents and Chats stories for **None** and **Host path** on Pi and external runtimes. Retire the Pi form without a workspace selector and the external path-only form. In `pnpm storybook`, check Add, Edit, Configuration, New chat and chat details on desktop and mobile after reconnecting. Verify **None** has no path, hint or tooltip. Check path validation, mode changes, environment warnings and restored selections.
+- [x] 10.4 Use the public-docs skill to update `public-docs/overview.md`, `public-docs/agents.md`, `public-docs/chats.md` and `public-docs/telegram.md`. Follow both setup paths and verify the examples use the dashboard labels **None** and **Host path**, show a path only for **Host path** and explain the effect of changing the saved workspace.
+- [x] 10.5 Exercise both workspace modes with Pi and an external runtime on different daemons through Web and Telegram. Verify independent sessions, a confirmed fresh start and packaged Pi recovery after container replacement with the same state volume and an empty temporary directory. Run `pnpm check`, `pnpm test` and `pnpm build` from the root.

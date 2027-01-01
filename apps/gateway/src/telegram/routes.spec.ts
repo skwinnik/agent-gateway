@@ -313,6 +313,21 @@ it("takes the new agent instructions only after Telegram /new", async () => {
   expect(f.store.history.instructions(next)).toEqual(replacement);
 });
 
+it("rejects Scratch on legacy peers before saving Telegram input and keeps the original snapshot", async () => {
+  const f = await setup();
+  const a = f.store.history.editAgent(f.agent, { ...f.agent, workspace: "scratch" });
+  f.peer.assistants = false;
+  expect(f.receive()).toEqual({ unavailable: true, code: "unsupported_daemon" });
+  expect(f.store.history.conversations()).toEqual([]);
+  expect(f.send).not.toHaveBeenCalled();
+  f.peer.assistants = true;
+  const id = f.start();
+  expect(f.send.mock.calls[0][0].params).toMatchObject({ workspace: "scratch" });
+  f.ready(id);
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  f.store.history.editAgent(a, { ...a, workspace: "/new" });
+  expect(f.store.history.conversation(id).snapshot.workspace).toBe("scratch");
+});
 it("rejects instructed Telegram messages on older peers before creating history", async () => {
   const f = await setup();
   f.store.history.editAgent(f.agent, { instructions: { text: "policy", mode: "append" } });

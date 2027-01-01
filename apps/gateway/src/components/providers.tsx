@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { KeyRound, Plus, Server, Trash2 } from "lucide-react";
+import { KeyRound, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import {
   Alert,
   Button,
@@ -45,23 +45,21 @@ export function Providers({ live = true }: { live?: boolean }) {
     if (!previous.current && live) void reload();
     previous.current = live;
   }, [live, reload]);
+  const addProvider = (
+    <Button onClick={() => show({ kind: "Add provider" })}>
+      <Plus />
+      Add provider
+    </Button>
+  );
   return (
     <div className="mx-auto grid max-w-5xl gap-4 p-4 text-sm sm:p-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted-foreground">Manage model access for Pi across all daemons.</p>
-        <Button size="sm" onClick={() => show({ kind: "Add provider" })}>
-          <Plus />
-          Add provider
-        </Button>
-      </header>
+      {data?.length !== 0 && <div className="justify-self-end">{addProvider}</div>}
       {failed ? (
         <LoadFailure retry={reload}>Could not load providers.</LoadFailure>
       ) : !data ? (
         <TableSkeleton label="providers" />
       ) : !data.length ? (
-        <EmptyState icon={<Server />} title="No providers yet">
-          Add a Chat Completions endpoint to use Pi.
-        </EmptyState>
+        <EmptyState icon={<Server />} title="No providers yet" action={addProvider} />
       ) : (
         data.map((provider) => (
           <section
@@ -76,14 +74,15 @@ export function Providers({ live = true }: { live?: boolean }) {
               </div>
               <div className="flex gap-1">
                 <Button
-                  size="sm"
-                  variant="outline"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={"Edit provider " + provider.name}
                   onClick={() => show({ kind: "Edit provider", provider })}
                 >
-                  Edit provider
+                  <Pencil />
                 </Button>
                 <Button
-                  size="sm"
+                  size="icon-sm"
                   variant="ghost"
                   aria-label={"Remove provider " + provider.name}
                   onClick={() => show({ kind: "Remove provider", provider })}
@@ -93,50 +92,49 @@ export function Providers({ live = true }: { live?: boolean }) {
               </div>
             </header>
             <div className="grid gap-3 p-3">
-              <div className="grid gap-1 text-label wrap-anywhere">
-                <p>
-                  Authentication · {schemes[provider.auth.mode]}
-                  {provider.auth.mode === "custom" && " · " + provider.auth.name}
-                </p>
-                {!!provider.headers.length && (
-                  <p className="text-muted-foreground">
-                    Saved headers · {provider.headers.map((h) => h.name).join(", ")}
+              <div className="flex items-center justify-between gap-2">
+                <div className="grid min-w-0 gap-1 text-label wrap-anywhere">
+                  <p>
+                    <span className="sr-only">Authentication </span>
+                    {provider.auth.mode === "none"
+                      ? "No key required"
+                      : schemes[provider.auth.mode]}
+                    {provider.auth.mode === "custom" && " · " + provider.auth.name}
                   </p>
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-2 border-t pt-3">
-                <h3 className="font-medium">Named keys</h3>
+                  {!!provider.headers.length && (
+                    <p className="text-muted-foreground">
+                      Headers · {provider.headers.map((h) => h.name).join(", ")}
+                    </p>
+                  )}
+                </div>
                 <Button
                   variant="outline"
                   size="sm"
+                  aria-label={"Add key to " + provider.name}
                   onClick={() => show({ kind: "Add key", provider })}
                 >
                   <Plus />
                   Add key
                 </Button>
               </div>
-              {!provider.keys.length && (
-                <p className="text-muted-foreground">
-                  {provider.auth.mode === "none"
-                    ? "No key required."
-                    : "Add a key before selecting this provider for an agent."}
-                </p>
+              {!provider.keys.length && provider.auth.mode !== "none" && (
+                <p className="text-muted-foreground">A key is required to use this provider.</p>
               )}
               {provider.keys.map((key) => (
                 <div key={key.keyId} className="flex items-center gap-2">
                   <KeyRound size={15} className="shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 wrap-anywhere">{key.name}</span>
                   <Button
-                    size="sm"
-                    variant="outline"
+                    size="icon-sm"
+                    variant="ghost"
                     aria-label={"Edit key " + key.name}
                     onClick={() => show({ kind: "Edit key", provider, key })}
                   >
-                    Edit key
+                    <Pencil />
                   </Button>
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="icon-sm"
                     aria-label={"Remove key " + key.name}
                     onClick={() => show({ kind: "Remove key", provider, key })}
                   >
@@ -153,6 +151,31 @@ export function Providers({ live = true }: { live?: boolean }) {
   );
 }
 
+function dialogCopy(action: Action) {
+  switch (action.kind) {
+    case "Add provider":
+    case "Edit provider":
+      return { title: action.kind };
+    case "Remove provider":
+      return {
+        title: `Remove provider “${action.provider.name}”?`,
+        description: action.provider.keys.length ? "This also removes all its keys." : undefined,
+      };
+    case "Add key":
+      return {
+        title: `Add key to ${action.provider.name}`,
+        description: "You can’t view the secret after saving.",
+      };
+    case "Edit key":
+      return {
+        title: `Edit key for ${action.provider.name}`,
+        description: "A new secret applies to all agents using this key.",
+      };
+    case "Remove key":
+      return { title: `Remove key “${action.key.name}” from ${action.provider.name}?` };
+  }
+}
+
 function ProviderDialog({
   action,
   close,
@@ -163,6 +186,7 @@ function ProviderDialog({
   reload: () => Promise<void>;
 }) {
   const { kind } = action;
+  const { title, description } = dialogCopy(action);
   const provider = "provider" in action ? action.provider : undefined;
   const key = "key" in action ? action.key : undefined;
   const remove = kind.startsWith("Remove"),
@@ -233,6 +257,7 @@ function ProviderDialog({
       }}
     >
       <DialogContent
+        {...(!description && { "aria-describedby": undefined })}
         className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
         showCloseButton={!pending}
         onCloseAutoFocus={() => {
@@ -240,22 +265,8 @@ function ProviderDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>
-            {kind}
-            {remove ? "?" : ""}
-          </DialogTitle>
-          <DialogDescription className="wrap-anywhere">
-            {remove
-              ? "Remove " + (key?.name ?? provider?.name) + (key ? "?" : " and all its keys?")
-              : named
-                ? "For " +
-                  provider?.name +
-                  ". " +
-                  (key
-                    ? "Enter a new secret to rotate this key for all assigned agents."
-                    : "The secret cannot be viewed after saving.")
-                : "Use a Chat Completions base URL reachable from the daemon."}
-          </DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <form
           className="grid min-w-0 gap-4 text-sm"
@@ -267,7 +278,7 @@ function ProviderDialog({
           {!remove && (
             <>
               <label className={field}>
-                {named ? "Key name" : "Provider name"}
+                Name
                 <Input
                   name="name"
                   required
@@ -282,7 +293,7 @@ function ProviderDialog({
                     type="password"
                     autoComplete="new-password"
                     name="secret"
-                    placeholder={key ? "Leave blank to keep saved secret" : undefined}
+                    placeholder={key ? "Keep current secret" : undefined}
                     required={!key}
                   />
                 </label>
@@ -323,21 +334,19 @@ function ProviderDialog({
                     </div>
                   )}
                   <div className="grid gap-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-medium">Additional headers</h3>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={headers.length >= 16}
-                        onClick={() =>
-                          setHeaders([...headers, { id: crypto.randomUUID(), name: "", saved: "" }])
-                        }
-                      >
-                        <Plus />
-                        Add header
-                      </Button>
-                    </div>
+                    <Button
+                      className="justify-self-start"
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={headers.length >= 16}
+                      onClick={() =>
+                        setHeaders([...headers, { id: crypto.randomUUID(), name: "", saved: "" }])
+                      }
+                    >
+                      <Plus />
+                      Add header
+                    </Button>
                     {headers.map((h, i) => (
                       <div
                         className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[1fr_1fr_auto]"
@@ -382,8 +391,7 @@ function ProviderDialog({
                   {retarget && (
                     <>
                       <Alert tone="warning">
-                        Enter fresh values for all retained headers and keys before changing the
-                        endpoint.
+                        Re-enter all header values and keys to change the endpoint.
                       </Alert>
                       {provider.keys.map((k) => (
                         <label className={field} key={k.keyId}>

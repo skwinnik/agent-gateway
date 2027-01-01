@@ -1,6 +1,8 @@
 # Telegram
 
-Connect a bot to an [agent](agents.md) to send text requests from Telegram. Each request can run commands with the daemon account's privileges and incur provider charges. Use a restricted workspace and grant access only to people you trust.
+Connect a bot to an [agent](agents.md) to send text requests from Telegram. Each request can run commands with the daemon account's privileges and incur provider charges. Use a restricted daemon account and grant access only to people you trust.
+
+In **Agents**, check **Configuration** before enabling a bot. With **None**, each Telegram session has its own temporary directory. With **Host path**, sessions using the same directory, such as `/srv/app`, share files. Changing the saved workspace leaves the original setting in earlier chats and makes them read-only.
 
 ## Choose who can send requests
 
@@ -220,7 +222,7 @@ An offline or incompatible agent cannot start a request. Restore the connection 
 
 In a group, choose **Review** on the bot's message. Open the private link with the same Telegram account. It expires within two minutes and works once. The bot checks current access and group membership. The link gives you no private chat access. In an allowed private conversation, the bot can show choices directly.
 
-Read the full operation, paths, command and option scopes. Select one offered option. An always choice may affect later requests. Typing a reply cannot grant permission. If recovery fails because the session is lost, check the request number and pending text in the private review. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Choose **Start fresh** to confirm. A successful recovery keeps the existing session. To use the agent’s current instructions, use `/new` when idle and send a new request. Declining, stopping or allowing the choice to expire cannot start a replacement.
+Read the full operation, paths, command and option scopes. Select one offered option. An always choice may affect later requests. Typing a reply cannot grant permission. If recovery fails because the session is lost, check the request number and pending text in the private review. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Choose **Start fresh** to confirm. This starts with an empty directory for **None** and reuses the configured directory for **Host path**. A successful recovery keeps the existing session. To use the agent’s current instructions, use `/new` when idle and send a new request. Declining, stopping or allowing the choice to expire cannot start a replacement.
 
 The first valid response wins. A resolution notice appears in the original conversation. If a button expires, membership cannot be verified or delivery fails, check [Chats](chats.md). **Nobody** disables Telegram decisions, including old buttons, while retaining operator review.
 

@@ -169,7 +169,7 @@ and CLI read these results with the runtime list. Live sessions initialize indep
 ## Gateway agents and conversations
 
 Each agent selects one configured runtime by `(daemonId, runtimeId)` and
-an absolute POSIX workspace path. The gateway validates a new binding against
+a workspace, either `scratch` (the default, shown as **None**) or an absolute POSIX path (**Host path**). The gateway validates a new binding against
 the current registration's runtime list without inspecting files or launching
 a program. Several agents can use the same runtime.
 
@@ -370,7 +370,11 @@ credentials stay on the host.
 
 ## Session execution
 
-Gateway stores provider metadata and sealed values separately from the owner-only `providers.key`. A Pi agent selects one provider, a named key (or null for no-key auth) and a model. Gateway derives its workspace from the daemon’s advertised private root and the agent ID. The daemon checks ownership and creates private directories on first use. Session files live under `pi-sessions/<conversationId>`, outside the workspace.
+Gateway stores provider metadata and sealed values separately from the owner-only `providers.key`. A Pi agent selects one provider, a named key (or null for no-key auth) and a model. Pi session records live in private daemon storage under `pi-sessions/<conversationId>`, independent of the working directory.
+
+Every runtime receives the conversation's workspace choice. Only the assistants protocol supports `scratch`. Earlier connections can still run external programs with absolute paths and no Gateway instructions. Gateway rejects unsupported turns before saving the input. Existing paths, including earlier Pi paths, keep their original revisions and sessions.
+
+The daemon checks read and traversal access to Host paths at launch. For Scratch it allocates an owner-only directory under the OS temporary directory per new ACP session. Child launch and ACP setup use the same path. Private daemon state associates it with the daemon, conversation, environment revision, runtime binding and session ID. Warm turns, eviction, credential refresh and restart preserve this association. If the directory is missing, the daemon recreates it empty at the verified path. A substituted directory fails with `workspace_unavailable`. Failed setup discards a new allocation. A confirmed fresh session gets a new directory and the daemon removes the retired one after Gateway authorizes the prompt.
 
 Web and Telegram creation copy the current instructions, including absence, in the same transaction as the conversation. Older chats retain an absent snapshot. Only the assistants protocol can carry a snapshot or Pi settings. Gateway checks compatibility and the encoded 256 KiB frame before committing admission. It resolves the selected credentials at dispatch and again on confirmed continuation. Steering and reconciliation use only the existing session and owner.
 

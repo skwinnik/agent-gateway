@@ -16,10 +16,9 @@ The chat keeps the instructions it had when created, even if you edit them befor
 2. Open [Agents](http://127.0.0.1:8080/#/agents) and choose **Add agent**.
 3. Enter an **Agent name**. Choose the **Daemon** by name and status,
    then choose its **Runtime**. Changing the daemon clears the previous selection.
-4. For **Pi (built-in)**, choose a **Provider** and **Key** if required, then type the **Model ID**. The daemon manages the workspace. Changing providers clears the key and model. For external runtimes, enter an absolute **Workspace** such as `/srv/app`. The gateway checks
-   path syntax and reads the runtime list. It never opens the directory,
-   checks the program or launches it when saving an agent.
-5. Choose **Create agent**. If names repeat, the list numbers them before
+4. Leave **Workspace** set to **None** for a separate temporary directory per session. To use an existing directory, choose **Host path** and enter its absolute path on the daemon, such as `/srv/app`. Both choices work with every runtime. Gateway checks the path syntax and reads the runtime list. Saving never opens the directory or starts the program.
+5. For **Pi (built-in)**, choose a **Provider** and **Key** if required, then type the **Model ID**. Changing providers clears the key and model.
+6. Choose **Create agent**. If names repeat, the list numbers them before
    filtering. Check the daemon and runtime in the row. To see the workspace,
    open the agent and choose **Configuration**.
    Select the **New chat** icon (a speech bubble with a plus sign) to
@@ -68,7 +67,7 @@ Choose **Edit** on **Configuration** or **Edit agent** in the table. To rename, 
 all chats without changing titles, permissions or bot connections.
 
 **Changing the daemon, runtime or workspace permanently locks earlier chats**,
-including archived chats. Returning to the original settings cannot reopen
+including archived chats. This applies when switching between **None** and **Host path** or editing the path. Returning to the original settings cannot reopen
 them. Choose **Change environment**, edit the fields and review the number
 of affected chats. Choose **Cancel** to discard changes or **Save changes**
 to commit them. The gateway cancels pending choices and asks the original

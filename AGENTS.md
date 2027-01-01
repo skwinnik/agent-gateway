@@ -43,6 +43,14 @@ disabled options or removed dialogs. Skip this task for work with no UI effect.
 - [ ] Update the Chats failure story in Storybook. Check the error message
       and retry action at mobile width and after reconnecting.
 
+## Dashboard copy
+
+Keep visible text to what operators need to choose, act or recover. Omit
+labels, subtitles, placeholders and hints that repeat the surrounding
+interface or explain implementation details. Keep clear field labels,
+accessible names and warnings about consequences. Show guidance where
+the operator needs it.
+
 ## Dashboard controls
 
 Import shared controls directly from `@agent-gateway/ui-kit` and load

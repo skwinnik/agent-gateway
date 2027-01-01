@@ -1,18 +1,27 @@
 import { within } from "@testing-library/dom";
-import { catalog } from "../catalog/providers";
+import { catalog, studio } from "../catalog/providers";
 import { page } from "../catalog/page";
 export default { title: "Pages/Providers" };
 const route = "#/providers";
 const data = () => ({ responses: catalog() });
 export const Empty = page({ route, data: () => ({ responses: catalog(true) }) });
 export const Populated = page({ route, data });
+export const MissingKey = page({
+  route,
+  data: () => ({
+    responses: {
+      listProviders: () => ({ providers: [studio] }),
+      listProviderKeys: () => ({ keys: [] }),
+    },
+  }),
+});
 function opened(name: string, conflict = false) {
   return page({
     route,
     data,
     async prepare() {
       const view = within(document.body);
-      (await view.findAllByRole("button", { name }))[0].click();
+      (await view.findByRole("button", { name })).click();
       const dialog = within(await view.findByRole("dialog"));
       if (conflict) {
         dialog.getByText("Remove key").click();
@@ -22,6 +31,8 @@ function opened(name: string, conflict = false) {
   });
 }
 export const Add = opened("Add provider");
-export const MaskedHeaders = opened("Edit provider");
+export const MaskedHeaders = opened("Edit provider Studio");
+export const AddKey = opened("Add key to Studio");
+export const RemoveProvider = opened("Remove provider Studio");
 export const KeyRotation = opened("Edit key Work");
 export const AssignedKey = opened("Remove key Work", true);

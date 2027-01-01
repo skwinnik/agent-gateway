@@ -4,7 +4,7 @@
 
 ### Requirement: Start a live ACP connection on demand
 
-The daemon SHALL resolve the bound runtime on the host using `system/runtime-discovery`, prepare a managed directory for Pi, verify workspace access and launch only that definition with literal arguments. It MUST negotiate ACP v1 over UTF-8 newline-delimited JSON-RPC 2.0 on stdio, keep stderr separate and advertise only implemented capabilities. Compatibility checks remain governed by `system/acp-connection`.
+The daemon SHALL resolve the bound runtime on the host using `system/runtime-discovery`, resolve and verify the workspace for the session and launch only that definition with literal arguments. It MUST negotiate ACP v1 over UTF-8 newline-delimited JSON-RPC 2.0 on stdio, keep stderr separate and advertise only implemented capabilities. Compatibility checks remain governed by `system/acp-connection`.
 
 #### Scenario: First send to a configured agent
 
@@ -29,11 +29,11 @@ The daemon SHALL resolve the bound runtime on the host using `system/runtime-dis
 - **THEN** the daemon reports `auth_required` and uses the configured provider for built-in Pi and leaves external provider authentication on the host
 - **AND** it neither starts a login flow nor interprets the error as loss of context
 
-#### Scenario: Initialize an isolated Pi workspace
+#### Scenario: Launch in a host directory
 
-- **WHEN** a valid built-in binding first needs its managed directory
-- **THEN** the daemon prepares it privately under the selected daemon's storage
-- **AND** an unsafe path or unavailable directory prevents launch without substituting a user workspace
+- **WHEN** a Pi or external session uses Host path
+- **THEN** the daemon verifies that the selected absolute path is an accessible directory and uses it as both process and ACP working directory
+- **AND** a missing or inaccessible directory fails with `workspace_unavailable` without creating it or switching to Scratch
 
 ### Requirement: Start fresh only for a confirmed pending turn
 
@@ -44,6 +44,7 @@ The daemon MUST require the decision defined by `system/turn-api` to replace an 
 - **WHEN** the operator confirms the pending turn and the binding remains valid
 - **THEN** the agent receives one `session/new` followed on success by one `session/prompt` carrying that message with the applicable instruction delivery
 - **AND** the next turn uses the new context and ignores late events for the retired session
+- **AND** Scratch gets a new empty directory while Host path keeps its configured directory
 
 ### Requirement: Stream an ACP v1 prompt turn
 
@@ -67,6 +68,34 @@ The daemon SHALL send `session/prompt` with the active `sessionId` and the origi
 - **THEN** the daemon neither invents an assistant answer nor treats the update as completion or permission to act
 
 ## ADDED Requirements
+
+### Requirement: Give each Scratch session its own temporary directory
+
+For Scratch, every daemon SHALL create a private directory under its local OS temporary directory for each new ACP session, for Pi and external runtimes alike. The process and ACP setup MUST use the same absolute `cwd`. Warm turns, resume and load MUST reuse that session's path. A turn, a process restart or a reconnect alone MUST NOT change the workspace.
+
+#### Scenario: Run two sessions for the same agent
+
+- **WHEN** two Web or Telegram conversations start Scratch sessions on the same agent
+- **THEN** their initial working directories are empty and distinct
+- **AND** a file written in one working directory is absent from the other and remains in the first on the next warm turn
+
+#### Scenario: Recover after eviction or restart
+
+- **WHEN** the daemon resumes or loads a Scratch session after closing the original process
+- **THEN** it starts the replacement process in the original directory and passes that path with the saved session ID
+- **AND** existing files remain available and no other session's directory is reused
+
+#### Scenario: Recover after temporary files disappear
+
+- **WHEN** the OS has removed the Scratch directory and the daemon can verify its saved location
+- **THEN** the daemon recreates an empty private directory at that same path and attempts normal session recovery
+- **AND** an unsafe, substituted or inaccessible location fails with `workspace_unavailable` without launching a process or silently starting fresh
+
+#### Scenario: Release a temporary directory
+
+- **WHEN** setup fails before a new session is bound or a confirmed replacement retires the prior session
+- **THEN** cleanup is limited to the abandoned or retired session's own Scratch directory
+- **AND** it preserves recoverable sessions, Host path directories and private session records
 
 ### Requirement: Apply the chat's native system prompt
 

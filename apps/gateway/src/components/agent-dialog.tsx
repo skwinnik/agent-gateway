@@ -3,6 +3,7 @@ import { blankSelection, ModelFields } from "./model-fields";
 import { modelSelection } from "../provider-contract";
 import {
   piId,
+  hostPath,
   instructions,
   type Instructions,
   type RuntimeList,
@@ -13,7 +14,8 @@ import { listLabels } from "./list-labels";
 import { LoadFailure } from "./loading";
 import type { Daemon } from "../contract";
 import { name as nameRule } from "../contract";
-import { type Agent, changedBinding, workspace as pathRule } from "../resources";
+import { workspaceLabel } from "./workspace";
+import { type Agent, changedBinding } from "../resources";
 import {
   Alert,
   Button,
@@ -44,7 +46,9 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
   const [name, setName] = useState(agent?.name ?? "");
   const [daemonId, setHost] = useState(agent?.daemonId ?? "");
   const [runtimeId, setRuntime] = useState(agent?.runtimeId ?? "");
-  const [workspace, setWorkspace] = useState(agent?.workspace ?? "");
+  const initialPath = agent?.workspace === "scratch" ? null : (agent?.workspace ?? null);
+  const [path, setPath] = useState(initialPath);
+  const workspace = path ?? "scratch";
   const [binding, setBinding] = useState(!agent);
   const host = daemons?.find((d) => d.daemonId === daemonId);
   const [runtimes, setRuntimes] = useState<RuntimeList["runtimes"]>();
@@ -68,7 +72,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
     setSelection(blankSelection);
     setValidModel(false);
     setMode("append");
-    setWorkspace("");
+    if (!id) setPath(null);
     setError("");
   }
   async function check() {
@@ -130,9 +134,11 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
     };
   }, [binding, daemonId, host?.state, attempt, refresh, deleting, agent?.available]);
   const environment = pi
-    ? { daemonId, runtimeId: piId as typeof piId, modelSelection: selection }
+    ? { daemonId, runtimeId: piId as typeof piId, workspace, modelSelection: selection }
     : { daemonId, runtimeId, workspace };
   const move = agent && binding && changedBinding(agent, environment);
+  const validWorkspace = path === null || hostPath.safeParse(path).success;
+  const workspaceError = !!path && !validWorkspace;
   const instruction = text.trim() ? { mode: context ? ("append" as const) : mode, text } : null;
   const changed = JSON.stringify(instruction) !== JSON.stringify(agent?.instructions ?? null);
   const modelChanged = pi && JSON.stringify(selection) !== JSON.stringify(agent?.modelSelection);
@@ -146,8 +152,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
       (!pi ||
         (!modelChanged && !binding) ||
         (validModel && modelSelection.safeParse(selection).success)) &&
-      (!binding ||
-        (host?.state === "online" && !!runtime && (pi || pathRule.safeParse(workspace).success))));
+      (!binding || (host?.state === "online" && !!runtime && validWorkspace)));
   const title = deleting ? "Delete agent" : agent ? "Edit agent" : "Add agent";
   async function submit() {
     if (submitted.current || !valid) return;
@@ -188,6 +193,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
       }}
     >
       <DialogContent
+        {...(!deleting && { "aria-describedby": undefined })}
         className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
         showCloseButton={!pending}
         onCloseAutoFocus={() => {
@@ -199,13 +205,11 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
             {title}
             {deleting ? "?" : ""}
           </DialogTitle>
-          <DialogDescription>
-            {deleting
-              ? "This agent will be unavailable for new chats. Chat history stays in Chats."
-              : agent
-                ? "Rename the agent or select a new environment."
-                : "Choose a runtime on a connected daemon."}
-          </DialogDescription>
+          {deleting && (
+            <DialogDescription>
+              This agent will be unavailable for new chats. Chat history stays in Chats.
+            </DialogDescription>
+          )}
         </DialogHeader>
         <form
           className="grid grid-cols-1 gap-3"
@@ -237,9 +241,11 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
               </label>
               {agent && (
                 <div className="grid gap-2 rounded-md border bg-muted/50 p-3 text-xs wrap-anywhere">
-                  <span>
-                    {agent.runtimeId} · {agent.workspace}
-                  </span>
+                  {!binding && (
+                    <span>
+                      {agent.runtimeId} · {workspaceLabel(agent.workspace)}
+                    </span>
+                  )}
                   {!agent.available && (
                     <p className="text-amber-800">
                       The {agent.unavailableReason === "daemon_deleted" ? "daemon" : "runtime"} was
@@ -255,7 +261,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
                       setBinding(!binding);
                       setHost(agent.daemonId);
                       setRuntime(agent.runtimeId);
-                      setWorkspace(agent.workspace);
+                      setPath(initialPath);
                       setSelection(agent.modelSelection ?? blankSelection);
                       setMode(agent.instructions?.mode ?? "append");
                     }}
@@ -321,25 +327,35 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
                       "No runtimes configured. Add one under Daemons."
                     ) : null}
                   </div>
-                  {!pi && (
+                  <label className={field}>
+                    Workspace
+                    <Select
+                      label="Workspace"
+                      disabled={pending}
+                      showTitle={false}
+                      value={path === null ? "none" : "host"}
+                      options={[
+                        { value: "none", label: "None" },
+                        { value: "host", label: "Host path" },
+                      ]}
+                      onChange={(mode) => setPath(mode === "none" ? null : "")}
+                    />
+                  </label>
+                  {path !== null && (
                     <>
-                      <label className={field}>
-                        Workspace
-                        <Input
-                          aria-invalid={!!workspace && !pathRule.safeParse(workspace).success}
-                          aria-describedby="workspace-guidance"
-                          placeholder="/srv/app"
-                          value={workspace}
-                          onChange={(e) => setWorkspace(e.target.value)}
-                          required
-                        />
-                      </label>
-                      <p id="workspace-guidance" className="-mt-1 text-xs text-muted-foreground">
-                        Enter an absolute path on the daemon host. Saving starts no program.
-                      </p>
-                      {workspace && !pathRule.safeParse(workspace).success && (
-                        <Alert tone="danger">
-                          Use an absolute path starting with / and no control characters.
+                      <Input
+                        aria-label="Host path"
+                        aria-invalid={workspaceError}
+                        aria-describedby={workspaceError ? "workspace-error" : undefined}
+                        placeholder="/srv/app"
+                        value={path}
+                        maxLength={16384}
+                        onChange={(e) => setPath(e.target.value)}
+                        required
+                      />
+                      {workspaceError && (
+                        <Alert id="workspace-error" tone="danger">
+                          Use an absolute path without control characters.
                         </Alert>
                       )}
                     </>
@@ -365,7 +381,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
                 <Textarea
                   rows={4}
                   maxLength={16384}
-                  placeholder="Optional instructions for the assistant"
+                  placeholder="Optional"
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                 />
@@ -373,8 +389,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
               {runtimeId &&
                 (context ? (
                   <p className="text-xs text-muted-foreground">
-                    This runtime receives instructions as context with the first message of each
-                    session.
+                    Sent as context with the first message of each session.
                   </p>
                 ) : modes ? (
                   <label className={field}>

@@ -1,11 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { piId, type PiSettings } from "@agent-gateway/protocol";
-import { piArgs, workspaceRoot } from "../runtimes/builtin";
+import { piArgs } from "../runtimes/builtin";
 import { writePrivate } from "../local";
 import { Prompt } from "./prompt";
-import { mkdirSync, symlinkSync, readFileSync, unlinkSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  realpathSync,
+  readFileSync,
+  unlinkSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import { agentFixture } from "./test-agent";
 import { LostContext } from "./pool";
 import { failure } from "./client";
@@ -96,53 +103,74 @@ const settings: PiSettings = {
   version: "a".repeat(64),
   baseUrl: "http://127.0.0.1:1/v1",
 };
-test("Pi owns its workspace and runs only the bundled entry with private session storage", async () => {
-  const { host, start, signal, pool } = agentFixture();
-  start.runtimeId = piId;
-  const root = workspaceRoot(host);
-  start.workspace = join(root, crypto.randomUUID());
-  for (const workspace of [host.home, start.workspace + "/..", join(root, "manual")])
+test.each(["scratch", "host"])(
+  "Pi runs only the bundled entry with private session storage in %s mode",
+  async (mode) => {
+    const { host, start, signal, pool } = agentFixture();
+    start.runtimeId = piId;
+    vi.stubEnv("TMPDIR", host.home);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    if (mode === "scratch") start.workspace = "scratch";
+    const first = await pool.prepare(start, signal, undefined, settings);
+    expect(first.live.pid).toBeGreaterThan(0);
+    expect(first.live.pid).not.toBe(process.pid);
+    expect(first.live.entry).toBe(piArgs().at(-1));
+    const processInfo = execFileSync(
+      "ps",
+      [process.platform === "darwin" ? "-Eww" : "eww", "-p", String(first.live.pid)],
+      { encoding: "utf8" },
+    );
+    expect(processInfo).toContain(first.live.entry);
+    expect(processInfo).not.toContain("sentinel");
+    expect(first.evidence.agentInfo?.name).toBe("agent-gateway-pi");
+    const id = start.owner.conversationId;
+    const current = { ...start, session: first.binding };
+    pool.release(id, true);
+    const next = await pool.prepare(current, signal, undefined, settings);
+    expect(next.binding).toEqual(first.binding);
+    expect(next.live.pid).not.toBe(first.live.pid);
+    pool.release(id);
+    await expect(pool.prepare(current, signal)).rejects.toThrow("invalid_config");
+    const path = join(host.dir, "pi-sessions", id, first.binding.sessionId + ".json");
+    const entries = JSON.parse(readFileSync(path, "utf8"));
+    expect(JSON.stringify(entries)).not.toContain("sentinel");
+    const cwd = entries[0].cwd;
+    if (mode === "scratch") {
+      expect(cwd.startsWith(realpathSync(host.home) + "/agent-gateway-")).toBe(true);
+      expect(readdirSync(cwd)).toEqual([]);
+    } else expect(cwd).toBe(host.home);
+    expect(existsSync(join(cwd, first.binding.sessionId + ".json"))).toBe(false);
+    entries[0].version = -1;
+    writePrivate(path, JSON.stringify(entries));
+    await expect(pool.prepare(current, signal, undefined, settings)).rejects.toThrow();
+  },
+  15000,
+);
+test.each(["local", piId])("unavailable Host paths fail before launching %s", async (runtimeId) => {
+  const { pool, host, start, signal, trace } = agentFixture();
+  const missing = join(host.home, "missing");
+  for (const workspace of [missing, host.runtimes, "relative"])
     await expect(
-      pool.prepare({ ...start, workspace }, signal, undefined, settings),
+      pool.prepare(
+        { ...start, runtimeId, workspace },
+        signal,
+        undefined,
+        runtimeId === piId ? settings : undefined,
+      ),
     ).rejects.toThrow("workspace_unavailable");
-  symlinkSync(host.home, root);
-  await expect(pool.prepare(start, signal, undefined, settings)).rejects.toThrow(
-    "workspace_unavailable",
-  );
-  unlinkSync(root);
-  mkdirSync(root, { mode: 0o700 });
-  symlinkSync(host.home, start.workspace);
-  await expect(pool.prepare(start, signal, undefined, settings)).rejects.toThrow(
-    "workspace_unavailable",
-  );
-  unlinkSync(start.workspace);
-  const first = await pool.prepare(start, signal, undefined, settings);
-  expect(first.live.pid).toBeGreaterThan(0);
-  expect(first.live.pid).not.toBe(process.pid);
-  expect(first.live.entry).toBe(piArgs().at(-1));
-  const processInfo = execFileSync(
-    "ps",
-    [process.platform === "darwin" ? "-Eww" : "eww", "-p", String(first.live.pid)],
-    { encoding: "utf8" },
-  );
-  expect(processInfo).toContain(first.live.entry);
-  expect(processInfo).not.toContain("sentinel");
-  expect(first.evidence.agentInfo?.name).toBe("agent-gateway-pi");
-  const id = start.owner.conversationId;
-  const current = { ...start, session: first.binding };
-  pool.release(id, true);
-  const next = await pool.prepare(current, signal, undefined, settings);
-  expect(next.binding).toEqual(first.binding);
-  expect(next.live.pid).not.toBe(first.live.pid);
-  pool.release(id);
-  await expect(pool.prepare(current, signal)).rejects.toThrow("invalid_config");
-  const path = join(host.dir, "pi-sessions", id, first.binding.sessionId + ".json");
-  const entries = JSON.parse(readFileSync(path, "utf8"));
-  expect(JSON.stringify(entries)).not.toContain("sentinel");
-  entries[0].version = -1;
-  writePrivate(path, JSON.stringify(entries));
-  await expect(pool.prepare(current, signal, undefined, settings)).rejects.toThrow();
-}, 15000);
+  expect(existsSync(missing)).toBe(false);
+  expect(trace()).toEqual([]);
+  expect(existsSync(join(host.dir, "pi-sessions"))).toBe(false);
+});
+test("Pi rejects a substituted private session directory even for a valid host path", async () => {
+  const { pool, host, start, signal } = agentFixture();
+  symlinkSync(host.home, join(host.dir, "pi-sessions"));
+  await expect(
+    pool.prepare({ ...start, runtimeId: piId }, signal, undefined, settings),
+  ).rejects.toThrow("workspace_unavailable");
+});
 test("a spoofed Pi identity remains external and cannot receive bootstrap settings", async () => {
   const { pool, start, signal, trace } = agentFixture("spoof");
   const external = await pool.prepare(start, signal);

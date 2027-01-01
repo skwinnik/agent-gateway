@@ -128,7 +128,10 @@ export class Coordinator implements SessionListener {
     });
   }
   private settings(agent: Agent, instructions?: Instructions) {
-    if ((agent.runtimeId === piId || instructions) && !this.peers.get(agent.daemonId)?.assistants)
+    if (
+      (agent.runtimeId === piId || agent.workspace === "scratch" || instructions) &&
+      !this.peers.get(agent.daemonId)?.assistants
+    )
       throw new RuntimeError("unsupported_daemon");
     if (agent.runtimeId !== piId) return;
     if (!agent.modelSelection) throw new HistoryError("invalid_request");

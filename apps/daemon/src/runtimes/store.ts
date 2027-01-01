@@ -13,7 +13,7 @@ import {
   revision,
 } from "@agent-gateway/protocol";
 import { assertPrivate, lock, writePrivate, privatePath, type Host } from "../local";
-import { piCheckKey, workspaceRoot } from "./builtin";
+import { piCheckKey } from "./builtin";
 
 const file = z.strictObject({ runtimes: z.record(runtimeId, launchDefinition) });
 export function fingerprint(value: string) {
@@ -93,7 +93,6 @@ export function builtInPi(host: Host) {
   return {
     runtimeId: piId,
     builtin: true,
-    workspaceRoot: workspaceRoot(host),
     lastCheck: readChecks(host)[piCheckKey()],
   } as const;
 }

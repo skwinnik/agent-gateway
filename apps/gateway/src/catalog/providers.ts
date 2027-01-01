@@ -39,7 +39,6 @@ export function catalog(empty = false): Scenario["responses"] {
 export const piRuntime = {
   runtimeId: "builtin:pi" as const,
   builtin: true as const,
-  workspaceRoot: "/home/daemon/.agent-gateway/pi-workspaces",
   lastCheck: {
     status: "passed" as const,
     instructionModes: ["append", "replace"] as ["append", "replace"],

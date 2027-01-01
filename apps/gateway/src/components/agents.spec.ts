@@ -191,9 +191,18 @@ test("selection ignores late lists and blocks invalid paths, empty and offline h
   expect(options.queryByRole("option", { name: "stale" })).toBeNull();
   fireEvent.click(options.getByRole("option", { name: "current" }));
   expect(runtime().textContent).toBe("current");
-  change("Workspace", "relative");
+  const picker = screen.getByRole("combobox", { name: "Workspace" });
+  expect(picker.textContent).toBe("None");
+  expect(picker.hasAttribute("title")).toBe(false);
+  expect(screen.queryByLabelText("Host path")).toBeNull();
+  await selectValue("Workspace", "Host path");
   expect(screen.getByText("Create agent").hasAttribute("disabled")).toBe(true);
-  change("Workspace", "/app");
+  change("Host path", "relative");
+  const workspace = screen.getByLabelText("Host path");
+  expect(workspace.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+  expect(screen.getByText("Create agent").hasAttribute("disabled")).toBe(true);
+  change("Host path", "/app");
+  expect(workspace.hasAttribute("aria-describedby")).toBe(false);
   fireEvent.click(screen.getByText("Create agent"));
   await waitFor(() =>
     expect(create).toHaveBeenCalledExactlyOnceWith({
@@ -231,7 +240,7 @@ test("cancel a move or deletion, rename offline and rebind explicitly", async ()
   await open(agent);
   fireEvent.click(screen.getByText("Change environment"));
   expect((await screen.findByRole("combobox", { name: "Runtime" })).textContent).toBe("work");
-  fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "/new" } });
+  fireEvent.change(screen.getByLabelText("Host path"), { target: { value: "/new" } });
   expect(screen.getByRole("alert").textContent).toContain("2 chats");
   fireEvent.click(screen.getByText("Cancel"));
   expect(edit).toHaveBeenCalledOnce();
@@ -265,6 +274,33 @@ async function selectValue(label: string, value: string) {
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: value }));
 }
+test("editing a saved host path to None warns once and drops the old path", async () => {
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
+  vi.spyOn(client, "runtimes").mockResolvedValue({
+    revision: "a".repeat(64),
+    runtimes: [{ runtimeId: "work", command: "test" }],
+  });
+  const edit = vi.spyOn(client, "editAgent").mockResolvedValue(agent);
+  render(createElement(Agents, { daemons: [host] }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit agent" }));
+  fireEvent.click(screen.getByText("Change environment"));
+  await screen.findByRole("combobox", { name: "Runtime" });
+  expect(screen.getByLabelText<HTMLInputElement>("Host path").value).toBe(agent.workspace);
+  await selectValue("Workspace", "None");
+  expect(screen.queryByLabelText("Host path")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("2 chats");
+  expect(screen.getByRole("dialog").textContent).not.toMatch(/scratch|\/app/i);
+  fireEvent.click(screen.getByText("Save changes"));
+  await waitFor(() =>
+    expect(edit).toHaveBeenCalledExactlyOnceWith(agent.agentId, {
+      name: agent.name,
+      daemonId: agent.daemonId,
+      runtimeId: "work",
+      workspace: "scratch",
+    }),
+  );
+});
+
 test("Pi clears dependent choices and accepts a manual model ID and no key", async () => {
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
   vi.spyOn(client, "runtimes").mockResolvedValue({
@@ -281,12 +317,19 @@ test("Pi clears dependent choices and accepts a manual model ID and no key", asy
   change("Agent name", "Pi");
   await selectValue("Daemon", "Build Mac · online");
   await selectValue("Runtime", "Pi (built-in)");
-  expect(screen.queryByLabelText("Workspace")).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Workspace" }).textContent).toBe("None");
+  expect(screen.queryByLabelText("Host path")).toBeNull();
+  await selectValue("Workspace", "Host path");
+  change("Host path", "scratch");
+  expect(screen.getByRole("alert").textContent).toMatch(/absolute path/);
+  change("Host path", "/project");
+  expect(screen.getByRole("dialog").textContent).not.toMatch(/private workspace/);
   await selectValue("Provider", "Studio");
   await selectValue("Key", "Work");
   change("Model ID", "manual");
   await selectValue("Provider", "Local");
   expect(screen.queryByLabelText("Key")).toBeNull();
+  expect(screen.queryByText(/No key required/)).toBeNull();
   expect(screen.getByLabelText<HTMLInputElement>("Model ID").value).toBe("");
   change("Model ID", "no-key-model");
   expect(screen.getByText("Create agent").hasAttribute("disabled")).toBe(false);
@@ -294,7 +337,14 @@ test("Pi clears dependent choices and accepts a manual model ID and no key", asy
   expect(screen.getByRole("combobox", { name: "Key" }).textContent).toBe("Select a key");
   await selectValue("Runtime", "pi");
   expect(screen.queryByLabelText("Provider")).toBeNull();
-  expect(screen.getByLabelText("Workspace")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("Host path").value).toBe("/project");
+  await selectValue("Workspace", "None");
+  expect(screen.queryByLabelText("Host path")).toBeNull();
+  await selectValue("Workspace", "Host path");
+  expect(screen.getByLabelText<HTMLInputElement>("Host path").value).toBe("");
+  change("Host path", "invalid");
+  await selectValue("Workspace", "None");
+  expect(screen.queryByRole("alert")).toBeNull();
   await selectValue("Runtime", "Pi (built-in)");
   expect(screen.getByRole("combobox", { name: "Provider" }).textContent).toBe("Select a provider");
   await selectValue("Provider", "Local");
@@ -307,6 +357,7 @@ test("Pi clears dependent choices and accepts a manual model ID and no key", asy
       name: "Pi",
       daemonId: host.daemonId,
       runtimeId: "builtin:pi",
+      workspace: "scratch",
       modelSelection: { providerId: local.providerId, keyId: null, model: "private-model" },
       instructions: { text: "Answer\nbriefly.", mode: "replace" },
     }),

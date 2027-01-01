@@ -38,7 +38,7 @@ export async function commands(call: RuntimeCall, args: string[], print: Print) 
         [
           a.runtimeId,
           ...("builtin" in a
-            ? ["built-in Pi", a.workspaceRoot]
+            ? ["built-in Pi"]
             : [
                 "configured",
                 a.command,

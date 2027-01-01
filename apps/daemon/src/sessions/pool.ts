@@ -13,6 +13,7 @@ import { writePrivate, type Host } from "../local";
 import { readPrivateText, fingerprint } from "../runtimes/store";
 import { LiveError, resolveRuntime } from "../runtimes/process";
 import { client, type Client } from "./client";
+import { allocateScratch, recoverScratch, scratchRetirement } from "./workspace";
 import type { Launch } from "../runtimes/builtin";
 
 function evidence(host: Host, id: string, definition: Launch) {
@@ -72,6 +73,7 @@ function delivery(host: Host, start: StartTurn, newSession: boolean, modes: read
   return "native";
 }
 type Slot = {
+  scratchIdentity?: string;
   version?: string;
   live: Client;
   start: StartTurn;
@@ -142,6 +144,7 @@ export class Pool {
     if (this.stopped || this.reserved.has(id) || (prior && !prior.idle))
       throw new LiveError("busy");
     this.reserved.add(id);
+    let allocation: ReturnType<typeof allocateScratch> | undefined;
     try {
       if ((runtimeId === piId) !== !!pi) {
         if (prior) await this.retire(id);
@@ -149,6 +152,10 @@ export class Pool {
       }
       const definition = resolveRuntime(this.host, runtimeId, workspace);
       const bindingId = evidence(this.host, runtimeId, definition);
+      const recovered =
+        workspace === "scratch" && !fresh && session?.bindingId === bindingId
+          ? recoverScratch(this.host, start, session)
+          : undefined;
       if (prior) {
         if (
           !fresh &&
@@ -159,6 +166,7 @@ export class Pool {
           prior.version === pi?.version &&
           JSON.stringify(prior.start.instructions) === JSON.stringify(start.instructions) &&
           prior.start.workspace === workspace &&
+          prior.scratchIdentity === recovered?.identity &&
           prior.start.runtimeId === runtimeId &&
           prior.start.owner.daemonId === owner.daemonId &&
           prior.start.owner.environmentRevision === owner.environmentRevision &&
@@ -186,13 +194,22 @@ export class Pool {
       signal.throwIfAborted();
       if (this.stopped || this.slots.size + this.closing.size >= this.limits.processes)
         throw new LiveError("busy");
+      if (workspace === "scratch" && !recovered)
+        allocation = allocateScratch(this.host, start, bindingId);
+      const directory = recovered ?? allocation;
+      const cwd = directory?.cwd ?? workspace;
       const live = client(
         this.host,
         definition,
-        workspace,
+        cwd,
         pi ? { settings: pi, conversationId: id } : undefined,
       );
-      const slot: Slot = { live, start, version: pi?.version };
+      const slot: Slot = {
+        live,
+        start,
+        version: pi?.version,
+        scratchIdentity: directory?.identity,
+      };
       pi = undefined;
       let prefix: string | undefined;
       this.slots.set(id, slot);
@@ -210,7 +227,7 @@ export class Pool {
             creating,
             slot.evidence.instructionModes,
           );
-          const args: NewSessionRequest = { cwd: workspace, mcpServers: [] };
+          const args: NewSessionRequest = { cwd, mcpServers: [] };
           if (start.instructions && methodOfDelivery === "native")
             args.systemPrompt = {
               mode: start.instructions.mode === "append" ? "append" : "override",
@@ -251,8 +268,11 @@ export class Pool {
           }
           return session;
         }, this.limits.setup);
+        const retirePrevious = fresh ? scratchRetirement(this.host, start, binding) : undefined;
+        allocation?.bind(binding.sessionId);
+        allocation = undefined;
         slot.binding = binding;
-        return { prefix, live, binding, definition, evidence: slot.evidence! };
+        return { prefix, live, binding, definition, evidence: slot.evidence!, retirePrevious };
       } catch (error) {
         await this.retire(id);
         throw error;
@@ -260,6 +280,7 @@ export class Pool {
         signal.removeEventListener("abort", abort);
       }
     } finally {
+      allocation?.discard();
       this.reserved.delete(id);
     }
   }

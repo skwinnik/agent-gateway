@@ -109,6 +109,8 @@ test("only assistants carry instructions, and only the built-in receives credent
   const start = (extra: object) => ({ ...command, params: { ...params, ...extra } });
   for (const msg of [
     command,
+    start({ workspace: "scratch" }),
+    start({ runtimeId: piId, pi, workspace: "scratch" }),
     start({ instructions }),
     start({ runtimeId: piId, pi, instructions }),
     {
@@ -122,6 +124,8 @@ test("only assistants carry instructions, and only the built-in receives credent
     expect(sessionCommand.safeParse(msg).success).toBe(msg === command);
   }
   for (const extra of [
+    { workspace: "none" },
+    { runtimeId: piId, pi, workspace: "relative" },
     { runtimeId: piId },
     { runtimeId: "pi", pi },
     { pi },

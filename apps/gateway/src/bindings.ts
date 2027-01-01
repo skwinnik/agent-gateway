@@ -99,7 +99,7 @@ export class Bindings {
   private validate<T>(
     { daemonId, runtimeId }: Pick<Binding, "daemonId" | "runtimeId">,
     replace: boolean,
-    save: (root?: string) => T,
+    save: () => T,
   ) {
     return this.exclusive(daemonId, () =>
       this.list(daemonId, ({ runtimes }) => {
@@ -111,20 +111,20 @@ export class Bindings {
           runtime.lastCheck.instructionModes?.length === 1
         )
           throw new HistoryError("invalid_request");
-        return save("workspaceRoot" in runtime ? runtime.workspaceRoot : undefined);
+        return save();
       }),
     );
   }
 
   create(input: AgentInput) {
-    return this.validate(input, input.instructions?.mode === "replace", (root) =>
-      this.history.createAgent(input, root),
+    return this.validate(input, input.instructions?.mode === "replace", () =>
+      this.history.createAgent(input),
     );
   }
 
   async edit(id: string, edit: AgentEdit) {
     const current = this.history.agent(id);
-    const save = (root?: string) => this.history.editAgent(current, edit, root);
+    const save = () => this.history.editAgent(current, edit);
     const replace =
       (edit.instructions === undefined ? current.instructions : edit.instructions)?.mode ===
       "replace";

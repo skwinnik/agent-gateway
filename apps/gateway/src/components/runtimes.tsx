@@ -277,8 +277,6 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
           )}
           {list.runtimes.map((runtime) => {
             const { runtimeId } = runtime;
-            const { command, source } =
-              "builtin" in runtime ? { command: "Built-in Pi", source: undefined } : runtime;
             const outcome = outcomes.get(runtimeId);
             return (
               <div
@@ -286,12 +284,21 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
                 className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
               >
                 <div className="min-w-0 flex-1 basis-60">
-                  <h3 className="font-semibold">{runtimeId}</h3>
-                  <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                    {source &&
-                      [source.registryId, source.version, source.distribution, "· "].join(" ")}
-                    {command}
-                  </p>
+                  <h3 className="font-semibold">
+                    {"builtin" in runtime ? "Built-in Pi" : runtimeId}
+                  </h3>
+                  {!("builtin" in runtime) && (
+                    <p className="mt-0.5 font-mono text-xs text-muted-foreground">
+                      {runtime.source &&
+                        [
+                          runtime.source.registryId,
+                          runtime.source.version,
+                          runtime.source.distribution,
+                          "· ",
+                        ].join(" ")}
+                      {runtime.command}
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
                   <CheckStatus

@@ -187,8 +187,7 @@ curl -fsS "$host/runtime-registry" | jq '.choices[] | {registryId, version, dist
 ```
 
 With the assistants protocol, a new host returns one entry with
-`runtimeId` set to `builtin:pi`, `builtin` set to true and an absolute
-`workspaceRoot`. The revision covers editable entries only. Older
+`runtimeId` set to `builtin:pi` and `builtin` set to true. Runtime lists omit workspace paths. The revision covers editable entries only. Older
 connections list just those entries. Their lists leave Pi bindings intact.
 
 Check Pi without a provider. Encode the colon once in the URL. The literal
@@ -271,9 +270,13 @@ Provider and key creation each return 201. Agent and provider writes accept JSON
 
 Other auth modes are `bearer`, `api-key` and `none`. For these modes send only `mode` in `auth`. Use a null `keyId` for `none`. Omit `headers` on PATCH to retain the list. To replace it, send the whole list and omit `value` on unchanged names. Changing `baseUrl` requires all retained header values and a `replacements` array with one `keyId` and new `secret` per key. A 503 with `provider_key_unavailable` calls for [restoring the matching backup](providers.md#protect-and-restore-credentials).
 
-Pi manages its workspace. Omit `workspace` and send the full `modelSelection`. PATCH that selection alone to switch models or keys on the next turn. Any runtime accepts multiline instructions of up to 16,384 characters with mode `append` or `replace`. PATCH with null `instructions` to clear them for new chats. Existing chats keep their original instructions.
+The example omits `workspace`, so the response contains `"workspace": "scratch"`. Only Pi requires and accepts `modelSelection`. PATCH that selection alone to switch models or keys on the next turn. Any runtime accepts multiline instructions of up to 16,384 characters with mode `append` or `replace`. PATCH with null `instructions` to clear them for new chats. Existing chats keep their original instructions.
 
 ## Configure an agent
+
+For any runtime, set `workspace` to `scratch` (**None**) or an absolute POSIX path (**Host path**). POST defaults to `scratch`. Gateway stores the same value in each new chat. The daemon checks the directory when a turn starts. See [workspace access and file lifetime](runtimes.md#choose-a-workspace).
+
+An older daemon can run external programs with a host path and no Gateway instructions. A turn that requires `scratch`, Pi or instructions returns `unsupported_daemon` before Gateway saves the message. Upgrade the daemon and retry.
 
 Use the `api` variable above and the `id` of a connected daemon with
 a [configured runtime](runtimes.md) named `work`. Adjust the runtime ID and
@@ -292,7 +295,7 @@ curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"name":"Reviewer"}' 
 A rename works offline. Changing the environment permanently closes all
 previously writable chats, including archived ones. Check `writableChatCount`
 before saving. To move or repair the agent, send all three environment
-fields together. For example, after recreating the same runtime, explicitly
+fields together, including `workspace`. For Pi, include the full `modelSelection` too. For example, after recreating the same runtime, explicitly
 save the original binding to enable new chats.
 
 ```sh

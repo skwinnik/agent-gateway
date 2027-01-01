@@ -11,7 +11,7 @@ import {
 import type { RemoteCall } from "./remote";
 import { runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -517,6 +517,60 @@ test("all published top-level agent operations round-trip through the typed clie
   await expect(client.getAgent(a.agentId)).rejects.toMatchObject({ code: "agent_not_found" });
 });
 
+test.each(["work", "builtin:pi"])(
+  "workspace choices are independent of %s and bind without filesystem access",
+  async (runtimeId) => {
+    connectClient();
+    const { daemonId, name } = binding();
+    const { providerId } = store.providers.create({
+      name: "Local",
+      baseUrl: "http://localhost/v1",
+      auth: { mode: "none" },
+    });
+    const pi = runtimeId === "builtin:pi";
+    remote.mockResolvedValue({
+      revision,
+      runtimes: [pi ? { runtimeId, builtin: true } : { runtimeId, command: "external" }],
+    });
+    const config = {
+      daemonId,
+      runtimeId,
+      name,
+      ...(pi && { modelSelection: { providerId, keyId: null, model: "test" } }),
+    };
+    const workspace = join(dir, "missing");
+    const a = await client.createAgent(config);
+    expect(a.workspace).toBe("scratch");
+    const chat = store.history.createConversation(a.agentId);
+    expect((await client.createAgent({ ...config, workspace })).workspace).toBe(workspace);
+    expect((await client.createAgent({ ...config, workspace: "scratch" })).workspace).toBe(
+      "scratch",
+    );
+    for (const bad of [config, { ...config, workspace: "relative" }]) {
+      await failure(await write("agents/" + a.agentId, bad, "PATCH"), 400, "invalid_request");
+      expect(await client.getAgent(a.agentId)).toEqual({
+        ...a,
+        chatCount: 1,
+        writableChatCount: 1,
+      });
+    }
+    for (const path of [workspace, workspace, "scratch"]) {
+      const moved = await client.editAgent(a.agentId, { ...config, workspace: path });
+      expect(moved).toMatchObject({
+        ...config,
+        workspace: path,
+        environmentRevision: path === workspace ? 2 : 3,
+      });
+      expect(store.history.conversation(chat.conversationId)).toMatchObject({
+        canSend: false,
+        snapshot: { workspace: "scratch", environmentRevision: 1 },
+      });
+    }
+    expect(existsSync(workspace)).toBe(false);
+    expect(remote.mock.calls.every(([, method]) => method === "runtimes.list")).toBe(true);
+  },
+);
+
 function write(path: string, body: unknown, method = "POST") {
   return fetch(base + "/api/v1/" + path, {
     method,
@@ -533,6 +587,10 @@ test("validate complete bindings and distinguish missing records, unavailable ho
     { daemonId: "bad" },
     { runtimeId: "Bad" },
     { extra: true },
+    { workspace: "none" },
+    { workspace: "" },
+    { workspace: null },
+    { workspace: "/" + "a".repeat(16384) },
     { workspace: "rel" },
     { workspace: "C:\\work" },
     { workspace: "/x\n" },
@@ -2350,7 +2408,6 @@ test("Pi binding validates references and freezes only the environment across mo
   const pi = {
     runtimeId: "builtin:pi" as const,
     builtin: true as const,
-    workspaceRoot: "/home/pi",
   };
   remote.mockResolvedValue({
     revision,
@@ -2372,10 +2429,10 @@ test("Pi binding validates references and freezes only the environment across mo
     instructions: { mode: "append" as const, text: "Line 1\n" + "界".repeat(5000) },
   };
   const a = await client.createAgent(data);
-  expect(a.workspace).toBe(pi.workspaceRoot + "/" + a.agentId);
+  expect(a.workspace).toBe("scratch");
   expect(await client.getAgent(a.agentId)).toEqual(a);
   const b = await client.createAgent({ ...data, name: "Second" });
-  expect(b.workspace).not.toBe(a.workspace);
+  expect(b.workspace).toBe("scratch");
   const chat = store.history.createConversation(a.agentId);
   const second = { ...modelSelection, keyId: keys[1].keyId, model: "next" };
   const edited = await client.editAgent(a.agentId, { modelSelection: second });
@@ -2396,7 +2453,7 @@ test("Pi binding validates references and freezes only the environment across mo
     { modelSelection: { ...second, providerId: crypto.randomUUID() } },
     { modelSelection: { ...second, providerId: local.providerId } },
     { modelSelection: { ...second, model: " " } },
-    { ...data, workspace: "/manual" },
+    data,
     { ...external, modelSelection },
     { ...external, instructions: { text: "test", mode: "replace" } },
     { instructions: { mode: "append", text: "   " } },

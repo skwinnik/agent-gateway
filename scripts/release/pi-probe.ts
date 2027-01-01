@@ -58,7 +58,7 @@ model.listen(host === "gateway" ? 8088 : 0, host === "gateway" ? "0.0.0.0" : hos
 await once(model, "listening");
 const address = model.address();
 assert(address && typeof address !== "string");
-async function turn(id: string) {
+async function turn(id: string, denied = false) {
   const path = "/conversations/" + id;
   const { turnId } = await request(path + "/turns", {
     requestId: randomUUID(),
@@ -69,6 +69,11 @@ async function turn(id: string) {
     const current = turns.find((t: { turnId: string }) => t.turnId === turnId);
     if (current.state === "awaiting_context") throw Error("Session recovery failed");
     if (current.finishedAt) {
+      if (denied) {
+        assert.equal(current.state, "failed");
+        assert.equal(current.failure, "workspace_unavailable");
+        return;
+      }
       assert(
         current.state === "stopped" && current.stopReason === "end_turn" && !current.freshContext,
         "Pi turn failed: " + (current.failure ?? current.state),
@@ -90,6 +95,7 @@ try {
       (r: { runtimeId: string; builtin?: boolean }) => r.runtimeId === "builtin:pi" && r.builtin,
     ),
   );
+  assert(!JSON.stringify(runtimes).includes("workspaceRoot"));
   const start = performance.now();
   const { check } = await request(path + "/builtin%3Api/check", null);
   assert.deepEqual(check.instructionModes, ["append", "replace"]);
@@ -108,16 +114,30 @@ try {
         name,
         secret: "smoke-private-" + name,
       });
-      const { agentId } = await request("/agents", {
+      const { agentId, workspace } = await request("/agents", {
         daemonId,
         name,
         runtimeId: "builtin:pi",
+        ...(name === "Personal" && { workspace: "/tmp" }),
         modelSelection: { providerId, keyId, model: "smoke-model" },
         instructions: { text: "Policy " + name, mode: "replace" },
       });
-      const { conversationId } = await request("/conversations", { agentId });
+      assert.equal(workspace, name === "Personal" ? "/tmp" : "scratch");
+      const { conversationId, snapshot } = await request("/conversations", { agentId });
+      assert.equal(snapshot.workspace, workspace);
       await turn(conversationId);
       if (name === "Work") console.log(conversationId);
+      if (name === "Personal" && host === "gateway") {
+        const denied = await request("/agents", {
+          daemonId,
+          name: "Denied",
+          runtimeId: "builtin:pi",
+          workspace: "/tmp/denied",
+          modelSelection: { providerId, keyId, model: "smoke-model" },
+        });
+        const chat = await request("/conversations", { agentId: denied.agentId });
+        await turn(chat.conversationId, true);
+      }
     }
   }
   assert.equal(count, previous ? 1 : 2);

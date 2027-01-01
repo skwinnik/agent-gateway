@@ -39,6 +39,21 @@ function mount(disabled = false) {
   return { trigger: screen.getByRole("combobox"), change, submit, close };
 }
 
+test("can omit the trigger title without losing the accessible name or value", () => {
+  render(
+    h(Select, {
+      label: "Workspace",
+      value: "none",
+      options: [{ label: "None", value: "none" }],
+      showTitle: false,
+      onChange: vi.fn(),
+    }),
+  );
+  const select = screen.getByRole("combobox", { name: "Workspace" });
+  expect(select.textContent).toBe("None");
+  expect(select.hasAttribute("title")).toBe(false);
+});
+
 test("pointer selection uses the option ID and restores focus inside the dialog", async () => {
   const { trigger, change, submit, close } = mount();
   expect(trigger.getAttribute("type")).toBe("button");

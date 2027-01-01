@@ -534,10 +534,12 @@ An acknowledged connection is `online`. A previously registered daemon is
 
 The [runtime commands](runtimes.md#use-the-daemon-cli) report the account, home and execution mode. With the daemon stopped, **direct** uses your current environment. A running foreground daemon reports **run** and a staged service reports **service**. Both accept local requests through the account's private `runtimes.sock` socket even when disconnected. If an older daemon holds the daemon process lock, stop it or upgrade it first.
 
-Built-in Pi needs no host login or separate mount. Keep the entire private
+Built-in Pi needs no host login. Keep the entire private
 `/home/node/.agent-gateway` volume across daemon container replacements.
-It holds the daemon identity, Pi workspaces and saved sessions. Only enroll
+It holds the daemon identity, saved Pi sessions and workspace records. Only enroll
 hosts you trust with the selected provider key and additional headers.
+
+For [Workspace](runtimes.md#choose-a-workspace) set to **None**, keep the OS temporary directory writable by the daemon. A replacement container can recover a saved session with an empty working directory. Temporary files can disappear even when the state volume survives. For **Host path**, mount the directory at the same absolute path in each container and check read and traversal permissions as the daemon user.
 
 For external runtimes, install ACP programs and configure provider access in the environment that will execute them. Shell profile settings may be absent from a service. Check again after installing or restarting a service. In a container, install the tools in the image and keep the volume mounted at `/home/node/.agent-gateway` across replacements. Executables saved outside the volume must also exist in the new image.
 

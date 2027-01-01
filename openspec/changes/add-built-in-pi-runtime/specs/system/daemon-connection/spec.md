@@ -33,7 +33,7 @@ For registration, an assistant-capable daemon SHALL offer `agent-gateway.v1.sess
 
 - **WHEN** only one peer supports assistants and both support steering
 - **THEN** the peers negotiate the steering variant and retain its original runtime and session frames
-- **AND** ordinary external turns without Gateway instructions remain usable
+- **AND** external Host path turns without Gateway instructions remain usable
 
 ### Requirement: Scope steering to a live turn and its session
 
@@ -51,6 +51,22 @@ Only peers using `agent-gateway.v1.sessions.steering` or `agent-gateway.v1.sessi
 - **THEN** no second injection or new prompt occurs and work cannot move to another owner
 
 ## ADDED Requirements
+
+### Requirement: Send the original workspace choice
+
+The assistants variant SHALL carry the conversation's `workspace` from `system/gateway-agent-api` in `sessions.start` for both Pi and external runtimes. Only the daemon resolves `scratch` to an absolute directory. Earlier session variants MUST retain their absolute path contract. Gateway MUST reject unsupported Scratch turns with `unsupported_daemon` before admission.
+
+#### Scenario: Dispatch a Scratch turn
+
+- **WHEN** a Web or Telegram conversation uses Scratch on a compatible connection
+- **THEN** the start carries `scratch` without a generated path or working directory override
+- **AND** the daemon resolves the workspace under `system/acp-sessions` independently of provider settings
+
+#### Scenario: Reconnect through an absolute-path-only peer
+
+- **WHEN** the current registration lacks Scratch support
+- **THEN** a Scratch submission saves no user message, sends no turn or credentials and preserves the binding for a later upgrade
+- **AND** an otherwise supported Host path turn still uses the original absolute path
 
 ### Requirement: Negotiate assistant data before dispatch
 

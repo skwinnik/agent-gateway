@@ -106,7 +106,7 @@ export function outcome(turn: Turn, runtimeId?: string) {
     case "awaiting_permission":
       return "Waiting for permission";
     case "awaiting_context":
-      return "Not sent · Waiting for a fresh context decision";
+      return "Not sent";
     case "cancelling":
       return "Stopping…";
     case "cancelled_before_send":

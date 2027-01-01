@@ -74,6 +74,7 @@ export async function offline(home: string) {
     env: {
       PATH: process.env.PATH,
       HOME: home,
+      TMPDIR: home,
       npm_config_offline: "true",
       npm_config_cache: join(home, "cache"),
       NODE_EXTRA_CA_CERTS: join(home, "cert.pem"),

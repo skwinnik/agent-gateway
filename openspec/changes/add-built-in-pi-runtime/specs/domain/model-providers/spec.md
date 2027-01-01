@@ -21,6 +21,21 @@ The dashboard SHALL offer a Providers destination to list, add, edit and remove 
 - **WHEN** an operator chooses no model authentication and supplies a proxy credential header
 - **THEN** an agent can use that provider without selecting a model key and keeps the proxy header
 
+### Requirement: Describe providers and keys independently of the runtime
+
+The Providers page and named key controls MUST describe endpoints, authentication, headers and credentials without referring to Pi, built-in runtimes or daemons in interface text. This applies to visible copy and accessible labels. Operator-supplied names and values MUST remain unchanged.
+
+#### Scenario: Configure the first endpoint
+
+- **WHEN** an operator opens the empty Providers page, adds an endpoint and edits it
+- **THEN** the empty state offers **Add provider** and the form labels identify the base URL and authentication without a page introduction or runtime instructions
+
+#### Scenario: Manage keys on a configured provider
+
+- **WHEN** an operator inspects the key list, adds or rotates a key or tries to remove an assigned key
+- **THEN** the controls, dialogs and conflict message describe the selected provider, key and affected agents without mentioning Pi or daemons
+- **AND** the same masking and reassignment rules apply
+
 ### Requirement: Manage named credentials independently
 
 Operators SHALL be able to add, rename, rotate and remove multiple named keys per provider. A key MAY serve multiple agents. Replacing its secret MUST keep those assignments. Removing a referenced key or provider MUST require reassignment or deletion of its dependent agents first.

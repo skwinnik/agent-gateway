@@ -44,10 +44,12 @@ function thread(
   {
     queued = false,
     runtimeId = "work",
+    workspace = runtimeId === "builtin:pi" ? "scratch" : "/app",
     delivery = "sent",
   }: {
     queued?: boolean;
     runtimeId?: string;
+    workspace?: string;
     delivery?: Parameters<typeof telegramAuditFixture>[1];
   } = {},
 ) {
@@ -58,9 +60,7 @@ function thread(
       const { host, agent } = agentFixtures();
       const chat = chatFixture(state, source);
       chat.conversation.snapshot.runtimeId = runtimeId;
-      if (runtimeId === "builtin:pi")
-        chat.conversation.snapshot.workspace =
-          "/home/daemon/.agent-gateway/pi-workspaces/" + agent.agentId;
+      chat.conversation.snapshot.workspace = workspace;
       if (queued)
         chat.queue = [
           {
@@ -86,7 +86,9 @@ function thread(
             : [],
         responses: {
           listAgents: () => ({
-            agents: [{ ...agent, chatCount: 1, writableChatCount: telegram ? 0 : 1 }],
+            agents: [
+              { ...agent, runtimeId, workspace, chatCount: 1, writableChatCount: telegram ? 0 : 1 },
+            ],
           }),
           listConversations: () => ({ conversations: [chat.conversation] }),
           getConversation: () => chat.conversation,
@@ -105,7 +107,49 @@ function thread(
   });
 }
 
+export const NewChat = page({
+  route: chatLink(),
+  data() {
+    const { host, agent } = agentFixtures();
+    const agents = [
+      { ...agent, workspace: "scratch" },
+      { ...agent, name: "Reviewer", agentId: fixtureId(11), workspace: "/srv/app" },
+      {
+        ...agent,
+        name: "Writer",
+        agentId: fixtureId(12),
+        runtimeId: "builtin:pi",
+        workspace: "scratch",
+      },
+      {
+        ...agent,
+        name: "Planner",
+        agentId: fixtureId(13),
+        runtimeId: "builtin:pi",
+        workspace: "/srv/app",
+      },
+    ];
+    return {
+      daemons: [host],
+      responses: {
+        listAgents: () => ({ agents }),
+        listConversations: () => ({ conversations: [] }),
+      },
+    };
+  },
+  async prepare() {
+    const view = within(document.body);
+    (await view.findByRole("button", { name: "New chat" })).click();
+    await view.findByRole("combobox", { name: "Agent" });
+  },
+});
 export const History = thread("stopped");
+export const ExternalNone = thread("stopped", "web", { workspace: "scratch" });
+export const PiHostPath = thread("stopped", "web", {
+  runtimeId: "builtin:pi",
+  workspace:
+    "/srv/workspaces/development/gateway/integration-tests/automation/long-running-release-verification",
+});
 export const TelegramReadOnly = thread("stopped", "telegram");
 export const TelegramPendingEdit = thread("stopped", "telegram", { delivery: "pending" });
 export const TelegramInterruptedEdit = thread("stopped", "telegram", { delivery: "unknown" });

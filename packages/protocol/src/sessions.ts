@@ -57,18 +57,21 @@ export function sameOwner(a: Owner, b: Owner) {
 }
 const binding = z.strictObject({ bindingId: uuid, sessionId: opaque });
 export type SessionBinding = z.infer<typeof binding>;
+export const hostPath = z
+  .string()
+  .regex(/^\/[^\p{Cc}]*$/u)
+  .max(16384)
+  .describe("Absolute POSIX path on the daemon host. Gateway checks syntax only.");
+export const workspace = z.union([z.literal("scratch"), hostPath]);
 export const startTurn = z.strictObject({
   owner,
   runtimeId,
-  workspace: z
-    .string()
-    .regex(/^\/[^\p{Cc}]*$/u)
-    .max(16384),
+  workspace: hostPath,
   text: promptText,
   session: binding.nullable(),
   deadline: positive,
 });
-const instructedTurn = startTurn.extend({ instructions: instructions.optional() });
+const instructedTurn = startTurn.extend({ workspace, instructions: instructions.optional() });
 export type StartTurn = z.infer<typeof instructedTurn>;
 const assistantTurn = z.union([
   instructedTurn,

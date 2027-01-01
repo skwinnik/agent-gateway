@@ -1,6 +1,6 @@
 # Configure runtimes on a host
 
-A new daemon lists **Built-in Pi** as `builtin:pi` before enrollment. You can check it without installing software or configuring a provider. Pi uses a private workspace and has no file editing tools. For a live chat, configure a provider in Gateway and select a model on the agent.
+A new daemon lists **Built-in Pi** as `builtin:pi` before enrollment. You can check it without installing software or configuring a provider. Pi has no file editing tools. For a live chat, configure a provider in Gateway and select a model on the agent.
 
 Add an external runtime for each other ACP program you want to launch. Only external runtimes offer **Edit** and **Remove**. An external program named `pi` remains separate from `builtin:pi`.
 
@@ -101,6 +101,15 @@ An explicit package pin takes precedence. Otherwise the entry version supplies t
 
 The daemon checks a supplied SHA-256 digest before unpacking. Without a digest, you rely on the download source. Each installation gets a private directory under `~/.agent-gateway/runtimes/`. Later checks use the saved executable. Removing a runtime keeps installed software and runner caches. Check for other runtimes using the same files before deleting them yourself.
 
+## Choose a workspace
+
+Every runtime on every daemon offers the same two choices.
+
+- **None** is the default. Each new session starts in its own empty temporary directory on the daemon. Reconnecting or recovering the session reuses its path. The OS or a container replacement can clear the files. A confirmed fresh start gets a new directory.
+- **Host path** uses an existing absolute directory such as `/srv/app`. Give the daemon account read and traversal access. Grant write access only where needed. Sessions using the same path share its files, even after a fresh start. The daemon never creates or removes this directory.
+
+A workspace sets the working directory. External programs retain the daemon account's other permissions. Pi has no file tools in either mode. A missing host directory or unsafe temporary location fails with `workspace_unavailable`. Check the path and permissions on the daemon.
+
 ## Prepare a runtime for live chats
 
 A live send can incur provider charges. Check Pi directly in the runtime list. For a Pi authentication error, review the selected key and proxy headers under **Providers**.
@@ -109,7 +118,7 @@ External programs can modify files with the daemon account's permissions. Only r
 
 1. Install the ACP v1 program and configure provider access under the account that runs the daemon. Use the provider's host login or service configuration. Keep secrets out of chat messages.
 2. Activate the runtime's status button to test initialization. A program that only answers initialization can pass this check and still fail to open a session.
-3. Give the daemon account read and traversal access to the agent's absolute workspace directory. Grant write access only where needed. Check the directory inside the container if the daemon runs in one.
+3. Choose a [workspace](#choose-a-workspace). For **Host path** in a container, verify the path inside the container.
 4. Open [Chats](chats.md), verify the target and send a short message. If you see `auth_required`, finish provider setup on the host. The dashboard cannot sign in for you.
 
 Each chat uses a separate process while active. The daemon keeps up to four live processes and retires idle ones after 15 minutes or sooner to free capacity. It tries native session recovery on the next send. Changing a runtime's launch settings or losing its private binding file can require a fresh context. Check the pending message before confirming.

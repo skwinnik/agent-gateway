@@ -139,8 +139,15 @@ try {
     return info.state === state;
   };
   let conversation: string | undefined;
+  let scratch: string | undefined;
   function verifyPi() {
     for (const service of [server, client]) assert.notEqual(run("exec", service, "id", "-u"), "0");
+    const directories = () =>
+      run("exec", client, "ls", "-1", "/tmp")
+        .split("\n")
+        .filter((name) => name.startsWith("agent-gateway-"));
+    assert.deepEqual(directories(), [], "Replacement must start without temporary workspaces");
+    if (!conversation) run("exec", client, "mkdir", "-m", "000", "/tmp/denied");
     // Run the fixture separately from the service, with management still
     // bound to loopback. Nothing is installed in either image or volume.
     const result = spawnSync(
@@ -171,6 +178,10 @@ try {
           (conversation ? "recovery" : "first chat") +
           ")",
       );
+    const restored = directories();
+    assert.equal(restored.length, 1);
+    if (scratch) assert.equal(restored[0], scratch);
+    scratch = restored[0];
     const timing = result.stderr.match(/Cold Pi check: \d+ ms/);
     assert(timing);
     console.log(platform + " " + timing[0]);

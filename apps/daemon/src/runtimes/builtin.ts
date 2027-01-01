@@ -2,12 +2,10 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { RuntimeError, type Definition } from "@agent-gateway/protocol";
-import type { Host } from "../local";
 import { version } from "../../package.json";
 
 export const piLaunch = { builtin: true, format: 1 } as const;
 export type Launch = Definition | typeof piLaunch;
-export const workspaceRoot = (host: Host) => join(host.dir, "pi-workspaces");
 
 const source = import.meta.filename.endsWith(".ts");
 const entry = source

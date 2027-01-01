@@ -8,7 +8,7 @@ and make decisions. Keep secrets out of the conversation.
 ## Start a Web chat
 
 1. Choose **New chat** or use the icon on an agent's row. Select an available
-   agent and check the daemon name, runtime and workspace.
+   agent and check the daemon name, runtime and workspace. **None** appears on its own. **Host path** shows the directory, for example `/srv/app`.
 2. Choose **Start chat**. Creating or opening a chat runs nothing. Each chat
    has separate history and agent context, even for the same agent.
 3. Check **Web**, the original host, runtime and workspace above the messages.
@@ -60,7 +60,7 @@ the thread before sending again.
 - **Reconnecting** — allow up to a minute for the original daemon to restore
   progress. For **Outcome unknown**, check the workspace and provider records.
   The agent might have acted even if the reply is incomplete.
-- **Fresh context** — if the program cannot restore its session, review the pending message and this question. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Choose **Start fresh and send** once, or choose **Cancel** or let the choice expire to leave the message unsent. Older messages stay visible in Chats.
+- **Fresh context** — if the program cannot restore its session, review the pending message and this question. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Choose **Start fresh and send** once, or choose **Cancel** or let the choice expire to leave the message unsent. Older messages stay visible in Chats. With **None**, starting fresh gives the session a new empty directory. With **Host path**, the files in the chosen directory remain available.
 
 After a successful recovery the program continues the existing session. To use the agent’s current instructions instead, start a new conversation.
 
@@ -87,7 +87,7 @@ Bookmark the open chat's URL to return directly to it.
 Choose **Chat details** in the thread header. Use **Copy ID** for the
 conversation ID. The panel shows the current or last agent name, source,
 access, creation time, message count and original environment. The daemon
-name and ID, runtime ID, workspace and revision stay fixed for that chat.
+name and ID, runtime ID, workspace and revision stay fixed for that chat. Changing the saved workspace makes earlier chats read-only. Start a new chat to use the new choice.
 
 ## Rename, archive or restore
 

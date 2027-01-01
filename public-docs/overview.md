@@ -17,7 +17,7 @@ before adding runtimes on a previously configured host.
 
 ## Start with Pi
 
-Each upgraded daemon includes **Pi (built-in)**. After the daemon connects, [add a provider](providers.md) with a Chat Completions base URL and a named key if required. Choose **Agents → Add agent**, select the daemon and Pi, then select the provider and key. Enter a model ID and choose **Create agent**. Choose **New chat** and send a short question. The daemon contacts the endpoint directly. Pi has no file editing tools.
+Each upgraded daemon includes **Pi (built-in)**. After the daemon connects, [add a provider](providers.md) with a Chat Completions base URL and a named key if required. Choose **Agents → Add agent**, select the daemon and Pi, leave **Workspace** set to **None**, then select the provider and key. Enter a model ID and choose **Create agent**. Choose **New chat** and send a short question. The daemon contacts the endpoint directly. Pi has no file editing tools.
 
 ## Use an external runtime
 
@@ -34,7 +34,7 @@ You can also [manage runtimes over HTTP](management-api.md#manage-runtimes-on-on
 A successful check confirms ACP v1 compatibility. The daemon closes the
 program without opening a session or checking provider access.
 
-[Configure an agent](agents.md) to use a runtime and workspace on that host.
+[Configure an agent](agents.md) to use the runtime on that host. Leave **Workspace** set to **None** or select **Host path** and enter an existing directory such as `/srv/app`. These choices also work with Pi.
 Open [Agents](http://127.0.0.1:8080/#/agents) and select an agent by name or click its row.
 Use **Configuration** to manage its environment and **Integrations** to
 manage its connections. Select the chat count to see the agent's history.

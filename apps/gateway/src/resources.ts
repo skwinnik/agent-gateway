@@ -1,6 +1,7 @@
 import { modelSelection, providerFailures, providerResources } from "./provider-contract";
 import {
   daemonId,
+  workspace,
   effectiveRuntimeId,
   instructions,
   piId,
@@ -61,15 +62,12 @@ export const historyFailures = {
 } as const;
 
 export const resourceId = z.uuidv4();
-export const workspace = z
-  .string()
-  .regex(/^\/[^\p{Cc}]*$/u)
-  .describe("Absolute POSIX path on the daemon host. The gateway checks syntax only.");
 const binding = z.strictObject({ daemonId, runtimeId: effectiveRuntimeId, workspace });
 const external = z.strictObject({ daemonId, runtimeId, workspace });
-const builtin = z.strictObject({ daemonId, runtimeId: z.literal(piId), modelSelection });
+const builtin = z.strictObject({ daemonId, runtimeId: z.literal(piId), workspace, modelSelection });
 const fields = { name, instructions: instructions.nullish() };
-const createAgent = z.union([external.extend(fields), builtin.extend(fields)]);
+const creation = { ...fields, workspace: workspace.optional().meta({ default: "scratch" }) };
+const createAgent = z.union([external.extend(creation), builtin.extend(creation)]);
 const changes = { ...fields, name: name.optional() };
 const editAgent = z.union([
   z
@@ -98,15 +96,8 @@ export type AgentInput = z.infer<typeof createAgent>;
 export type AgentEdit = z.infer<typeof editAgent>;
 export type Agent = z.infer<typeof agent>;
 
-export function changedBinding(
-  a: Binding,
-  b: Pick<Binding, "daemonId" | "runtimeId"> & { workspace?: string },
-) {
-  return (
-    a.daemonId !== b.daemonId ||
-    a.runtimeId !== b.runtimeId ||
-    (b.workspace !== undefined && a.workspace !== b.workspace)
-  );
+export function changedBinding(a: Binding, b: Binding) {
+  return a.daemonId !== b.daemonId || a.runtimeId !== b.runtimeId || a.workspace !== b.workspace;
 }
 
 const message = z.strictObject({
@@ -770,7 +761,7 @@ export const resources = {
     method: "POST",
     path: agents,
     status: 201,
-    summary: "Create an agent from a configured runtime",
+    summary: "Create an agent from a configured runtime. Workspace defaults to scratch.",
     input: createAgent,
     maxBytes: 128 * 1024,
     example: { name: "Developer", ...exampleBinding },

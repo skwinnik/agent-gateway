@@ -26,7 +26,7 @@ The management listener SHALL document and expose agent operations under `/api/v
 
 ### Requirement: Validate an agent binding on creation
 
-`POST /api/v1/agents` SHALL accept `name`, `daemonId`, `runtimeId`, optional `instructions` and either a required external `workspace` or a built-in Pi `modelSelection`. A successful request MUST return HTTP 201 with a stable new ID, revision 1 and available status. A new binding MUST refer to a runtime in that daemon's current successful list. External workspace validation MUST check absolute path syntax only. Pi MUST get a managed absolute path.
+`POST /api/v1/agents` SHALL accept `name`, `daemonId`, `runtimeId`, optional `instructions` and optional `workspace` defaulting to `scratch`. Only built-in Pi MUST require and accept `modelSelection`. A successful request MUST return HTTP 201 with a stable new ID, revision 1 and available status. A new binding MUST refer to a runtime in that daemon's current successful list.
 
 #### Scenario: Create from a configured runtime
 
@@ -36,7 +36,7 @@ The management listener SHALL document and expose agent operations under `/api/v
 
 #### Scenario: Reject malformed inputs
 
-- **WHEN** a client provides a malformed ID, blank name, relative workspace or unknown field
+- **WHEN** a client provides a malformed ID, blank name, invalid workspace value or unknown field
 - **THEN** the gateway returns HTTP 400 with `invalid_request` before any write
 
 #### Scenario: Select a missing record
@@ -52,17 +52,17 @@ The management listener SHALL document and expose agent operations under `/api/v
 #### Scenario: Select a model for Pi
 
 - **WHEN** a client submits a built-in Pi binding with a provider, its named key, a nonblank model ID and no workspace
-- **THEN** Gateway validates the references and returns a stable managed workspace without accessing the host filesystem
+- **THEN** Gateway validates the references and returns `workspace: "scratch"` without accessing the host filesystem
 - **AND** a provider configured without key authentication accepts only a null `keyId`
 
 #### Scenario: Reject mismatched model settings
 
-- **WHEN** a client supplies Pi settings for an external runtime, a foreign key ID, an incomplete model selection or a manual workspace for Pi
+- **WHEN** a client supplies Pi settings for an external runtime, a foreign key ID or a missing or incomplete Pi model selection
 - **THEN** the gateway rejects the input with HTTP 400 before writing an agent or sending credentials
 
 ### Requirement: Update one agent atomically
 
-`PATCH /api/v1/agents/{agentId}` SHALL accept a nonempty combination of name, instructions, Pi model selection and complete environment (daemon, runtime and external workspace where applicable), and return HTTP 200 with the result. A changed environment or explicit repair MUST pass binding validation, advance `environmentRevision` once and commit with all chat effects in `domain/gateway-agents`. Clients MUST NOT set availability or revision.
+`PATCH /api/v1/agents/{agentId}` SHALL accept a nonempty combination of name, instructions, Pi model selection and complete environment (`daemonId`, `runtimeId`, `workspace`), and return HTTP 200 with the result. A changed environment or explicit repair MUST pass binding validation, advance `environmentRevision` once and commit with all chat effects in `domain/gateway-agents`. Clients MUST NOT set availability or revision.
 
 #### Scenario: Rename without contacting the host
 
@@ -97,7 +97,33 @@ The management listener SHALL document and expose agent operations under `/api/v
 - **WHEN** a Pi agent moves to an external program with a valid workspace
 - **THEN** the edit clears the Pi selection in the same commit and applies the existing environment change rules
 
+#### Scenario: Change only the workspace
+
+- **WHEN** a client submits the same daemon and runtime with a different host path or switches between Host path and Scratch
+- **THEN** the environment revision advances once and earlier writable chats become read-only
+- **AND** resubmitting the same choice or allocating a directory for a new session leaves the revision unchanged
+
 ## ADDED Requirements
+
+### Requirement: Represent workspace choices consistently
+
+For every daemon and runtime, `workspace` SHALL be the literal `scratch` or an absolute POSIX path on the daemon host. Gateway MUST check syntax only and retain the same value in agent reads and new conversation snapshots. The daemon resolves Scratch under `system/acp-sessions`.
+
+#### Scenario: Configure either workspace on either runtime
+
+- **WHEN** a client creates or rebinds Pi or an external agent with `"scratch"` or `"/srv/app"`
+- **THEN** the response and later reads return the submitted value without generating a directory for the agent
+- **AND** an omitted workspace on creation defaults to Scratch for both runtime kinds
+
+#### Scenario: Preserve existing paths
+
+- **WHEN** Gateway opens an existing database with absolute workspaces for external or Pi agents and chats
+- **THEN** the saved paths identify Host path without changing revisions, chat access or active session bindings
+
+#### Scenario: Reject an invalid workspace
+
+- **WHEN** a client submits a blank string, null, a relative path such as `./work` or an unknown mode on creation or edit
+- **THEN** Gateway returns HTTP 400 with `invalid_request` without changing any agent or chat
 
 ### Requirement: Validate agent instructions
 

@@ -124,7 +124,7 @@ test("only upgraded peers can read and check the built-in, never edit it", () =>
         params: { ...(method === "runtimes.remove" ? removed : save), runtimeId },
       }).success,
     ).toBe(false);
-  const builtin = { runtimeId, builtin: true, workspaceRoot: "/private/pi" };
+  const builtin = { runtimeId, builtin: true };
   const list = {
     revision,
     runtimes: [
@@ -139,6 +139,7 @@ test("only upgraded peers can read and check the built-in, never edit it", () =>
   expect(assistantsRuntimeResults["runtimes.list"].parse(list)).toEqual(list);
   expect(runtimeResults["runtimes.list"].safeParse(list).success).toBe(false);
   for (const extra of [
+    { workspaceRoot: "/private/pi" },
     { command: "fake" },
     { lastCheck: { status: "passed", instructionModes: ["replace"] } },
     { lastCheck: { status: "failed", code: "timeout", instructionModes: [] } },

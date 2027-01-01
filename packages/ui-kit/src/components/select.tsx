@@ -12,6 +12,7 @@ export type SelectOption<T extends string> = {
 export function Select<T extends string>({
   label,
   placeholder,
+  showTitle = true,
   invalid,
   describedBy,
   disabled,
@@ -21,6 +22,7 @@ export function Select<T extends string>({
 }: {
   label: string;
   placeholder?: string;
+  showTitle?: boolean;
   invalid?: boolean;
   describedBy?: string;
   disabled?: boolean;
@@ -44,7 +46,13 @@ export function Select<T extends string>({
           aria-invalid={invalid}
           aria-describedby={describedBy}
           className="w-full min-w-0 justify-between border-input font-normal disabled:bg-muted"
-          title={selected?.detail ? `${selected.label} · ${selected.detail}` : selected?.label}
+          title={
+            !showTitle
+              ? undefined
+              : selected?.detail
+                ? `${selected.label} · ${selected.detail}`
+                : selected?.label
+          }
         >
           <span className="truncate">
             <SelectPrimitive.Value placeholder={placeholder}>

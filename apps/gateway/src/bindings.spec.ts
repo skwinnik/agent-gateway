@@ -150,7 +150,6 @@ test("a legacy list reconciles editable pi but preserves Pi chats across downgra
   const builtin = {
     runtimeId: "builtin:pi" as const,
     builtin: true as const,
-    workspaceRoot: "/private/pi",
   };
   registration = { ...registration, assistants: true };
   const mixed = { revision, runtimes: [builtin, { runtimeId: "pi", command: "external" }] };
@@ -161,15 +160,12 @@ test("a legacy list reconciles editable pi but preserves Pi chats across downgra
     baseUrl: "http://localhost/v1",
     auth: { mode: "none" },
   });
-  const pi = store.history.createAgent(
-    {
-      name: "Pi",
-      daemonId: first,
-      runtimeId: builtin.runtimeId,
-      modelSelection: { providerId, keyId: null, model: "chat" },
-    },
-    builtin.workspaceRoot,
-  );
+  const pi = store.history.createAgent({
+    name: "Pi",
+    daemonId: first,
+    runtimeId: builtin.runtimeId,
+    modelSelection: { providerId, keyId: null, model: "chat" },
+  });
   const external = store.history.createAgent({ ...input(first), runtimeId: "pi" });
   const chat = store.history.createConversation(pi.agentId);
   registration = { os: "linux", version: "legacy" };

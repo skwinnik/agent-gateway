@@ -146,13 +146,9 @@ test("manual commands pin the issued ID and cannot replace the default daemon", 
   const stop = await start(args, daemonId);
   const list = async (id: string) =>
     (await (await fetch(app.dashboard + "/api/v1/daemons/" + id + "/runtimes")).json()).runtimes;
-  const pi = (dir: string) => ({
-    runtimeId: "builtin:pi",
-    builtin: true,
-    workspaceRoot: join(dir, "pi-workspaces"),
-  });
-  expect(await list(daemonId)).toMatchObject([pi(manual.dir), { runtimeId: "onlymanual" }]);
-  expect(await list(original!.daemonId)).toEqual([pi(main.dir)]);
+  const pi = { runtimeId: "builtin:pi", builtin: true };
+  expect(await list(daemonId)).toMatchObject([pi, { runtimeId: "onlymanual" }]);
+  expect(await list(original!.daemonId)).toEqual([pi]);
   expect((await inspect(main))?.state).toBe("online");
   expect(readConfig(manual)?.daemonId).toBe(daemonId);
   await stop();
@@ -172,9 +168,7 @@ test("runtime commands select the requested profile even offline", async () => {
     JSON.stringify({ runtimes: { onlymanual: { command: "/bin/echo" } } }),
   );
   await run(["runtimes", "list"]);
-  expect(log).toHaveBeenCalledWith(
-    expect.stringContaining("builtin:pi built-in Pi " + join(main.dir, "pi-workspaces")),
-  );
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("builtin:pi built-in Pi"));
   expect(log).not.toHaveBeenCalledWith(expect.stringContaining("onlymanual"));
   await run(["--id", id, "runtimes", "list"]);
   expect(log).toHaveBeenCalledWith(expect.stringContaining("onlymanual"));

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { piId } from "@agent-gateway/protocol";
 import { testHost } from "./test-host";
-import { piLaunch, workspaceRoot } from "./builtin";
+import { piLaunch } from "./builtin";
 import { dispatch } from "./operations";
 import { resolveRuntime } from "./process";
 import { localCall } from "./socket";
@@ -21,9 +21,7 @@ test("clean worktrees list Pi without files or processes and keep independent ch
     params: {},
   });
   const list = JSON.parse((await dispatch(host, raw, signal, false, true))!).result;
-  expect(list.runtimes).toEqual([
-    { runtimeId: piId, builtin: true, workspaceRoot: workspaceRoot(host) },
-  ]);
+  expect(list.runtimes).toEqual([{ runtimeId: piId, builtin: true }]);
   expect(readdirSync(host.dir)).toEqual([]);
   expect(JSON.parse((await dispatch(host, raw, signal))!).result.runtimes).toEqual([]);
   const print = vi.fn();
@@ -38,7 +36,7 @@ test("clean worktrees list Pi without files or processes and keep independent ch
   expect(existsSync(host.runtimes)).toBe(false);
   const [unverified] = (await localCall(other, signal, print)("runtimes.list", {})).runtimes;
   expect(unverified.lastCheck).toBeUndefined();
-  expect(workspaceRoot(other)).not.toBe(workspaceRoot(host));
+  expect(unverified).not.toHaveProperty("workspaceRoot");
   await expect(commands(call, ["remove", piId], print)).rejects.toMatchObject({
     code: "runtime_read_only",
   });

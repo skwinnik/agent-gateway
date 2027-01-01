@@ -1,3 +1,4 @@
+import { workspaceLabel } from "./workspace";
 import { piId } from "@agent-gateway/protocol";
 import { listLabels } from "./list-labels";
 import { useState } from "react";
@@ -145,7 +146,7 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
             ["Daemon", env.daemonName],
             ["Daemon ID", env.daemonId],
             ["Runtime", env.runtimeId],
-            ["Workspace", env.workspace],
+            ["Workspace", workspaceLabel(env.workspace)],
             ["Revision", env.environmentRevision],
           ].map(([label, value]) => (
             <div key={label}>

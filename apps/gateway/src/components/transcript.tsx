@@ -1,3 +1,4 @@
+import { workspaceLabel } from "./workspace";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   AssistantRuntimeProvider,
@@ -249,7 +250,9 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
           <span className="font-medium wrap-anywhere">{visible(daemonName)}</span>
           <span aria-hidden="true">/</span>
           <code className="wrap-anywhere">{runtimeId}</code>
-          <code className="text-muted-foreground wrap-anywhere">{visible(workspace)}</code>
+          <code className="text-muted-foreground wrap-anywhere">
+            {visible(workspaceLabel(workspace))}
+          </code>
         </div>
         {writable && (
           <p className="border-b px-4 py-1 text-xs text-muted-foreground sm:px-5">
@@ -270,11 +273,9 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
                   <Bot className="size-5" />
                 </span>
                 <h3 className="text-base font-medium wrap-anywhere">{chat.agentName}</h3>
-                <p className="max-w-72 text-muted-foreground">
-                  {writable
-                    ? "Send a message to start a live session in this workspace."
-                    : "No messages in this chat."}
-                </p>
+                {!writable && (
+                  <p className="max-w-72 text-muted-foreground">No messages in this chat.</p>
+                )}
               </div>
             )}
             <ThreadPrimitive.Messages>

@@ -41,9 +41,6 @@ export function ModelFields({
   const choices = providers.data?.providers ?? [];
   return (
     <>
-      <p className="text-xs text-muted-foreground">
-        Pi uses a private workspace managed by the daemon.
-      </p>
       {providers.failed ? (
         <LoadFailure retry={providers.reload}>Could not load providers.</LoadFailure>
       ) : (
@@ -63,9 +60,9 @@ export function ModelFields({
       )}
       {providers.data && (!choices.length || (providerId && !provider)) && (
         <p>
-          No matching provider.{" "}
+          {providerId && "Provider unavailable. "}
           <a className="underline" href="#/providers">
-            Manage providers
+            {choices.length ? "Manage providers" : "Add a provider"}
           </a>
         </p>
       )}
@@ -89,7 +86,7 @@ export function ModelFields({
             </label>
             {available && !available.length && (
               <p>
-                Add a named key in{" "}
+                Add a key in{" "}
                 <a className="underline" href="#/providers">
                   Providers
                 </a>
@@ -98,13 +95,11 @@ export function ModelFields({
             )}
           </>
         ))}
-      {provider && !needsKey && <p className="text-xs text-muted-foreground">No key required.</p>}
       <label className={field}>
         Model ID
         <Input
           required
           value={model}
-          placeholder="Enter the provider’s model ID"
           maxLength={256}
           onChange={(e) => change({ ...value, model: e.target.value })}
         />
@@ -119,8 +114,8 @@ export function ModelSummary({ selection }: { selection: ModelSelection }) {
     <div className="grid gap-1 wrap-anywhere">
       <strong>{selection.model}</strong>
       <span>
-        {provider?.name ?? selection.providerId} ·{" "}
-        {selection.keyId ? (key?.name ?? selection.keyId) : "No key"}
+        {provider?.name ?? selection.providerId}
+        {selection.keyId && " · " + (key?.name ?? selection.keyId)}
       </span>
     </div>
   );

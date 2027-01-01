@@ -1,3 +1,4 @@
+import { workspaceLabel } from "./workspace";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, LockKeyhole, Plus } from "lucide-react";
 import { client } from "../client";
@@ -94,7 +95,6 @@ function NewChat({
         <DialogHeader>
           <DialogTitle>New chat</DialogTitle>
           <DialogDescription>
-            Creating a chat runs nothing.{" "}
             {agent
               ? runtimeWarning(agent.runtimeId)
               : "Sending messages may incur provider charges."}
@@ -121,13 +121,14 @@ function NewChat({
               Agent
               <Select
                 label="Agent"
+                showTitle={false}
                 placeholder="Select an agent"
                 disabled={pending}
                 value={agent?.agentId}
                 options={choices.map((a) => ({
                   value: a.agentId,
                   label: labels.get(a.agentId)!,
-                  detail: [hosts.get(a.daemonId), a.runtimeId, a.workspace]
+                  detail: [hosts.get(a.daemonId), a.runtimeId, workspaceLabel(a.workspace)]
                     .filter(Boolean)
                     .join(" · "),
                 }))}
@@ -136,10 +137,9 @@ function NewChat({
             </label>
             {agent && (
               <div className="grid gap-1 rounded-md border bg-muted/50 p-3 text-xs wrap-anywhere">
-                <b>{labels.get(agent.agentId)}</b>
-                {hosts.has(agent.daemonId) && <span>Daemon · {hosts.get(agent.daemonId)}</span>}
+                {hosts.has(agent.daemonId) && <span>{hosts.get(agent.daemonId)}</span>}
                 <code>
-                  {agent.runtimeId} · {agent.workspace}
+                  {agent.runtimeId} · {workspaceLabel(agent.workspace)}
                 </code>
               </div>
             )}

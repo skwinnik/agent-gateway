@@ -184,6 +184,7 @@ export class Registry {
         )
           return;
         this.ack(work, sequence);
+        ready.retirePrevious?.();
         const prompt = new Prompt(ready, (event) => this.publish(work, event), this.limits);
         work.prompt = prompt;
         void prompt.run(work.start.text).then((result) => {

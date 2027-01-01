@@ -1,10 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants, statSync, mkdirSync } from "node:fs";
-import { isAbsolute, join, basename } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { RuntimeError, piId, type PiSettings, type ExecutionError } from "@agent-gateway/protocol";
-import { piArgs, piLaunch, workspaceRoot, type Launch } from "./builtin";
+import { piArgs, piLaunch, type Launch } from "./builtin";
 import { privatePath, type Host } from "../local";
 import { searchPath } from "./discovery";
 import { readRuntimes } from "./store";
@@ -17,32 +17,27 @@ export class LiveError extends Error {
 
 export function resolveRuntime(host: Host, runtimeId: string, workspace: string) {
   const { runtimes } = readRuntimes(host);
-  if (runtimeId === piId) return piLaunch;
-  if (!Object.hasOwn(runtimes, runtimeId)) throw new RuntimeError("runtime_not_found");
-  try {
-    if (!isAbsolute(workspace) || !statSync(workspace).isDirectory()) throw Error();
-    accessSync(workspace, constants.R_OK | constants.X_OK);
-  } catch {
-    throw new LiveError("workspace_unavailable");
+  if (runtimeId !== piId && !Object.hasOwn(runtimes, runtimeId))
+    throw new RuntimeError("runtime_not_found");
+  if (workspace !== "scratch") {
+    try {
+      if (!isAbsolute(workspace) || !statSync(workspace).isDirectory()) throw Error();
+      accessSync(workspace, constants.R_OK | constants.X_OK);
+    } catch {
+      throw new LiveError("workspace_unavailable");
+    }
   }
-  return runtimes[runtimeId];
+  return runtimeId === piId ? piLaunch : runtimes[runtimeId];
 }
 
 export type Bootstrap = { conversationId: string; settings: PiSettings };
-function privateDirectories(host: Host, cwd: string, conversationId: string) {
-  const root = workspaceRoot(host),
-    sessions = join(host.dir, "pi-sessions");
+function sessionDirectory(host: Host, conversationId: string) {
+  const sessions = join(host.dir, "pi-sessions");
   try {
-    if (
-      !isAbsolute(cwd) ||
-      !privatePath(host, host.dir, true) ||
-      !z.uuidv4().safeParse(basename(cwd)).success ||
-      cwd !== join(root, basename(cwd)) ||
-      !z.uuidv4().safeParse(conversationId).success
-    )
+    if (!privatePath(host, host.dir, true) || !z.uuidv4().safeParse(conversationId).success)
       throw Error();
     const directory = join(sessions, conversationId);
-    for (const dir of [root, cwd, sessions, directory]) {
+    for (const dir of [sessions, directory]) {
       if (!privatePath(host, dir, true)) mkdirSync(dir, { mode: 0o700 });
       if (!privatePath(host, dir, true)) throw Error();
     }
@@ -54,7 +49,7 @@ function privateDirectories(host: Host, cwd: string, conversationId: string) {
 
 export function launch(host: Host, definition: Launch, cwd: string, bootstrap?: Bootstrap) {
   if (bootstrap && definition !== piLaunch) throw new LiveError("invalid_config");
-  const directory = bootstrap && privateDirectories(host, cwd, bootstrap.conversationId);
+  const directory = bootstrap && sessionDirectory(host, bootstrap.conversationId);
   try {
     const builtin = "builtin" in definition;
     const child = spawn(

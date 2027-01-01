@@ -35,8 +35,6 @@ Reserve `builtin:pi` for reads, checks, bindings and execution. The colon is out
 
 The dashboard client encodes the colon as `%3A`. Match the HTTP route first, decode just the captured runtime ID segment once, then validate the result against the editable ID grammar or the exact built-in ID. Return `400 invalid_request` for malformed escapes, embedded separators or invalid IDs. Keep JSON IDs literal. Recognize Pi at the management boundary so a valid attempt to add, replace or remove it returns `409 runtime_read_only` before any daemon call. Keep editable launch schemas narrow.
 
-Return the daemon's private absolute Pi workspace root in the built-in descriptor. Gateway derives a stable path under that root from the agent UUID when saving the binding. Pi launch validates the root, ownership and path components and creates the private directory on first use. This retains absolute paths in agent records and chat snapshots without a workspace picker. External programs keep their current workspace contract. Keep session files separate under the selected daemon's private state directory, including container volumes and worktrees. Never resolve a session by choosing the most recent file in a workspace.
-
 Use a stable logical Pi identity and session format generation for binding evidence. Keep installation paths, provider settings, secrets and build versions out of this evidence. Cache built-in check results by build identity separately. This permits compatible upgrades and key rotation without invalidating chats.
 
 ### 3. Manage providers and bind named keys in Gateway
@@ -51,7 +49,9 @@ A Pi binding selects `{providerId, keyId, model}`, with a null key only for no-k
 
 Add `agent-gateway.v1.sessions.assistants` ahead of the existing steering variant on registration. Include steering, runtime management and sessions. Retain the prior offers and base enrollment. Gate new runtime summaries and strict session frames on negotiation. Keep legacy remote lists in the old shape and use an explicit version for the local runtime socket so old clients cannot misparse new replies. A legacy listing is authoritative only for external definitions. Scope reconciliation in `Bindings.list` accordingly. Reject admission for an unsupported turn before saving a user message or dispatching secrets. Never omit required instructions to make a turn fit an old peer.
 
-For upgraded peers, extend `sessions.start` with the chat's instruction snapshot and a Pi-only launch payload. Build the latter just before dispatch in the coordinator, outside the generic turn projection also used by steering and reconciliation. Use the existing owner, generation, instance, conversation, environment and turn checks. Validate encoded sizes against the 256 KiB frame before sending. Bound provider settings and instruction text explicitly and allow larger agent/provider management bodies than the current 4 KiB default only on those routes.
+For upgraded peers, extend `sessions.start` with the chat's workspace choice, instruction snapshot and a Pi-only launch payload. The assistants variant accepts `scratch` or an absolute path for both runtime kinds. Earlier variants keep their absolute path contract for external programs. Reject unsupported Scratch turns with `unsupported_daemon` before admission. Never substitute a path on Gateway.
+
+Build the Pi payload just before dispatch in the coordinator, outside the generic turn projection also used by steering and reconciliation. Use the existing owner, generation, instance, conversation, environment and turn checks. Validate encoded sizes against the 256 KiB frame before sending. Bound provider settings and instruction text explicitly and allow larger agent/provider management bodies than the current 4 KiB default only on those routes.
 
 ```text
 Gateway -- authenticated WSS --> daemon -- private child pipe --> Pi
@@ -88,12 +88,27 @@ Track whether setup actually created a new session. Prefix only the first dispat
 
 ### 7. Fit the existing dashboard
 
-Expose Providers as a management destination. Use the existing agent dialogs and Configuration tab for Pi settings and optional instructions. Use UI Kit Select, Textarea, Input and action menus with the existing responsive navigation. Clear stale selections when the daemon, runtime or provider changes. Show a short explanation of context delivery only where applicable. Keep the current environment warning exclusively for real binding moves. Exclude instructions from transcript, chat details and change notices.
+Expose Providers as a management destination. Let the field labels and actions identify endpoints, authentication, headers and keys. Omit the page introduction and redundant form descriptions. Keep Pi and daemon references out of provider and key controls, including empty states and errors. Keep runtime-specific credential selection in the agent form.
+
+Use the existing agent dialogs and Configuration tab for Pi settings and optional instructions. Use UI Kit Select, Textarea, Input and action menus with the existing responsive navigation. Clear stale selections when the daemon, runtime or provider changes. Show a short explanation of context delivery only where applicable. Keep the current environment warning exclusively for real binding moves. Exclude instructions from transcript, chat details and change notices.
+
+Use one **Workspace** Select for every daemon and runtime in Add agent and Edit agent. Offer **None** (the default for new agents) and **Host path**. Map the API value `scratch` to **None** everywhere in the dashboard. Display that label alone, without a path, tooltip or explanation. Show a required absolute path Input only for **Host path** and discard the path when switching to **None**.
+
+Show the saved choice in Configuration and New chat, and the original choice in the thread and chat details. Keep the temporary directory and its lifecycle internal to the daemon.
 
 Use the runtime ID in the conversation snapshot for file access warnings and `auth_required` guidance. An agent can move while older chats remain visible. For `builtin:pi`, describe its lack of file editing tools and direct operators to Providers. For external runtimes, keep the host file warning and daemon account setup guidance. Explain possible provider charges for both.
 
+### 8. Resolve the workspace on the daemon for each ACP session
+
+Keep the existing `workspace` text field across the API, agent rows and Web and Telegram snapshots. The literal `scratch` cannot collide with an absolute POSIX path. Default an omitted value on creation to `scratch`. Require an explicit value on a complete environment edit. Compare the saved choice for environment changes. The temporary directory can change within one chat without moving the agent. Remove `workspaceRoot` from Pi summaries and stop deriving paths from agent IDs.
+
+Resolve a single absolute `cwd` for the process and ACP setup. For Host path, check the selected directory on the daemon at execution time. Never create or clean it. For Scratch, use `mkdtemp` under the daemon's OS temporary directory just before launching a new session. The ACP ID arrives only after `session/new`. Associate the directory with the conversation, environment revision, runtime binding and returned session ID in private daemon state before prompting. Keep Pi session records and credentials out of the working directory. Pi retains its separate session store and tool restrictions in both modes.
+
+Reuse that directory for warm turns, resume and load, including after process eviction, credential refresh or restart. A confirmed fresh start allocates a different directory even within the same conversation. Remove abandoned allocations and retired Scratch directories only when no longer needed for recovery. Never derive a filesystem path from an opaque ACP ID.
+
 ## Risks / Trade-offs
 
+- The OS or container replacement can clear temporary files. Keep the saved Scratch path in private daemon state. If the directory is missing, recreate it empty only at its verified location under the temporary root. Reject unsafe Scratch paths, symlinks, foreign ownership or inaccessible directories with `workspace_unavailable`. Document that temporary files can disappear.
 - A trusted daemon can read the selected key in memory. Document this boundary and protect management access. A process boundary alone provides no host sandbox.
 - A provider may echo credentials in errors. Return safe failure codes and verify redaction with sentinel secrets in persisted files, API responses, logs and process diagnostics.
 - External runtimes control context retention and compaction. A fallback text block has user-level precedence and may disappear during compaction. Never reinsert it on recovery.
@@ -101,6 +116,6 @@ Use the runtime ID in the conversation snapshot for file access warnings and `au
 
 ## Migration Plan
 
-1. Back up the stopped database and matching secret files. Add provider tables and nullable agent, conversation and session metadata. Preserve all IDs, existing bindings, checks, messages and Telegram routes.
+1. Back up the stopped database and matching secret files. Add provider tables and nullable agent, conversation and session metadata. Preserve all IDs, existing bindings, checks, messages and Telegram routes. Read stored absolute workspaces, including earlier Pi paths, as Host path without rewriting snapshots, advancing revisions or locking chats.
 2. Allow the new WSS variant through proxies and roll out Gateway and daemons in either order. Enable new behavior per negotiated connection. Verify clean and upgraded service installs and an external turn across versions.
-3. For rollback, stop new Pi work and retain the new database, key and daemon state together. Roll back daemons first. Older peers keep ordinary external turns. Restore the matching pre-upgrade Gateway backup only after reconciling later activity and Telegram receipts to avoid lost updates or repeated delivery.
+3. For rollback, stop new Pi and Scratch work and retain the new database, key and daemon state together. Roll back daemons first. Older peers keep ordinary external Host path turns. Restore the matching pre-upgrade Gateway backup only after reconciling later activity and Telegram receipts to avoid lost updates or repeated delivery.

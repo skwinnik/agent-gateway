@@ -1,4 +1,3 @@
-import { posix } from "node:path";
 import { instructions, piId } from "@agent-gateway/protocol";
 import { modelSelection, type ModelSelection } from "./provider-contract";
 import { Providers } from "./providers";
@@ -66,11 +65,6 @@ function agentView(row: Record<string, unknown>): Agent {
     }),
     available: row.unavailableReason === null,
   } as Agent;
-}
-
-function managed(root: string | undefined, id: string) {
-  if (!root || !posix.isAbsolute(root)) throw new HistoryError("invalid_request");
-  return posix.join(root, id);
 }
 
 export class History {
@@ -176,7 +170,7 @@ export class History {
     return JSON.stringify(selection);
   }
 
-  createAgent(input: AgentInput, root?: string) {
+  createAgent(input: AgentInput) {
     return this.transaction(() => {
       const id = randomUUID();
       const now = this.timestamp();
@@ -188,7 +182,7 @@ export class History {
           input.name,
           input.daemonId,
           input.runtimeId,
-          "workspace" in input ? input.workspace : managed(root, id),
+          input.workspace ?? "scratch",
           now,
           now,
           this.selection(
@@ -218,7 +212,7 @@ export class History {
       .run(reason, id);
   }
 
-  editAgent(expected: Agent, edit: AgentEdit, root?: string) {
+  editAgent(expected: Agent, edit: AgentEdit) {
     return this.transaction(() => {
       const a = this.agent(expected.agentId);
       if (
@@ -241,8 +235,6 @@ export class History {
             : a.modelSelection,
       );
       const next = edit.instructions === undefined ? a.instructions : edit.instructions;
-      const path =
-        "workspace" in binding ? binding.workspace : move ? managed(root, a.agentId) : a.workspace;
       if (move) this.lock(a.agentId, "environment_changed");
       this.db
         .prepare(`UPDATE agents SET name=?, daemonId=?, runtimeId=?, workspace=?,modelSelection=?,instructions=?,
@@ -251,7 +243,7 @@ export class History {
           edit.name ?? a.name,
           binding.daemonId,
           binding.runtimeId,
-          path,
+          binding.workspace,
           selection,
           next ? JSON.stringify(next) : null,
           a.environmentRevision + Number(move),

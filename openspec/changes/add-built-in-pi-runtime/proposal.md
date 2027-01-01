@@ -6,7 +6,9 @@ A fresh daemon needs a separately installed ACP program and host credentials bef
 
 ## What Changes
 
-- Include a checkable, read-only Pi runtime in the daemon npm package, Docker image and installed service. A clean host can run it without installing Pi, editing a launch file or choosing a workspace.
+- Include a checkable, read-only Pi runtime in the daemon npm package, Docker image and installed service. A clean host can run it without installing Pi, editing a launch file or supplying a path.
+- Offer **None** and **Host path** for every runtime on every daemon. New agents default to **None**. Only **Host path** requires an absolute path on the selected daemon.
+- Keep the Providers and named key screens focused on endpoints, authentication and credentials. Remove references to Pi and daemons from their interface text.
 - Let operators manage OpenAI-compatible endpoints, authentication formats, additional HTTP headers and multiple named keys in Gateway. Each Pi agent selects its provider, key when required, and model. Pi calls the endpoint directly from the trusted daemon host.
 - Offer optional instructions for every runtime. Show which of Append and Replace the program supports. If it supports neither, prefix only the first prompt of a new ACP session with the instructions.
 - Freeze instructions when a Web or Telegram conversation starts. Editing instructions leaves existing chats usable with their original instructions, without change warnings.
@@ -24,24 +26,26 @@ A fresh daemon needs a separately installed ACP program and host credentials bef
 ### Modified Capabilities
 
 - `domain/runtime-onboarding` makes Pi available immediately and exposes prompt support.
-- `domain/gateway-agents` adds Pi model selection, managed workspaces and instructions for all agents.
-- `domain/agent-chats` fixes instructions at conversation creation and explains fresh context, file access and provider authentication for the selected runtime.
+- `domain/gateway-agents` adds Pi model selection and gives every agent the same workspace choices and optional instructions.
+- `domain/agent-chats` preserves the workspace choice and instructions at conversation creation and explains fresh context, file access and provider authentication.
 - `system/telegram-delivery` explains what starting fresh sends without disclosing private instructions to Telegram participants.
-- `system/gateway-agent-api` extends agent reads, creation and editing.
+- `system/gateway-agent-api` exposes the workspace choice independently of model selection on agent reads and writes.
 - `system/runtime-discovery` separates installed Pi from editable definitions.
 - `system/runtime-management-api` exposes built-in identity, check results and mutation rules.
 - `system/acp-connection` records supported instruction modes during checks.
-- `system/daemon-connection` negotiates and scopes instruction and provider delivery.
-- `system/acp-sessions` applies the conversation's instructions on creation and recovery.
+- `system/daemon-connection` negotiates workspace support and scopes instruction and provider delivery.
+- `system/acp-sessions` resolves the working directory and applies the conversation's instructions on creation and recovery.
 - `system/daemon-service` keeps the full distribution usable after installation and upgrade.
 - `system/release-distribution` verifies Pi in packaged and containerized releases.
 
 ## Impact
 
-Operators can connect a new daemon, add a provider, choose a key and start a chat entirely from the dashboard. The selected daemon receives the actual key and header values in memory. All enrolled hosts remain trusted. Existing external agents keep their settings and history.
+Operators can connect a new daemon, add a provider, choose a key and start a chat entirely from the dashboard. The revised provider and key wording leaves credential delivery unchanged. All enrolled hosts remain trusted. The selected daemon receives the actual key and header values in memory and passes them only to the selected Pi process.
+
+Add agent and Edit agent offer the same workspace selector for Pi and external programs. Agents and Chats display **None** on its own, without a path or explanation. Existing agents keep their settings, history and chat access. Saved absolute paths remain Host path bindings.
 
 If authentication fails, Chats directs operators to Providers for Pi or to the daemon account for external programs. Web and Telegram confirmations explain that a fresh session receives the pending message with any original chat instructions and no earlier history.
 
 The change touches Gateway storage, management API, dashboard and Storybook, the shared protocol, daemon CLI and service, and release verification. The Pi integration lives in `apps/daemon` with its own entry point. The daemon launches Pi as an ACP child process. The two public npm packages and Docker images remain the distribution channels.
 
-Add `public-docs/providers.md`. Update `public-docs/overview.md`, `public-docs/daemon-setup.md`, `public-docs/runtimes.md`, `public-docs/agents.md`, `public-docs/chats.md`, `public-docs/telegram.md`, `public-docs/management-api.md` and `public-docs/releases.md` for setup, trust, instruction delivery, recovery and upgrades.
+Add `public-docs/providers.md`. Update `public-docs/overview.md`, `public-docs/daemon-setup.md`, `public-docs/runtimes.md`, `public-docs/agents.md`, `public-docs/chats.md`, `public-docs/telegram.md`, `public-docs/management-api.md` and `public-docs/releases.md` for setup, trust, workspace selection, temporary file lifetime, instruction delivery, recovery and upgrades.

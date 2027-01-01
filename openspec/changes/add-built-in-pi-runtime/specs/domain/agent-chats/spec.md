@@ -2,6 +2,27 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Inspect the original environment
+
+Each chat SHALL retain an immutable snapshot of the daemon ID and name, runtime ID, workspace choice and agent environment revision at creation. The dashboard MUST display **None** alone or **Host path** with its absolute path. A right-side details panel MUST show the snapshot, agent, source, access state, creation time, message count and copyable conversation ID.
+
+#### Scenario: Audit after an agent moves
+
+- **WHEN** the operator opens a chat created on a previous daemon after the agent has moved and been renamed
+- **THEN** details show the current agent name with the original daemon, runtime, workspace and revision
+- **AND** inspecting this record still works after the original daemon has been deleted
+
+#### Scenario: Inspect a workspace before and after sending
+
+- **WHEN** an operator selects an agent in New chat and then inspects the thread and its details
+- **THEN** each view shows **None** without a path or explanation, or **Host path** with the configured directory
+- **AND** opening a chat or inspecting its details allocates no directory
+
+#### Scenario: Start another session in the same chat
+
+- **WHEN** a Web or Telegram chat continues with confirmed fresh context
+- **THEN** the original workspace choice and revision remain visible and **None** still appears on its own when selected
+
 ### Requirement: Send live messages from Web chats
 
 The thread SHALL identify the agent and source, make the execution host, runtime and workspace visible before sending and explain possible provider charges and the runtime's ability to modify files. Enter MUST submit one message through `system/turn-api`, queuing it when a turn is active or messages are waiting. Shift+Enter MUST insert a line break. Creating, browsing or reopening a chat MUST NOT start a program or send history.
