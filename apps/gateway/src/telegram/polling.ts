@@ -5,6 +5,7 @@ import type { Coordinator } from "../coordinator";
 import type { Store } from "../store";
 import { HistoryError } from "../history";
 import { TelegramFailure, telegramFailure } from "./api";
+import { Typing } from "./typing";
 import { normalize } from "./normalize";
 import { access, hasEnabledConnection, type Bot } from "./policy";
 
@@ -28,6 +29,7 @@ export class Telegram {
   private rejections = new Map<string, Rejection>();
   private synchronized = new Map<string, number>();
   private readers = new Map<string, AbortController>();
+  private typing = new Map<string, Typing>();
   private closed = false;
   constructor(
     readonly store: Store,
@@ -35,6 +37,7 @@ export class Telegram {
   ) {
     const { bots } = store;
     store.outbox.rejected = (b, signal) => this.rejected(b, signal);
+    store.outbox.activity = (botId, id, sent) => this.typing.get(botId)?.update(id, sent);
     bots.changed = (id, generation) => {
       // A replacement rejected before its first successful poll must not start a lookup loop.
       if (generation !== undefined) this.synchronized.set(id, generation);
@@ -58,6 +61,7 @@ export class Telegram {
   close() {
     this.closed = true;
     this.store.outbox.rejected = undefined;
+    this.store.outbox.activity = undefined;
     this.store.bots.changed = undefined;
     this.store.bots.managers.onReady = undefined;
     this.rejections.clear();
@@ -222,6 +226,20 @@ export class Telegram {
         if (active && !started) {
           started = true;
           this.store.outbox.recover(id);
+          const typing = new Typing(this.store.outbox, b, signal);
+          this.typing.set(id, typing);
+          signal.addEventListener(
+            "abort",
+            () => {
+              typing.close();
+              this.typing.delete(id);
+            },
+            { once: true },
+          );
+          for (const row of this.store.turns.pending()) {
+            if (this.store.routes.route(row.conversationId)?.botId === id)
+              typing.update(row.conversationId);
+          }
           void this.outgoing(b, signal);
           void this.feedback(b, signal);
         }

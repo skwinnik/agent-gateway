@@ -1529,7 +1529,7 @@ test("known request IDs never bypass the Telegram source boundary", async () => 
 });
 test("scoped Telegram audit and committed cursor changes preserve strict conversation shapes", async () => {
   connectClient();
-  fakeTelegram();
+  const mock = fakeTelegram();
   await verifyPublished(["telegramAudit"]);
   const { id, connect, agent } = live();
   connect();
@@ -1559,6 +1559,38 @@ test("scoped Telegram audit and committed cursor changes preserve strict convers
   expect(value.inputs.map((i) => i.disposition)).toEqual(["started", "queued"]);
   expect(value.inputs[0].senderId).toBe("12");
   expect(JSON.stringify(value)).not.toMatch(/denied|100:example/);
+  const turn = store.routes.active(chat)!;
+  const owner = store.turns.identity(turn);
+  const session = { bindingId: crypto.randomUUID(), sessionId: "session" };
+  const bot = store.bots.get(b.botId);
+  const drain = () => store.outbox.drain(bot, new AbortController().signal);
+  store.turns.apply({ owner, sequence: 1, event: { kind: "ready", session } });
+  store.turns.apply({ owner, sequence: 2, event: { kind: "text", text: "partial" } });
+  mock.mockImplementation(async () => Response.json({ ok: true, result: { message_id: 42 } }));
+  await drain();
+  store.turns.apply({ owner, sequence: 3, event: { kind: "text", text: " reply" } });
+  store.turns.apply({
+    owner,
+    sequence: 4,
+    event: { kind: "tool", tool: { toolCallId: "private", title: "secret" } },
+  });
+  mock
+    .mockImplementationOnce(async () => Response.json({ ok: true, result: { message_id: 42 } }))
+    .mockRejectedValueOnce(Error("private failure"));
+  await drain();
+  const requestId = turn.requestId;
+  const current = await client.telegramAudit(chat);
+  expect(current.deliveries).toEqual([
+    { kind: "answer", requestId, state: "sent", messageId: "42", diagnostic: null },
+    {
+      kind: "tools",
+      requestId,
+      state: "unknown",
+      messageId: null,
+      diagnostic: "Delivery unconfirmed. Verify in Telegram.",
+    },
+  ]);
+  expect(store.routes.active(chat)?.state).toBe("running");
 });
 
 test("readiness separates empty bots and shared group scopes without duplicate reads", async () => {

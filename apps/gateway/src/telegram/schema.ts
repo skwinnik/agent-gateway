@@ -77,4 +77,23 @@ CREATE TABLE IF NOT EXISTS telegramDelivery(
 CREATE TABLE IF NOT EXISTS telegramSteering(
  turnId TEXT PRIMARY KEY REFERENCES turns, supported INTEGER NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS telegramLive(
+ turnId TEXT PRIMARY KEY REFERENCES turns, currentBlock TEXT, blocked INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramBlocks(
+ id TEXT PRIMARY KEY, turnId TEXT NOT NULL REFERENCES telegramLive, kind TEXT NOT NULL,
+ messageId TEXT, tail INTEGER NOT NULL DEFAULT 0, whitespace TEXT NOT NULL DEFAULT '',
+ UNIQUE(turnId,messageId)
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramToolLines(
+ turnId TEXT NOT NULL REFERENCES telegramLive, toolCallId TEXT NOT NULL,
+ block TEXT NOT NULL REFERENCES telegramBlocks, line INTEGER NOT NULL,
+ PRIMARY KEY(turnId,toolCallId), UNIQUE(block,line)
+) STRICT;
+CREATE TABLE IF NOT EXISTS telegramParts(
+ id TEXT PRIMARY KEY REFERENCES telegramDelivery(id), block TEXT NOT NULL REFERENCES telegramBlocks,
+ revision INTEGER NOT NULL DEFAULT 1, sending INTEGER, confirmed TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS telegram_parts_block ON telegramParts(block);
+CREATE INDEX IF NOT EXISTS telegram_pending ON telegramDelivery(botId,position) WHERE state='pending';
 `;

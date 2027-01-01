@@ -22,6 +22,14 @@ export function chatFixture(
     },
   ];
   if (state !== "failed" && state !== "awaiting_context") {
+    if (source === "telegram" && state === "stopped")
+      messages.push({
+        messageId: fixtureId(26),
+        role: "assistant",
+        text: "I'll check the script and run the tests.",
+        simulated: false,
+        createdAt,
+      });
     const reply = {
       stopped:
         "All 12 tests passed. The script now checks the target before publishing.\n\n- Added a dry run\n- Removed the duplicate upload",
@@ -68,7 +76,25 @@ export function chatFixture(
             },
           ]
         : [],
-    tools: [],
+    tools:
+      source === "telegram" && state === "stopped"
+        ? [
+            {
+              toolCallId: "file",
+              position: 2,
+              kind: "read",
+              title: "Read deployment script",
+              status: "completed",
+            },
+            {
+              toolCallId: "tests",
+              position: 2,
+              kind: "execute",
+              title: "Run workspace tests",
+              status: "completed",
+            },
+          ]
+        : [],
     freshContext: false,
     choiceBy: state === "awaiting_context" ? Date.now() + 300000 : null,
     reconnecting: false,
@@ -107,7 +133,10 @@ export function chatFixture(
   };
 }
 
-export function telegramAuditFixture({ conversation, turns: [turn] }: Snapshot): Audit {
+export function telegramAuditFixture(
+  { conversation, turns: [turn] }: Snapshot,
+  last: "sent" | "pending" | "unknown" = "sent",
+): Audit {
   return {
     conversationId: conversation.conversationId,
     agentId: conversation.agentId,
@@ -135,15 +164,13 @@ export function telegramAuditFixture({ conversation, turns: [turn] }: Snapshot):
     deliveries:
       turn.state === "awaiting_context"
         ? []
-        : [
-            {
-              kind: "answer",
-              requestId: turn.requestId,
-              state: "sent",
-              messageId: "42",
-              diagnostic: null,
-            },
-          ],
+        : ["answer", "tools", "answer"].map((kind, index) => ({
+            kind,
+            requestId: turn.requestId,
+            state: index === 2 ? last : "sent",
+            messageId: String(42 + index),
+            diagnostic: index === 2 && last === "unknown" ? "Delivery interrupted" : null,
+          })),
     decisions: [],
   };
 }

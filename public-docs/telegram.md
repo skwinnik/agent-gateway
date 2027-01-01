@@ -173,13 +173,48 @@ Anyone with access can use these commands in the current bot, chat and topic. Th
 
 The bot marks a queued message with ✍️ and replaces it with 👀 when the request starts. ⚡ means the agent confirmed a correction. If the chat disallows reactions, use the status and queue commands.
 
+### Follow a reply as it arrives
+
+Telegram shows **typing** while the agent prepares a reply, writes or runs tools. The bot refreshes this indicator every four seconds and after posting a message. Queued requests wait their turn. The indicator pauses while the agent waits for approval, a fresh context decision or reconnection. Once work stops, Telegram can take up to five seconds to clear the indicator.
+
+The bot updates each reply in place. If the agent writes a note, runs two tools and answers, you see three messages in the original chat or topic.
+
+1. The first reply appears while work continues.
+
+   ```text
+   Checking tests.
+   ```
+
+2. Both tools share a message. Each line updates as its status changes.
+
+   ```text
+   Execute · completed
+   Read · completed
+   ```
+
+3. The final reply arrives separately.
+
+   ```text
+   No tests found.
+   ```
+
+In private chats and groups, tool lines show only the action type and status. Missing details appear as `Tool` or `unknown`. Use the separate [review prompt](#review-a-decision-privately) to inspect a permission request. The agent's own replies can still contain commands or paths.
+
+Long replies and long lists of tools continue in additional messages. If the request stops or fails, the text already delivered stays visible. Check the outcome before relying on a partial reply.
+
 ## Troubleshoot delivery
 
 The gateway uses outbound HTTPS long polling. No public webhook listener is needed. Stop other pollers and remove any webhook before enabling management or the first connection. After a conflict, correct the cause and retry management or save the connection again. For a rejected token, [check the bot's manager relationship](#maintain-managed-bots). The gateway waits through rate limits and backs off on network errors. Restarting resumes from stored progress while Telegram retains the updates. Each connection ignores messages sent before its most recent activation.
 
 Enable private topics in BotFather for separate threads. In groups, privacy mode can hide ordinary text and replies to an author's own request. Disable privacy mode in BotFather and re-add the bot if needed. Grant administrator rights only in trusted groups where you need reliable membership checks.
 
-An offline or incompatible agent cannot start a request. Restore the connection and send a new request. For a failed reply, check the bot's permissions and the original topic. The bot splits long answers and retries explicit rate limits. If delivery is unconfirmed, check Telegram and Chats before resending. The gateway never redirects the answer or reruns a prompt to repair delivery.
+An offline or incompatible agent cannot start a request. Restore the connection and send a new request. For a failed reply, check the bot's permissions and the original topic. The bot retries explicit rate limits.
+
+**Check an unconfirmed delivery before repeating a request.** An edit marked **unknown** may already be visible in Telegram. Repeating the request can repeat actions the agent took.
+
+1. In [Chats](chats.md#review-telegram-decisions), choose **Read-only** and open the Telegram thread.
+2. Open **Chat details** and find the request under **Telegram activity**. Each reply or tool message has its own delivery result.
+3. Compare the latest text in the original Telegram topic with the transcript and check the agent's outcome. The gateway never redirects a reply or reruns a request to repair delivery.
 
 ## Review a decision privately
 

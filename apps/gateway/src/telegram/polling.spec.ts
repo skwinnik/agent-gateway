@@ -7,7 +7,7 @@ import { readDirectory } from "./directory";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { Telegram } from "./polling";
 import { setup } from "./fixture";
-import { TelegramApi } from "./api";
+import { TelegramApi, TelegramFailure } from "./api";
 import { HistoryError } from "../history";
 import type { Bot } from "./policy";
 
@@ -912,7 +912,7 @@ it("discards a lookup when discovery is the only demand and its code is cancelle
   expect(bots.token(id)).toBe("1:token");
 });
 
-it.each(["sendMessage", "setMessageReaction"])(
+it.each(["sendMessage", "setMessageReaction", "editMessageText"])(
   "coalesces a rejected %s with a racing long poll",
   async (method) => {
     const { f, bots, id, start, attempts, polls, reject } = await rejectedReader(method);
@@ -922,6 +922,11 @@ it.each(["sendMessage", "setMessageReaction"])(
     const chat = f.start();
     f.ready(chat);
     if (method === "sendMessage") f.progress(chat, { kind: "stopped", reason: "end_turn" });
+    if (method === "editMessageText") {
+      f.progress(chat, { kind: "text", text: "first" });
+      await f.store.outbox.drain(f.b, new AbortController().signal);
+      f.progress(chat, { kind: "text", text: " update" });
+    }
     const transport = f.fake.getMockImplementation()!;
     let finishPoll!: (response: Response) => void;
     const poll = new Promise<Response>((resolve) => {
@@ -949,7 +954,7 @@ it.each(["sendMessage", "setMessageReaction"])(
       f.fake.mock.calls.filter(([url]) => (url as string).endsWith("/" + method)),
     ).toHaveLength(1);
     expect(f.send.mock.calls.filter(([cmd]) => cmd.method === "sessions.start")).toHaveLength(1);
-    if (method === "sendMessage")
+    if (method !== "setMessageReaction")
       expect(f.store.routes.audit(chat).deliveries[0].state).toBe("failed");
   },
 );
@@ -1002,4 +1007,236 @@ it("discards a late lookup and replaces stale manager guidance on unlink", async
   await expect.poll(() => bots.get(id).diagnostic).toContain("Change the bot token");
   expect(bots.token(id)).toBe("1:token");
   expect(bots.managers.entry(id).managedBy).toBeNull();
+});
+
+async function typingFixture() {
+  const f = await setup();
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { bots } = f.store;
+  vi.spyOn(bots, "now").mockImplementation(() => Date.now());
+  const action = vi.fn(async (_body: object, _signal?: AbortSignal): Promise<unknown> => true);
+  const api = vi
+    .spyOn(bots.api, "call")
+    .mockImplementation(async (_token, method, body = {}, signal) => {
+      if (method === "getMe") return { id: 1, is_bot: true, username: "test_bot" };
+      if (method === "getWebhookInfo") return { url: "" };
+      if (method === "getUpdates")
+        return new Promise((_, reject) =>
+          signal?.addEventListener("abort", () => reject(Error("closed"))),
+        );
+      if (method === "sendChatAction") return action(body, signal);
+      return { message_id: 1 };
+    });
+  const reader = new Telegram(f.store, f.sessions);
+  onTestFinished(() => reader.close());
+  const advance = async (ms = 0) => {
+    await vi.advanceTimersByTimeAsync(ms);
+  };
+  await advance();
+  expect(bots.get(f.b.botId).status).toBe("polling");
+  const drain = () => f.store.outbox.drain(f.b, new AbortController().signal);
+  return { f, action, api, reader, advance, drain };
+}
+
+it("renews typing on quiet tools and intermediate sends in the exact private chat or topic", async () => {
+  const { f, action, advance, drain } = await typingFixture();
+  const id = f.start({ topicId: "77" });
+  f.start();
+  f.start({ private: true, chatId: "10", topicId: "root" });
+  f.start({ private: true, chatId: "10", topicId: "88" });
+  expect(action.mock.calls.map(([body]) => body)).toEqual([
+    { chat_id: "-5", message_thread_id: 77, action: "typing" },
+    { chat_id: "-5", action: "typing" },
+    { chat_id: "10", action: "typing" },
+    { chat_id: "10", message_thread_id: 88, action: "typing" },
+  ]);
+  f.ready(id);
+  f.progress(id, { kind: "tool", tool: { toolCallId: "a", kind: "read" } });
+  await advance(3999);
+  expect(action).toHaveBeenCalledTimes(4);
+  await advance(1);
+  expect(action).toHaveBeenCalledTimes(8);
+  await advance(200);
+  await drain();
+  expect(action).toHaveBeenCalledTimes(9);
+  expect(action.mock.calls.at(-1)?.[0]).toEqual({
+    chat_id: "-5",
+    message_thread_id: 77,
+    action: "typing",
+  });
+  await advance(3800);
+  expect(action).toHaveBeenCalledTimes(12);
+  await advance(200);
+  expect(action).toHaveBeenCalledTimes(13);
+});
+
+function permission(f: Awaited<ReturnType<typeof setup>>, id: string) {
+  const permissionId = crypto.randomUUID();
+  f.progress(id, {
+    kind: "permission",
+    permission: {
+      permissionId,
+      expiresAt: Date.now() + 60000,
+      tool: { toolCallId: "a", title: "review" },
+      options: [{ optionId: "no", kind: "reject_once", name: "No" }],
+    },
+  });
+  return permissionId;
+}
+
+it("pauses typing for reviews and reconnects and starts again on promotion or confirmation", async () => {
+  const { f, action, advance } = await typingFixture();
+  const id = f.start();
+  f.ready(id);
+  const first = f.store.routes.active(id)!;
+  const permissionId = permission(f, id);
+  f.start({ senderId: "20" });
+  await advance(8000);
+  expect(action).toHaveBeenCalledTimes(1);
+  f.sessions.decide(id, first.turnId, permissionId, "no");
+  f.progress(id, { kind: "resolved", permissionId });
+  expect(action).toHaveBeenCalledTimes(2);
+  f.store.turns.disconnected(first.turnId, Date.now() + 60000);
+  await advance(8000);
+  expect(action).toHaveBeenCalledTimes(2);
+  f.store.turns.disconnected(first.turnId, null);
+  expect(action).toHaveBeenCalledTimes(3);
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  await advance();
+  const next = f.store.routes.active(id)!;
+  expect(next.turnId).not.toBe(first.turnId);
+  expect(action).toHaveBeenCalledTimes(4);
+  f.progress(id, { kind: "lost", bindingId: crypto.randomUUID() });
+  await advance(8000);
+  expect(action).toHaveBeenCalledTimes(4);
+  f.sessions.confirm(id, next.turnId);
+  expect(action).toHaveBeenCalledTimes(5);
+  f.store.turns.cancel(id, next.turnId);
+  await advance(8000);
+  expect(action).toHaveBeenCalledTimes(5);
+});
+
+it.each(["stop", "abandon", "revoke", "close"])(
+  "aborts pending typing and drops late callbacks on %s",
+  async (mode) => {
+    const { f, action, reader, advance } = await typingFixture();
+    let resolve!: () => void;
+    action.mockReturnValueOnce(
+      new Promise<void>((r) => {
+        resolve = r;
+      }),
+    );
+    const id = f.start();
+    f.ready(id);
+    await advance(9000);
+    expect(action).toHaveBeenCalledTimes(1);
+    const pending = action.mock.calls[0][1]!;
+    expect(pending.aborted).toBe(false);
+    if (mode === "stop") f.progress(id, { kind: "stopped", reason: "end_turn" });
+    if (mode === "abandon") f.store.turns.abandon(f.store.routes.active(id)!.turnId);
+    if (mode === "revoke") f.update({ ...f.settings, groups: [] });
+    if (mode === "close") reader.close();
+    expect(pending.aborted).toBe(true);
+    resolve();
+    await advance(12000);
+    expect(action).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("drops the old timer on reader restart and resumes only for eligible work", async () => {
+  const { f, action, advance, reader } = await typingFixture();
+  const id = f.start();
+  f.ready(id);
+  await advance(1000);
+  reader.close();
+  const current = new Telegram(f.store, f.sessions);
+  onTestFinished(() => current.close());
+  await advance();
+  expect(action).toHaveBeenCalledTimes(2);
+  await advance(3000);
+  expect(action).toHaveBeenCalledTimes(2);
+  await advance(1000);
+  expect(action).toHaveBeenCalledTimes(3);
+  const timers = vi.getTimerCount();
+  current.close();
+  expect(vi.getTimerCount()).toBeLessThan(timers);
+  await advance(10000);
+  expect(action).toHaveBeenCalledTimes(3);
+});
+
+it("keeps replies, reactions and decisions independent of a stalled typing request", async () => {
+  const { f, action, api, drain, advance } = await typingFixture();
+  let resolve!: () => void;
+  action.mockReturnValueOnce(
+    new Promise<void>((r) => {
+      resolve = r;
+    }),
+  );
+  const id = f.start();
+  f.ready(id);
+  const { turnId } = f.store.routes.active(id)!;
+  f.progress(id, { kind: "text", text: "Checking tests." });
+  await drain();
+  await f.store.outbox.react(f.b, new AbortController().signal);
+  await advance(9000);
+  expect(action).toHaveBeenCalledTimes(1);
+  expect(api.mock.calls.filter(([, method]) => method === "setMessageReaction")).toHaveLength(1);
+  expect(f.store.routes.audit(id).deliveries).toMatchObject([{ kind: "answer", state: "sent" }]);
+  const permissionId = permission(f, id);
+  f.sessions.decide(id, turnId, permissionId, "no");
+  expect(f.store.reviews.get(permissionId)?.choice).toBe("no");
+  expect(action.mock.calls[0][1]?.aborted).toBe(true);
+  expect(action).toHaveBeenCalledTimes(2);
+  resolve();
+  await advance(8000);
+  expect(action).toHaveBeenCalledTimes(4);
+  expect(f.send.mock.calls.filter(([cmd]) => cmd.method === "sessions.decide")).toHaveLength(1);
+});
+
+it("respects a typing retry delay across sends and pauses and recovers after a network error", async () => {
+  const { f, action, advance, drain } = await typingFixture();
+  action
+    .mockRejectedValueOnce(new TelegramFailure(429, 8))
+    .mockRejectedValueOnce(new TelegramFailure(0));
+  const id = f.start();
+  f.ready(id);
+  await advance(1000);
+  f.progress(id, { kind: "text", text: "Checking tests." });
+  await drain();
+  expect(f.store.routes.audit(id).deliveries).toMatchObject([{ kind: "answer", state: "sent" }]);
+  const { turnId } = f.store.routes.active(id)!;
+  f.store.turns.disconnected(turnId, Date.now() + 60000);
+  await advance(1000);
+  f.store.turns.disconnected(turnId, null);
+  await advance(5999);
+  expect(action).toHaveBeenCalledTimes(1);
+  await advance(1);
+  expect(action).toHaveBeenCalledTimes(2);
+  await advance(4000);
+  expect(action).toHaveBeenCalledTimes(3);
+  const { db } = f.store.bots;
+  expect(db.prepare("SELECT text FROM messages ORDER BY sequence").all()).toEqual([
+    { text: "hello" },
+    { text: "Checking tests." },
+  ]);
+  expect(db.prepare("SELECT * FROM telegramReceipts").all()).toHaveLength(0);
+  expect(f.store.routes.audit(id).deliveries).toHaveLength(1);
+});
+
+it("synchronizes a rejected typing credential without replaying the agent request", async () => {
+  const { f, bots, id, start, attempts } = await rejectedReader("sendChatAction");
+  const chat = f.start();
+  f.ready(chat);
+  start();
+  await expect.poll(() => bots.token(id)).toBe("1:current");
+  await expect.poll(() => bots.get(id).status).toBe("polling");
+  expect(attempts).toHaveLength(1);
+  expect(
+    f.fake.mock.calls.filter(([url]) => (url as string).endsWith("1:token/sendChatAction")),
+  ).toHaveLength(1);
+  expect(f.store.routes.audit(chat).deliveries).toHaveLength(0);
+  expect(f.send.mock.calls.filter(([cmd]) => cmd.method === "sessions.start")).toHaveLength(1);
 });

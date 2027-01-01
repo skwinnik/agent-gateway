@@ -100,6 +100,46 @@ function beforeManagement(db: DatabaseSync) {
     DROP TABLE telegramManagedRequests; DROP TABLE telegramRotations;`);
 }
 
+it("keeps older turns on final delivery and enables live progress on promotion", async () => {
+  const f = await setup();
+  const completed = f.start({ topicId: "55" });
+  f.ready(completed);
+  f.progress(completed, { kind: "stopped", reason: "end_turn" });
+  const id = f.start();
+  f.ready(id);
+  const permissionId = crypto.randomUUID();
+  f.progress(id, {
+    kind: "permission",
+    permission: {
+      permissionId,
+      expiresAt: Date.now() + 60000,
+      tool: { toolCallId: "a", title: "Read" },
+      options: [{ optionId: "no", kind: "reject_once", name: "No" }],
+    },
+  });
+  f.receive({ senderId: "20" });
+  f.store.bots.db.exec(`DROP TABLE telegramParts; DROP TABLE telegramToolLines;
+    DROP TABLE telegramBlocks; DROP TABLE telegramLive;`);
+  const prior = f.store.routes.audit(completed).deliveries;
+  for (let i = 0; i < 2; i++) {
+    f.reopen();
+    expect(f.store.routes.audit(completed).deliveries).toEqual(prior);
+    expect(f.store.reviews.get(permissionId)?.state).toBe("pending");
+    expect(f.store.bots.db.prepare("SELECT * FROM telegramLive").all()).toEqual([]);
+  }
+  f.progress(id, { kind: "resolved", permissionId });
+  f.progress(id, { kind: "text", text: "old" });
+  const answers = () => f.store.routes.audit(id).deliveries.filter((d) => d.kind === "answer");
+  expect(answers()).toEqual([]);
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  expect(answers()).toHaveLength(1);
+  expect(f.store.bots.db.prepare("SELECT turnId FROM telegramLive").all()).toEqual([
+    { turnId: f.store.routes.active(id)!.turnId },
+  ]);
+  f.reopen();
+  expect(answers()).toHaveLength(1);
+});
+
 it("adds empty management storage without rewriting current accounts or their traffic", async () => {
   const f = await setup();
   const id = f.start();
