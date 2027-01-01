@@ -81,7 +81,8 @@ export const Empty = page({
     },
   }),
 });
-export const Bots = page({ route, data: () => managed("manual") });
+export const Bots = page({ route, data: tree });
+export const ManualBotList = page({ route, data: () => managed("manual") });
 export const AgentIntegrations = page({ route: agentLink(agentFixtures().agent.agentId), data });
 export const ConnectionSettings = page({
   route: agentLink(agentFixtures().agent.agentId, botId),
@@ -105,6 +106,7 @@ function management(): BotManagement {
 type State =
   | "manual"
   | "ready"
+  | "linked"
   | "error"
   | "waiting"
   | "matched"
@@ -143,7 +145,7 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
     child.connectedAgentIds = [connections[0].agentId];
     connections.push({ ...connections[0], botId: childId });
   }
-  let linked = ["changed", "unavailable", "uncertain"].includes(state);
+  let linked = ["linked", "changed", "unavailable", "uncertain"].includes(state);
   manager.managerMode = state !== "manual" && state !== "unavailable";
   manager.status = state === "error" ? "error" : manager.managerMode ? "ready" : "off";
   if (state === "error") manager.diagnostic = "Polling conflict. Stop the other consumer.";
@@ -153,7 +155,7 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
     revision: 1,
     name: "Developer",
     username: "developer_bot",
-    state: state === "matched" ? "matched" : state === "expired" ? "expired" : "waiting",
+    state: state === "matched" ? "matched" : "waiting",
     expiresAt: new Date(Date.now() + 300000).toISOString(),
     registeredBotId: null,
     candidate:
@@ -167,7 +169,8 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
           }
         : null,
   };
-  if (state === "matched" || state === "expired") manager.requestIds = [requestId];
+  if (["waiting", "matched", "expired"].includes(state)) manager.requestIds = [requestId];
+  let expireOnOpen = false;
   const recover = () => {
     link.recoveryRequired = false;
     link.revision = ++child.revision;
@@ -220,7 +223,13 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
         return { ...request, creationUrl: "about:blank#storybook-preview" };
       },
       getManagedRequest() {
-        if (request.state === "expired") manager.requestIds = [];
+        if (state === "expired") {
+          if (expireOnOpen) {
+            request.state = "expired";
+            manager.requestIds = [];
+          }
+          expireOnOpen = true;
+        }
         return request;
       },
       cancelManagedRequest() {
@@ -251,6 +260,103 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
     },
   };
 }
+function tree(): Scenario {
+  const scenario = managed("matched");
+  const api = scenario.responses!;
+  const listBots = api.listBots!;
+  const getManagement = api.getBotManagement!;
+  const studio = listBots().bots[0];
+  const account = (number: number, username: string, status: BotAccount["status"]): BotAccount => ({
+    ...studio,
+    botId: fixtureId(number),
+    identity: { ...studio.identity, id: String(number), usernames: [username] },
+    status,
+  });
+  const team = account(33, "team_bot", "polling");
+  const ops = account(34, "ops_bot", "idle");
+  const support = account(35, "support_bot", "connecting");
+  const teamRole: BotManagement = {
+    ...management(),
+    botId: team.botId,
+    managerMode: true,
+    status: "ready",
+    managedBy: { managerBotId: botId, reportedUserId: "55", userChanged: false },
+  };
+  const opsRole: BotManagement = {
+    ...management(),
+    botId: ops.botId,
+    recoveryRequired: true,
+    managedBy: { managerBotId: team.botId, reportedUserId: "76", userChanged: true },
+  };
+  const supportRole = { ...management(), botId: support.botId };
+  api.listBots = () => ({ bots: [...listBots().bots, team, ops, support] });
+  api.getBotManagement = () => ({
+    accounts: [...getManagement().accounts, teamRole, opsRole, supportRole],
+  });
+  api.getBot = (id) => api.listBots!().bots.find((bot) => bot.botId === id)!;
+  const connections = api.listConnections!(studio.connectedAgentIds[0]).connections;
+  for (const bot of [team, ops, support]) {
+    connections.push({ ...connections[0], botId: bot.botId, enabled: bot.status !== "idle" });
+  }
+  const accountFor = (id: string) => api.getBotManagement!().accounts.find((a) => a.botId === id)!;
+  api.setManagementMode = (id, _revision, enabled) => {
+    const entry = accountFor(id);
+    entry.managerMode = enabled;
+    entry.status = enabled ? "ready" : "off";
+    entry.diagnostic = null;
+    if (!enabled) entry.requestIds = [];
+    return entry;
+  };
+  api.rotateManagedToken = api.recoverManagedToken = (id) => {
+    const entry = accountFor(id);
+    const bot = api.getBot!(id);
+    entry.recoveryRequired = false;
+    entry.revision = ++bot.revision;
+    return bot;
+  };
+  return scenario;
+}
+
+export const CollapsedBots = page({
+  route,
+  data: tree,
+  async prepare() {
+    const view = within(document.body);
+    await view.findByText("Review registration");
+    view.getByRole("button", { name: "Collapse @studio_bot" }).click();
+    await view.findByText("2 need attention");
+  },
+});
+
+export const RequestReadFailure = page({
+  route,
+  data() {
+    const scenario = tree();
+    const read = scenario.responses!.getManagedRequest!;
+    let failed = false;
+    scenario.responses!.getManagedRequest = (...args) => {
+      if (!failed) {
+        failed = true;
+        throw new Error("Request unavailable");
+      }
+      return read(...args);
+    };
+    return scenario;
+  },
+});
+
+export const ManagerUnavailableDuringReview = page({
+  route,
+  data() {
+    const scenario = tree();
+    const manager = scenario.responses!.getBotManagement!().accounts[0];
+    manager.status = "error";
+    manager.diagnostic = "Polling conflict. Stop the other consumer.";
+    return scenario;
+  },
+  prepare: openRequest,
+});
+
 const agentRoute = agentLink(agentFixtures().agent.agentId);
 const detail = telegramBotLink(botId),
   childDetail = telegramBotLink(childId);
@@ -266,7 +372,7 @@ export const NoConnectedAgents = page({
   route: telegramBotLink(childId, "agents"),
   data: () => managed("unavailable"),
 });
-export const ReadyManager = page({ route, data: () => managed("ready") });
+export const ReadyManager = page({ route, data: () => managed("linked") });
 export const ManagerError = page({ route: detail, data: () => managed("error") });
 export const ChangedUser = page({ route: childDetail, data: () => managed("changed") });
 export const UnavailableManager = page({ route: childDetail, data: () => managed("unavailable") });
@@ -277,6 +383,12 @@ async function openCreation() {
   (await view.findByRole("button", { name: "Create managed bot" })).click();
   await view.findByLabelText("Bot name");
 }
+async function openRequest() {
+  const view = within(document.body);
+  (await view.findByRole("button", { name: /Open request for @developer_bot/ })).click();
+  await view.findByText(/Requested @/);
+}
+
 async function review() {
   const view = within(document.body);
   (await view.findByRole("button", { name: /Review request/ })).click();
@@ -287,9 +399,9 @@ export const CreateManagedBot = page({
   data: () => managed("ready"),
   prepare: openCreation,
 });
-export const Pending = page({
+export const CreationLink = page({
   route,
-  data: () => managed("waiting"),
+  data: () => managed("ready"),
   async prepare() {
     await openCreation();
     const view = within(document.body);
@@ -299,8 +411,14 @@ export const Pending = page({
     await view.findByText("Open creation form in Telegram");
   },
 });
-export const Matched = page({ route, data: () => managed("matched"), prepare: review });
-export const Expired = page({ route, data: () => managed("expired"), prepare: review });
+export const Pending = page({ route, data: () => managed("waiting") });
+export const Matched = page({ route, data: () => managed("matched") });
+export const ReviewRegistration = page({
+  route,
+  data: () => managed("matched"),
+  prepare: openRequest,
+});
+export const Expired = page({ route, data: () => managed("expired"), prepare: openRequest });
 export const AgentManagedRegistration = page({
   route: agentRoute,
   data: () => managed("matched"),

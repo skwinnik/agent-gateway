@@ -71,7 +71,25 @@ Verify the returned token and commit the same-bot replacement and marker cleanup
 
 ### 6. Reuse registration navigation
 
-Use a shared managed registration dialog in the Telegram page and the agent connection flow. List managers independently of bots already connected to the agent. Preserve the existing manual form and return link. Resume pending reviews from the API summary after navigation. Refetch the original agent and verified account on return. Offer an explicit connection choice only if the agent is still available. Keep the new bot idle and link to it if the agent disappeared. Automatic connection on registration would change the existing pair contract.
+Use a shared managed registration dialog in the Telegram page and the agent connection flow. List managers independently of bots already connected to the agent. Preserve the existing manual form and return link. Resume a live request by manager and request ID from its table row on Telegram or the existing request action in Agent Integrations. Refetch the original agent and verified account on return. Offer an explicit connection choice only if the agent is still available. Keep the new bot idle and link to it if the agent disappeared. Automatic connection on registration would change the existing pair contract.
+
+### 7. Build the tree from recorded relationships
+
+Join `listBots` and `getBotManagement` by `botId`. Index children by `managedBy.managerBotId` and traverse from accounts with no parent, preserving list order among siblings. A bot can have both a parent and children. Following the stored link keeps the branch intact when management is off or unavailable. Deletion clears only direct links, so the next refresh promotes those children with their subtrees. If the summary is missing or inconsistent, keep accounts accessible once each, mark unresolved relationships as unavailable and offer retry. Guard against duplicate visits.
+
+Use the UI Kit `Table`, `Button` and `Badge` in the Telegram feature. Indent the first cell by depth. Give branches a named disclosure button with `aria-expanded`, separate from the username link, and make the parent relationship available to screen readers. Start expanded and retain collapsed bot IDs across refreshes. Keep the name, status and disclosure usable at mobile widths. Count distinct hidden descendants requiring review, recovery or a retry, including polling and management errors. A waiting request contributes no alert. Compute counts before hiding rows so nested branches count each affected row once.
+
+### 8. Keep bot health and registration stages distinct
+
+Use the five columns in [the domain delta](specs/domain/telegram-gateway/spec.md). Keep agent labels and the exact ordinary polling state. Show the bot's own management state for managers, retained branches and failed setup attempts. Use a dash when a column does not apply. Derive **Status** from existing observations without running **Check readiness** per row.
+
+- Show **Ready** for ordinary `polling`, **Idle** for `idle` and **Connecting** for `connecting` when no action is required.
+- Show **Not ready** with the safe polling diagnostic on `error` or **Token recovery** for `recoveryRequired`. Preserve both reasons when they coincide.
+- Show **Review connections** for `managedBy.userChanged`. Keep it alongside any failure or recovery reason. These actions take precedence over a routine status. Keep management errors and their diagnostics in **Management**.
+
+The summary supplies only live request IDs. Read `getManagedRequest` for those IDs on list refresh and reconnect, including in collapsed branches. Key results by manager and request ID and discard late responses for superseded reads. Show loading or retry in the affected row until its state is known. Map `waiting` and `matched` to the stages in the domain delta. Replace numbered review buttons on the Telegram page with these rows. Keep the shared dialog responsible for checking the current match, displaying both identities and confirming registration.
+
+Refresh accounts and management together after a terminal result. Drop closed requests and reconcile a confirmed request by `registeredBotId` to avoid duplicate rows after a lost response. Keep terminal explanations in an open dialog. This uses the existing API and adds reads only for live requests.
 
 ## Risks / Trade-offs
 

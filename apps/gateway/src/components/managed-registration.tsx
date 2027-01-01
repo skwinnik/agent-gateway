@@ -26,36 +26,49 @@ type Props = {
   refresh: () => Promise<void>;
   registered: (id: string) => Promise<void>;
 };
-export function ManagedRegistration(props: Props) {
+export function useManagedRegistration(props: Props) {
   const [dialog, open] = useState<{ request?: Reference }>();
   const ready = props.accounts.filter((a) => a.status === "ready");
   const name = (id: string) =>
     "@" + (props.bots.find((b) => b.botId === id)?.identity.usernames[0] ?? "unavailable");
-  return (
-    <>
+  return {
+    name,
+    create: (
       <Button variant="outline" disabled={!ready.length} onClick={() => open({})}>
         Create managed bot
       </Button>
-      {props.accounts.flatMap((a) =>
-        a.requestIds.map((requestId, i) => (
+    ),
+    resume: (request: Reference) => open({ request }),
+    dialog: dialog && (
+      <RegistrationDialog
+        {...props}
+        initial={dialog.request}
+        close={() => open(undefined)}
+        options={ready.map((a) => ({ value: a.botId, label: name(a.botId) }))}
+      />
+    ),
+  };
+}
+
+// Agent Integrations keeps its request actions alongside the manager picker.
+export function ManagedRegistration(props: Props) {
+  const { name, create, resume, dialog } = useManagedRegistration(props);
+  return (
+    <>
+      {create}
+      {props.accounts.flatMap(({ botId, requestIds }) =>
+        requestIds.map((requestId, i) => (
           <Button
             key={requestId}
             variant="outline"
             className="h-auto min-h-8 max-w-full wrap-anywhere whitespace-normal"
-            onClick={() => open({ request: { botId: a.botId, requestId } })}
+            onClick={() => resume({ botId, requestId })}
           >
-            Review request {i + 1} · {name(a.botId)}
+            Review request {i + 1} · {name(botId)}
           </Button>
         )),
       )}
-      {dialog && (
-        <RegistrationDialog
-          {...props}
-          initial={dialog.request}
-          close={() => open(undefined)}
-          options={ready.map((a) => ({ value: a.botId, label: name(a.botId) }))}
-        />
-      )}
+      {dialog}
     </>
   );
 }
@@ -99,6 +112,7 @@ function RegistrationDialog({
         const data = await client.getManagedRequest(ref.botId, ref.requestId);
         if (active && order === n) {
           setRequest(data);
+          if (data.state !== "waiting" && data.state !== "matched") void refresh();
           disconnected(false);
         }
       } catch {
@@ -115,7 +129,7 @@ function RegistrationDialog({
       window.removeEventListener("focus", read);
       window.removeEventListener("online", read);
     };
-  }, [ref, pending, live, !!request, attempt]);
+  }, [ref, pending, live, !!request, attempt, refresh]);
   async function submit(action: "start" | "cancel" | "confirm" | "continue") {
     if (pending) return;
     const origin = location.hash;

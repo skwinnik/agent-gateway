@@ -70,6 +70,19 @@ You can also choose **Add user** or **Add group** from their dropdowns, even whe
 
 Follow the bot's username to **Gateways > Telegram** to see its polling status. On the **Configure** tab, choose **Check readiness** to check identity, polling and private topics. The **Agents** tab lists connections and links to their settings.
 
+### Read the bot table
+
+Open **Gateways > Telegram** to see standalone bots and managers at the top level. Each managed bot appears under its direct manager. For example, if `@studio_bot` manages `@team_bot` and `@team_bot` manages `@ops_bot`, expand both managers to reach `@ops_bot`. Use the arrow beside a username to collapse or expand a branch. Select the username to open the account.
+
+| Column         | What to check                                                                                                                                  |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Status**     | **Ready** means the bot is polling for messages. **Not ready** shows the reason, such as a polling failure or **Token recovery**.              |
+| **Polling**    | **Idle** means no agent connection is active. **Connecting** means polling is starting. Check the diagnostic if you see **Error**.             |
+| **Management** | **Ready** means the bot can manage other bots even while its own polling is **Idle**. A manager error can leave its children polling normally. |
+| **Agents**     | These agents have saved connections. Open the bot's **Agents** tab to check each connection and its audience.                                  |
+
+A collapsed branch counts hidden rows that need attention. If `@ops_bot` shows both **Token recovery** and **Review connections**, it counts once. A request awaiting review under `@studio_bot` brings the total to **2 need attention**. A request still waiting for Telegram adds nothing.
+
 ### Create a managed bot
 
 Use a manager to register another bot without copying its token. **The manager can obtain and revoke tokens for bots it manages.** Protect its credentials. The gateway never chooses a manager automatically, even if you enabled management in Telegram.
@@ -80,17 +93,19 @@ Use a manager to register another bot without copying its token. **The manager c
 4. Within five minutes, check the observed bot name, username and numeric ID and the creator's name and numeric ID. If either identity is wrong, cancel. A matching username alone cannot identify who opened the link. Choose **Register bot** only after checking both IDs.
 5. On the Telegram page, verify the saved account and its **Managed by** link. If you started from an agent, verify the bot selected on return and choose **Connect**. Follow the [connection steps](#connect-a-bot) to grant access and enable the connection.
 
-To resume after closing the dialog, choose **Review request** for the manager. If confirmation lost its response, check the saved result before starting over. Editing the manager invalidates open requests. Start a new request after expiry or invalidation.
+To resume on **Gateways > Telegram**, expand the manager and select the requested username in its **Request** row. **Waiting for Telegram** means the gateway is still waiting for a match. **Review registration** means you can check both identities. If the row shows **Unavailable**, choose **Retry**. From an agent's **Integrations** tab, use **Connect > Telegram bot** and choose **Review request** for the manager.
+
+After registration, the saved bot replaces the request in the table. If you lose the response, check for that bot before starting over. Cancelled, expired and invalidated requests disappear. Editing the manager invalidates open requests. Start a new request after expiry or invalidation.
 
 Creating a bot grants its creator and the manager's audience no agent permissions. The gateway checks each connection's rules and leaves Telegram's own user restrictions unchanged. Messaging a manager cannot authorize registration or list agents.
 
 ### Maintain managed bots
 
-**Rotate token** revokes the existing token immediately after you confirm. Other clients using that token stop working. If the result is uncertain, choose **Recover token** to retrieve and verify the current credential without another revocation. Both actions preserve the bot's connections and history. If the manager is unavailable, use **Replace token** with a valid token for the same bot.
+**Rotate token** revokes the existing token immediately after you confirm. Other clients using that token stop working. If the row shows **Token recovery**, open the bot's **Configure** tab and choose **Recover token** and **Confirm** to retrieve and verify the current credential without another revocation. Both actions preserve the bot's connections and history. If the manager is unavailable, use **Replace token** with a valid token for the same bot.
 
-If Telegram reports a different user ID, the gateway pauses the bot's connections, cancels pending work and keeps assignments reserved. Verify the account and reported user. Review the saved audience on each connection before choosing **Enable** and **Confirm**. The reported user gets no new access.
+**Review connections** means Telegram reported a different user ID. The gateway pauses the bot's connections, cancels pending work and keeps assignments reserved. Verify the account and reported user. On the bot's **Agents** tab, follow each connection and review the saved audience before choosing **Enable** and **Confirm**. Recovering a token leaves this review in place. The reported user gets no new access.
 
-Before choosing **Disable management** or **Remove bot**, review the affected bots. Disabling ends live requests and suspends manager actions while retaining links. Removing a manager unlinks the other accounts. Their valid tokens and connections still work. Removing a managed bot deletes only its local credentials and connections. Local removal cannot delete a bot or revoke a manager's authority in Telegram.
+Before choosing **Disable management** or **Remove bot**, review the affected bots. Disabling ends live requests and suspends manager actions while retaining links. Removing a manager moves its direct children to the top level. Their own children stay under them. Their valid tokens and connections still work. Removing a managed bot deletes only its local credentials and connections. Local removal cannot delete a bot or revoke a manager's authority in Telegram.
 
 ### Move, pause or remove access
 

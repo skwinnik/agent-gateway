@@ -4,7 +4,7 @@
 
 ### Requirement: Manage independent Telegram bots
 
-**Gateways > Telegram** SHALL list bots by verified identity and polling status. **Add bot** MUST require only a token. A new bot starts idle with no connections or grants. Account controls MUST be limited to credentials, shared checks, removal and the managed bot operations below. The page MUST link to connected agents and offer no bot-wide activation switch, agent picker or connection editor.
+**Gateways > Telegram** SHALL list bots by verified identity and polling status in a tree table. **Add bot** MUST require only a token. A new bot starts idle with no connections or grants. Account controls MUST be limited to credentials, shared checks, removal and the managed bot operations below. The page MUST link to connected agents and offer no bot-wide activation switch, agent picker or connection editor.
 
 #### Scenario: Connect two bots
 
@@ -27,6 +27,63 @@
 - **AND** an operator can see when Steer falls back to Queue
 
 ## ADDED Requirements
+
+### Requirement: Inspect bots by manager
+
+The **Gateways > Telegram** table SHALL show each registered bot once, with **Bot**, **Status**, **Polling**, **Management** and **Agents** columns. Standalone bots and managers with no parent belong at the top level. Each managed bot MUST appear under its immediate manager, including when it manages other bots. Branches SHALL start expanded and support keyboard operation at any depth.
+
+#### Scenario: Trace a nested manager
+
+- **WHEN** Studio manages Team, Team manages Ops and Support has no manager
+- **THEN** Studio and Support are the roots, Team appears under Studio and Ops appears under Team
+- **AND** each row shows the verified username linked to the account and its connected agent names or an empty state
+- **AND** expanding or collapsing a branch leaves the operator on the list and preserves the other branches across refreshes
+
+#### Scenario: Find issues inside a collapsed branch
+
+- **WHEN** a collapsed branch contains a bot needing both connection review and token recovery and a request awaiting review
+- **THEN** its manager shows two hidden rows needing attention, including those under nested managers
+- **AND** the count updates on refresh without changing the manager's own status or expanding the branch
+
+#### Scenario: Disable and then remove a manager
+
+- **WHEN** Studio manages Team, Team manages Ops and the operator disables management on Studio
+- **THEN** Studio shows management as **Off** and Team and Ops retain their positions and independent polling states
+- **AND** after Studio is removed, Team becomes a root and Ops remains under Team
+
+### Requirement: Explain each bot's status in the list
+
+Each bot row SHALL show its own operating status and any action needed in text. Ordinary polling and readiness to manage other bots MUST remain separately visible. An unavailable manager MUST NOT make a working child appear offline. **Ready** for ordinary polling MUST NOT imply that an agent, audience or delivery check passed.
+
+#### Scenario: Distinguish polling from management
+
+- **WHEN** an idle manager is ready to register bots and its child is polling normally
+- **THEN** the manager shows **Idle** for ordinary work and **Ready** for management, and the child shows **Ready** with **Polling**
+- **AND** if management fails, the manager shows the error and reason while the child retains its own status
+
+#### Scenario: Identify a bot that needs intervention
+
+- **WHEN** polling fails or a token needs recovery
+- **THEN** the affected row shows **Not ready** and the reason, including **Token recovery** when required
+- **AND** a reported user change shows **Review connections** on the registered bot even if token recovery is also required
+- **AND** the row continues to show the actual polling state, including **Idle** for paused connections and **Connecting** during startup
+
+### Requirement: Follow registration in the manager's branch
+
+The table SHALL show each live registration request as a distinct **Request** row under its manager with the requested username and current stage. Opening the row MUST resume that specific request. Only registered accounts SHALL have bot details, polling, management and agent information.
+
+#### Scenario: Review the correct request
+
+- **WHEN** two requests under the same manager are waiting for Telegram and one receives a match
+- **THEN** that row changes from **Waiting for Telegram** to **Review registration** while the other stays waiting
+- **AND** opening the matched row shows the observed bot and creator for explicit review without registering either request
+
+#### Scenario: Reconcile the list after reconnecting
+
+- **WHEN** the operator reconnects after one request was confirmed and another ended without registration
+- **THEN** the refreshed table replaces its request row with the single registered bot under its manager
+- **AND** cancelled, expired or invalidated requests disappear without creating bot rows
+- **AND** a request that cannot be read shows an unavailable state and a retry action while other rows remain usable
 
 ### Requirement: Choose a manager explicitly
 

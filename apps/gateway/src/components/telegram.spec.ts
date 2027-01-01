@@ -72,10 +72,20 @@ test.each([true, false])("Telegram deep link survives reload on mobile=%s", asyn
 });
 test("the bot list links to the bot by username and shows connected agent names", async () => {
   mount("list");
-  const row = await screen.findByRole("link", { name: /@test_bot.*Developer/ });
+  const table = within(await screen.findByRole("table", { name: "Telegram bots" }));
+  expect(table.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+    "Bot",
+    "Status",
+    "Polling",
+    "Management",
+    "Agents",
+  ]);
+  const row = table.getByRole("row", { name: /@test_bot.*Developer/ });
   expect(row.textContent).not.toContain(b.identity.id);
   expect(row.textContent).not.toContain(agentId);
-  expect(row.getAttribute("href")).toBe("#/gateways/telegram/" + id);
+  expect(within(row).getByRole("link", { name: "@test_bot" }).getAttribute("href")).toBe(
+    "#/gateways/telegram/" + id,
+  );
 });
 test("bot tabs separate settings from connected agents across links, history and reload", async () => {
   const href = "#/gateways/telegram/" + id;
@@ -363,11 +373,11 @@ test.each(["cancel", "expired", "stale"])(
       [agent],
       [{ ...ready, revision: cause === "stale" ? 2 : 1, requestIds: [waiting.requestId] }],
     );
-    vi.spyOn(client, "getManagedRequest").mockResolvedValue(
-      cause === "expired" ? { ...waiting, state: "expired" } : matched,
-    );
+    vi.spyOn(client, "getManagedRequest")
+      .mockResolvedValueOnce(matched)
+      .mockResolvedValue(cause === "expired" ? { ...waiting, state: "expired" } : matched);
     const cancel = vi.spyOn(client, "cancelManagedRequest").mockResolvedValue();
-    fireEvent.click(await screen.findByRole("button", { name: /Review request/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Open request for @child_bot/ }));
     if (cause === "expired") await screen.findByText(/Registration expired/);
     else if (cause === "stale")
       expect((await screen.findByText("Register bot")).hasAttribute("disabled")).toBe(true);
@@ -423,5 +433,220 @@ test.each(["off", "uncertain", "ready"])(
     click("Confirm");
     await waitFor(() => expect(recover).toHaveBeenCalledExactlyOnceWith(child.botId, 1, 1));
     expect(rotate).toHaveBeenCalledTimes(state === "ready" ? 1 : 0);
+  },
+);
+
+test("discloses a manager's children independently from its account link across refreshes", async () => {
+  mount("list", [agent], [linked, ready], [child, b]);
+  const toggle = await screen.findByRole("button", { name: "Collapse @test_bot" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual([
+    "@test_bot",
+    "@child_bot",
+  ]);
+  expect(screen.getByText("Managed by @test_bot")).toBeTruthy();
+  toggle.focus();
+  fireEvent.keyDown(toggle, { key: "ArrowLeft" });
+  expect(screen.queryByText("@child_bot")).toBeNull();
+  vi.mocked(client.listBots).mockResolvedValue({
+    bots: [b, { ...child, identity: { ...child.identity, usernames: ["updated_bot"] } }],
+  });
+  await act(async () => {
+    fireEvent.focus(window);
+  });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("@updated_bot")).toBeNull();
+  fireEvent.keyDown(toggle, { key: "ArrowRight" });
+  expect(screen.getByText("@updated_bot").getAttribute("href")).toBe(
+    "#/gateways/telegram/" + child.botId,
+  );
+  expect(location.hash).toBe("");
+  expect(document.activeElement).toBe(toggle);
+});
+
+test("keeps manual registration available with no bots", async () => {
+  mount("list", [], [], []);
+  await screen.findByText("No Telegram bots yet");
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByRole("button", { name: "Create managed bot" }).hasAttribute("disabled")).toBe(
+    true,
+  );
+  click("Add bot");
+  expect(screen.getByLabelText("Bot token")).toBeTruthy();
+});
+
+test.each(["failure", "missing link"])(
+  "keeps accounts reachable during management %s and reunites the branch on retry",
+  async (failure) => {
+    mockAccounts([agent], [ready, linked], [b, child]);
+    const read = vi.mocked(client.getBotManagement);
+    if (failure === "failure") read.mockRejectedValueOnce(Error());
+    else read.mockResolvedValueOnce({ accounts: [linked] });
+    render(createElement(Telegram));
+    await screen.findByText("Retry");
+    expect(screen.getByRole("link", { name: "@child_bot" })).toBeTruthy();
+    expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
+    click("Retry");
+    await screen.findByRole("button", { name: "Collapse @test_bot" });
+    expect(screen.queryByText("Unavailable")).toBeNull();
+  },
+);
+
+function botRow(username: string) {
+  return within(screen.getByRole("link", { name: "@" + username }).closest("tr")!);
+}
+
+test("separates management health from ordinary polling without running readiness checks", async () => {
+  const check = vi.spyOn(client, "checkBot");
+  mount("list", [agent], [ready, linked], [b, { ...child, status: "polling" }]);
+  await screen.findByText("@child_bot");
+  const manager = botRow("test_bot");
+  expect(manager.getByText("Idle")).toBeTruthy();
+  expect(manager.getByText("ready")).toBeTruthy();
+  expect(botRow("child_bot").getByText("Ready")).toBeTruthy();
+  vi.mocked(client.getBotManagement).mockResolvedValue({
+    accounts: [{ ...ready, status: "error", diagnostic: "Check manager token." }, linked],
+  });
+  fireEvent.focus(window);
+  await manager.findByText("Check manager token.");
+  expect(manager.getByText("error")).toBeTruthy();
+  expect(botRow("child_bot").getByText("Ready")).toBeTruthy();
+  expect(botRow("child_bot").getByText("polling")).toBeTruthy();
+  vi.mocked(client.getBotManagement).mockResolvedValue({ accounts: [off, linked] });
+  vi.mocked(client.listBots).mockResolvedValue({ bots: [b, { ...child, status: "connecting" }] });
+  fireEvent.focus(window);
+  await manager.findByText("off");
+  expect(botRow("child_bot").getByText("Connecting")).toBeTruthy();
+  expect(check).not.toHaveBeenCalled();
+});
+
+test("counts distinct hidden descendants and preserves overlapping reasons and polling state", async () => {
+  const grandchild = {
+    ...child,
+    botId: crypto.randomUUID(),
+    identity: { ...child.identity, usernames: ["ops_bot"] },
+  };
+  const team = { ...ready, botId: child.botId, managedBy: linked.managedBy };
+  const ops = {
+    ...off,
+    botId: grandchild.botId,
+    managedBy: { ...linked.managedBy, managerBotId: child.botId, userChanged: true },
+    recoveryRequired: true,
+  };
+  mount("list", [], [ready, team, ops], [b, child, grandchild]);
+  await screen.findByText("@ops_bot");
+  const row = botRow("ops_bot");
+  for (const label of ["Review connections", "Token recovery", "Not ready", "idle"])
+    expect(row.getByText(label)).toBeTruthy();
+  click("Collapse @child_bot");
+  expect(botRow("child_bot").getByText("1 needs attention")).toBeTruthy();
+  click("Collapse @test_bot");
+  expect(botRow("test_bot").getByText("1 needs attention")).toBeTruthy();
+  vi.mocked(client.listBots).mockResolvedValue({
+    bots: [b, { ...child, status: "error", diagnostic: "Stop the other reader." }, grandchild],
+  });
+  fireEvent.focus(window);
+  await screen.findByText("2 need attention");
+  click("Expand @test_bot");
+  expect(botRow("child_bot").getByText("Stop the other reader.")).toBeTruthy();
+  expect(botRow("child_bot").getByText("Not ready")).toBeTruthy();
+  expect(screen.queryByText("@ops_bot")).toBeNull();
+  vi.mocked(client.getBotManagement).mockResolvedValue({
+    accounts: [ready, team, { ...ops, recoveryRequired: false }],
+  });
+  fireEvent.focus(window);
+  click("Expand @child_bot");
+  await waitFor(() => expect(screen.queryByText("Token recovery")).toBeNull());
+  expect(botRow("ops_bot").getByText("Review connections")).toBeTruthy();
+  expect(botRow("ops_bot").queryByText("Idle")).toBeNull();
+});
+
+const otherRequest = { ...waiting, username: "other_bot", requestId: crypto.randomUUID() };
+const openManager = { ...ready, requestIds: [waiting.requestId, otherRequest.requestId] };
+
+test("updates a single pending request under a collapsed manager and resumes by identity", async () => {
+  const read = vi
+    .spyOn(client, "getManagedRequest")
+    .mockImplementation(async (_, requestId) =>
+      requestId === waiting.requestId ? waiting : otherRequest,
+    );
+  const confirm = vi.spyOn(client, "confirmManagedRequest");
+  mount("list", [], [openManager], [b]);
+  await screen.findByText("@other_bot");
+  expect(screen.getAllByText("Waiting for Telegram")).toHaveLength(2);
+  expect(screen.queryByText(/Review request 1/)).toBeNull();
+  click("Collapse @test_bot");
+  expect(screen.queryByText(/needs attention/)).toBeNull();
+  read.mockImplementation(async (_, requestId) =>
+    requestId === waiting.requestId ? matched : otherRequest,
+  );
+  vi.mocked(client.getBotManagement).mockResolvedValue({ accounts: [openManager] });
+  fireEvent(window, new Event("online"));
+  await screen.findByText("1 needs attention");
+  click("Expand @test_bot");
+  expect(screen.getByText("Review registration")).toBeTruthy();
+  expect(screen.getByText("Waiting for Telegram")).toBeTruthy();
+  click("Open request for @child_bot under @test_bot");
+  await screen.findByText("Register bot");
+  expect(screen.getByRole("dialog").textContent).toContain("Alex");
+  expect(read).toHaveBeenLastCalledWith(id, waiting.requestId);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+test("retries an unavailable request independently and ignores superseded reads", async () => {
+  let finish!: (value: typeof waiting) => void;
+  const delayed = new Promise<typeof waiting>((resolve) => {
+    finish = resolve;
+  });
+  const read = vi
+    .spyOn(client, "getManagedRequest")
+    .mockReturnValueOnce(delayed)
+    .mockResolvedValueOnce(otherRequest)
+    .mockRejectedValueOnce(Error())
+    .mockResolvedValueOnce(otherRequest)
+    .mockImplementation(async (_, requestId) =>
+      requestId === waiting.requestId ? matched : otherRequest,
+    );
+  mount("list", [], [openManager], [b]);
+  await screen.findByText("@other_bot");
+  expect(screen.getByText("Loading request…")).toBeTruthy();
+  vi.mocked(client.getBotManagement).mockResolvedValue({ accounts: [openManager] });
+  fireEvent.focus(window);
+  await screen.findByText("Unavailable");
+  expect(screen.getByText("@other_bot")).toBeTruthy();
+  click("Retry");
+  await screen.findByText("Review registration");
+  await act(async () => finish(waiting));
+  expect(screen.getByText("Review registration")).toBeTruthy();
+  expect(read).toHaveBeenCalledWith(id, otherRequest.requestId);
+});
+
+test.each(["cancelled", "expired", "invalidated"] as const)(
+  "removes a %s request and reconciles a concurrent confirmation once",
+  async (state) => {
+    const read = vi
+      .spyOn(client, "getManagedRequest")
+      .mockImplementation(async (_, requestId) =>
+        requestId === waiting.requestId ? matched : otherRequest,
+      );
+    mount("list", [], [openManager], [b]);
+    await screen.findByText("Review registration");
+    read.mockImplementation(async (_, requestId) =>
+      requestId === waiting.requestId
+        ? { ...waiting, state: "confirmed", registeredBotId: child.botId }
+        : { ...otherRequest, state },
+    );
+    vi.mocked(client.getBotManagement)
+      .mockResolvedValueOnce({ accounts: [openManager] })
+      .mockResolvedValue({ accounts: [ready, linked] });
+    vi.mocked(client.listBots)
+      .mockResolvedValueOnce({ bots: [b] })
+      .mockResolvedValue({ bots: [b, child] });
+    fireEvent(window, new Event("online"));
+    await screen.findByRole("link", { name: "@child_bot" });
+    expect(screen.queryByText("@other_bot")).toBeNull();
+    expect(screen.getAllByText("@child_bot")).toHaveLength(1);
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+    expect(screen.getByText("Managed by @test_bot")).toBeTruthy();
   },
 );

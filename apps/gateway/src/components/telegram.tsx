@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
   Bot,
@@ -11,8 +11,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { client, ManagementError } from "../client";
+import { managementTones, pollingTones } from "./telegram-tree";
+import { TelegramBotTable } from "./telegram-bot-table";
 import { agentLabels } from "./telegram-labels";
-import { ManagedRegistration } from "./managed-registration";
+import { useManagedRegistration } from "./managed-registration";
 import { ChangedUser, ManagedCredentials } from "./managed-credentials";
 import { DetailNavigation } from "./detail-navigation";
 import { agentLink, telegramBotLink } from "../navigation";
@@ -35,12 +37,6 @@ import {
 } from "@agent-gateway/ui-kit";
 
 const href = "#/gateways/telegram";
-const botStatus = {
-  idle: { tone: "neutral", dot: "bg-slate-400" },
-  connecting: { tone: "warning", dot: "bg-amber-500" },
-  polling: { tone: "success", dot: "bg-emerald-500" },
-  error: { tone: "danger", dot: "bg-destructive" },
-} as const;
 
 type BotAction =
   | "Replace token"
@@ -75,13 +71,32 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
     agents.data?.agents ?? [],
     data?.bots.flatMap((b) => b.connectedAgentIds) ?? [],
   );
-  useEffect(() => {
-    const timer = setInterval(() => {
-      void reload();
-      void refreshManagement();
-    }, 10000);
-    return () => clearInterval(timer);
+  const refresh = useCallback(async () => {
+    await Promise.all([reload(), refreshManagement()]);
   }, [reload, refreshManagement]);
+  const { reload: reloadAgents } = agents;
+  useEffect(() => {
+    function reconnect() {
+      void refresh();
+      void reloadAgents();
+    }
+    const timer = setInterval(refresh, 10000);
+    window.addEventListener("online", reconnect);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", reconnect);
+    };
+  }, [refresh, reloadAgents]);
+  const registration = useManagedRegistration({
+    bots: data?.bots ?? [],
+    accounts,
+    refresh,
+    registered: async (child) => {
+      const origin = location.hash;
+      await refresh();
+      if (location.hash === origin) location.hash = telegramBotLink(child);
+    },
+  });
   const credentials = modal === "Add bot" || modal === "Replace token";
   const canApply =
     !pending && (credentials ? !!token : !!entry && entry.revision === dialog?.bot?.revision);
@@ -114,7 +129,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
           );
       }
       close();
-      await Promise.all([reload(), refreshManagement()]);
+      await refresh();
       if (location.hash === origin)
         location.hash =
           returnAgentId && modal === "Add bot"
@@ -123,8 +138,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
               ? telegramBotLink(next)
               : href;
     } catch (e) {
-      void refreshManagement();
-      void reload();
+      void refresh();
       setError(
         e instanceof ManagementError
           ? e.message
@@ -176,23 +190,15 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
               </p>
             </div>
             <div className="flex min-w-0 flex-wrap gap-2">
-              <ManagedRegistration
-                bots={data.bots}
-                accounts={accounts}
-                refresh={refreshManagement}
-                registered={async (child) => {
-                  const origin = location.hash;
-                  await Promise.all([reload(), refreshManagement()]);
-                  if (location.hash === origin) location.hash = telegramBotLink(child);
-                }}
-              />
+              {registration.create}
+              {registration.dialog}
               <Button onClick={() => show("Add bot")}>
                 <Plus />
                 Add bot
               </Button>
             </div>
           </div>
-          {!accounts.some((a) => a.status === "ready") && (
+          {management.data && !accounts.some((a) => a.managerMode || a.diagnostic) && (
             <p className="text-muted-foreground">
               To create a managed bot, add a bot by token and enable Bot Management Mode on its
               account.
@@ -208,49 +214,14 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
               tab.
             </EmptyState>
           ) : (
-            <div className="divide-y overflow-hidden rounded-xl border shadow-xs">
-              {data.bots.map((b) => (
-                <a
-                  href={telegramBotLink(b.botId)}
-                  key={b.botId}
-                  className="flex items-center gap-4 p-5 hover:bg-muted"
-                >
-                  <span className="rounded-xl bg-secondary p-3 text-primary">
-                    <Send size={20} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <strong className="block truncate">@{b.identity.usernames[0]}</strong>
-                    <p className="truncate text-muted-foreground">
-                      {b.connectedAgentIds.length
-                        ? b.connectedAgentIds.map((id) => names.get(id)).join(", ")
-                        : "No connected agents"}
-                    </p>
-                    {b.diagnostic && <p className="text-amber-800">{b.diagnostic}</p>}
-                    {accounts
-                      .filter((a) => a.botId === b.botId)
-                      .map((a) => (
-                        <div key={a.botId} className="text-xs text-muted-foreground">
-                          {(a.managerMode || a.diagnostic) && <p>Management · {a.status}</p>}
-                          {a.managedBy && (
-                            <p className="truncate">Managed by {label(a.managedBy.managerBotId)}</p>
-                          )}
-                          {a.managedBy?.userChanged && (
-                            <p className="text-amber-800">User changed · Review connections</p>
-                          )}
-                          {a.recoveryRequired && (
-                            <p className="text-amber-800">Token recovery required</p>
-                          )}
-                        </div>
-                      ))}
-                  </div>
-                  <span className="inline-flex items-center gap-2 text-sm capitalize">
-                    <span className={"size-2 rounded-full " + botStatus[b.status].dot} />
-                    {b.status}
-                  </span>
-                  <ChevronRight size={17} />
-                </a>
-              ))}
-            </div>
+            <TelegramBotTable
+              bots={data.bots}
+              accounts={accounts}
+              names={names}
+              refresh={refresh}
+              resume={registration.resume}
+              hasSummary={!!management.data}
+            />
           )}
         </>
       ) : !bot ? (
@@ -266,7 +237,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
                 <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
                   @{bot.identity.usernames[0]}
                 </h1>
-                <Badge tone={botStatus[bot.status].tone} className="whitespace-nowrap capitalize">
+                <Badge tone={pollingTones[bot.status]} className="whitespace-nowrap capitalize">
                   {bot.status}
                 </Badge>
               </div>
@@ -352,13 +323,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
                     </a>
                   </p>
                 )}
-                <ManagedCredentials
-                  bot={bot}
-                  accounts={accounts}
-                  reload={async () => {
-                    await Promise.all([reload(), refreshManagement()]);
-                  }}
-                />
+                <ManagedCredentials bot={bot} accounts={accounts} reload={refresh} />
               </section>
               {entry && (
                 <ManagementMode
@@ -489,13 +454,6 @@ function ConnectedAgents({
     </section>
   );
 }
-
-const managementTones = {
-  off: "neutral",
-  connecting: "info",
-  ready: "success",
-  error: "danger",
-} as const;
 
 function ManagementMode({
   entry,
