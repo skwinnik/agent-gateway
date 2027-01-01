@@ -1,5 +1,5 @@
-import { Fragment, useState } from "react";
-import { ChevronDown, ChevronRight, CornerDownRight, Send } from "lucide-react";
+import { Fragment, useState, type ReactElement } from "react";
+import { ChevronDown, ChevronRight, CornerDownRight } from "lucide-react";
 import {
   Badge,
   Button,
@@ -9,6 +9,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Tooltip,
 } from "@agent-gateway/ui-kit";
 import type { BotAccount, BotManagement } from "../resources";
 import { telegramBotLink } from "../navigation";
@@ -43,30 +44,27 @@ const operatingStatus = {
   error: "Not ready",
 };
 
-function OperatingStatus({ bot, management }: BotBranch) {
-  const review = management?.managedBy?.userChanged;
-  const failed = bot.status === "error";
+function Diagnostic({ children, reason }: { children: ReactElement; reason?: string | null }) {
+  return reason ? <Tooltip content={reason}>{children}</Tooltip> : children;
+}
+
+function OperatingStatus({ bot, management, hidden }: BotBranch & { hidden: number }) {
+  const reason = bot.diagnostic || (bot.status === "error" ? "Polling failed." : null);
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-      {failed ? (
-        <Badge variant="dot" tone="danger">
-          Not ready
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <Diagnostic reason={reason}>
+        <Badge variant="dot" className="whitespace-nowrap" tone={pollingTones[bot.status]}>
+          {operatingStatus[bot.status]}
         </Badge>
-      ) : (
-        !review && (
-          <Badge variant="dot" className="whitespace-nowrap" tone={pollingTones[bot.status]}>
-            {operatingStatus[bot.status]}
-          </Badge>
-        )
-      )}
-      {review && (
+      </Diagnostic>
+      {management?.managedBy?.userChanged && (
         <Badge variant="dot" tone="warning">
           Review connections
         </Badge>
       )}
-      {(bot.diagnostic || failed) && (
-        <span className="basis-full text-xs text-destructive">
-          {bot.diagnostic || "Polling failed"}
+      {hidden > 0 && (
+        <span className="text-xs font-medium text-amber-800" role="status">
+          {hidden} {hidden === 1 ? "needs" : "need"} attention
         </span>
       )}
     </div>
@@ -162,8 +160,8 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
     const expanded = !collapsed.has(bot.botId);
     const hidden = expanded ? 0 : hiddenAttention(node);
     const Icon = expanded ? ChevronDown : ChevronRight;
-    const issue = bot.status === "error" || bot.diagnostic || management?.managedBy?.userChanged;
-    const Leaf = parent ? CornerDownRight : Send;
+    const issue =
+      hidden > 0 || bot.status === "error" || bot.diagnostic || management?.managedBy?.userChanged;
     return (
       <Fragment key={bot.botId}>
         <TableRow className={rowClass}>
@@ -186,7 +184,12 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
                   <Icon />
                 </Button>
               ) : (
-                <Leaf className="mx-1.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                parent && (
+                  <CornerDownRight
+                    className="mx-1.5 size-4 shrink-0 text-muted-foreground"
+                    aria-hidden
+                  />
+                )
               )}
               <a
                 className="min-w-0 font-medium hover:text-primary hover:underline"
@@ -196,18 +199,13 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
               </a>
               {parent && <span className="sr-only">Managed by {parent}</span>}
             </div>
-            {hidden > 0 && (
-              <div className="ml-9 text-xs font-medium text-amber-800" role="status">
-                {hidden} {hidden === 1 ? "needs" : "need"} attention
-              </div>
-            )}
           </TableCell>
           <TableCell
             className={
               issue ? "@max-3xl:col-span-3" : "@max-3xl:justify-self-end @max-3xl:self-center"
             }
           >
-            <OperatingStatus {...node} />
+            <OperatingStatus {...node} hidden={hidden} />
           </TableCell>
           <TableCell>
             <span className={mobileLabel}>Polling</span>
@@ -218,18 +216,17 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
             {unresolved || !management ? (
               "Unavailable"
             ) : management.managerMode || children.length || management.diagnostic ? (
-              <Badge
-                variant="dot"
-                tone={managementTones[management.status]}
-                className="whitespace-nowrap capitalize"
-              >
-                {management.status}
-              </Badge>
+              <Diagnostic reason={management.diagnostic}>
+                <Badge
+                  variant="dot"
+                  tone={managementTones[management.status]}
+                  className="whitespace-nowrap capitalize"
+                >
+                  {management.status}
+                </Badge>
+              </Diagnostic>
             ) : (
               "—"
-            )}
-            {management?.diagnostic && (
-              <p className="mt-1 text-xs text-destructive">{management.diagnostic}</p>
             )}
           </TableCell>
           <TableCell>

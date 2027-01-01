@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Cable, ChevronDown, Plus, Send } from "lucide-react";
 import {
   Alert,
-  Badge,
+  Switch,
   Button,
   DropdownMenu,
   DropdownMenuContent,
@@ -71,9 +71,8 @@ export function AgentIntegrations({ agent, connections, selected, refresh, faile
     );
   const missing = selected && !connections.some((c) => c.botId === selected);
   return (
-    <section aria-label="Integrations" className="grid min-w-0 max-w-5xl grid-cols-1 gap-2">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
-        <h2 className="font-medium">Integrations</h2>
+    <section aria-label="Integrations" className="grid min-w-0 grid-cols-1 gap-2">
+      <div className="flex min-h-9 flex-wrap items-center justify-end gap-2">
         {bots.data && (
           <ConnectBot
             agent={agent}
@@ -150,7 +149,15 @@ export function ConnectionCard({
   reading = false,
   report,
 }: CardProps) {
-  const [action, show] = useState<{ operation: Operation; pair: ConnectionRecord }>();
+  const [action, show] = useState<{
+    operation: Operation;
+    pair: ConnectionRecord;
+    trigger: Element | null;
+  }>();
+  const account = accounts?.find((a) => a.botId === bot.botId);
+  function review(operation: Operation) {
+    show({ operation, pair: c, trigger: document.activeElement });
+  }
   const { groups, private: direct } = c.settings;
   return (
     <article className="grid min-w-0 grid-cols-1 gap-2.5 border-t py-3">
@@ -169,9 +176,12 @@ export function ConnectionCard({
             <span className="text-xs text-muted-foreground">Bot {bot.status}</span>
           </div>
         </div>
-        <Badge variant="dot" tone={c.enabled ? "success" : "neutral"}>
-          {c.enabled ? "Enabled" : "Disabled"}
-        </Badge>
+        <Switch
+          label={`Connection to @${bot.identity.usernames[0]}`}
+          checked={c.enabled}
+          disabled={!!action || (!c.enabled && !agent?.available)}
+          onCheckedChange={(enabled) => review(enabled ? "Enable" : "Disable")}
+        />
       </div>
       {bot.diagnostic && <Alert tone="warning">{bot.diagnostic}</Alert>}
       {bots && report && (
@@ -209,21 +219,11 @@ export function ConnectionCard({
               {open ? "Close settings" : "Settings"}
             </a>
           )}
-          {(c.enabled || agent) && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!c.enabled && !agent?.available}
-              onClick={() => show({ operation: c.enabled ? "Disable" : "Enable", pair: c })}
-            >
-              {c.enabled ? "Disable" : "Enable"}
-            </Button>
-          )}
           <Button
             size="sm"
             variant="ghost"
             className="text-destructive"
-            onClick={() => show({ operation: "Disconnect", pair: c })}
+            onClick={() => review("Disconnect")}
           >
             Disconnect
           </Button>
@@ -234,7 +234,14 @@ export function ConnectionCard({
               close={() => show(undefined)}
               reload={reload}
               deleted={!agent}
-              account={accounts?.find((a) => a.botId === bot.botId)}
+              account={account}
+              stale={
+                action.pair.revision !== c.revision ||
+                action.pair.revision !== bot.revision ||
+                (account !== undefined && account.revision !== c.revision) ||
+                action.pair.enabled !== c.enabled ||
+                (action.operation === "Enable" && !agent?.available)
+              }
             />
           )}
         </div>
@@ -404,6 +411,8 @@ function ConnectBot({
   );
 }
 function ConnectionDialog({
+  trigger,
+  stale,
   account,
   operation,
   pair,
@@ -413,6 +422,8 @@ function ConnectionDialog({
   deleted,
 }: {
   operation: Operation;
+  trigger: Element | null;
+  stale: boolean;
   account?: BotManagement;
   pair: ConnectionRecord;
   bot: BotAccount;
@@ -462,15 +473,15 @@ function ConnectionDialog({
     }, [operation, agentId, botId, revision, pair, bot.connectedAgentIds]),
   );
   async function confirm() {
-    if (!preview.data || pending || error) return;
+    if (!preview.data || pending || error || stale) return;
     const origin = location.hash;
     setPending(true);
     try {
       if (operation === "Disconnect") await client.deleteConnection(agentId, botId, revision);
       else
         await client.editConnection(agentId, botId, { revision, enabled: operation === "Enable" });
-      close();
       await reload();
+      close();
       if (operation === "Disconnect" && location.hash === origin)
         location.hash = deleted ? telegramBotLink(botId, "agents") : agentLink(agentId);
     } catch (e) {
@@ -487,7 +498,12 @@ function ConnectionDialog({
         if (!v && !pending) close();
       }}
     >
-      <DialogContent showCloseButton={!pending}>
+      <DialogContent
+        showCloseButton={!pending}
+        onCloseAutoFocus={() => {
+          if (trigger instanceof HTMLElement) trigger.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{operation} connection</DialogTitle>
           <DialogDescription className="wrap-anywhere">
@@ -500,7 +516,11 @@ function ConnectionDialog({
           </DialogDescription>
         </DialogHeader>
         {operation === "Enable" && <ChangedUser account={preview.data?.current ?? account} />}
-        {preview.failed ? (
+        {stale && !pending ? (
+          <Alert tone="warning">
+            This connection changed. Cancel and review the current settings.
+          </Alert>
+        ) : preview.failed ? (
           <LoadFailure>Could not verify the current assignments. Cancel and reload.</LoadFailure>
         ) : !preview.data ? (
           <p role="status">Checking assignments…</p>
@@ -519,7 +539,7 @@ function ConnectionDialog({
           </Button>
           <Button
             variant={operation === "Disconnect" ? "destructive" : "default"}
-            disabled={pending || !preview.data || !!error}
+            disabled={pending || stale || !preview.data || !!error}
             onClick={confirm}
           >
             Confirm

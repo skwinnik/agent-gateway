@@ -7,10 +7,40 @@ import {
   Radio,
   SearchInput,
   SegmentedControl,
+  Switch,
   Textarea,
 } from "@agent-gateway/ui-kit";
 
 export default { title: "UI Kit/Fields" };
+
+function ExampleSwitch({
+  label,
+  initial,
+  disabled,
+}: {
+  label: string;
+  initial: boolean;
+  disabled?: boolean;
+}) {
+  const [checked, setChecked] = useState(initial);
+  return (
+    <div className="flex items-center gap-3">
+      <Switch label={label} checked={checked} disabled={disabled} onCheckedChange={setChecked} />
+      {label}
+    </div>
+  );
+}
+
+export const Switches = {
+  render: () => (
+    <div className="grid gap-3 text-sm">
+      <ExampleSwitch label="Notifications" initial={false} />
+      <ExampleSwitch label="Daily summary" initial />
+      <ExampleSwitch label="Disabled" initial={false} disabled />
+      <ExampleSwitch label="Pending confirmation" initial disabled />
+    </div>
+  ),
+};
 
 export const TextInput = {
   render: () => (

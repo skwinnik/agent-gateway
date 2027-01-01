@@ -31,14 +31,49 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   );
 }
 
-function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
+const independentTarget =
+  'a, button, input, select, textarea, label, summary, [tabindex], [contenteditable], [aria-disabled], [role="button"], [role="link"], [role="switch"], [role="checkbox"]';
+
+function TableRow({
+  primaryAction,
+  className,
+  onClick,
+  ...props
+}: React.ComponentProps<"tr"> & { primaryAction?: boolean }) {
   return (
     <tr
       data-slot="table-row"
       className={cn(
         "border-b transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
+        // Disabled buttons must still intercept hits above a clickable row.
+        primaryAction &&
+          "cursor-pointer has-[:focus-visible]:bg-muted/50 [&_button:disabled]:pointer-events-auto [&_button:disabled]:cursor-not-allowed",
         className,
       )}
+      onClick={
+        primaryAction
+          ? (event) => {
+              onClick?.(event);
+              const { target, currentTarget: row } = event;
+              if (
+                event.defaultPrevented ||
+                event.button !== 0 ||
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                !(target instanceof Element) ||
+                !row.contains(target) ||
+                target.closest(independentTarget) ||
+                row.ownerDocument.getSelection()?.isCollapsed === false
+              )
+                return;
+              row
+                .querySelector<HTMLElement>("a[data-row-primary], button[data-row-primary]")
+                ?.click();
+            }
+          : onClick
+      }
       {...props}
     />
   );

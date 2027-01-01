@@ -4,20 +4,22 @@
 
 ### Requirement: Inspect bots by manager
 
-The **Gateways > Telegram** table SHALL show each registered bot once, with **Bot**, **Status**, **Polling**, **Management** and **Agents** columns. Standalone bots and managers with no parent belong at the top level. Each managed bot MUST appear under its immediate manager, including when it manages other bots. Branches SHALL start expanded and support keyboard operation at any depth.
+The **Gateways > Telegram** table SHALL show each registered bot once, with **Bot**, **Status**, **Polling**, **Management** and **Agents** columns. Standalone bots and managers with no parent belong at the top level. Each managed bot MUST appear under its immediate manager, including when it manages other bots. Branches SHALL start expanded and support keyboard operation at any depth. The **Status** column MUST carry any collapsed branch attention count.
 
 #### Scenario: Trace a nested manager
 
 - **WHEN** Studio manages Team, Team manages Ops and Support has no manager
 - **THEN** Studio and Support are the roots, Team appears under Studio and Ops appears under Team
 - **AND** each row shows the verified username linked to the account and its connected agent names or an empty state
+- **AND** usernames have no decorative Telegram icon and the hierarchy retains its disclosure arrows and indentation
 - **AND** expanding or collapsing a branch leaves the operator on the list and preserves the other branches across refreshes
 
 #### Scenario: Find issues inside a collapsed branch
 
 - **WHEN** a collapsed branch contains one bot with a polling failure and a connection review, plus one registration request awaiting review
-- **THEN** its manager shows two hidden rows needing attention, including those under nested managers
+- **THEN** its manager shows **2 need attention** in **Status** beside its own status, counting distinct hidden rows including those under nested managers
 - **AND** the count updates on refresh without changing the manager's own status or expanding the branch
+- **AND** expanding the branch removes that summary from the manager and the **Bot** cell never contains it
 
 #### Scenario: Disable and then remove a manager
 
@@ -27,25 +29,27 @@ The **Gateways > Telegram** table SHALL show each registered bot once, with **Bo
 
 ### Requirement: Explain each bot's status in the list
 
-Each bot row SHALL show its own operating status and any action needed in text. Ordinary polling and readiness to manage other bots MUST remain separately visible. An unavailable manager MUST NOT make a working child appear offline. **Ready** for ordinary polling MUST NOT imply that an agent, audience or delivery check passed.
+Each bot row SHALL show text badges for its own operating status and separate review states. The corresponding badge tooltips MUST contain diagnostic explanations and next steps in place of inline descriptions. Ordinary polling and readiness to manage other bots MUST remain separately visible. An unavailable manager MUST NOT make a working child appear offline. **Ready** for ordinary polling MUST NOT imply that an agent, audience or delivery check passed.
 
 #### Scenario: Distinguish polling from management
 
 - **WHEN** an idle manager is ready to register bots and its child is polling normally
 - **THEN** the manager shows **Idle** for ordinary work and **Ready** for management, and the child shows **Ready** with **Polling**
-- **AND** if management fails, the manager shows the error and reason while the child retains its own status
+- **AND** if management fails, the **Management** cell shows **Error** and its tooltip gives the reason while the child retains its own status
 
 #### Scenario: Identify a bot that needs intervention
 
 - **WHEN** polling fails, including when a rejected credential cannot be synchronized
-- **THEN** the affected row shows **Not ready** and explains the problem without directing the operator to **Recover token**
+- **THEN** the affected row shows **Not ready** and its tooltip explains the problem without directing the operator to **Recover token**
 - **AND** a reported user change still shows **Review connections** on the registered bot
 - **AND** the row continues to show the actual polling state, including **Idle** for paused connections and **Connecting** during startup
 
 #### Scenario: Inspect overlapping diagnostics
 
 - **WHEN** a managed bot has a polling diagnostic and requires connection review
-- **THEN** the operator can inspect the diagnostic while **Review connections** remains visible
+- **THEN** the **Not ready** tooltip explains the diagnostic while **Review connections** remains visible
+- **AND** hover, keyboard focus or a tap on a diagnostic badge reveals the associated details without navigating or changing any bot
+- **AND** closing the tooltip leaves the status, polling state and branch unchanged
 - **AND** the row contributes once to hidden attention counts and successful synchronization cannot dismiss a connection review
 - **AND** no **Token recovery** badge, hint or count remains and an unconfirmed rotation alone does not make a working bot appear offline
 

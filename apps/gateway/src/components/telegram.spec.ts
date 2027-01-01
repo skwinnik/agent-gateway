@@ -6,6 +6,7 @@ import { client, ManagementError } from "../client";
 import type { Agent, BotAccount, BotManagement } from "../resources";
 import { Telegram } from "./telegram";
 import { AppSidebar } from "./app-sidebar";
+import { daemonFixtures } from "../catalog/fixtures";
 import { Dashboard } from "../dashboard";
 
 afterEach(() => {
@@ -111,10 +112,11 @@ test("bot tabs separate settings from connected agents across links, history and
   const remove = screen.getByRole("button", { name: "Remove bot" });
   expect(remove.closest("header")).toBeTruthy();
   expect(remove.getAttribute("title")).toBe("Remove bot");
-  const actions = ["Change", "Enable management", "Check readiness"];
+  const actions = ["Change", "Check readiness"];
+  expect(screen.getByRole("switch", { name: "Bot Management Mode", checked: false })).toBeTruthy();
   for (const name of actions) expect(screen.getByRole("button", { name })).toBeTruthy();
   fireEvent.click(agents);
-  await screen.findByText("Connected agents");
+  await screen.findByRole("region", { name: "Connected agents" });
   expect(tabs.getByRole("link", { name: "Agents", current: "page" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "@test_bot" })).toBeTruthy();
   for (const name of actions) expect(screen.queryByRole("button", { name })).toBeNull();
@@ -130,7 +132,7 @@ test("bot tabs separate settings from connected agents across links, history and
   await screen.findByText("Bot readiness");
   expect(screen.queryByText("Connected agents")).toBeNull();
   act(() => history.forward());
-  await screen.findByText("Connected agents");
+  await screen.findByRole("region", { name: "Connected agents" });
   const trail = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
   expect(screen.getAllByRole("heading", { level: 1 })).toEqual([
     trail.getByRole("heading", { name: "Bot details" }),
@@ -150,11 +152,46 @@ test("keeps Configure usable when the agent list fails and allows retry on Agent
   click("Retry");
   await screen.findByText("Developer");
 });
+async function openMenu() {
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Add bot" }), { key: "Enter" });
+  return within(await screen.findByRole("menu"));
+}
+async function chooseRegistration(name: string) {
+  const menu = await openMenu();
+  fireEvent.click(menu.getByRole("menuitem", { name }));
+  await screen.findByRole("dialog");
+}
+test("a failed management read leaves token registration available", async () => {
+  mockAccounts();
+  vi.mocked(client.getBotManagement).mockRejectedValue(Error());
+  render(createElement(Telegram));
+  await screen.findByText(/Could not load bot management/);
+  const menu = await openMenu();
+  const managed = menu.getByRole("menuitem", {
+    name: "Create managed bot",
+    description: /unavailable/,
+  });
+  expect(managed.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(menu.getByRole("menuitem", { name: "Add by token" }));
+  expect(await screen.findByLabelText("Bot token")).toBeTruthy();
+});
+
+test("direct token registration returns to the originating agent without connecting", async () => {
+  mockAccounts();
+  const connect = vi.spyOn(client, "createConnection");
+  vi.spyOn(client, "createBot").mockResolvedValue(b);
+  render(createElement(Telegram, { returnAgentId: agentId }));
+  await screen.findByLabelText("Bot token");
+  change("Bot token", "100:test");
+  click("Verify and add");
+  await waitFor(() => expect(location.hash).toBe("#/agents/" + agentId));
+  expect(connect).not.toHaveBeenCalled();
+});
 test("creates a bot without any agents", async () => {
   mount("list", []);
   const create = vi.spyOn(client, "createBot").mockResolvedValue({ ...b, connectedAgentIds: [] });
   await screen.findByText("@test_bot");
-  click("Add bot");
+  await chooseRegistration("Add by token");
   expect(screen.queryByRole("combobox")).toBeNull();
   change("Bot token", "100:private");
   click("Verify and add");
@@ -166,7 +203,7 @@ test("clears credentials on rejected creation and rotation and confirms removal"
     .mockRejectedValue(new ManagementError("telegram_bot_exists", "Already added"));
   const ui = mount("list");
   await screen.findByText("@test_bot");
-  click("Add bot");
+  await chooseRegistration("Add by token");
   change("Bot token", "100:private");
   click("Verify and add");
   await screen.findByText("Already added");
@@ -193,7 +230,7 @@ test("shows polling health without account activation or assignment previews", a
   const idle = await screen.findByText("idle");
   expect(idle.closest("header")).toBeTruthy();
   expect(idle.classList.contains("whitespace-nowrap")).toBe(true);
-  expect(screen.getByText(/Integrations tab to enable/)).toBeTruthy();
+  expect(screen.queryByText(/Integrations tab to enable/)).toBeNull();
   expect(screen.queryByRole("button", { name: /^(enable|disable)$/i })).toBeNull();
   for (const status of ["connecting", "polling", "error"] as const) {
     vi.mocked(client.listBots).mockResolvedValue({
@@ -239,6 +276,7 @@ test("links to both agent cards without any connection controls", async () => {
   for (const a of [agent, other]) {
     const link = await screen.findByRole("link", { name: a.name });
     expect(link.getAttribute("href")).toBe("#/agents/" + a.agentId + "?bot=" + id);
+    expect(link.querySelector("button")).toBeNull();
   }
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(
@@ -246,11 +284,65 @@ test("links to both agent cards without any connection controls", async () => {
   ).toBeNull();
   expect(screen.queryByText("Private chats")).toBeNull();
 });
+test("connected agents follow daemon readiness and route duplicate names to their own pair", async () => {
+  const { online } = daemonFixtures();
+  const first = { ...agent, daemonId: online.daemonId };
+  const second: Agent = {
+    ...first,
+    agentId: crypto.randomUUID(),
+    available: false,
+    unavailableReason: "runtime_deleted",
+  };
+  mockAccounts(
+    [first, second],
+    [off],
+    [{ ...b, connectedAgentIds: [first.agentId, second.agentId] }],
+  );
+  const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  history.replaceState(null, "", "/#/gateways/telegram/" + id + "?tab=agents");
+  render(createElement(Dashboard));
+  const snapshot = watch.mock.calls[0][0];
+  act(() => snapshot([online]));
+  const panel = within(await screen.findByRole("region", { name: "Connected agents" }));
+  expect(panel.queryByRole("heading")).toBeNull();
+  expect(panel.queryByRole("switch")).toBeNull();
+  expect(panel.queryByText(/Open an agent/)).toBeNull();
+  const link = panel.getByRole("link", { name: "Developer (1)" });
+  expect(link.getAttribute("href")).toBe("#/agents/" + agentId + "?bot=" + id);
+  expect(link.querySelectorAll("svg")).toHaveLength(1);
+  expect(panel.getByText("Ready")).toBeTruthy();
+  expect(panel.queryByRole("button", { name: "Ready" })).toBeNull();
+  const lost = panel.getByRole("link", { name: "Developer (2)" });
+  expect(lost.getAttribute("href")).toBe("#/agents/" + second.agentId + "?bot=" + id);
+  const error = panel.getByRole("button", { name: "Error" });
+  expect(error.closest("a")).toBeNull();
+  fireEvent.click(error);
+  const hint = await screen.findByRole("tooltip");
+  expect(hint.textContent).toContain("The runtime was removed");
+  expect(hint.textContent).toContain("Configuration → Edit → Rebind");
+  fireEvent.keyDown(error, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  expect(location.hash).toBe("#/gateways/telegram/" + id + "?tab=agents");
+  act(() => snapshot([{ ...online, state: "offline" }]));
+  const offline = await panel.findByRole("button", { name: "Not ready" });
+  expect(offline.closest("a")).toBeNull();
+  fireEvent.focus(offline);
+  const offlineHint = await screen.findByRole("tooltip");
+  expect(offlineHint.textContent).toContain("The daemon is offline");
+  expect(offlineHint.textContent).toContain("Reconnect");
+  expect(panel.getByText("Error")).toBeTruthy();
+  act(() => snapshot([online]));
+  await panel.findByText("Ready");
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(panel.getByRole("link", { name: "Developer (1)" })).toBe(link);
+});
+
 test("links to agent setup from the empty Agents tab", async () => {
   mount("agents", [], [off], [{ ...b, connectedAgentIds: [] }]);
-  expect((await screen.findByRole("link", { name: "Choose an agent" })).getAttribute("href")).toBe(
-    "#/agents",
-  );
+  const choose = await screen.findByRole("link", { name: "Choose an agent" });
+  expect(choose.parentElement?.textContent).toBe("Choose an agent to connect to this bot.");
+  fireEvent.click(choose);
+  await waitFor(() => expect(location.hash).toBe("#/agents"));
 });
 test("accepts a same-account rotation from Configure", async () => {
   mount();
@@ -269,6 +361,9 @@ test("links to a retained connection without exposing the deleted agent ID", asy
   const link = await screen.findByRole("link", { name: /Deleted agent/ });
   expect(link.textContent).not.toContain(agentId);
   expect(link.getAttribute("href")).toBe("#/agents/" + agentId + "?bot=" + id);
+  expect(
+    within(screen.getByRole("region", { name: "Connected agents" })).queryByRole("button"),
+  ).toBeNull();
   expect(screen.queryByText("Disconnect")).toBeNull();
 });
 
@@ -285,24 +380,27 @@ const linked = {
 };
 test("offers manual setup and explicitly retries management while ordinary polling stays idle", async () => {
   const ui = mount("list");
-  await screen.findByText(/enable Bot Management Mode/);
+  await screen.findByText("@test_bot");
   ui.rerender(createElement(Telegram, { id }));
   const mode = vi
     .spyOn(client, "setManagementMode")
     .mockRejectedValueOnce(new ManagementError("telegram_unavailable", "Check connectivity."))
     .mockResolvedValue(ready);
-  click("Enable management");
+  const modeSwitch = screen.getByRole("switch", { name: "Bot Management Mode" });
+  fireEvent.click(modeSwitch);
   expect(mode).not.toHaveBeenCalled();
   vi.mocked(client.getBotManagement).mockResolvedValue({
     accounts: [{ ...off, status: "error", diagnostic: "Verify the token." }],
   });
   click("Confirm");
   await screen.findByText("Check connectivity.");
+  expect(modeSwitch.getAttribute("aria-checked")).toBe("false");
   click("Cancel");
   click("Retry management");
   vi.mocked(client.getBotManagement).mockResolvedValue({ accounts: [ready] });
   click("Confirm");
   await screen.findByText("ready");
+  expect(modeSwitch.getAttribute("aria-checked")).toBe("true");
   expect(screen.getByRole("heading", { name: "Bot Management Mode" })).toBeTruthy();
   expect(screen.getByText("idle")).toBeTruthy();
   expect(mode).toHaveBeenLastCalledWith(id, 1, true);
@@ -310,12 +408,61 @@ test("offers manual setup and explicitly retries management while ordinary polli
 test("names the affected children before disabling or removing a manager", async () => {
   mount("configure", [agent], [ready, linked], [b, child]);
   await screen.findByText("@child_bot");
-  for (const action of ["Disable management", "Remove bot"]) {
-    click(action);
+  for (const trigger of [
+    screen.getByRole("switch"),
+    screen.getByRole("button", { name: "Remove bot" }),
+  ]) {
+    fireEvent.click(trigger);
     expect(screen.getByRole("dialog").textContent).toContain("@child_bot");
     click("Cancel");
   }
 });
+
+test.each([true, false])(
+  "reviews saved management mode %s and submits only the confirmed revision",
+  async (enabled) => {
+    const write = vi.spyOn(client, "setManagementMode").mockResolvedValue(enabled ? off : ready);
+    mount("configure", [agent], [enabled ? ready : off]);
+    const control = await screen.findByRole("switch", {
+      name: "Bot Management Mode",
+      checked: enabled,
+    });
+    expect(screen.queryByRole("button", { name: /^(Enable|Disable) management/ })).toBeNull();
+    expect(screen.queryByText("off")).toBeNull();
+    fireEvent.click(control);
+    expect(screen.getByRole("dialog").textContent).toContain(
+      enabled ? "Live requests will end" : "obtain and revoke",
+    );
+    expect(control.getAttribute("aria-checked")).toBe(String(enabled));
+    click("Cancel");
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(control);
+    vi.mocked(client.getBotManagement).mockResolvedValue({ accounts: [enabled ? off : ready] });
+    const confirm = screen.getByRole("button", { name: "Confirm" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await screen.findByRole("switch", { checked: !enabled });
+    expect(write).toHaveBeenCalledExactlyOnceWith(id, 1, !enabled);
+  },
+);
+test.each(["connecting", "error"] as const)(
+  "management stays on during %s and rejects stale review",
+  async (status) => {
+    const write = vi.spyOn(client, "setManagementMode");
+    mount("configure", [agent], [{ ...ready, status }]);
+    const control = await screen.findByRole("switch", { checked: true });
+    expect(screen.getByText(status)).toBeTruthy();
+    expect(screen.getByText("idle")).toBeTruthy();
+    fireEvent.click(control);
+    vi.mocked(client.listBots).mockResolvedValue({ bots: [{ ...b, revision: 2 }] });
+    fireEvent.focus(window);
+    await screen.findByText(/account changed or is unavailable/);
+    expect(screen.getByRole("button", { name: "Confirm" }).hasAttribute("disabled")).toBe(true);
+    click("Cancel");
+    expect(control.hasAttribute("disabled")).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+  },
+);
 
 const waiting: import("../resources").ManagedRequest = {
   botId: id,
@@ -350,7 +497,7 @@ test("creates a link through a chosen manager and reviews both observed identiti
   const read = vi.spyOn(client, "getManagedRequest").mockResolvedValue(waiting);
   const register = vi.spyOn(client, "confirmManagedRequest").mockRejectedValue(Error("lost"));
   await screen.findByText("@test_bot");
-  click("Create managed bot");
+  await chooseRegistration("Create managed bot");
   expect(screen.queryByLabelText("Bot token")).toBeNull();
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Manager" }), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: "@test_bot" }));
@@ -421,6 +568,7 @@ test.each(["off", "connecting", "error", "ready"] as const)(
     expect((await screen.findByText("Rotate token")).hasAttribute("disabled")).toBe(
       status !== "ready",
     );
+    expect(screen.getByRole("switch", { name: "Bot Management Mode", checked: true })).toBeTruthy();
     if (status !== "ready") expect(screen.getByText(/Restore the manager/)).toBeTruthy();
     expect(screen.queryByText(/^(Change|Recover token|Replace token)$/)).toBeNull();
     expect(screen.queryByLabelText("Bot token")).toBeNull();
@@ -456,15 +604,6 @@ test.each(["failed", "missing", "stale"])(
   },
 );
 
-test("keeps token registration available during a management outage", async () => {
-  mockAccounts();
-  vi.mocked(client.getBotManagement).mockRejectedValue(Error());
-  render(createElement(Telegram));
-  await screen.findByText("Retry");
-  click("Add bot");
-  expect(screen.getByLabelText("Bot token")).toBeTruthy();
-});
-
 test("discloses a manager's children independently from its account link across refreshes", async () => {
   mount("list", [agent], [linked, ready], [child, b]);
   const toggle = await screen.findByRole("button", { name: "Collapse @test_bot" });
@@ -497,10 +636,17 @@ test("keeps manual registration available with no bots", async () => {
   mount("list", [], [], []);
   await screen.findByText("No Telegram bots yet");
   expect(screen.queryByRole("table")).toBeNull();
-  expect(screen.getByRole("button", { name: "Create managed bot" }).hasAttribute("disabled")).toBe(
-    true,
-  );
-  click("Add bot");
+  expect(screen.queryByRole("button", { name: "Create managed bot" })).toBeNull();
+  expect(screen.queryByText(/Register bots and monitor|To create a managed bot/)).toBeNull();
+  const menu = await openMenu();
+  const managed = menu.getByRole("menuitem", {
+    name: "Create managed bot",
+    description: /ready manager/,
+  });
+  expect(managed.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(managed);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(menu.getByRole("menuitem", { name: "Add by token" }));
   expect(screen.getByLabelText("Bot token")).toBeTruthy();
 });
 
@@ -537,8 +683,11 @@ test("separates management health from ordinary polling without running readines
     accounts: [{ ...ready, status: "error", diagnostic: "Check manager token." }, linked],
   });
   fireEvent.focus(window);
-  await manager.findByText("Check manager token.");
-  expect(manager.getByText("error")).toBeTruthy();
+  const diagnostic = await manager.findByRole("button", { name: "error" });
+  expect(manager.queryByText("Check manager token.")).toBeNull();
+  fireEvent.focus(diagnostic);
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Check manager token.");
+  fireEvent.keyDown(diagnostic, { key: "Escape" });
   expect(botRow("child_bot").getByText("Ready")).toBeTruthy();
   expect(botRow("child_bot").getByText("polling")).toBeTruthy();
   vi.mocked(client.getBotManagement).mockResolvedValue({ accounts: [off, linked] });
@@ -565,8 +714,15 @@ test("counts distinct hidden descendants and preserves overlapping reasons and p
   mount("list", [], [ready, team, ops], [b, child, { ...grandchild, status: "error", diagnostic }]);
   await screen.findByText("@ops_bot");
   const row = botRow("ops_bot");
-  for (const label of ["Review connections", diagnostic, "Not ready", "error"])
+  for (const label of ["Review connections", "Not ready", "error"])
     expect(row.getByText(label)).toBeTruthy();
+  expect(row.queryByText(diagnostic)).toBeNull();
+  const badge = row.getByRole("button", { name: "Not ready" });
+  fireEvent.click(badge);
+  const hint = await screen.findByRole("tooltip");
+  expect(hint.textContent).toBe(diagnostic);
+  fireEvent.keyDown(badge, { key: "Escape" });
+  expect(location.hash).toBe("");
   click("Collapse @child_bot");
   expect(botRow("child_bot").getByText("1 needs attention")).toBeTruthy();
   click("Collapse @test_bot");
@@ -575,16 +731,24 @@ test("counts distinct hidden descendants and preserves overlapping reasons and p
     bots: [b, { ...child, status: "error", diagnostic: "Stop the other reader." }, grandchild],
   });
   fireEvent.focus(window);
-  await screen.findByText("2 need attention");
+  const count = await screen.findByText("2 need attention");
+  const cells = botRow("test_bot").getAllByRole("cell");
+  expect(cells[0].textContent).not.toContain("attention");
+  expect(cells[1].contains(count)).toBe(true);
+  expect(cells[1].textContent).toContain("Idle");
   click("Expand @test_bot");
-  expect(botRow("child_bot").getByText("Stop the other reader.")).toBeTruthy();
+  expect(screen.queryByText("2 need attention")).toBeNull();
+  fireEvent.click(botRow("child_bot").getByRole("button", { name: "Not ready" }));
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Stop the other reader.");
+  fireEvent.keyDown(document, { key: "Escape" });
   expect(botRow("child_bot").getByText("Not ready")).toBeTruthy();
   expect(screen.queryByText("@ops_bot")).toBeNull();
   click("Expand @child_bot");
   expect(botRow("ops_bot").getByText("idle")).toBeTruthy();
   expect(screen.queryByText("Token recovery")).toBeNull();
+  await waitFor(() => expect(botRow("ops_bot").queryByText("Not ready")).toBeNull());
   expect(botRow("ops_bot").getByText("Review connections")).toBeTruthy();
-  expect(botRow("ops_bot").queryByText("Idle")).toBeNull();
+  expect(botRow("ops_bot").getByText("Idle")).toBeTruthy();
 });
 
 const otherRequest = { ...waiting, username: "other_bot", requestId: crypto.randomUUID() };
@@ -694,6 +858,7 @@ test("confirms once, reports a lost response and requires a fresh rotation from 
   expect(dialog.textContent).toContain("@child_bot");
   expect(dialog.textContent).toContain("Other clients using it will lose access");
   click("Cancel");
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Rotate token")));
   expect(rotate).not.toHaveBeenCalled();
   click("Rotate token");
   const button = screen.getByText("Confirm");

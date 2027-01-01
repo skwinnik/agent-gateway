@@ -35,7 +35,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   history.replaceState(null, "", "/");
 });
-function configuration(a = agent) {
+function configuration(a = agent, daemons: Daemon[] = [host]) {
   vi.spyOn(client, "getAgent").mockResolvedValue(a);
   vi.spyOn(client, "listConnections").mockRejectedValue(Error());
   vi.spyOn(client, "runtimes").mockResolvedValue({
@@ -43,9 +43,39 @@ function configuration(a = agent) {
     runtimes: [{ runtimeId: "work", command: "test" }],
   });
   const edit = vi.spyOn(client, "editAgent").mockResolvedValue(agent);
-  render(createElement(AgentDetail, { agentId, configuration: true, daemons: [host] }));
+  render(createElement(AgentDetail, { agentId, configuration: true, daemons }));
   return edit;
 }
+async function expectBinding(daemon: string, runtime: string) {
+  const basics = within(screen.getByRole("region", { name: "Basics" }));
+  for (const [label, state] of [
+    ["Daemon", daemon],
+    ["Runtime", runtime],
+  ]) {
+    const dot = basics.getByRole("button", { name: label + " status" });
+    expect(basics.getByText(label).nextElementSibling?.contains(dot)).toBe(true);
+    expect(basics.queryByText(state)).toBeNull();
+    fireEvent.focus(dot);
+    expect((await screen.findByRole("tooltip")).textContent).toBe(state);
+    fireEvent.keyDown(dot, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  }
+  expect(client.runtimes).not.toHaveBeenCalled();
+}
+
+async function expectRepairHint(reason: string, instruction: string) {
+  const badge = await screen.findByRole("button", { name: "Error" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(reason, { exact: false })).toBeNull();
+  fireEvent.click(badge);
+  const hint = await screen.findByRole("tooltip");
+  expect(hint.textContent).toContain(reason);
+  expect(hint.textContent).toContain("Configuration → Edit → Rebind");
+  expect(hint.textContent).toContain(instruction);
+  fireEvent.keyDown(badge, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+}
+
 const click = (text: string) => fireEvent.click(screen.getByRole("button", { name: text }));
 test("keeps agent configuration, rename and New chat independent of Telegram failures", async () => {
   const edit = configuration();
@@ -54,6 +84,12 @@ test("keeps agent configuration, rename and New chat independent of Telegram fai
     .spyOn(client, "createConversation")
     .mockResolvedValue({ conversationId } as Conversation);
   const basics = within(await screen.findByRole("region", { name: "Basics" }));
+  expect(
+    screen.getByRole("link", { name: "Configuration", current: "page" }).getAttribute("href"),
+  ).toBe("#/agents/" + agentId + "?tab=config");
+  expect(screen.getByRole("link", { name: "Integrations" }).getAttribute("href")).toBe(
+    "#/agents/" + agentId,
+  );
   expect(client.listConnections).not.toHaveBeenCalled();
   expect(screen.queryByText("Environment")).toBeNull();
   expect(basics.queryByText("Agent ID")).toBeNull();
@@ -62,6 +98,8 @@ test("keeps agent configuration, rename and New chat independent of Telegram fai
   for (const value of [agent.name, host.name, agent.runtimeId, agent.workspace]) {
     expect(basics.getByText(value)).toBeTruthy();
   }
+  expect(screen.queryByRole("button", { name: "Ready" })).toBeNull();
+  await expectBinding("Online", "Bound");
   expect(screen.getByRole("link", { name: "3 chats" }).getAttribute("href")).toBe(
     "#/chats?agentId=" + agentId,
   );
@@ -80,12 +118,49 @@ test("keeps agent configuration, rename and New chat independent of Telegram fai
   await waitFor(() => expect(location.hash).toBe("#/chats/" + conversationId));
   expect(start).toHaveBeenCalledExactlyOnceWith(agentId);
 });
-test("repairs an unavailable binding or confirms deletion for this ID", async () => {
+test.each(["offline", "pending"] as const)(
+  "keeps the runtime bound while the daemon is %s",
+  async (state) => {
+    configuration(agent, [{ ...host, state }]);
+    const badge = await screen.findByRole("button", { name: "Not ready" });
+    fireEvent.focus(badge);
+    const hint = await screen.findByRole("tooltip");
+    expect(hint.textContent).toContain(state === "offline" ? "Reconnect" : "finish registration");
+    fireEvent.blur(badge);
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    await expectBinding(state === "offline" ? "Offline" : "Pending", "Bound");
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test("does not infer deletion from a missing daemon snapshot", async () => {
+  configuration(agent, []);
+  const badge = await screen.findByRole("button", { name: "Not ready" });
+  fireEvent.click(badge);
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "Check its connection under Daemons",
+  );
+  fireEvent.keyDown(badge, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  await expectBinding("Unknown", "Bound");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("identifies a deleted daemon even when its last snapshot still says online", async () => {
+  configuration({ ...agent, available: false, unavailableReason: "daemon_deleted" });
+  await expectRepairHint("The daemon was deleted", "Select a connected daemon");
+  await expectBinding("Deleted", "Unavailable");
+  expect(screen.queryByText(host.name)).toBeNull();
+});
+
+test("identifies a removed runtime, repairs its binding or confirms deletion for this ID", async () => {
   const edit = configuration({ ...agent, available: false, unavailableReason: "runtime_deleted" });
   const remove = vi.spyOn(client, "deleteAgent").mockResolvedValue();
-  await screen.findByText("Error");
+  await expectRepairHint("The runtime was removed", "Select a runtime");
   expect(screen.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(true);
-  click("Repair environment");
+  await expectBinding("Online", "Removed");
+  const basics = screen.getByRole("region", { name: "Basics" });
+  fireEvent.click(within(basics).getByRole("button", { name: "Edit" }));
   click("Rebind");
   await screen.findByRole("combobox", { name: "Runtime" });
   click("Rebind agent");
@@ -97,6 +172,12 @@ test("repairs an unavailable binding or confirms deletion for this ID", async ()
     workspace: "/app",
   });
   click("Delete agent");
+  const review = screen.getByRole("dialog");
+  expect(within(review).getByText(agent.name)).toBeTruthy();
+  expect(within(review).getByText(agent.agentId)).toBeTruthy();
+  expect(review.textContent).toContain("unavailable for new chats. Chat history stays in Chats.");
+  expect(review.textContent).toContain("2 of 3 chats will become permanently read-only");
+  expect(review.textContent).not.toContain("Telegram");
   click("Cancel");
   expect(remove).not.toHaveBeenCalled();
   click("Delete agent");
@@ -123,7 +204,9 @@ test("shows the labeled environment and neutral integrations without requesting 
   expect(screen.getByText("Daemon").nextElementSibling?.textContent).toBe(host.name);
   expect(screen.getByText("Runtime").nextElementSibling?.textContent).toBe(agent.runtimeId);
   expect(screen.getByText("Ready")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+  const panel = within(screen.getByRole("region", { name: "Integrations" }));
+  expect(panel.getByRole("button", { name: "Connect" }).hasAttribute("disabled")).toBe(false);
+  expect(screen.getByRole("link", { name: "Integrations", current: "page" })).toBeTruthy();
   expect(screen.queryByText(/Recent chats|Telegram|View all chats/i)).toBeNull();
   expect(list).not.toHaveBeenCalled();
   expect(screen.getByRole("link", { name: "3 chats" }).getAttribute("href")).toBe(
@@ -218,10 +301,12 @@ test.each([true, false])(
     expect(screen.queryByText(/Settings|New chat|Check readiness|^Connect$/)).toBeNull();
     read.mockResolvedValue({ ...pair, enabled: false, revision: 2 });
     vi.mocked(client.getBot).mockResolvedValue({ ...bot, revision: 2 });
-    click("Disable");
+    fireEvent.click(screen.getByRole("switch", { checked: true }));
     await waitFor(() => expect(screen.getByText("Confirm").hasAttribute("disabled")).toBe(false));
     click("Confirm");
-    await screen.findByText("Disabled");
+    expect((await screen.findByRole("switch", { checked: false })).hasAttribute("disabled")).toBe(
+      true,
+    );
     expect(edit).toHaveBeenCalledExactlyOnceWith(agentId, botId, { revision: 1, enabled: false });
     expect(screen.queryByText("Enable")).toBeNull();
     const line = fallback ? /General.*DevOps.*Everyone/ : /General.*No access/;

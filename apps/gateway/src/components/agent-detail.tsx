@@ -1,14 +1,17 @@
-import { useCallback, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import {
   Cable,
   Settings2,
   Bot,
+  Folder,
+  Server,
+  SquareTerminal,
   Trash2,
   Pencil,
   MessageSquarePlus,
   MessagesSquare,
 } from "lucide-react";
-import { Alert, Button } from "@agent-gateway/ui-kit";
+import { Alert, Badge, Button, Tooltip } from "@agent-gateway/ui-kit";
 import { client, ManagementError } from "../client";
 import { LoadFailure, TableSkeleton } from "./loading";
 import { useResource } from "../hooks/use-resource";
@@ -37,9 +40,9 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
   const href = agentLink(agentId);
   const [action, show] = useState<"edit" | "delete">();
   const { start, starting, error } = useStartChat(agent.reload);
-  const host = daemons?.find((d) => d.daemonId === a?.daemonId);
-  const hostName =
-    host?.name ?? (a?.unavailableReason === "daemon_deleted" ? "Deleted daemon" : "Unknown daemon");
+  const daemonDeleted = a?.unavailableReason === "daemon_deleted";
+  const host = daemonDeleted ? undefined : daemons?.find((d) => d.daemonId === a?.daemonId);
+  const hostName = host?.name ?? (daemonDeleted ? "Deleted daemon" : "Unknown daemon");
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3 px-4 py-3 text-sm sm:px-5">
       {agent.failed ? (
@@ -125,35 +128,62 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
             ]}
           />
           {configuration ? (
-            <section aria-label="Basics" className="grid min-w-0 max-w-5xl gap-3">
-              <div className="flex items-center justify-between">
-                <h2 className="font-medium">Basics</h2>
+            <section aria-label="Basics" className="min-w-0 rounded-lg border">
+              <div className="flex items-center justify-between rounded-t-lg border-b bg-muted/50 px-3 py-2.5 @md:px-4">
+                <h2 className="font-semibold">Basics</h2>
                 <Button size="sm" variant="outline" onClick={() => show("edit")}>
                   <Pencil />
                   Edit
                 </Button>
               </div>
-              <dl className="grid gap-3 @sm:grid-cols-2 @3xl:grid-cols-4">
+              <dl className="divide-y px-3 @md:px-4">
                 {[
-                  ["Name", a.name],
-                  ["Daemon", hostName],
-                  ["Runtime", a.runtimeId],
-                  ["Workspace", a.workspace],
-                ].map(([label, value]) => (
-                  <div key={label} className="grid min-w-0 content-start gap-1">
-                    <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-                    <dd className="wrap-anywhere">{value}</dd>
+                  { label: "Name", icon: Bot, value: a.name },
+                  {
+                    label: "Daemon",
+                    icon: Server,
+                    value: host?.name ?? "—",
+                    status: bindingStatuses[host?.state ?? (daemonDeleted ? "deleted" : "unknown")],
+                  },
+                  {
+                    label: "Runtime",
+                    icon: SquareTerminal,
+                    value: a.runtimeId,
+                    status:
+                      bindingStatuses[
+                        a.available ? "bound" : daemonDeleted ? "unavailable" : "removed"
+                      ],
+                  },
+                  {
+                    label: "Workspace",
+                    icon: Folder,
+                    value: (
+                      <code className="text-label">
+                        {a.workspace.split(/(?<=\/)/).map((part, index) => (
+                          <Fragment key={index}>
+                            {part}
+                            <wbr />
+                          </Fragment>
+                        ))}
+                      </code>
+                    ),
+                  },
+                ].map(({ label, icon: Icon, value, status }) => (
+                  <div
+                    key={label}
+                    className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1 py-2.5 @max-md:last:grid-cols-1 @md:grid-cols-[10rem_minmax(0,1fr)] @md:gap-x-6"
+                  >
+                    <dt className="flex items-center gap-2 text-label text-muted-foreground">
+                      <Icon size={15} aria-hidden />
+                      {label}
+                    </dt>
+                    <dd className="flex items-start wrap-anywhere">
+                      {status && <BindingStatus label={label} status={status} />}
+                      {value}
+                    </dd>
                   </div>
                 ))}
               </dl>
-              {!a.available && (
-                <Alert tone="warning">
-                  Rebind this agent to start chats or connect an integration.{" "}
-                  <Button variant="link" onClick={() => show("edit")}>
-                    Repair environment
-                  </Button>
-                </Alert>
-              )}
             </section>
           ) : (
             <AgentConnections agent={a} botId={botId} />
@@ -161,6 +191,36 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
         </>
       )}
     </div>
+  );
+}
+
+const bindingStatuses = {
+  online: ["Online", "success"],
+  offline: ["Offline", "neutral"],
+  pending: ["Pending", "warning"],
+  deleted: ["Deleted", "danger"],
+  unknown: ["Unknown", "neutral"],
+  bound: ["Bound", "success"],
+  removed: ["Removed", "danger"],
+  unavailable: ["Unavailable", "neutral"],
+} as const;
+
+function BindingStatus({
+  label,
+  status,
+}: {
+  label: string;
+  status: (typeof bindingStatuses)[keyof typeof bindingStatuses];
+}) {
+  const [text, tone] = status;
+  return (
+    <span className="-my-0.5 -ml-6 flex shrink-0">
+      <Tooltip content={text}>
+        <Badge variant="dot" tone={tone} className="size-6 justify-center">
+          <span className="sr-only">{label} status</span>
+        </Badge>
+      </Tooltip>
+    </span>
   );
 }
 

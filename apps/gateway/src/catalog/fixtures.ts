@@ -1,8 +1,21 @@
+import type { RuntimeList } from "@agent-gateway/protocol";
 import type { Daemon } from "../contract";
 import type { Agent } from "../resources";
 
 export function fixtureId(n: number) {
   return "5214f20a-d52a-4b3b-b804-" + String(n).padStart(12, "0");
+}
+
+export function runtimeFixtures(): RuntimeList["runtimes"] {
+  return [
+    { runtimeId: "work", command: "agent --acp", lastCheck: { status: "passed" } },
+    {
+      runtimeId: "review",
+      command: "review-agent",
+      lastCheck: { status: "failed", code: "protocol_error" },
+    },
+    { runtimeId: "local", command: "local-agent" },
+  ];
 }
 
 export function daemonFixtures() {

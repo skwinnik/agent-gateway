@@ -68,13 +68,19 @@ You can also choose **Add user** or **Add group** from their dropdowns, even whe
 ## Connect a bot
 
 1. Create a Telegram bot with BotFather. Keep the token private. Anyone with management access can change where your bot sends requests.
-2. Open **Gateways > Telegram**, choose **Add bot**, paste the token and choose **Verify and add**. Verify the username and numeric ID. You can add the bot before creating any agents.
+2. Open **Gateways > Telegram**, choose **Add bot > Add by token**, paste the token and choose **Verify and add**. Verify the username and numeric ID. You can add the bot before creating any agents.
 3. Open **Agents**, select the agent by name and check its daemon and runtime. Under **Integrations**, choose **Connect > Telegram bot**. Select the bot by username, then choose **Connect**. If no bot is available, follow **Add bot**. After registration, choose **Connect > Telegram bot** again. Registration alone grants no access.
 4. Open **Settings** on the bot card. Select saved users under **Private users** or select a group under **Choose group**. For one topic, use **Selected topics** and **Choose topic**. You can [add missing entries](#add-a-missing-entry-while-editing-a-rule) in place. A user saved through a different bot is available immediately.
 5. Set the audience and choose **Save settings**. Changes to an already enabled connection apply immediately. Choose **Check readiness** on this connection. Review group delivery, reviewer verification, reactions and steering. Check the revision and time. Resolve blocked checks and inspect warnings and unknowns for the affected location. A new group starts with no selected topics or users.
-6. Choose **Enable** on the connection. Review the agent, audience and reserved topic exceptions, then choose **Confirm**. The first enabled connection starts polling automatically.
+6. Turn on the switch beside the bot name. Review the agent, audience and reserved topic exceptions, then choose **Confirm**. The first enabled connection starts polling automatically.
 
-Follow the bot's username to **Gateways > Telegram** to see its polling status. On the **Configure** tab, choose **Check readiness** to check identity, polling and private topics. The **Agents** tab lists connections and links to their settings.
+The switch shows the saved value during review. **Cancel** leaves it unchanged. If the gateway rejects the change or reports a newer revision, check the latest settings and start a new review.
+
+Follow the bot's username to **Gateways > Telegram** to see its polling status. On the **Configure** tab, choose **Check readiness** to check identity, polling and private topics.
+
+On **Agents**, hover over **Error** or **Not ready**, focus the status with Tab or tap it to see the cause and next step. Select the agent's name or the rest of the row to open that bot's settings under **Integrations**. If the list is empty, choose an agent to connect.
+
+The status beside an agent name describes its [runtime binding and daemon](agents.md#add-an-agent). For example, a **Ready** agent can have its connection switched off while the bot polls for another agent. Follow **Deleted agent** to review and release a retained connection.
 
 ### Read the bot table
 
@@ -82,22 +88,28 @@ Open **Gateways > Telegram** to see standalone bots and managers at the top leve
 
 | Column         | What to check                                                                                                                                  |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Status**     | **Ready** means the bot is polling for messages. **Not ready** explains a polling or token synchronization failure.                            |
+| **Status**     | **Ready** means the bot is polling for messages. Inspect **Not ready** for polling or token synchronization failures.                          |
 | **Polling**    | **Idle** means no agent connection is active. **Connecting** means polling is starting. Check the diagnostic if you see **Error**.             |
 | **Management** | **Ready** means the bot can manage other bots even while its own polling is **Idle**. A manager error can leave its children polling normally. |
 | **Agents**     | These agents have saved connections. Open the bot's **Agents** tab to check each connection and its audience.                                  |
 
-A collapsed branch counts hidden rows that need attention. If `@ops_bot` shows both a polling failure and **Review connections**, it counts once. A request awaiting review under `@studio_bot` brings the total to **2 need attention**. A request still waiting for Telegram adds nothing.
+Hover over a diagnostic badge, focus it with Tab or tap it to read the details. Press Escape to dismiss the hint. For a management conflict, inspect **Error** in **Management**.
+
+When you collapse a branch, **Status** shows the manager's own state and counts hidden rows that need attention. If `@ops_bot` has a polling failure and shows **Review connections**, it counts once. A request awaiting review under `@studio_bot` brings the total to **2 need attention**. A request still waiting for Telegram adds nothing.
 
 ### Create a managed bot
 
 Use a manager to register another bot without copying its token. **The manager can obtain and revoke tokens for bots it manages.** Protect its credentials. The gateway never chooses a manager automatically, even if you enabled management in Telegram.
 
-1. Under **Gateways > Telegram**, open a registered bot. On the **Configure** tab, choose **Enable management** and **Confirm**. Wait for **Bot Management Mode** to show **ready**. The manager can listen for creation events while its ordinary status is **Idle**. If verification fails, check the token, network and competing pollers, then choose **Retry management**.
-2. Choose **Create managed bot** on the Telegram list or under **Integrations > Connect > Telegram bot** on an available agent. Choose a manager, enter the bot name and username and choose **Get creation link**.
-3. Have the intended creator open the form in Telegram and confirm creation. Keep the requested username. Capitalization can differ. If they use another username, choose **Cancel request** and use **Add bot** with the resulting bot's token. Cancellation and expiry cannot undo creation in Telegram.
+Without a ready manager, **Create managed bot** is disabled in **Add bot**. You can still use **Add by token** if management is unavailable.
+
+1. Under **Gateways > Telegram**, open a registered bot. On **Configure**, turn on **Bot Management Mode**, review the token permissions and choose **Confirm**. The switch shows the saved setting. Wait for management to show **Ready** before creating a bot.
+2. Choose **Add bot > Create managed bot** on the Telegram list or **Create managed bot** under **Integrations > Connect > Telegram bot** on an available agent. Choose a manager, enter the bot name and username and choose **Get creation link**.
+3. Have the intended creator open the form in Telegram and confirm creation. Keep the requested username. Capitalization can differ. If they use another username, choose **Cancel request** and use **Add bot > Add by token** with the resulting bot's token. Cancellation and expiry cannot undo creation in Telegram.
 4. Within five minutes, check the observed bot name, username and numeric ID and the creator's name and numeric ID. If either identity is wrong, cancel. A matching username alone cannot identify who opened the link. Choose **Register bot** only after checking both IDs.
 5. On the Telegram page, verify the saved account and its **Managed by** link. If you started from an agent, verify the bot selected on return and choose **Connect**. Follow the [connection steps](#connect-a-bot) to grant access and enable the connection.
+
+Management can be on while its health shows **Connecting** or **Error**. Check the diagnostic, token, network and competing pollers, then choose **Retry management** and confirm. A ready manager can listen for creation events while ordinary polling is **Idle**.
 
 To resume on **Gateways > Telegram**, expand the manager and select the requested username in its **Request** row. **Waiting for Telegram** means the gateway is still waiting for a match. **Review registration** means you can check both identities. If the row shows **Unavailable**, choose **Retry**. From an agent's **Integrations** tab, use **Connect > Telegram bot** and choose **Review request** for the manager.
 
@@ -112,21 +124,21 @@ Open the bot's **Configure** tab under **Gateways > Telegram**. The **Managed by
 - **Without a manager**, choose **Bot token > Change**. In **Change token**, enter a token from BotFather for the same bot and choose **Verify and change**. To switch accounts, add another bot. From an agent's **Integrations** tab, follow the bot's username to reach **Configure**.
 - **With a manager**, use **Rotate token** on **Configure** or on the agent's **Integrations** card. **Other clients using the current token lose access immediately.** Check the username and choose **Confirm** to revoke the token or **Cancel** to leave it alone. The gateway verifies and stores the replacement without showing it.
 
-If the gateway cannot verify the relationship, choose **Retry**. If **Rotate token** is disabled, open the direct manager and check **Bot Management Mode**. Enable management if it is off, wait if it is connecting or correct the reported problem and retry management. An unavailable manager does not stop a child with a working token.
+If the gateway cannot verify the relationship, choose **Retry**. If **Rotate token** is disabled, open the direct manager and check **Bot Management Mode**. Turn on the switch if it is off, wait if it is connecting or correct the reported problem and retry management. An unavailable manager does not stop a child with a working token.
 
 **Rotation unconfirmed** means Telegram might already have revoked the token. Wait for the account to refresh. A working connection cannot confirm that rotation succeeded. If you still need to revoke access, choose **Rotate token** again and confirm a new rotation. This revokes whichever token is current, even one issued by the previous attempt.
 
 If Telegram rejects the saved token during startup, polling or delivery, the gateway asks the ready manager for the current token and verifies the bot automatically. This does not revoke a token. Eligible connections resume with their assignments and history. Check **Chats** and Telegram for a failed reply. Synchronization does not resend it.
 
-**Review connections** means Telegram reported a different user ID. The gateway pauses the bot's connections, cancels pending work and keeps assignments reserved. Verify the account and reported user. On the bot's **Agents** tab, follow each connection and review the saved audience before choosing **Enable** and **Confirm**. Synchronizing or rotating a token leaves this review in place. The reported user gets no new access.
+**Review connections** means Telegram reported a different user ID. The gateway pauses the bot's connections, cancels pending work and keeps assignments reserved. Verify the account and reported user. On the bot's **Agents** tab, follow each connection and review the saved audience before turning the connection switch back on and choosing **Confirm**. Synchronizing or rotating a token leaves this review in place. The reported user gets no new access.
 
-Before choosing **Disable management** or **Remove bot**, review the affected bots. Disabling ends live requests and suspends manager actions while retaining links. Removing a manager moves its direct children to the top level. After refresh, those accounts offer **Change**. Their own children stay under them. Their valid tokens and connections still work. Removing a managed bot deletes only its local credentials and connections. Local removal cannot delete a bot or revoke a manager's authority in Telegram.
+When turning off **Bot Management Mode** or choosing **Remove bot**, review the affected bots before confirming. Disabling ends live requests and suspends manager actions while retaining links. Removing a manager moves its direct children to the top level. After refresh, those accounts offer **Change**. Their own children stay under them. Their valid tokens and connections still work. Removing a managed bot deletes only its local credentials and connections. Local removal cannot delete a bot or revoke a manager's authority in Telegram.
 
 ### Move, pause or remove access
 
 - To move a user, **All topics** or a specific topic, add the same assignment in the destination connection's settings. Set the intended audience there. Choose **Review move**, check both agents and the resulting access, then **Confirm move**. Both assignments change together.
 - Before removing a topic or its group, choose **Review release**. Check the successor and audience. Removing Production in the example above gives everyone access through Developer. Choose **Cancel** to keep the saved reservation or **Confirm release** to save.
-- Choose **Disable** to stop work and discard queued requests on one connection. It keeps its assignments and eligible chat history. Other connections continue working. When you disable or disconnect the last enabled connection, the bot returns to **Idle**.
+- Turning off a connection stops active work and discards queued requests. Use the switch on its card and choose **Confirm**. It keeps its assignments and eligible chat history. Other connections continue working. When you disable or disconnect the last enabled connection, the bot returns to **Idle**.
 - **Disconnect** removes a connection and releases its assignments. Review any successor before confirming. Reconnecting starts with empty settings. When a location changes agents, the next request starts fresh. Previous history stays in Chats.
 
 The gateway encrypts tokens with a separate owner-only `telegram.key` in its data directory. Back up the stopped database and key separately. If the gateway cannot read the key, affected bots report an error and stop polling. Their connection settings stay intact.

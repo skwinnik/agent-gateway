@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, MessageSquarePlus, Plus, Pencil, Trash2 } from "lucide-react";
 import { useStartChat } from "../hooks/use-start-chat";
 import { listLabels } from "./list-labels";
+import { AgentIdentity } from "./agent-identity";
 import { AgentStatus, agentStatus } from "./agent-status";
 import { AgentDialog, type AgentAction } from "./agent-dialog";
 import { LoadFailure, TableSkeleton } from "./loading";
@@ -54,7 +55,7 @@ export function Agents({
     })
     .filter(
       ({ agent: a, host, readiness }) =>
-        (status === "All" || status === readiness) &&
+        (status === "All" || status === readiness.label) &&
         [labels.get(a.agentId), a.agentId, a.daemonId, a.workspace, a.runtimeId, host?.name]
           .join(" ")
           .toLowerCase()
@@ -135,21 +136,21 @@ export function Agents({
             {matches?.map(({ agent: a, host, readiness }) => (
               <TableRow
                 key={a.agentId}
+                primaryAction
                 className="@max-3xl:grid @max-3xl:grid-cols-[minmax(0,1fr)_auto] @max-3xl:items-center @max-3xl:gap-x-2 @max-3xl:gap-y-1 @max-3xl:px-4 @max-3xl:py-2"
               >
                 <TableCell className="@max-3xl:h-auto @max-3xl:p-0">
                   <a
+                    data-row-primary
                     href={agentLink(a.agentId)}
-                    className="font-medium hover:text-primary hover:underline"
+                    className="inline-flex max-w-full rounded-sm hover:text-primary hover:underline"
                   >
-                    {labels.get(a.agentId)}
+                    <AgentIdentity name={labels.get(a.agentId) ?? a.name} />
                   </a>
                 </TableCell>
                 <TableCell className="col-span-2 @max-3xl:h-auto @max-3xl:p-0 @max-3xl:text-label">
                   <div>{host?.name ?? "Daemon"}</div>
-                  <div className="font-mono text-xs text-muted-foreground">
-                    {a.runtimeId} · {a.workspace}
-                  </div>
+                  <div className="font-mono text-xs text-muted-foreground">{a.runtimeId}</div>
                 </TableCell>
                 <TableCell className="@max-3xl:col-start-2 @max-3xl:row-start-1 @max-3xl:h-auto @max-3xl:p-0 @max-3xl:text-right">
                   <AgentStatus status={readiness} />

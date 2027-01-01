@@ -44,6 +44,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const submitted = useRef(false);
+  const [trigger] = useState(() => document.activeElement);
   useEffect(() => {
     setRuntimes(undefined);
     setLoadError("");
@@ -110,7 +111,13 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
         if (!open && !submitted.current) close();
       }}
     >
-      <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
+      <DialogContent
+        className="sm:max-w-md"
+        showCloseButton={!pending}
+        onCloseAutoFocus={() => {
+          if (trigger instanceof HTMLElement) trigger.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {title}
@@ -118,7 +125,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
           </DialogTitle>
           <DialogDescription>
             {deleting
-              ? "This permanently removes the agent from new chats. Its history stays in Chats. Telegram assignments remain reserved until you disconnect them."
+              ? "This agent will be unavailable for new chats. Chat history stays in Chats."
               : agent
                 ? "Rename the agent or select a new environment."
                 : "Choose a configured runtime and workspace on a connected daemon."}
@@ -136,8 +143,8 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
               <strong>{agent.name}</strong>
               <code className="text-xs">{agent.agentId}</code>
               <p>
-                {agent.writableChatCount} of {agent.chatCount} chats will become permanently
-                read-only.
+                {agent.writableChatCount} of {agent.chatCount}{" "}
+                {agent.chatCount === 1 ? "chat" : "chats"} will become permanently read-only.
               </p>
             </div>
           ) : (

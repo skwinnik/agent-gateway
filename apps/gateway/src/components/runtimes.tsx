@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Terminal, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeft, Terminal, Plus, RefreshCw, Pencil, Trash2 } from "lucide-react";
 import { RuntimeError, type RuntimeList, type Selection } from "@agent-gateway/protocol";
 import { client } from "../client";
 import type { Daemon } from "../contract";
@@ -17,7 +17,9 @@ import { DaemonStatus } from "./daemon-status";
 import { LoadFailure, TableSkeleton } from "./loading";
 import { RuntimeWizard } from "./runtime-wizard";
 
-type Action = { kind: "add" } | { kind: "replace" | "remove"; id: string };
+type Action = ({ kind: "add" } | { kind: "replace" | "remove"; id: string }) & {
+  trigger: HTMLButtonElement;
+};
 type Outcome = "Checking" | "Ready" | RuntimeError;
 function failure(error: unknown) {
   return error instanceof RuntimeError ? error : new RuntimeError("outcome_unknown");
@@ -30,22 +32,42 @@ const checkTones = {
   Error: "danger",
 } as const;
 
-function CheckStatus({ runtimeId, value }: { runtimeId: string; value?: Outcome }) {
+function CheckStatus({
+  runtimeId,
+  value,
+  disabled,
+  check,
+}: {
+  runtimeId: string;
+  value?: Outcome;
+  disabled: boolean;
+  check: () => void;
+}) {
   const status = value instanceof RuntimeError ? "Error" : (value ?? "Unknown");
-  const badge = (
-    <Badge
-      variant="dot"
-      role="status"
-      aria-label={`ACP v1 check for ${runtimeId}`}
-      tone={checkTones[status]}
-    >
-      {status}
-    </Badge>
-  );
-  return value instanceof RuntimeError ? (
-    <Tooltip content={`${value.code} · ${value.message}`}>{badge}</Tooltip>
-  ) : (
-    badge
+  const detail =
+    value instanceof RuntimeError
+      ? `${value.code} · ${value.message}`
+      : value === "Ready"
+        ? "Passed the ACP v1 compatibility check."
+        : value === "Checking"
+          ? "Checking ACP v1 compatibility."
+          : "No current check result.";
+  return (
+    <div role="status" aria-label={`ACP v1 check for ${runtimeId}`}>
+      <Tooltip asChild content={`${detail} Activate to run a check.`}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={`Check ${runtimeId} · ${status}`}
+          disabled={disabled}
+          onClick={check}
+        >
+          <Badge variant="dot" tone={checkTones[status]}>
+            {status}
+          </Badge>
+        </Button>
+      </Tooltip>
+    </div>
   );
 }
 
@@ -186,14 +208,16 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
           <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
-
               disabled={!available || !!busy}
               onClick={() => run("Loading runtimes", refresh)}
             >
               <RefreshCw />
               Refresh
             </Button>
-            <Button disabled={!list || !!busy} onClick={() => setAction({ kind: "add" })}>
+            <Button
+              disabled={!list || !!busy}
+              onClick={(event) => setAction({ trigger: event.currentTarget, kind: "add" })}
+            >
               <Plus />
               Add runtime
             </Button>
@@ -267,33 +291,34 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
-                  <div className="flex items-center gap-2">
-                    <CheckStatus runtimeId={runtimeId} value={outcome} />
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!!busy}
-                      onClick={() => verify([runtimeId])}
-                    >
-                      Check
-                    </Button>
-                  </div>
+                  <CheckStatus
+                    runtimeId={runtimeId}
+                    value={outcome}
+                    disabled={!!busy}
+                    check={() => verify([runtimeId])}
+                  />
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="icon-sm"
+                    aria-label={`Edit runtime ${runtimeId}`}
                     disabled={!!busy}
-                    onClick={() => setAction({ kind: "replace", id: runtimeId })}
+                    onClick={(event) =>
+                      setAction({ trigger: event.currentTarget, kind: "replace", id: runtimeId })
+                    }
                   >
-                    Edit
+                    <Pencil />
                   </Button>
                   <Button
                     variant="ghost"
-                    size="sm"
-                    className="text-destructive"
+                    size="icon-sm"
+                    aria-label={`Remove runtime ${runtimeId}`}
+                    className="text-muted-foreground hover:text-destructive"
                     disabled={!!busy}
-                    onClick={() => setAction({ kind: "remove", id: runtimeId })}
+                    onClick={(event) =>
+                      setAction({ trigger: event.currentTarget, kind: "remove", id: runtimeId })
+                    }
                   >
-                    Remove
+                    <Trash2 />
                   </Button>
                 </div>
               </div>
@@ -308,7 +333,11 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
             if (!open && !busy) setAction(undefined);
           }}
         >
-          <DialogContent showCloseButton={!busy} className="sm:max-w-xl">
+          <DialogContent
+            showCloseButton={!busy}
+            className="sm:max-w-xl"
+            onCloseAutoFocus={() => action.trigger.focus()}
+          >
             {action.kind === "remove" ? (
               <>
                 <DialogTitle>Remove {action.id}?</DialogTitle>

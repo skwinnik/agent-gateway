@@ -260,11 +260,11 @@ test("reuses names across bots after restart and separates draft changes from li
       },
     });
     expect(allowed()).toBeUndefined();
-    await click("Enable");
+    fireEvent.click(await screen.findByRole("switch", { checked: false }));
     const confirm = await screen.findByRole("button", { name: "Confirm" });
     await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
     fireEvent.click(confirm);
-    await screen.findByRole("button", { name: "Disable" });
+    await screen.findByRole("switch", { checked: true });
     expect((await read()).enabled).toBe(true);
     expect(allowed()?.agentId).toBe(agent.agentId);
     expect(store.history.conversations()).toEqual([]);

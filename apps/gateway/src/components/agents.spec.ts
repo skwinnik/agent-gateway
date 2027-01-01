@@ -36,9 +36,10 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
     "#/agents/" + other.agentId,
   );
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
-  fireEvent.click(screen.getByRole("button", { name: "Error" }));
+  const filters = within(screen.getByRole("group", { name: "Agent status" }));
+  fireEvent.click(filters.getByRole("button", { name: "Error" }));
   expect(screen.queryByRole("row", { name: /Ready/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Ready" }));
+  fireEvent.click(filters.getByRole("button", { name: "Ready" }));
   expect(screen.queryByRole("row", { name: /Error/ })).toBeNull();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nothing" } });
   expect(screen.getByText("No matching agents")).toBeTruthy();
@@ -57,16 +58,72 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
   await waitFor(() => expect(location.hash).toBe("#/chats/" + conversationId));
   expect(start).toHaveBeenCalledExactlyOnceWith(agent.agentId);
 });
+test("the environment shows only daemon and runtime while workspace stays searchable", async () => {
+  const workspace = "/srv/workspaces/development/gateway";
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [{ ...agent, workspace }, other] });
+  render(createElement(Agents, { daemons: [host] }));
+  const table = await screen.findByRole("table", { name: "Agents" });
+  expect(table.textContent).not.toContain(workspace);
+  expect(table.textContent).not.toContain(other.workspace);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: workspace } });
+  const row = within(screen.getByRole("row", { name: /Developer \(1\)/ }));
+  expect(row.getByText(host.name)).toBeTruthy();
+  expect(row.getByText(agent.runtimeId)).toBeTruthy();
+  expect(screen.queryByRole("row", { name: /Developer \(2\)/ })).toBeNull();
+});
+test("passive agent cells and the icon follow the name while row actions stay independent", async () => {
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent, other] });
+  render(createElement(Agents, { daemons: [host] }));
+  const row = await screen.findByRole("row", { name: /Error/ });
+  const name = within(row).getByRole("link", { name: "Developer (2)" });
+  const open = vi.fn((event: Event) => event.preventDefault());
+  name.addEventListener("click", open);
+  const error = within(row).getByRole("button", { name: "Error" });
+  fireEvent.click(error);
+  const hint = await screen.findByRole("tooltip");
+  expect(hint.textContent).toContain("The runtime was removed");
+  expect(hint.textContent).toContain("Configuration → Edit → Rebind");
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.keyDown(error, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  fireEvent.click(name.querySelector("svg")!);
+  fireEvent.click(within(row).getByText(host.name));
+  fireEvent.click(row);
+  expect(open).toHaveBeenCalledTimes(3);
+  fireEvent.click(within(row).getByRole("button", { name: "New chat" }));
+  for (const action of ["Edit agent", "Delete agent"]) {
+    const trigger = within(row).getByRole("button", { name: action });
+    trigger.focus();
+    fireEvent.click(trigger.querySelector("svg")!);
+    fireEvent.click(within(screen.getByRole("dialog")).getByText("Cancel"));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  }
+  fireEvent.click(within(row).getByRole("link", { name: /0/ }));
+  await waitFor(() => expect(location.hash).toBe("#/chats?agentId=" + other.agentId));
+  expect(open).toHaveBeenCalledTimes(3);
+  const ready = within(screen.getByRole("row", { name: /Ready/ }));
+  expect(ready.queryByRole("button", { name: "Ready" })).toBeNull();
+  fireEvent.click(ready.getByText("Ready"));
+  await waitFor(() => expect(location.hash).toBe("#/agents/" + agent.agentId));
+});
 test("the Not ready filter follows the daemon without treating a disconnect as binding loss", async () => {
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent, other] });
   const view = render(createElement(Agents, { daemons: [{ ...host, state: "offline" }] }));
-  fireEvent.click(await screen.findByRole("button", { name: "Not ready" }));
+  const filters = within(await screen.findByRole("group", { name: "Agent status" }));
+  fireEvent.click(filters.getByRole("button", { name: "Not ready" }));
   const row = within(screen.getByRole("row", { name: /Not ready/ }));
   expect(row.getByText("Not ready").classList.contains("whitespace-nowrap")).toBe(true);
+  const badge = row.getByRole("button", { name: "Not ready" });
+  fireEvent.focus(badge);
+  const hint = await screen.findByRole("tooltip");
+  expect(hint.textContent).toContain("The daemon is offline");
+  expect(hint.textContent).toContain("Reconnect");
+  expect(hint.textContent).not.toContain("Rebind");
   expect(row.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(false);
   expect(screen.queryByRole("row", { name: /Error/ })).toBeNull();
   view.rerender(createElement(Agents, { daemons: [host] }));
   await screen.findByText("No matching agents");
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
 test("retry failed reads independently from daemon updates", async () => {
@@ -179,7 +236,12 @@ test("cancel a move or deletion, rename offline and rebind explicitly", async ()
   fireEvent.click(screen.getByText("Cancel"));
   expect(edit).toHaveBeenCalledOnce();
   await open(agent, "Delete agent");
-  expect(screen.getByText(/2 of 3 chats/)).toBeTruthy();
+  const review = screen.getByRole("dialog");
+  expect(within(review).getByText(agent.name)).toBeTruthy();
+  expect(within(review).getByText(agent.agentId)).toBeTruthy();
+  expect(review.textContent).toContain("unavailable for new chats. Chat history stays in Chats.");
+  expect(review.textContent).toContain("2 of 3 chats will become permanently read-only");
+  expect(review.textContent).not.toContain("Telegram");
   fireEvent.click(screen.getByText("Cancel"));
   expect(remove).not.toHaveBeenCalled();
   await open(other);

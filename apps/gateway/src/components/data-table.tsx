@@ -2,7 +2,7 @@ import { useState } from "react";
 import { AddDaemon } from "./add-daemon";
 import { LoadFailure } from "./loading";
 import { useIsMobile } from "../hooks/use-mobile";
-import { Monitor, Server } from "lucide-react";
+import { Server } from "lucide-react";
 import type { Daemon } from "../contract";
 import { DeleteDaemon } from "./delete-daemon";
 import { DaemonStatus } from "./daemon-status";
@@ -97,7 +97,7 @@ export function DataTable({
                   <TableHead className="w-24 @2xl:w-30">Status</TableHead>
                   <TableHead className="hidden @2xl:table-cell">OS</TableHead>
                   <TableHead className="hidden @2xl:table-cell">Version</TableHead>
-                  <TableHead className="w-12 @sm:w-38 @2xl:w-42">
+                  <TableHead className="w-12 @2xl:w-16">
                     <span className="sr-only">Actions</span>
                   </TableHead>
                 </TableRow>
@@ -107,10 +107,7 @@ export function DataTable({
                   [0, 1, 2, 3].map((row) => (
                     <TableRow key={row} aria-hidden="true">
                       <TableCell>
-                        <div className="flex items-center gap-2.5">
-                          <Skeleton className="hidden size-6 @2xl:block" />
-                          <Skeleton className={row % 2 ? "h-3.5 w-1/3" : "h-3.5 w-1/2"} />
-                        </div>
+                        <Skeleton className={row % 2 ? "h-3.5 w-1/3" : "h-3.5 w-1/2"} />
                       </TableCell>
                       <TableCell>
                         <Skeleton className="h-3.5 w-16" />
@@ -122,34 +119,26 @@ export function DataTable({
                         <Skeleton className="h-3.5 w-2/3" />
                       </TableCell>
                       <TableCell>
-                        <Skeleton className="ml-auto h-8 w-8 @sm:w-30" />
+                        <Skeleton className="ml-auto size-8" />
                       </TableCell>
                     </TableRow>
                   ))}
                 {matches?.map(({ daemonId, name, state, os, version }) => (
-                  <TableRow key={daemonId}>
+                  <TableRow key={daemonId} primaryAction>
                     <TableCell className="whitespace-normal">
-                      <div className="flex items-center gap-2.5">
-                        <span className="hidden size-6 shrink-0 place-items-center rounded-md border text-muted-foreground @2xl:grid">
-                          <Monitor size={15} />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="font-medium wrap-anywhere">{name}</div>
-                          {(os || version) && (
-                            <div className="mt-1 text-xs wrap-anywhere text-muted-foreground @2xl:hidden">
-                              {[os, version].filter(Boolean).join(" · ")}
-                            </div>
-                          )}
-                          <Button
-                            variant="link"
-                            size="xs"
-                            className="px-0 @sm:hidden"
-                            onClick={() => open(daemonId)}
-                          >
-                            Runtimes
-                          </Button>
+                      <Button
+                        data-row-primary
+                        variant="link"
+                        className="h-auto max-w-full p-0 text-left wrap-anywhere whitespace-normal text-foreground hover:text-primary"
+                        onClick={() => open(daemonId)}
+                      >
+                        {name}
+                      </Button>
+                      {(os || version) && (
+                        <div className="mt-1 text-xs wrap-anywhere text-muted-foreground @2xl:hidden">
+                          {[os, version].filter(Boolean).join(" · ")}
                         </div>
-                      </div>
+                      )}
                     </TableCell>
                     <TableCell>
                       <DaemonStatus state={state} />
@@ -159,15 +148,7 @@ export function DataTable({
                       {version ?? "—"}
                     </TableCell>
                     <TableCell>
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="hidden @sm:inline-flex"
-                          onClick={() => open(daemonId)}
-                        >
-                          Runtimes
-                        </Button>
+                      <div className="flex justify-end">
                         <DeleteDaemon
                           daemonId={daemonId}
                           name={name}

@@ -8,6 +8,7 @@ export * from "./components/table";
 export { SegmentedControl } from "./components/segmented-control";
 export { SearchInput } from "./components/search-input";
 export { Checkbox, Radio } from "./components/choice";
+export { Switch } from "./components/switch";
 export { Textarea } from "./components/textarea";
 export * from "./components/dropdown-menu";
 export { Skeleton, FieldSkeleton } from "./components/skeleton";

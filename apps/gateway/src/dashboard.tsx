@@ -98,6 +98,7 @@ export function Dashboard() {
                 key={[route.id, route.returnAgentId].join("/")}
                 id={route.id}
                 agentsTab={route.botAgents}
+                daemons={daemons}
                 returnAgentId={route.returnAgentId}
               />
             </Suspense>

@@ -96,3 +96,28 @@ test("counts a nested bot once through synchronization and connection review", (
   expect(count({ ...ops, status: "idle" }, review)).toBe(1);
   expect(count(working, child)).toBe(0);
 });
+
+test("nested issues count each hidden bot or request once, excluding the manager itself", () => {
+  const tree = botTree(
+    [{ ...bot("studio"), status: "error" }, bot("team"), { ...bot("ops"), status: "error" }],
+    [
+      account("studio"),
+      account("team", "studio"),
+      {
+        ...account("ops", "team"),
+        managedBy: { managerBotId: "team", userChanged: true, reportedUserId: "22" },
+      },
+    ],
+    new Map([
+      [
+        "team",
+        [
+          { botId: "team", requestId: "review", state: "matched" },
+          { botId: "team", requestId: "waiting", state: "waiting" },
+        ],
+      ],
+    ]),
+  );
+  expect(hiddenAttention(tree[0])).toBe(2);
+  expect(hiddenAttention(tree[0].children[0])).toBe(2);
+});

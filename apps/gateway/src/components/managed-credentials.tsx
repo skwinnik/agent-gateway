@@ -63,6 +63,7 @@ export function ManagedCredentials({
     managerId: string;
     managerRevision: number;
   }>();
+  const rotateButton = useRef<HTMLButtonElement>(null);
   const submitting = useRef(false);
   const [pending, busy] = useState(false);
   const [error, fail] = useState("");
@@ -124,33 +125,33 @@ export function ManagedCredentials({
   }
   return (
     <>
+      {manager && (
+        <Button
+          ref={rotateButton}
+          className="justify-self-start"
+          size="sm"
+          variant="outline"
+          disabled={reading || pending || !available}
+          onClick={() =>
+            show({
+              revision: bot.revision,
+              managerId: manager.botId,
+              managerRevision: manager.revision,
+            })
+          }
+        >
+          Rotate token
+        </Button>
+      )}
+      {manager && !available && (
+        <p className="basis-full text-label text-muted-foreground">
+          Restore the manager and wait for it to be ready before rotating.
+        </p>
+      )}
       <ChangedUser account={account} />
       {error && <Alert tone="warning">{error}</Alert>}
       {accounts && !reading && (!account || (account.managedBy && !manager)) && (
         <LoadFailure retry={reload}>Could not verify the current manager relationship.</LoadFailure>
-      )}
-      {manager && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={reading || pending || !available}
-            onClick={() =>
-              show({
-                revision: bot.revision,
-                managerId: manager.botId,
-                managerRevision: manager.revision,
-              })
-            }
-          >
-            Rotate token
-          </Button>
-          {!available && (
-            <p className="text-label text-muted-foreground">
-              Restore the manager and wait for it to be ready before rotating.
-            </p>
-          )}
-        </div>
       )}
       {dialog && (valid || reading || pending) && (
         <Dialog
@@ -159,7 +160,11 @@ export function ManagedCredentials({
             if (!v && !pending) show(undefined);
           }}
         >
-          <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
+          <DialogContent
+            className="sm:max-w-md"
+            showCloseButton={!pending}
+            onCloseAutoFocus={() => rotateButton.current?.focus()}
+          >
             <DialogHeader>
               <DialogTitle>Rotate token</DialogTitle>
               <DialogDescription className="wrap-anywhere">

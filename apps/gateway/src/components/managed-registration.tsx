@@ -25,6 +25,7 @@ type Props = {
   accounts: BotManagement[];
   refresh: () => Promise<void>;
   registered: (id: string) => Promise<void>;
+  restoreFocus?: () => void;
 };
 export function useManagedRegistration(props: Props) {
   const [dialog, open] = useState<{ request?: Reference }>();
@@ -33,11 +34,10 @@ export function useManagedRegistration(props: Props) {
     "@" + (props.bots.find((b) => b.botId === id)?.identity.usernames[0] ?? "unavailable");
   return {
     name,
-    create: (
-      <Button variant="outline" disabled={!ready.length} onClick={() => open({})}>
-        Create managed bot
-      </Button>
-    ),
+    canCreate: ready.length > 0,
+    start: () => {
+      if (ready.length) open({});
+    },
     resume: (request: Reference) => open({ request }),
     dialog: dialog && (
       <RegistrationDialog
@@ -52,10 +52,12 @@ export function useManagedRegistration(props: Props) {
 
 // Agent Integrations keeps its request actions alongside the manager picker.
 export function ManagedRegistration(props: Props) {
-  const { name, create, resume, dialog } = useManagedRegistration(props);
+  const { name, canCreate, start, resume, dialog } = useManagedRegistration(props);
   return (
     <>
-      {create}
+      <Button variant="outline" disabled={!canCreate} onClick={start}>
+        Create managed bot
+      </Button>
       {props.accounts.flatMap(({ botId, requestIds }) =>
         requestIds.map((requestId, i) => (
           <Button
@@ -79,6 +81,7 @@ function RegistrationDialog({
   close,
   refresh,
   registered,
+  restoreFocus,
   options,
 }: Props & {
   initial?: Reference;
@@ -184,7 +187,11 @@ function RegistrationDialog({
         if (!v && !pending) close();
       }}
     >
-      <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
+      <DialogContent
+        className="sm:max-w-md"
+        showCloseButton={!pending}
+        onCloseAutoFocus={initial ? undefined : restoreFocus}
+      >
         <DialogHeader>
           <DialogTitle>Create managed bot</DialogTitle>
           <DialogDescription>
