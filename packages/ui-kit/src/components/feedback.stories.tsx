@@ -27,19 +27,30 @@ export const Alerts = {
 };
 
 export const Badges = {
-  render: () => (
-    <div className="flex flex-wrap gap-2">
-      <Badge variant="dot">Offline</Badge>
-      <Badge tone="info">Checking</Badge>
-      <Badge variant="dot" tone="success">
-        Online
-      </Badge>
-      <Badge tone="warning">Pending</Badge>
-      <Tooltip content="The check failed. Review the settings and try again.">
-        <Badge tone="danger">Error</Badge>
-      </Tooltip>
-    </div>
-  ),
+  render: function Badges() {
+    const [checks, setChecks] = useState(0);
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="dot">Offline</Badge>
+        <Badge tone="info">Checking</Badge>
+        <Badge variant="dot" tone="success">
+          Online
+        </Badge>
+        <Badge tone="warning">Pending</Badge>
+        <Tooltip content="The check failed. Review the settings and try again.">
+          <Badge tone="danger">Error</Badge>
+        </Tooltip>
+        <Tooltip asChild content="Run another check">
+          <Button size="sm" variant="outline" onClick={() => setChecks((n) => n + 1)}>
+            Check again
+          </Button>
+        </Tooltip>
+        <span role="status" className="text-xs">
+          Checks run {checks}
+        </span>
+      </div>
+    );
+  },
 };
 
 export const Loading = {

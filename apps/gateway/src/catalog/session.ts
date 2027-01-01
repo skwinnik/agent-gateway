@@ -1,4 +1,4 @@
-import type { RuntimeResult } from "@agent-gateway/protocol";
+import { RuntimeError, type RuntimeResult } from "@agent-gateway/protocol";
 import type { client as management } from "../client";
 import { DaemonNotFound, ManagementError } from "../client-errors";
 import type { Daemon } from "../contract";
@@ -18,6 +18,7 @@ export function installSession(session: ReturnType<typeof createSession>) {
 export type Scenario = {
   daemons?: Daemon[];
   runtimes?: RuntimeResult<"runtimes.list">["runtimes"];
+  pending?: Operation | "runtimes.check";
   chat?: Snapshot;
   replyChunks?: string[];
   responses?: Responses;
@@ -27,6 +28,8 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
   let backend = initial;
   let closed = false;
   const daemons = structuredClone(scenario.daemons ?? []);
+  const runtimes = structuredClone(scenario.runtimes ?? []);
+  const revision = "a".repeat(64);
   const chat = structuredClone(scenario.chat);
   const chunks = [...(scenario.replyChunks ?? [])];
   const timers = new Set<ReturnType<typeof setInterval>>();
@@ -103,7 +106,7 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
       daemons.splice(daemons.indexOf(detail(id)), 1);
       publish();
     },
-    runtimes(id, method) {
+    runtimes(id, method, params) {
       detail(id);
       if (method === "runtimes.discover")
         return {
@@ -126,8 +129,19 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
             },
           ],
         };
+      if (method === "runtimes.check" && "runtimeId" in params) {
+        const runtime = runtimes.find((item) => item.runtimeId === params.runtimeId);
+        if (!runtime) throw new RuntimeError("runtime_not_found");
+        if (runtime.lastCheck?.status === "failed") throw new RuntimeError(runtime.lastCheck.code);
+        runtime.lastCheck = { status: "passed" };
+        return {
+          runtimeId: runtime.runtimeId,
+          revision,
+          check: { protocolVersion: 1, capabilities: [] },
+        };
+      }
       if (method !== "runtimes.list") throw unsupported(method);
-      return { revision: "a".repeat(64), runtimes: scenario.runtimes ?? [] };
+      return { revision, runtimes };
     },
     ...scenario.responses,
   };
@@ -144,6 +158,11 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
         try {
           if (closed || signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
           if (backend === "Disconnected") throw new Error("Backend disconnected");
+          if (scenario.pending === (method === "runtimes" ? args[1] : method)) {
+            // Keep the preview pending until disconnect or teardown.
+            pending.add(settle);
+            return;
+          }
           const respond = responses[method];
           if (!respond) throw unsupported(method);
           resolve(structuredClone(Reflect.apply(respond, undefined, args)));

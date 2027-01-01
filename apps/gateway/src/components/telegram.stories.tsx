@@ -1,9 +1,14 @@
-import { fireEvent, within } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { agentFixtures, fixtureId } from "../catalog/fixtures";
 import { page } from "../catalog/page";
 import type { Scenario } from "../catalog/session";
 import { agentLink, links, telegramBotLink } from "../navigation";
-import { botId, botManagement, telegramScenario as data } from "../catalog/telegram";
+import {
+  botId,
+  botManagement,
+  connectedAgentsScenario,
+  telegramScenario as data,
+} from "../catalog/telegram";
 import type { BotAccount, BotManagement, ManagedRequest } from "../resources";
 import { defaults } from "../telegram/policy";
 
@@ -33,12 +38,33 @@ export const BotDetails = page({
     await view.findByText(/Polling starts/);
   },
 });
+async function openAddMenu() {
+  const view = within(document.body);
+  fireEvent.keyDown(await view.findByRole("button", { name: "Add bot" }), { key: "Enter" });
+  return within(await view.findByRole("menu"));
+}
+export const AddBotMenu = page({
+  route,
+  data: () => managed("manual"),
+  async prepare() {
+    const menu = await openAddMenu();
+    await menu.findByText(/Requires a ready manager/);
+  },
+});
+export const ReadyManagerMenu = page({
+  route,
+  data: () => managed("ready"),
+  async prepare() {
+    const menu = await openAddMenu();
+    await menu.findByRole("menuitem", { name: "Create managed bot" });
+  },
+});
 export const AddBot = page({
   route,
   data,
   async prepare() {
     const view = within(document.body);
-    (await view.findByRole("button", { name: "Add bot" })).click();
+    (await openAddMenu()).getByRole("menuitem", { name: "Add by token" }).click();
     await view.findByLabelText("Bot token");
   },
 });
@@ -206,6 +232,7 @@ function tree(): Scenario {
   });
   const team = account(33, "team_bot", "polling");
   const ops = account(34, "ops_bot", "idle");
+  ops.diagnostic = "Polling paused until the token is verified.";
   const support = account(35, "support_bot", "connecting");
   const teamRole: BotManagement = {
     ...botManagement(team),
@@ -234,7 +261,8 @@ export const CollapsedBots = page({
     const view = within(document.body);
     await view.findByText("Review registration");
     view.getByRole("button", { name: "Collapse @studio_bot" }).click();
-    await view.findByText("2 need attention");
+    const status = view.getByRole("link", { name: "@studio_bot" }).closest("tr")!.cells[1];
+    await within(status).findByText("2 need attention");
   },
 });
 
@@ -252,6 +280,9 @@ export const RequestReadFailure = page({
       return read(...args);
     };
     return scenario;
+  },
+  async prepare() {
+    await within(document.body).findByRole("button", { name: "Retry" });
   },
 });
 
@@ -276,21 +307,90 @@ export const Polling = page({ route: detail, data: () => managed("manual", "poll
 export const PollingError = page({ route: detail, data: () => managed("manual", "error") });
 export const ConnectedAgents = page({
   route: telegramBotLink(botId, "agents"),
-  data: () => managed("manual"),
+  data: connectedAgentsScenario,
+});
+export const RetainedConnection = page({
+  route: agentLink(fixtureId(13), botId),
+  data: connectedAgentsScenario,
 });
 export const NoConnectedAgents = page({
   route: telegramBotLink(childId, "agents"),
   data: () => managed("unavailable"),
+  async prepare() {
+    await within(document.body).findByRole("link", { name: "Choose an agent" });
+  },
 });
 export const ReadyManager = page({ route, data: () => managed("linked") });
 export const ManagerError = page({ route: detail, data: () => managed("error") });
+export const ManagementEnabled = page({ route: detail, data: () => managed("linked") });
+export const ConnectionEnabled = page({
+  route: agentRoute,
+  data: () => managed("manual", "polling"),
+});
+export const ManagementDisabled = page({
+  route: detail,
+  data() {
+    const scenario = managed("manual");
+    scenario.responses!.getBotManagement!().accounts[0].revision++;
+    return scenario;
+  },
+});
+export const ConnectionDisabled = page({
+  route: agentRoute,
+  data() {
+    const scenario = data();
+    const agent = scenario.responses!.getAgent!(agentFixtures().agent.agentId);
+    agent.available = false;
+    agent.unavailableReason = "runtime_deleted";
+    return scenario;
+  },
+});
+
+function switchReview(
+  operation: "setManagementMode" | "editConnection",
+  outcome: "pending" | "failed",
+) {
+  return page({
+    route: operation === "setManagementMode" ? detail : agentRoute,
+    data() {
+      const scenario = managed("manual");
+      if (outcome === "pending") scenario.pending = operation;
+      else {
+        scenario.responses![operation] = () => {
+          throw new Error("Save rejected");
+        };
+      }
+      return scenario;
+    },
+    async prepare() {
+      const view = within(document.body);
+      (await view.findByRole("switch")).click();
+      const confirm = await view.findByRole("button", { name: "Confirm" });
+      await waitFor(() => {
+        if (confirm.hasAttribute("disabled")) throw new Error("Waiting for review");
+      });
+      confirm.click();
+      if (outcome === "failed") await view.findByText(/Could not confirm the change/);
+      else
+        await waitFor(() => {
+          if (!view.getByRole("button", { name: "Cancel" }).hasAttribute("disabled"))
+            throw new Error("Waiting for save");
+        });
+    },
+  });
+}
+export const ManagementPending = switchReview("setManagementMode", "pending");
+export const ManagementSaveFailed = switchReview("setManagementMode", "failed");
+export const ConnectionPending = switchReview("editConnection", "pending");
+export const ConnectionSaveFailed = switchReview("editConnection", "failed");
+
 export const ChangedUser = page({ route: childDetail, data: () => managed("changed") });
 export const UnavailableManager = page({ route: childDetail, data: () => managed("unavailable") });
 export const UncertainRotation = page({ route: childDetail, data: () => managed("uncertain") });
 export const AgentChangedUser = page({ route: agentRoute, data: () => managed("changed") });
 async function openCreation() {
   const view = within(document.body);
-  (await view.findByRole("button", { name: "Create managed bot" })).click();
+  (await openAddMenu()).getByRole("menuitem", { name: "Create managed bot" }).click();
   await view.findByLabelText("Bot name");
 }
 async function openRequest() {

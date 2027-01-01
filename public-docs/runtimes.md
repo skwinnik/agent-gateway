@@ -35,18 +35,19 @@ To roll back, pause writes, stop the daemon and back up the new files. Restore b
 
 ## Use the dashboard
 
-1. On **Daemons**, search for the host by name or paste its ID if names repeat. Choose **Runtimes** at the end of the row or below the name on a narrow phone. Wait for the host to come online. Older hosts may need an upgrade.
+1. On **Daemons**, search for the host by name or paste its ID if names repeat. Select the host name or click its row to open **Daemon details**. Wait for the host to come online. Older hosts may need an upgrade.
 2. Choose **Add runtime** and enter a **Runtime ID**. Use **Detected** to scan installed programs and **Rescan** to pick up changes. Use **ACP Registry** to search available distributions and see missing prerequisites. Use **Custom** for your own executable, literal arguments and environment variables.
 3. Choose **Review**. Check the host, runtime ID, command or package and any download notice. **Cancel** leaves the host unchanged. **Add and check** executes the program under the daemon account and saves the runtime if initialization succeeds.
-4. Choose **Check** for one saved program or **Check all** for a separate result per ID. **Refresh** reads the runtimes and their last check results without launching any programs.
+4. Under **Configured runtimes**, hover over a status, focus it with Tab or press and hold it on a touch screen to [read the result](#interpret-a-check). Inspection and **Refresh** read the last results without launching programs.
+5. **A check runs the program under the daemon account.** Click or tap **Ready**, **Error** or **Unknown** to check that runtime. Its status shows **Checking** until the result arrives. Choose **Check all** to run each check in turn.
 
-The header identifies the selected host. Choose **Daemons** in the header or
+The page shows the selected host and its availability. Choose **Daemons** in the header or
 use the back button above the runtime list to choose a different host.
 On a wider screen, **Agent Gateway** also returns to the daemon list.
 
-Use **Edit** in a runtime row to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds.
+Use the pencil icon in a runtime row to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds.
 
-**Removing a runtime affects every agent using that ID on this daemon.** Once the gateway confirms removal, those agents become unavailable immediately and all their existing chats become permanently read-only, including archived chats. Choose **Remove**, then **Remove runtime**, to delete the selected runtime.
+**Removing a runtime affects every agent using that ID on this daemon.** Once the gateway confirms removal, those agents become unavailable immediately and all their existing chats become permanently read-only, including archived chats. Choose the trash icon, then **Remove runtime**, to delete the selected runtime.
 
 ### Recover after removal
 
@@ -103,7 +104,7 @@ The daemon checks a supplied SHA-256 digest before unpacking. Without a digest, 
 A live send can use paid provider resources and modify files with the daemon account's permissions. Only run programs you trust. ACP permission requests cover operations the program asks you to review. The program can also act without asking.
 
 1. Install the ACP v1 program and configure provider access under the account that runs the daemon. Use the provider's host login or service configuration. Keep secrets out of chat messages.
-2. Run **Check** to test initialization. A program that only answers initialization can pass this check and still fail to open a session.
+2. Activate the runtime's status button to test initialization. A program that only answers initialization can pass this check and still fail to open a session.
 3. Give the daemon account read and traversal access to the agent's absolute workspace directory. Grant write access only where needed. Check the directory inside the container if the daemon runs in one.
 4. Open [Chats](chats.md), verify the target and send a short message. If you see `auth_required`, finish provider setup on the host. The dashboard cannot sign in for you.
 
@@ -111,7 +112,7 @@ Each chat uses a separate process while active. The daemon keeps up to four live
 
 ## Interpret a check
 
-The dashboard shows **Unknown** until the daemon has a result for the current settings. **Ready** confirms ACP v1 compatibility. Hover over **Error**, focus it with the keyboard or tap it to read the failure details. The daemon keeps the last check result across page reloads and restarts in the account's private `~/.agent-gateway/runtime-checks.json`. Changes to other runtimes leave that result intact. Run **Check** again after updating the program or its execution environment.
+The dashboard shows **Unknown** until the daemon has a result for the current settings. **Ready** confirms ACP v1 compatibility. For **Error**, hover, focus or press and hold to read the failure code and message. A short tap starts another check. The daemon keeps the last check result across page reloads and restarts in the account's private `~/.agent-gateway/runtime-checks.json`. Changes to other runtimes leave that result intact. Check the runtime again after updating the program or its execution environment.
 
 A successful check means the program answered ACP v1 initialization over stdio. The daemon closes it immediately, without opening a session, prompting a model or starting sign-in. Advertised capabilities and login methods do not establish provider access.
 

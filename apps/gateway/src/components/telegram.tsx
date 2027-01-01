@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
-import { Bot, ChevronRight, KeyRound, Network, Plus, Send, Settings2, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Bot, ChevronDown, KeyRound, Network, Plus, Send, Settings2, Trash2 } from "lucide-react";
 import { client, ManagementError } from "../client";
 import { managementTones, pollingTones } from "./telegram-tree";
 import { TelegramBotTable } from "./telegram-bot-table";
+import type { Daemon } from "../contract";
+import { AgentIdentity } from "./agent-identity";
+import { AgentStatus, agentStatus } from "./agent-status";
 import { agentLabels } from "./telegram-labels";
 import { useManagedRegistration } from "./managed-registration";
 import { ChangedUser, ManagedCredentials } from "./managed-credentials";
@@ -22,8 +25,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   EmptyState,
   Input,
+  Switch,
 } from "@agent-gateway/ui-kit";
 
 type BotAction =
@@ -31,9 +39,9 @@ type BotAction =
   | "Remove bot"
   | "Enable Bot Management Mode"
   | "Disable Bot Management Mode";
-type Props = { id?: string; returnAgentId?: string; agentsTab?: boolean };
+type Props = { daemons?: Daemon[]; id?: string; returnAgentId?: string; agentsTab?: boolean };
 
-export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
+export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Props) {
   const agents = useResource(client.listAgents);
   const { data, failed, reload } = useResource(client.listBots);
   const management = useResource(client.getBotManagement);
@@ -52,7 +60,10 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
   const [pending, setPending] = useState(false),
     [error, setError] = useState("");
   const bot = data?.bots.find((b) => b.botId === id);
+  const previousFocus = useRef<HTMLElement | null>(null);
   function show(action: Action) {
+    previousFocus.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setDialog({ action, bot });
   }
   const names = agentLabels(
@@ -63,6 +74,11 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
     await Promise.all([reload(), refreshManagement()]);
   }, [reload, refreshManagement]);
   const { reload: reloadAgents } = agents;
+  const previous = useRef(daemons);
+  useEffect(() => {
+    if (agentsTab && daemons !== previous.current) void reloadAgents();
+    previous.current = daemons;
+  }, [agentsTab, daemons, reloadAgents]);
   useEffect(() => {
     function reconnect() {
       void refresh();
@@ -75,7 +91,10 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
       window.removeEventListener("online", reconnect);
     };
   }, [refresh, reloadAgents]);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const focusAdd = () => addButton.current?.focus();
   const registration = useManagedRegistration({
+    restoreFocus: focusAdd,
     bots: data?.bots ?? [],
     accounts,
     refresh,
@@ -86,8 +105,11 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
     },
   });
   const credentials = modal === "Add bot" || modal === "Replace token";
-  const canApply =
-    !pending && (credentials ? !!token : !!entry && entry.revision === dialog?.bot?.revision);
+  const reviewingMode =
+    modal === "Enable Bot Management Mode" || modal === "Disable Bot Management Mode";
+  const currentRevision =
+    !!entry && entry.revision === dialog?.bot?.revision && bot?.revision === entry.revision;
+  const canApply = !pending && (credentials ? !!token : currentRevision);
   function close() {
     secret("");
     setError("");
@@ -116,8 +138,8 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
             modal === "Enable Bot Management Mode",
           );
       }
-      close();
       await refresh();
+      close();
       if (location.hash === origin)
         location.hash =
           returnAgentId && modal === "Add bot"
@@ -139,9 +161,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
   return (
     <div
       className={
-        id
-          ? "grid min-w-0 max-w-5xl grid-cols-1 gap-3 px-4 py-3 sm:px-5"
-          : "grid min-w-0 grid-cols-1"
+        id ? "grid min-w-0 grid-cols-1 gap-3 px-4 py-3 sm:px-5" : "grid min-w-0 grid-cols-1"
       }
     >
       {management.failed && !id && (
@@ -167,20 +187,35 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
         <TableSkeleton label={id ? "bot details" : "bots"} />
       ) : !id ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 py-2 sm:px-5">
-            <p className="min-w-0 flex-1 basis-52 text-label text-muted-foreground">
-              {management.data && !accounts.some((a) => a.managerMode || a.diagnostic)
-                ? "To create a managed bot, add a bot by token and enable Bot Management Mode on its account."
-                : "Register bots and monitor polling. Manage access from each agent’s Integrations tab."}
-            </p>
-            <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-2">
-              {registration.create}
-              {registration.dialog}
-              <Button onClick={() => show("Add bot")}>
-                <Plus />
-                Add bot
-              </Button>
-            </div>
+          <div className="flex justify-end border-b px-4 py-2 sm:px-5">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button ref={addButton}>
+                  <Plus /> Add bot <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => show("Add bot")}>Add by token</DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!registration.canCreate}
+                  onSelect={registration.start}
+                  aria-describedby={registration.canCreate ? undefined : "manager-required"}
+                >
+                  Create managed bot
+                </DropdownMenuItem>
+                {!registration.canCreate && (
+                  <p
+                    id="manager-required"
+                    className="max-w-60 px-2 pb-1.5 text-xs text-muted-foreground"
+                  >
+                    {management.failed
+                      ? "Management status is unavailable."
+                      : "Requires a ready manager with Bot Management Mode enabled."}
+                  </p>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {registration.dialog}
           </div>
           {!data.bots.length ? (
             <EmptyState
@@ -276,7 +311,12 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
               ) : !agents.data ? (
                 <TableSkeleton label="agents" />
               ) : (
-                <ConnectedAgents bot={bot} agents={agents.data.agents} names={names} />
+                <ConnectedAgents
+                  daemons={daemons}
+                  bot={bot}
+                  agents={agents.data.agents}
+                  names={names}
+                />
               )}
             </>
           ) : (
@@ -308,6 +348,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
                 <ManagementMode
                   entry={entry}
                   revision={bot.revision}
+                  pending={pending}
                   managedBots={children}
                   label={label}
                   show={show}
@@ -325,7 +366,11 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
             if (!v && !pending) close();
           }}
         >
-          <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
+          <DialogContent
+            className="sm:max-w-md"
+            showCloseButton={!pending}
+            onCloseAutoFocus={modal === "Add bot" ? focusAdd : () => previousFocus.current?.focus()}
+          >
             <DialogHeader>
               <DialogTitle>{modal}</DialogTitle>
               <DialogDescription>
@@ -348,6 +393,11 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
                   {children.map((a) => label(a.botId)).join(", ")}
                 </Alert>
               )}
+            {reviewingMode && !pending && !currentRevision && (
+              <Alert tone="warning">
+                The account changed or is unavailable. Cancel and review the current settings.
+              </Alert>
+            )}
             {credentials && (
               <label className="grid gap-1.5 font-medium">
                 Bot token
@@ -393,12 +443,14 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
 }
 
 function ConnectedAgents({
+  daemons,
   bot,
   agents,
   names,
 }: {
   bot: BotAccount;
   agents: Agent[];
+  daemons?: Daemon[];
   names: Map<string, string>;
 }) {
   if (!bot.connectedAgentIds.length)
@@ -406,44 +458,44 @@ function ConnectedAgents({
       <EmptyState title="No connected agents" icon={<Bot className="size-6 text-primary" />}>
         <a href={links.agents.href} className="text-primary underline">
           Choose an agent
-        </a>
-        , then select Connect → Telegram bot on its Integrations tab.
+        </a>{" "}
+        to connect to this bot.
       </EmptyState>
     );
+  const hosts = new Map(daemons?.map((host) => [host.daemonId, host]));
+  const byId = new Map(agents.map((agent) => [agent.agentId, agent]));
   return (
-    <section className="grid min-w-0 gap-2">
-      <h2 className="font-medium">Connected agents</h2>
-      <div className="divide-y border-y">
-        {bot.status === "idle" && (
-          <p className="py-2 text-label text-muted-foreground">
-            Open an agent’s Integrations tab to enable a connection.
-          </p>
-        )}
-        {bot.connectedAgentIds.map((agentId) => (
-          <a
+    <section aria-label="Connected agents" className="min-w-0 divide-y border-b">
+      {bot.connectedAgentIds.map((agentId) => {
+        const agent = byId.get(agentId);
+        return (
+          <div
             key={agentId}
-            href={agentLink(agentId, bot.botId)}
-            className="flex items-center justify-between gap-3 py-2.5 hover:bg-muted"
+            className="relative flex min-h-10 items-center justify-between gap-3 py-1.5 hover:bg-muted/50 has-[:focus-visible]:bg-muted [&>button]:relative"
           >
-            <span className="wrap-anywhere">
-              {names.get(agentId)}
-              {!agents.find((a) => a.agentId === agentId)?.available && " · Unavailable"}
-            </span>
-            <ChevronRight size={16} className="shrink-0" />
-          </a>
-        ))}
-      </div>
+            <a
+              href={agentLink(agentId, bot.botId)}
+              className="flex min-w-0 after:absolute after:inset-0"
+            >
+              <AgentIdentity name={names.get(agentId) ?? "Deleted agent"} />
+            </a>
+            {agent && <AgentStatus status={agentStatus(agent, hosts.get(agent.daemonId))} />}
+          </div>
+        );
+      })}
     </section>
   );
 }
 
 function ManagementMode({
+  pending,
   entry,
   revision,
   managedBots,
   label,
   show,
 }: {
+  pending: boolean;
   entry: BotManagement;
   revision: number;
   managedBots: BotManagement[];
@@ -458,20 +510,20 @@ function ManagementMode({
             <Network size={17} className="text-primary" />
             Bot Management Mode
           </h2>
-          <Badge variant="dot" className="capitalize" tone={managementTones[entry.status]}>
-            {entry.status}
-          </Badge>
+          {entry.status !== "off" && (
+            <Badge variant="dot" className="capitalize" tone={managementTones[entry.status]}>
+              {entry.status}
+            </Badge>
+          )}
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={entry.revision !== revision}
-          onClick={() =>
-            show(entry.managerMode ? "Disable Bot Management Mode" : "Enable Bot Management Mode")
+        <Switch
+          label="Bot Management Mode"
+          checked={entry.managerMode}
+          disabled={pending || entry.revision !== revision}
+          onCheckedChange={(enabled) =>
+            show(enabled ? "Enable Bot Management Mode" : "Disable Bot Management Mode")
           }
-        >
-          {entry.managerMode ? "Disable management" : "Enable management"}
-        </Button>
+        />
       </div>
       <p className="text-label text-muted-foreground">
         A manager can obtain and revoke tokens for bots it manages. This grants no agent access.
@@ -482,7 +534,7 @@ function ManagementMode({
           className="justify-self-start"
           variant="outline"
           size="sm"
-          disabled={entry.revision !== revision}
+          disabled={pending || entry.revision !== revision}
           onClick={() => show("Enable Bot Management Mode")}
         >
           Retry management

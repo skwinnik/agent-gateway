@@ -1,0 +1,46 @@
+# Tasks
+
+## 1. Shared controls
+
+- [x] 1.1 Add a controlled, labelled `Switch` in `packages/ui-kit`. Export it from `src/index.ts`, reserve its name in `scripts/lint/ui-kit.ts` and cover pointer, Space, controlled updates, cancellation and disabled behavior in `switch.spec.ts`. Check the package export and lint tests.
+- [x] 1.2 Extend `TableRow` with an optional primary action. In `table.spec.ts` verify passive clicks fire once, ordinary rows stay inert and child actions, disabled hit areas, modified clicks, text selection and portalled dialogs never trigger an extra navigation.
+- [x] 1.3 Extend `Tooltip` to accept a single existing action trigger. In `tooltip.spec.ts` check hover, focus, Escape, accessible descriptions, touch hold and release, ordinary activation and passive badge taps. Assert no nested buttons, duplicate focus stop or action on inspection.
+- [x] 1.4 Document the switch, primary row and both tooltip modes in `packages/ui-kit/README.md`. Check examples use public imports and show how the caller retains control of confirmation.
+- [x] 1.5 In Storybook add UI Kit/Fields switch examples for off, on, disabled and pending, a Layout row with independent actions and a Feedback action tooltip beside the existing passive badge. Verify focus order, keyboard and pointer actions, touch inspection and dismissal at desktop and mobile widths.
+
+## 2. Daemons and runtimes
+
+- [x] 2.1 Open the existing selected-host page from the name or passive area of each daemon row. Update the heading, action column and skeletons. Remove the monitor and both **Runtimes** triggers. In `dashboard.spec.ts` check duplicate names, deletion isolation, return paths, interrupted updates, offline and pending hosts, reconnect and unsupported hosts.
+- [x] 2.2 Combine check status and activation in `runtimes.tsx` and use labelled pencil and trash icons. Update `dashboard.spec.ts` to cover all three results, safe tooltip details without a launch, one check per activation, **Checking**, busy guards, **Check all**, **Refresh**, revision changes, edit and removal confirmation.
+- [x] 2.3 Update Storybook Daemons/Populated, Loading, Interrupted and Delete Confirmation, plus Runtimes/Empty, Populated, Wizard and Unavailable. Replace the removed button and heading selectors in story setup. Add synthetic check outcomes and a pending example with local client coverage. Verify direct story loads, row selection, status inspection, checks and icon actions on desktop and mobile. Disconnect and reconnect without replaying an action.
+- [x] 2.4 Use the `public-docs` skill to update `public-docs/runtimes.md` and `public-docs/overview.md` for opening a host, reading results without execution, starting a check, and editing or removing via icons. Follow the documented dashboard path in Storybook and check CLI instructions remain accurate.
+
+## 3. Agents
+
+- [x] 3.1 Add the reusable agent icon and name presentation with room for an avatar. Enable whole-row navigation while keeping the name link. Explain every status except **Ready** in tooltips on the Agents table and agent header. In `agents.spec.ts` verify duplicate labels, readiness, filters, independent tooltip inspection, passive navigation and independent chat count, new chat, edit, delete and disabled actions.
+- [x] 3.2 Remove the two panel width caps and the duplicate Integrations heading. Align **Connect** right and center the empty state. Show daemon and runtime status dots with tooltips in **Basics**. Move the cause and recovery steps from the warning to the header's **Error** tooltip. In `agent-detail.spec.ts` and `agent-integrations.spec.ts` verify labelled sections, tab links, connect availability, missing and offline hosts, binding loss and repair through **Edit**.
+- [x] 3.3 Shorten the shared deletion description in `agent-dialog.tsx`. Test both entry points for the correct identity, affected chat count, retained history and permanent read-only impact, absence of the Telegram explanation and safe cancellation.
+- [x] 3.4 Update Storybook Agents/Populated, Details, Configuration, Unavailable Binding, Repair Binding and Delete Confirmation plus Telegram/Agent Integrations. Add Agents/Deleted Daemon and Offline Daemon. Check both dots and the **Error** and **Not ready** tooltips in the table and header with hover, focus and tap. Check that **Ready** still opens the agent from the row. Verify the warning is gone and **Edit** still opens the path to **Rebind** at desktop and phone widths. Verify the icon, independent row targets and concise dialog. Compare both tab edges, empty-state centering, populated cards and long paths.
+- [x] 3.5 Use the `public-docs` skill to update `public-docs/agents.md` for row navigation, independent chat actions, tab contents, binding statuses, repair and deletion. Check the guide matches the shorter dialog and still explains retained connections.
+
+## 4. Telegram registration and bot table
+
+- [x] 4.1 Replace both toolbar messages and the standalone creation action with one **Add bot** dropdown. Share eligibility and start logic with managed registration. Test both items in `telegram.spec.ts`, including disabled managed creation with a reason, a failed management read, available token entry, request resumption and agent-originated registration and return.
+- [x] 4.2 Move hidden attention counts to **Status**, remove the decorative Telegram leaf icon and attach operating, recovery and management diagnostics to the relevant badges. In `telegram.spec.ts` and `telegram-tree.spec.ts` verify column placement, keyboard expansion, distinct counts, refresh, request rows, simultaneous reasons, visible **Review connections** and passive inspection.
+- [x] 4.3 Update Storybook Telegram/Empty, Manual Bot List, Add Bot, Ready Manager, Create Managed Bot and Creation Link. Add open menu examples with and without a ready manager. Check keyboard choice, the disabled option and its reason, both dialog paths and focus return. Verify Agent Managed Registration still opens independently.
+- [x] 4.4 Update Storybook Telegram/Bots, Collapsed Bots, Request Read Failure and Manager Unavailable During Review. Inspect the table after dismissing review. Check **2 need attention** in Status, hierarchy and request controls, and recovery and conflict tooltips on hover, focus and tap at desktop and mobile widths.
+- [x] 4.5 Use the `public-docs` skill to update `public-docs/telegram.md` and `public-docs/overview.md` for both **Add bot** paths, manager prerequisites, attention counts and diagnostic inspection. Check the examples against empty, collapsed and error stories.
+
+## 5. Telegram switches and connected agents
+
+- [x] 5.1 Bind the Configure switch to the saved management mode and keep health, retry and affected-child review available. In `telegram.spec.ts` test enabling, disabling, connecting, errors, revision mismatch, cancel, confirm and one write per confirmed change.
+- [x] 5.2 Replace each integration's enabled badge and action with a controlled switch. In `agent-integrations.spec.ts` verify review of audience and exceptions, disabling, stale or failed confirmation, independent pairs, unavailable agents and retained connections. Check **Settings** and **Disconnect** still operate separately.
+- [x] 5.3 Supply the current daemon snapshot to Telegram and reuse agent identity, readiness and status tooltips in compact read-only rows. Remove the repeated heading, idle instruction and trailing arrow. Use generic linked empty-state copy. Test independent status inspection, readiness changes, duplicate names, exact agent and bot links, deleted-agent cleanup and empty navigation in `telegram.spec.ts`.
+- [x] 5.4 Update Storybook Telegram/Bot Details, Manual Only, Manager Error, Agent Integrations, Connection Settings and Agent Changed User. Add enabled, pending, disabled and failed review examples for the switches. Verify keyboard and pointer confirmation, cancellation, retry and the saved value after a rejected change with local data.
+- [x] 5.5 Update Storybook Telegram/Connected Agents and No Connected Agents. Add mixed readiness, duplicate names and retained-agent examples. Compare icon, name and status with Agents/Populated at desktop and mobile widths. Inspect **Error** and **Not ready** by hover, keyboard and tap without navigating. Check the rest of the row, **Ready** and the empty-state link still navigate and verify there are no management controls or redundant instructions.
+- [x] 5.6 Use the `public-docs` skill to update `public-docs/telegram.md`, `public-docs/agents.md` and `public-docs/overview.md` for the two switches, confirmation, management health and connected-agent navigation. Verify the examples distinguish agent readiness, connection state and polling.
+
+## 6. Integration checks
+
+- [x] 6.1 Run `pnpm check`, `pnpm test` and `pnpm build` at the repository root. Resolve failures and verify the gateway consumes the built UI Kit without bypassing the shared controls.
+- [x] 6.2 Run `pnpm storybook` and verify the complete daemon-to-runtime and bot-to-agent paths with isolated fixtures. Repeat at phone width, check keyboard focus across dialogs, switch the backend during a review and reopen the stories to confirm that their initial states reset.

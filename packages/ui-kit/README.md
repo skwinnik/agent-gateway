@@ -78,6 +78,55 @@ import { Checkbox, Radio, Textarea } from "@agent-gateway/ui-kit";
 </fieldset>;
 ```
 
+## Confirm a switch change
+
+Give the switch a stable name. Keep the saved value in `checked` while the
+caller reviews the request. Cancel by clearing the request. After confirmation,
+update the saved value from the successful response.
+
+```tsx
+import { Switch } from "@agent-gateway/ui-kit";
+
+<Switch
+  label="Notifications"
+  checked={saved.notifications}
+  disabled={requested !== undefined || saving}
+  onCheckedChange={setRequested}
+/>;
+```
+
+## Row actions and hints
+
+Mark one link or button with `data-row-primary` in a `primaryAction` row.
+Clicking a passive cell activates it. Tab reaches each control once.
+Wrap passive content in `Tooltip` for tap, hover or focus inspection.
+Use `asChild` on a single action button to keep normal activation and
+support touch inspection by pressing and holding. Escape dismisses the hint.
+
+```tsx
+import { Badge, Button, TableCell, TableRow, Tooltip } from "@agent-gateway/ui-kit";
+
+<TableRow primaryAction>
+  <TableCell>
+    <a data-row-primary href={details}>
+      Workspace
+    </a>
+  </TableCell>
+  <TableCell>
+    <Tooltip content="No updates received">
+      <Badge>Offline</Badge>
+    </Tooltip>
+  </TableCell>
+  <TableCell>
+    <Tooltip asChild content="Request the latest status">
+      <Button type="button" onClick={refresh}>
+        Refresh
+      </Button>
+    </Tooltip>
+  </TableCell>
+</TableRow>;
+```
+
 ## Actions
 
 Use a menu for commands. Its content renders in a portal. Keep pending state and dialog state in the feature, and render any dialog outside the menu so closing the menu leaves the dialog mounted.

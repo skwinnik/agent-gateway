@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { BotAccount, BotManagement } from "../resources";
-import { botTree, type BotBranch } from "./telegram-tree";
+import { botTree, hiddenAttention, type BotBranch } from "./telegram-tree";
 
 function bot(botId: string): BotAccount {
   return {
@@ -78,4 +78,30 @@ test("breaks a cycle without losing or duplicating accounts", () => {
   const tree = botTree([bot("a"), bot("b")], [account("b", "a"), account("a", "b")]);
   expect(paths(tree)).toEqual(["a", "a/b"]);
   expect(tree[0].unresolved).toBe(true);
+});
+
+test("nested issues count each hidden bot or request once, excluding the manager itself", () => {
+  const tree = botTree(
+    [{ ...bot("studio"), status: "error" }, bot("team"), { ...bot("ops"), status: "error" }],
+    [
+      account("studio"),
+      account("team", "studio"),
+      {
+        ...account("ops", "team"),
+        recoveryRequired: true,
+        managedBy: { managerBotId: "team", userChanged: true, reportedUserId: "22" },
+      },
+    ],
+    new Map([
+      [
+        "team",
+        [
+          { botId: "team", requestId: "review", state: "matched" },
+          { botId: "team", requestId: "waiting", state: "waiting" },
+        ],
+      ],
+    ]),
+  );
+  expect(hiddenAttention(tree[0])).toBe(2);
+  expect(hiddenAttention(tree[0].children[0])).toBe(2);
 });

@@ -1,4 +1,5 @@
-import { agentFixtures, fixtureId } from "./fixtures";
+import { ManagementError } from "../client-errors";
+import { agentFixtures, daemonFixtures, fixtureId } from "./fixtures";
 import type { Scenario } from "./session";
 import type { BotAccount, BotManagement, ConnectionRecord } from "../resources";
 import { claims, defaults } from "../telegram/policy";
@@ -45,16 +46,21 @@ export function telegramScenario(failFirstRead = false): Scenario {
   const accounts = [botManagement(bot)];
   const connections = [connection];
   const getBot = (id: string) => bots.find((item) => item.botId === id)!;
+  const getConnection = (agentId: string, id: string) =>
+    connections.find((c) => c.agentId === agentId && c.botId === id)!;
   const accountFor = (id: string) => accounts.find((item) => item.botId === id)!;
-  function recover(id: string) {
+  function advanceRevision(id: string) {
     const account = accountFor(id);
     const current = getBot(id);
-    account.recoveryRequired = false;
     account.revision = ++current.revision;
     for (const pair of connections) {
       if (pair.botId === id) pair.revision = current.revision;
     }
     return current;
+  }
+  function recover(id: string) {
+    accountFor(id).recoveryRequired = false;
+    return advanceRevision(id);
   }
   const readiness = (id: string) => ({
     revision: getBot(id).revision,
@@ -75,7 +81,9 @@ export function telegramScenario(failFirstRead = false): Scenario {
       checkConnection: (_agentId, id) => readiness(id),
       getBot,
       getBotManagement: () => ({ accounts }),
-      setManagementMode(id, _revision, enabled) {
+      setManagementMode(id, revision, enabled) {
+        if (revision !== getBot(id).revision) throw new Error("Account changed");
+        advanceRevision(id);
         const account = accountFor(id);
         account.managerMode = enabled;
         account.status = enabled ? "ready" : "off";
@@ -89,14 +97,24 @@ export function telegramScenario(failFirstRead = false): Scenario {
       listAgents: () => ({ agents: [agent] }),
       getAgent: () => agent,
       listConversations: () => ({ conversations: [] }),
+      getConnection,
+      deleteConnection(agentId, id, revision) {
+        const bot = getBot(id);
+        const pair = getConnection(agentId, id);
+        if (!pair || revision !== bot.revision) throw new Error("Connection changed");
+        connections.splice(connections.indexOf(pair), 1);
+        bot.connectedAgentIds = bot.connectedAgentIds.filter((value) => value !== agentId);
+        advanceRevision(id);
+        if (!connections.some((c) => c.botId === id && c.enabled)) bot.status = "idle";
+      },
       editConnection(agentId, id, change) {
-        const pair = connections.find((item) => item.agentId === agentId && item.botId === id)!;
+        const pair = getConnection(agentId, id);
         const current = getBot(id);
+        if (change.revision !== current.revision) throw new Error("Connection changed");
         if (change.settings) pair.settings = change.settings;
         if (change.enabled !== undefined) pair.enabled = change.enabled;
-        pair.revision = ++current.revision;
-        accountFor(id).revision = current.revision;
-        current.status = pair.enabled ? "polling" : "idle";
+        advanceRevision(id);
+        current.status = connections.some((c) => c.botId === id && c.enabled) ? "polling" : "idle";
         return pair;
       },
       listConnections: () => ({ connections }),
@@ -127,6 +145,40 @@ export function telegramScenario(failFirstRead = false): Scenario {
           ],
         };
       },
+    },
+  };
+}
+
+export function connectedAgentsScenario(): Scenario {
+  const scenario = telegramScenario();
+  const api = scenario.responses!;
+  const { agent, other } = agentFixtures();
+  const { offline } = daemonFixtures();
+  const reviewer = {
+    ...agent,
+    name: "Reviewer",
+    agentId: fixtureId(12),
+    daemonId: offline.daemonId,
+  };
+  const agents = [agent, other, reviewer];
+  const bot = api.getBot!(botId);
+  const pairs = api.listConnections!(agent.agentId).connections;
+  for (const agentId of [other.agentId, reviewer.agentId, fixtureId(13)]) {
+    bot.connectedAgentIds.push(agentId);
+    pairs.push({ ...pairs[0], agentId, settings: defaults() });
+  }
+  return {
+    ...scenario,
+    daemons: [...scenario.daemons!, offline],
+    responses: {
+      ...api,
+      listAgents: () => ({ agents }),
+      getAgent(id) {
+        const current = agents.find((a) => a.agentId === id);
+        if (!current) throw new ManagementError("agent_not_found", "Deleted agent");
+        return current;
+      },
+      listConnections: (id) => ({ connections: pairs.filter((c) => c.agentId === id) }),
     },
   };
 }
