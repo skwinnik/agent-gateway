@@ -25,7 +25,8 @@ A fresh daemon needs a separately installed ACP program and host credentials bef
 
 - `domain/runtime-onboarding` makes Pi available immediately and exposes prompt support.
 - `domain/gateway-agents` adds Pi model selection, managed workspaces and instructions for all agents.
-- `domain/agent-chats` fixes instruction text and mode at conversation creation.
+- `domain/agent-chats` fixes instructions at conversation creation and explains fresh context, file access and provider authentication for the selected runtime.
+- `system/telegram-delivery` explains what starting fresh sends without disclosing private instructions to Telegram participants.
 - `system/gateway-agent-api` extends agent reads, creation and editing.
 - `system/runtime-discovery` separates installed Pi from editable definitions.
 - `system/runtime-management-api` exposes built-in identity, check results and mutation rules.
@@ -38,6 +39,8 @@ A fresh daemon needs a separately installed ACP program and host credentials bef
 ## Impact
 
 Operators can connect a new daemon, add a provider, choose a key and start a chat entirely from the dashboard. The selected daemon receives the actual key and header values in memory. All enrolled hosts remain trusted. Existing external agents keep their settings and history.
+
+If authentication fails, Chats directs operators to Providers for Pi or to the daemon account for external programs. Web and Telegram confirmations explain that a fresh session receives the pending message with any original chat instructions and no earlier history.
 
 The change touches Gateway storage, management API, dashboard and Storybook, the shared protocol, daemon CLI and service, and release verification. The Pi integration lives in `apps/daemon` with its own entry point. The daemon launches Pi as an ACP child process. The two public npm packages and Docker images remain the distribution channels.
 

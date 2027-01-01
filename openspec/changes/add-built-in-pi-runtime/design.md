@@ -33,6 +33,8 @@ Stage a complete immutable installation under the account's private bin director
 
 Reserve `builtin:pi` for reads, checks, bindings and execution. The colon is outside the current editable ID grammar. Keep the existing validator for custom IDs, discovery and `runtimes.json`. Resolve a discriminated built-in descriptor before command resolution and merge it into the effective list. Never synthesize a writable launch definition or infer identity from a name, command or ACP advertisement. Preserve external revision checks and the failure behavior of malformed files.
 
+The dashboard client encodes the colon as `%3A`. Match the HTTP route first, decode just the captured runtime ID segment once, then validate the result against the editable ID grammar or the exact built-in ID. Return `400 invalid_request` for malformed escapes, embedded separators or invalid IDs. Keep JSON IDs literal. Recognize Pi at the management boundary so a valid attempt to add, replace or remove it returns `409 runtime_read_only` before any daemon call. Keep editable launch schemas narrow.
+
 Return the daemon's private absolute Pi workspace root in the built-in descriptor. Gateway derives a stable path under that root from the agent UUID when saving the binding. Pi launch validates the root, ownership and path components and creates the private directory on first use. This retains absolute paths in agent records and chat snapshots without a workspace picker. External programs keep their current workspace contract. Keep session files separate under the selected daemon's private state directory, including container volumes and worktrees. Never resolve a session by choosing the most recent file in a workspace.
 
 Use a stable logical Pi identity and session format generation for binding evidence. Keep installation paths, provider settings, secrets and build versions out of this evidence. Cache built-in check results by build identity separately. This permits compatible upgrades and key rotation without invalidating chats.
@@ -72,6 +74,8 @@ Disable local and discovered tools, extensions, templates, project instructions,
 
 Add optional `instructions: {text, mode}` to agents and a private copy to conversations. Store the copy, including absence, in the same transaction as `History.createConversation`. Both Web and Telegram reach this path. Never join to current instructions when starting or restoring a turn. Existing conversations start with no instructions. A fresh context in the same conversation keeps the copy. Telegram `/new` causes the next admitted message to create a different conversation.
 
+Use the same explanation in Chats and Telegram for every fresh-context decision. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” This keeps the private snapshot out of both reviews, including whether instructions exist. Keep the pending message identifiable and preserve the existing decision controls.
+
 Use a shared negotiation function for runtime checks and live initialization. Preserve verified support in the last successful check for the matching definition. Show unknown for missing, failed or stale checks and offer an explicit Check. Opening a form never launches a program. Default to Append. Map the UI label Replace to ACP `override`. Treat context delivery as a derived behavior, with no third selectable mode. Store the default Append preference when the selector is hidden. Recover a context-only session without adding either a new prefix or a native system prompt even if the program later gains capabilities.
 
 | Live ACP advertisement                                                | Delivery for nonempty instructions                                                         |
@@ -85,6 +89,8 @@ Track whether setup actually created a new session. Prefix only the first dispat
 ### 7. Fit the existing dashboard
 
 Expose Providers as a management destination. Use the existing agent dialogs and Configuration tab for Pi settings and optional instructions. Use UI Kit Select, Textarea, Input and action menus with the existing responsive navigation. Clear stale selections when the daemon, runtime or provider changes. Show a short explanation of context delivery only where applicable. Keep the current environment warning exclusively for real binding moves. Exclude instructions from transcript, chat details and change notices.
+
+Use the runtime ID in the conversation snapshot for file access warnings and `auth_required` guidance. An agent can move while older chats remain visible. For `builtin:pi`, describe its lack of file editing tools and direct operators to Providers. For external runtimes, keep the host file warning and daemon account setup guidance. Explain possible provider charges for both.
 
 ## Risks / Trade-offs
 

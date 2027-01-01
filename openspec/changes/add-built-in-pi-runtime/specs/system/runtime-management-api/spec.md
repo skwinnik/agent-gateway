@@ -21,6 +21,23 @@
 
 - **WHEN** a client attempts to create, replace or delete `builtin:pi` with a current revision
 - **THEN** the gateway returns 409 with `runtime_read_only` without a launch, mutation or binding loss
+- **AND** replacement and deletion return the same conflict for `builtin:pi` and `builtin%3Api` in the path
+
+### Requirement: Check a configured runtime independently
+
+`POST /runtimes/{runtimeId}/check` SHALL check the selected built-in or editable runtime on its daemon using `system/acp-connection`. The request MUST NOT accept launch overrides or change the configuration. The result MUST be scoped to that ID and configuration revision.
+
+#### Scenario: Repeat an existing check
+
+- **WHEN** the client requests a check of a compatible configured runtime
+- **THEN** the response is HTTP 200 with `runtimeId`, `revision` and `check`
+- **AND** the client can repeat this operation for each listed ID to obtain independent outcomes
+
+#### Scenario: Check Pi through the dashboard client or a direct request
+
+- **WHEN** a client checks a compatible built-in Pi using `/runtimes/builtin%3Api/check` or `/runtimes/builtin:pi/check`
+- **THEN** either request returns HTTP 200 with the same literal `runtimeId` of `builtin:pi` and the current revision
+- **AND** neither request targets an external runtime named `pi`
 
 ### Requirement: Reconcile agent bindings against confirmed runtime state
 
@@ -61,6 +78,16 @@ The gateway SHALL apply the loss rules in `domain/gateway-agents` for exactly th
 - **AND** ordinary external runtime reconciliation still applies to that list
 
 ## ADDED Requirements
+
+### Requirement: Resolve one runtime ID per path segment
+
+The management API SHALL accept the literal or percent-encoded form of a runtime ID in a single path segment. A single decoding of that segment MUST yield an editable ID under the existing rules or exactly `builtin:pi`. JSON fields MUST use literal IDs.
+
+#### Scenario: Reject ambiguous or invalid runtime paths
+
+- **WHEN** a client checks, replaces or removes a runtime using an ID such as `builtin%3`, `builtin%253Api`, `work%2Fmore` or `builtin:other`
+- **THEN** Gateway returns HTTP 400 with `invalid_request` before dispatching any daemon operation
+- **AND** the runtime configuration and agent bindings remain unchanged
 
 ### Requirement: Expose runtime origin and instruction support
 

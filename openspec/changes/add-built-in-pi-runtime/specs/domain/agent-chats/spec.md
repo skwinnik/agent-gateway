@@ -1,5 +1,68 @@
 # Spec Delta
 
+## MODIFIED Requirements
+
+### Requirement: Send live messages from Web chats
+
+The thread SHALL identify the agent and source, make the execution host, runtime and workspace visible before sending and explain possible provider charges and the runtime's ability to modify files. Enter MUST submit one message through `system/turn-api`, queuing it when a turn is active or messages are waiting. Shift+Enter MUST insert a line break. Creating, browsing or reopening a chat MUST NOT start a program or send history.
+
+#### Scenario: Write while the agent is working
+
+- **WHEN** the operator types during a turn and presses Enter
+- **THEN** the message appears in that chat's ordered queue and the input clears for the next draft
+- **AND** the operator can remove a waiting message, stop the current turn or keep editing a new draft without interrupting the reply
+
+#### Scenario: First real send in an older chat
+
+- **WHEN** an operator reopens a writable conversation containing simulated replies
+- **THEN** the old replies retain their Demo labels and the composer makes clear the next send will use the actual runtime
+- **AND** the agent receives the new input with any applicable chat instructions and no simulated history
+
+#### Scenario: Host cannot run a turn
+
+- **WHEN** the daemon is offline, lacks execution support or the runtime needs provider authentication
+- **THEN** the operator sees the specific problem and the applicable connection, upgrade or provider guidance
+- **AND** history remains readable without a permanent lock, simulated fallback or automatic send when the host returns
+
+#### Scenario: Review the runtime before sending
+
+- **WHEN** an operator checks the send warning or chat details for a Web conversation
+- **THEN** both built-in Pi and external runtimes warn about possible provider charges
+- **AND** Pi is described as having no file editing tools, while external programs retain the warning that they can change files on the host
+
+#### Scenario: Resolve a provider authentication failure
+
+- **WHEN** a turn reports `auth_required`
+- **THEN** Chats directs the operator to **Providers** in Gateway for `builtin:pi` and to provider setup in the daemon account for external runtimes, including a custom `pi`
+- **AND** the guidance follows the chat's original runtime even if the agent has since moved
+
+### Requirement: Keep the chat when agent context is lost
+
+The conversation SHALL retain its ID, original environment and complete visible history across agent sessions. After successful native recovery the operator MUST be able to continue without a duplicate transcript. If recovery is unavailable, the dashboard MUST offer a choice to continue with fresh context or cancel, explaining that the fresh session uses the pending message with any original chat instructions and no earlier history.
+
+#### Scenario: Review a fresh start
+
+- **WHEN** the operator reviews the choice in Chats for a Web or Telegram conversation
+- **THEN** the explanation is the same with or without instructions and reveals neither their contents nor their mode
+- **AND** it makes no reference to later edits on the agent
+
+#### Scenario: Choose a fresh start
+
+- **WHEN** the operator confirms after the agent has lost its session
+- **THEN** the same chat shows a persistent context boundary before the pending message and sends that message once with instruction delivery as defined in `system/acp-sessions`
+- **AND** earlier messages remain available for review without being copied or summarized for the new session
+
+#### Scenario: Decline a fresh start
+
+- **WHEN** the operator cancels the proposed continuation
+- **THEN** the chat indicates that the pending message was never sent to the agent and retains its earlier transcript
+- **AND** a later message cannot silently start fresh in place of the lost session
+
+#### Scenario: Temporary interruption
+
+- **WHEN** the daemon connection drops briefly or an agent reports a temporary error
+- **THEN** the operator sees reconnection or a recoverable failure without being asked to discard the current context
+
 ## ADDED Requirements
 
 ### Requirement: Keep the original instructions for the life of a chat
