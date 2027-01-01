@@ -44,6 +44,7 @@ export class Store {
     this.turns = new Turns(this.db, this.history, now);
     this.routes = new Routes(this.bots, this.turns);
     this.outbox = new Outbox(this.routes);
+    this.turns.onProgress = (row, event) => this.outbox.progress.accept(row, event);
     this.reviews = new Reviews(this.outbox);
     this.history.beforeCommit = (id, turnId) => {
       this.reviews.capture(id, turnId);

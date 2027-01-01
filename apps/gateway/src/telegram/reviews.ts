@@ -1,6 +1,6 @@
 import type { Permission } from "@agent-gateway/protocol";
 import { HistoryError } from "../history";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Coordinator } from "../coordinator";
 import { RuntimeError } from "@agent-gateway/protocol";
@@ -145,7 +145,7 @@ export class Reviews {
           "resolution",
           id,
           row.requestId,
-          "resolution-" + d.id,
+          { key: "resolution-" + d.id },
         );
     }
     for (const [key, p] of pending) {
@@ -225,9 +225,7 @@ export class Reviews {
       actor ? "details" : "review",
       r.conversationId,
       this.routes.turns.scoped(r.conversationId, d.turnId).requestId,
-      randomUUID(),
-      { reply_markup: { inline_keyboard }, protect_content: true },
-      d.id,
+      { extra: { reply_markup: { inline_keyboard }, protect_content: true }, decisionId: d.id },
     );
     for (const [i, btn] of buttons.entries())
       this.db

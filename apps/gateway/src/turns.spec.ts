@@ -133,6 +133,8 @@ test("checkpoint and partial progress persist together across gaps and rollback"
     stopReason: "max_tokens",
     tools: [{ title: "Read", status: "completed", position: 2 }],
   });
+  expect(f.db.prepare("SELECT * FROM telegramDelivery").all()).toEqual([]);
+  expect(f.db.prepare("SELECT * FROM telegramLive").all()).toEqual([]);
   expect(f.store.history.conversation(f.id).messages.map((m) => m.text)).toEqual([
     "hello",
     "abcabc",

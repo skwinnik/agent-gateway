@@ -42,6 +42,7 @@ type Row = Owner &
     lostBinding: string | null;
   };
 export class Turns {
+  onProgress?: (row: Row, event: Extract<Progress, { kind: "text" | "tool" | "steered" }>) => void;
   constructor(
     private db: DatabaseSync,
     private history: History,
@@ -261,11 +262,13 @@ export class Turns {
         );
       this.db.prepare("INSERT INTO turnMessages VALUES(?,?,'user')").run(user.messageId, turnId);
       this.db.prepare("UPDATE telegramRoutes SET paused=0 WHERE conversationId=?").run(id);
-      this.db
+      const admitted = this.db
         .prepare(
           "UPDATE telegramInputs SET disposition='started',turnId=?,messageId=? WHERE requestId=? AND conversationId=?",
         )
         .run(turnId, user.messageId, requestId, id);
+      if (admitted.changes)
+        this.db.prepare("INSERT INTO telegramLive(turnId) VALUES(?)").run(turnId);
       this.history.changed(id, turnId);
       return { turn: this.view(this.row(turnId)!), created: true };
     });
@@ -444,11 +447,13 @@ export class Turns {
       this.db
         .prepare("UPDATE conversations SET lastActivityAt=? WHERE conversationId=?")
         .run(this.stamp(), row.conversationId);
+      return String(prior.messageId);
     } else {
       const message = this.history.append(row.conversationId, "assistant", event.text);
       this.db
         .prepare("INSERT INTO turnMessages VALUES(?,?,?)")
         .run(message.messageId, row.turnId, part);
+      return message.messageId;
     }
   }
   private permissionPhase(row: Row) {
@@ -473,7 +478,8 @@ export class Turns {
       row.sequence = sequence;
       switch (event.kind) {
         case "steered":
-          this.correction(row, event.inputId, event.outcome);
+          if (this.correction(row, event.inputId, event.outcome) && event.outcome === "injected")
+            this.onProgress?.(row, event);
           break;
         case "ready":
           this.bind(row, event.session);
@@ -487,21 +493,24 @@ export class Turns {
           row.lostBinding = event.bindingId;
           row.choiceBy = this.now() + sessionLimits.choice;
           break;
-        case "text":
-          this.append(row, event);
+        case "text": {
+          const localId = this.append(row, event);
+          this.onProgress?.(row, { ...event, messageId: event.messageId ? localId : undefined });
           break;
+        }
         case "tool": {
           const prior = this.db
             .prepare("SELECT data FROM turnTools WHERE turnId=? AND toolCallId=?")
             .get(row.turnId, event.tool.toolCallId);
-          const data = JSON.stringify({
+          const tool = {
             ...JSON.parse(String(prior?.data ?? "{}")),
             ...event.tool,
-          });
+          };
           this.db
             .prepare(`INSERT INTO turnTools VALUES(?,?,?,(SELECT count(*) FROM turnMessages WHERE turnId=?))
  ON CONFLICT(turnId,toolCallId) DO UPDATE SET data=excluded.data`)
-            .run(row.turnId, event.tool.toolCallId, data, row.turnId);
+            .run(row.turnId, event.tool.toolCallId, JSON.stringify(tool), row.turnId);
+          this.onProgress?.(row, { kind: "tool", tool });
           break;
         }
         case "permission": {

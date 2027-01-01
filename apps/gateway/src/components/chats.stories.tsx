@@ -42,6 +42,7 @@ function thread(
   state: Parameters<typeof chatFixture>[0],
   source: ChatSource = "web",
   queued = false,
+  delivery: "sent" | "pending" | "unknown" = "sent",
 ) {
   const telegram = source === "telegram";
   return page({
@@ -78,20 +79,25 @@ function thread(
           }),
           listConversations: () => ({ conversations: [chat.conversation] }),
           getConversation: () => chat.conversation,
-          ...(telegram && { telegramAudit: () => telegramAuditFixture(chat) }),
+          ...(telegram && { telegramAudit: () => telegramAuditFixture(chat, delivery) }),
         },
       };
     },
     async prepare() {
       const view = within(document.body);
       await view.findByText(reviewRequest, { selector: "p" }, { timeout: 5000 });
-      if (telegram) await view.findByText("Telegram reply · sent");
+      if (telegram)
+        await view.findByText(
+          "Telegram reply · sent" + (delivery === "sent" ? "" : ", " + delivery),
+        );
     },
   });
 }
 
 export const History = thread("stopped");
 export const TelegramReadOnly = thread("stopped", "telegram");
+export const TelegramPendingEdit = thread("stopped", "telegram", false, "pending");
+export const TelegramInterruptedEdit = thread("stopped", "telegram", false, "unknown");
 export const StreamingReply = thread("running");
 export const PermissionRequested = thread("awaiting_permission");
 export const Queued = thread("running", "web", true);

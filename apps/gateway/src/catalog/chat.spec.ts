@@ -18,6 +18,16 @@ test("read-only Telegram history links the author and reply to the displayed mes
     readOnlyReason: null,
   });
   expect(audit.conversationId).toBe(chat.conversationId);
+  expect(chat.turns[0].tools.map((t) => t.position)).toEqual([2, 2]);
+  expect(chat.conversation.messages.map((m) => m.role)).toEqual(["user", "assistant", "assistant"]);
+  for (const last of ["sent", "pending", "unknown"] as const) {
+    const data = resources.telegramAudit.result.parse(telegramAuditFixture(chat, last));
+    expect(data.deliveries.map((d) => [d.kind, d.state])).toEqual([
+      ["answer", "sent"],
+      ["tools", "sent"],
+      ["answer", last],
+    ]);
+  }
   const [message] = chat.conversation.messages;
   expect(audit.inputs[0]).toMatchObject({
     messageId: message.messageId,
