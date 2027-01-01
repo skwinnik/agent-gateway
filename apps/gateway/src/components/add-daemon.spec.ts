@@ -69,9 +69,22 @@ test("validates before sending, copies the exact command and clears it on regist
   };
   snapshot([record]);
   expect(screen.getByText("Waiting for host")).toBeTruthy();
+  expect(screen.queryByText(daemonId)).toBeNull();
   snapshot([{ ...record, daemonId }]);
   expect(screen.getByText("Daemon registered")).toBeTruthy();
   expect(screen.queryByDisplayValue(run.command)).toBeNull();
+});
+
+test("retrying launch modes only reloads options and keeps the entered name", async () => {
+  vi.mocked(client.worktreeGateway).mockRejectedValueOnce(Error());
+  const post = vi.spyOn(client, "create");
+  await open();
+  const panel = await screen.findByRole("alert");
+  expect(panel.textContent).toContain("Could not load launch modes.");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("radio", { name: /Run in foreground/ });
+  expect(screen.getByDisplayValue(name)).toBeTruthy();
+  expect(post).not.toHaveBeenCalled();
 });
 
 test("setup supports manual selection and dismissal with no saved command", async () => {
@@ -122,6 +135,9 @@ test("an uncertain POST refreshes records without automatic resubmission", async
   const { refresh } = await open();
   fireEvent.click(screen.getByText("Create daemon"));
   expect(await screen.findByText("Creation could not be confirmed")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "daemon records" }).getAttribute("href")).toBe(
+    "/api/v1/daemons",
+  );
   expect(screen.getByText("gateway reconnect <id> run")).toBeTruthy();
   expect(refresh).toHaveBeenCalledOnce();
   expect(post).toHaveBeenCalledOnce();

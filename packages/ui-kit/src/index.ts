@@ -14,3 +14,4 @@ export { Skeleton, FieldSkeleton } from "./components/skeleton";
 export { Alert } from "./components/alert";
 export { Badge } from "./components/badge";
 export { EmptyState } from "./components/empty-state";
+export { Tooltip } from "./components/tooltip";

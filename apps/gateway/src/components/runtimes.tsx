@@ -11,29 +11,36 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  Tooltip,
 } from "@agent-gateway/ui-kit";
-import { TableSkeleton } from "./loading";
+import { DaemonStatus } from "./daemon-status";
+import { LoadFailure, TableSkeleton } from "./loading";
 import { RuntimeWizard } from "./runtime-wizard";
 
 type Action = { kind: "add" } | { kind: "replace" | "remove"; id: string };
-type Outcome = "Checking" | "Passed" | RuntimeError;
+type Outcome = "Checking" | "Ready" | RuntimeError;
 function failure(error: unknown) {
   return error instanceof RuntimeError ? error : new RuntimeError("outcome_unknown");
 }
 
 const checkTones = {
-  Unchecked: "neutral",
+  Unknown: "neutral",
   Checking: "info",
-  Passed: "success",
-  Failed: "danger",
+  Ready: "success",
+  Error: "danger",
 } as const;
 
 function CheckStatus({ runtimeId, value }: { runtimeId: string; value?: Outcome }) {
-  const status = value instanceof RuntimeError ? "Failed" : (value ?? "Unchecked");
-  return (
+  const status = value instanceof RuntimeError ? "Error" : (value ?? "Unknown");
+  const badge = (
     <Badge role="status" aria-label={`ACP v1 check for ${runtimeId}`} tone={checkTones[status]}>
       {status}
     </Badge>
+  );
+  return value instanceof RuntimeError ? (
+    <Tooltip content={`${value.code} · ${value.message}`}>{badge}</Tooltip>
+  ) : (
+    badge
   );
 }
 
@@ -41,6 +48,7 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
   const { daemonId, state } = host;
   const [list, setList] = useState<RuntimeList>();
   const [outcomes, setOutcomes] = useState(new Map<string, Outcome>());
+  const [loadError, setLoadError] = useState<RuntimeError>();
   const [error, setError] = useState<RuntimeError>();
   const [busy, setBusy] = useState("");
   const [action, setAction] = useState<Action>();
@@ -50,17 +58,23 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
 
   async function refresh(saved?: { runtimeId: string; revision: string }) {
     setList(undefined);
-    setError(undefined);
+    setLoadError(undefined);
     setOutcomes(new Map());
-    const current = await client.runtimes(daemonId, "runtimes.list", {});
+    let current: RuntimeList;
+    try {
+      current = await client.runtimes(daemonId, "runtimes.list", {});
+    } catch (problem) {
+      setLoadError(failure(problem));
+      return;
+    }
     const results = new Map<string, Outcome>();
     // Older daemons only return the check in the save response.
-    if (saved && saved.revision === current.revision) results.set(saved.runtimeId, "Passed");
+    if (saved && saved.revision === current.revision) results.set(saved.runtimeId, "Ready");
     for (const { runtimeId, lastCheck } of current.runtimes) {
       if (lastCheck)
         results.set(
           runtimeId,
-          lastCheck.status === "passed" ? "Passed" : new RuntimeError(lastCheck.code),
+          lastCheck.status === "passed" ? "Ready" : new RuntimeError(lastCheck.code),
         );
     }
     setOutcomes(results);
@@ -111,7 +125,7 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
         try {
           const reply = await client.runtimes(daemonId, "runtimes.check", { runtimeId });
           if (reply.revision !== list.revision) throw new RuntimeError("stale_revision");
-          value = "Passed";
+          value = "Ready";
         } catch (problem) {
           const issue = failure(problem);
           if (
@@ -160,13 +174,10 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight sm:text-[30px]">Runtimes</h1>
-            <p className="mt-2 font-medium">
-              {host.name} <span className="ml-1 text-xs text-muted-foreground">{state}</span>
-            </p>
-            <p className="mt-1 font-mono text-xs text-muted-foreground">{daemonId}</p>
-            <p className="mt-2 text-muted-foreground">
-              Each runtime saves how this host starts an ACP program.
-            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2 font-medium">
+              {host.name}
+              <DaemonStatus state={state} />
+            </div>
           </div>
           <div className="flex gap-2">
             <Button
@@ -195,9 +206,14 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
           Runtime controls will refresh when it connects.
         </p>
       )}
-      {available && !list && !error && <TableSkeleton label="runtimes" />}
+      {available && !list && !loadError && !error && <TableSkeleton label="runtimes" />}
       {list && busy && busy !== "Checking" && busy !== "Loading runtimes" && (
         <p role="status">{busy}…</p>
+      )}
+      {loadError && (
+        <LoadFailure retry={() => run("Loading runtimes", refresh)}>
+          {loadError.code} · {loadError.message}
+        </LoadFailure>
       )}
       {error && (
         <Alert className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
@@ -245,11 +261,6 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
                       [source.registryId, source.version, source.distribution, "· "].join(" ")}
                     {command}
                   </p>
-                  {outcome instanceof RuntimeError && (
-                    <Alert tone="danger" className="mt-1.5 text-xs">
-                      {outcome.code} · {outcome.message}
-                    </Alert>
-                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1 max-[360px]:gap-0 max-[360px]:[&_button]:px-1.5">
                   <div className="flex items-center gap-2">

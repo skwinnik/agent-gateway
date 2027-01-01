@@ -9,12 +9,14 @@ import {
   MessageSquarePlus,
   MessagesSquare,
 } from "lucide-react";
-import { Alert, Badge, Button } from "@agent-gateway/ui-kit";
+import { Alert, Button } from "@agent-gateway/ui-kit";
 import { client, ManagementError } from "../client";
+import { LoadFailure } from "./loading";
 import { useResource } from "../hooks/use-resource";
 import { useStartChat } from "../hooks/use-start-chat";
 import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
-import { isWritable, sourceLabel } from "./chat-details";
+import { AgentStatus, agentStatus } from "./agent-status";
+import type { Agent } from "../resources";
 import { AgentDialog } from "./agent-dialog";
 import { agentLink, chatLink } from "../navigation";
 import type { Daemon } from "../contract";
@@ -31,13 +33,13 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
       }
     }, [agentId]),
   );
-  const connections = useResource(useCallback(() => client.listConnections(agentId), [agentId]));
   const a = agent.data;
   const href = agentLink(agentId);
   const [action, show] = useState<"edit" | "delete">();
   const { start, starting, error } = useStartChat(agent.reload);
-  const host = daemons?.find((d) => d.daemonId === a?.daemonId)?.name;
-  const count = connections.data?.connections.length;
+  const host = daemons?.find((d) => d.daemonId === a?.daemonId);
+  const hostName =
+    host?.name ?? (a?.unavailableReason === "daemon_deleted" ? "Deleted daemon" : "Unknown daemon");
   return (
     <div className="grid min-w-0 gap-6 text-sm">
       <a
@@ -48,12 +50,7 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
         Agents
       </a>
       {agent.failed ? (
-        <Alert>
-          Could not load agent.{" "}
-          <Button variant="outline" onClick={agent.reload}>
-            Retry
-          </Button>
-        </Alert>
+        <LoadFailure retry={agent.reload}>Could not load agent.</LoadFailure>
       ) : a === null ? (
         botId ? (
           <RetainedConnection key={botId} agentId={agentId} botId={botId} />
@@ -65,26 +62,25 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
       ) : (
         <>
           <header className="flex flex-wrap items-center justify-between gap-5">
-            <div className="flex min-w-0 items-start gap-4">
+            <div className="flex min-w-0 items-center gap-4">
               <span className="hidden size-14 shrink-0 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-xs sm:grid">
                 <Bot size={28} />
               </span>
               <div className="grid min-w-0 gap-1.5 wrap-anywhere">
                 <div className="flex flex-wrap items-center gap-3">
                   <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{a.name}</h1>
-                  <Badge tone={a.available ? "success" : "warning"}>
-                    {a.available ? "Available" : "Unavailable"}
-                  </Badge>
+                  <AgentStatus status={agentStatus(a, host)} />
                 </div>
-                <code className="text-xs text-muted-foreground">{a.agentId}</code>
-                <p className="text-muted-foreground">
-                  {host ?? a.daemonId} · {a.runtimeId} ·{" "}
-                  {count === undefined
-                    ? connections.failed
-                      ? "Telegram unavailable"
-                      : "Loading integrations…"
-                    : count + (count === 1 ? " Telegram bot" : " Telegram bots")}
-                </p>
+                <dl className="flex flex-wrap gap-x-4 gap-y-1">
+                  <div className="flex min-w-0 gap-1.5">
+                    <dt className="text-muted-foreground">Daemon</dt>
+                    <dd className="font-medium">{hostName}</dd>
+                  </div>
+                  <div className="flex min-w-0 gap-1.5">
+                    <dt className="text-muted-foreground">Runtime</dt>
+                    <dd className="font-medium">{a.runtimeId}</dd>
+                  </div>
+                </dl>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -144,79 +140,42 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
               </a>
             ))}
           </nav>
-          {configuration && (
-            <div className="grid items-start gap-5 lg:grid-cols-2">
-              {(
-                [
-                  [
-                    "Basics",
-                    [
-                      ["Name", a.name],
-                      ["Agent ID", agentId],
-                    ],
-                  ],
-                  [
-                    "Environment",
-                    [
-                      ["Daemon", host ? host + " · " + a.daemonId : a.daemonId],
-                      ["Runtime", a.runtimeId],
-                      ["Workspace", a.workspace],
-                    ],
-                  ],
-                ] as const
-              ).map(([title, fields]) => (
-                <section className="grid min-w-0 gap-4 rounded-xl border p-5 shadow-xs" key={title}>
-                  <div className="flex h-8 items-center justify-between">
-                    <h2 className="text-lg font-semibold">{title}</h2>
-                    {title === "Basics" && (
-                      <Button size="sm" variant="outline" onClick={() => show("edit")}>
-                        <Pencil />
-                        Edit
-                      </Button>
-                    )}
+          {configuration ? (
+            <section
+              aria-label="Basics"
+              className="grid min-w-0 gap-4 rounded-xl border p-5 shadow-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold">Basics</h2>
+                <Button size="sm" variant="outline" onClick={() => show("edit")}>
+                  <Pencil />
+                  Edit
+                </Button>
+              </div>
+              <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  ["Name", a.name],
+                  ["Daemon", hostName],
+                  ["Runtime", a.runtimeId],
+                  ["Workspace", a.workspace],
+                ].map(([label, value]) => (
+                  <div key={label} className="grid min-w-0 content-start gap-1">
+                    <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+                    <dd className="wrap-anywhere">{value}</dd>
                   </div>
-                  <dl className="grid gap-4">
-                    {fields.map(([label, value]) => (
-                      <div key={label} className="grid gap-1">
-                        <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-                        <dd className="wrap-anywhere">{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                  {title === "Environment" && !a.available && (
-                    <Alert tone="warning">
-                      Rebind this agent to start chats or connect a bot.{" "}
-                      <Button variant="link" onClick={() => show("edit")}>
-                        Repair environment
-                      </Button>
-                    </Alert>
-                  )}
-                </section>
-              ))}
-            </div>
-          )}
-          {!configuration && (
-            <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_18rem]">
-              {connections.failed ? (
-                <Alert>
-                  Could not load connections.{" "}
-                  <Button variant="link" onClick={connections.reload}>
-                    Retry
+                ))}
+              </dl>
+              {!a.available && (
+                <Alert tone="warning">
+                  Rebind this agent to start chats or connect an integration.{" "}
+                  <Button variant="link" onClick={() => show("edit")}>
+                    Repair environment
                   </Button>
                 </Alert>
-              ) : connections.data ? (
-                <AgentIntegrations
-                  key={botId ?? "list"}
-                  agent={a}
-                  connections={connections.data.connections}
-                  selected={botId}
-                  refresh={connections.reload}
-                />
-              ) : (
-                <p role="status">Loading connections…</p>
               )}
-              <RecentChats agentId={agentId} />
-            </div>
+            </section>
+          ) : (
+            <AgentConnections agent={a} botId={botId} />
           )}
         </>
       )}
@@ -224,67 +183,21 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
   );
 }
 
-function RecentChats({ agentId }: { agentId: string }) {
+function AgentConnections({ agent, botId }: { agent: Agent; botId?: string }) {
+  const { agentId } = agent;
   const { data, failed, reload } = useResource(
-    useCallback(() => client.listConversations({ agentId }), [agentId]),
+    useCallback(() => client.listConnections(agentId), [agentId]),
   );
-  const recent = data?.conversations
-    .filter((c) => c.agentId === agentId)
-    .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))
-    .slice(0, 5);
+  if (failed) return <LoadFailure retry={reload}>Could not load connections.</LoadFailure>;
+  if (!data) return <p role="status">Loading connections…</p>;
   return (
-    <section aria-label="Recent chats" className="grid min-w-0 gap-4">
-      <div className="flex min-h-9 items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">Recent chats</h2>
-        <a
-          className="text-sm font-medium text-primary hover:underline"
-          href={chatLink(undefined, { agentId })}
-        >
-          View all chats
-        </a>
-      </div>
-      <div className="divide-y rounded-xl border shadow-xs">
-        {failed ? (
-          <Alert>
-            Could not load chats.{" "}
-            <Button variant="link" onClick={reload}>
-              Retry
-            </Button>
-          </Alert>
-        ) : !recent ? (
-          <p role="status" className="p-4">
-            Loading chats…
-          </p>
-        ) : !recent.length ? (
-          <p className="p-5 text-muted-foreground">No recent chats for this agent.</p>
-        ) : (
-          recent.map((c) => (
-            <a
-              key={c.conversationId}
-              className="grid min-w-0 gap-1.5 p-4 first:rounded-t-xl last:rounded-b-xl hover:bg-muted/60"
-              href={chatLink(c.conversationId, {
-                agentId,
-                status: isWritable(c) ? undefined : "read-only",
-              })}
-            >
-              <span className="truncate font-medium">{c.title || "New chat"}</span>
-              <span className="flex flex-wrap justify-between gap-1 text-xs text-muted-foreground">
-                <span>
-                  {sourceLabel(c.source)}
-                  {!isWritable(c) && " · Read-only"}
-                </span>
-                <time dateTime={c.lastActivityAt}>
-                  {new Date(c.lastActivityAt).toLocaleDateString(undefined, {
-                    month: "short",
-                    day: "numeric",
-                  })}
-                </time>
-              </span>
-            </a>
-          ))
-        )}
-      </div>
-    </section>
+    <AgentIntegrations
+      key={botId ?? "list"}
+      agent={agent}
+      connections={data.connections}
+      selected={botId}
+      refresh={reload}
+    />
   );
 }
 
@@ -306,14 +219,7 @@ function RetainedConnection({ agentId, botId }: { agentId: string; botId: string
     }, [agentId, botId]),
   );
   if (failed)
-    return (
-      <Alert>
-        Could not load the retained connection.{" "}
-        <Button variant="link" onClick={reload}>
-          Retry
-        </Button>
-      </Alert>
-    );
+    return <LoadFailure retry={reload}>Could not load the retained connection.</LoadFailure>;
   if (!data) return <p role="status">Checking connection…</p>;
   return (
     <>

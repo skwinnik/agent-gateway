@@ -4,7 +4,7 @@ Connect a bot to an [agent](agents.md) to send text requests from Telegram. Each
 
 ## Choose who can send requests
 
-A new bot stays idle until you enable a connection on an agent. Each connection starts disabled with no grants. In its **Settings**, select **Enable private chats** and select people from **Private users**. Choose each person by name and ID. Each user has a separate history for each private topic and another for messages outside topics. Group access grants no private access.
+A new bot stays idle until you enable a connection on an agent. Each connection starts disabled with no grants. In its **Settings**, select **Enable private chats** and select people from **Private users**. If several people share a name, choose **Add user** and verify the person in Telegram before granting access. Each user has a separate history for each private topic and another for messages outside topics. Group access grants no private access.
 
 Under **Allowed chats**, choose a group and select all topics or individual topics, including General. Use all topics for a group without topics. Within an allowed location the following rules apply when starting work. In this example only Anna is on the selected list.
 
@@ -51,7 +51,7 @@ After you [register a bot](#connect-a-bot), you can save entries before creating
 3. Choose **Check for match**. Verify the name and ID. The first valid match stays fixed. If the wrong person used the command, cancel and start again.
 4. Choose **Save user**, **Save group** or **Save topic**. A topic also saves its parent group. Adding a group or topic does not add its members.
 
-When names match, use the displayed IDs to tell entries apart. If Telegram omits a name, the list shows its ID. Repeating detection for the same ID updates the available name. Existing rules keep their IDs. The directory starts empty and never imports entries from rules or conversations.
+The directory and dropdowns number entries with matching names. These numbers indicate positions in the list and may change when the directory changes. A missing name appears as **Unnamed user**, **Unnamed group** or **Unnamed topic**. To verify an entry, repeat detection from its dropdown and check the ID before saving. Repeating detection for the same ID updates the available name. Existing rules keep their IDs. The directory starts empty and never imports entries from rules or conversations.
 
 ### Add a missing entry while editing a rule
 
@@ -63,7 +63,7 @@ You can also choose **Add user** or **Add group** from their dropdowns, even whe
 
 1. Create a Telegram bot with BotFather. Keep the token private. Anyone with management access can change where your bot sends requests.
 2. Open **Gateways > Telegram**, choose **Add bot**, paste the token and choose **Verify and add**. Verify the username and numeric ID. You can add the bot before creating any agents.
-3. Open **Agents**, select the agent by name and check its ID. Under **Integrations**, choose **Connect bot**. Select the bot by username and numeric ID, then choose **Connect**. If no bot is available, follow **Add bot**. After registration, choose **Connect bot** again. Registration alone grants no access.
+3. Open **Agents**, select the agent by name and check its daemon and runtime. Under **Integrations**, choose **Connect > Telegram bot**. Select the bot by username, then choose **Connect**. If no bot is available, follow **Add bot**. After registration, choose **Connect > Telegram bot** again. Registration alone grants no access.
 4. Open **Settings** on the bot card. Select saved users under **Private users** or select a group under **Choose group**. For one topic, use **Selected topics** and **Choose topic**. You can [add missing entries](#add-a-missing-entry-while-editing-a-rule) in place. A user saved through a different bot is available immediately.
 5. Set the audience and choose **Save settings**. Changes to an already enabled connection apply immediately. Choose **Check readiness** on this connection. Review group delivery, reviewer verification, reactions and steering. Check the revision and time. Resolve blocked checks and inspect warnings and unknowns for the affected location. A new group starts with no selected topics or users.
 6. Choose **Enable** on the connection. Review the agent, audience and reserved topic exceptions, then choose **Confirm**. The first enabled connection starts polling automatically.
@@ -93,7 +93,7 @@ If conversion fails, keep the gateway stopped. To roll back, restore the previou
 
 ## When a correction waits
 
-The default is Steer. Override **While agent is busy** separately for private chats, a group or a topic. For example, choose Queue for Engineering and Steer for Builds. Reset Builds to inherit Queue again.
+The default is Steer. Override **While agent is busy** separately for private chats, a group or a topic. For example, choose Queue for Engineering and Steer for Builds. Choose **Inherit: Queue** in Builds to follow Engineering again.
 
 A correction waits in arrival order if the agent is preparing, reconnecting, stopping, waiting for a decision or lacks [compatible steering](runtimes.md). If the agent confirms it did not use a correction, the gateway can queue it even after the original request finishes. When consumption is uncertain, check Chats before taking action. The gateway never repeats it automatically.
 
@@ -128,6 +128,6 @@ The first valid response wins. A resolution notice appears in the original conve
 
 ## Find settings again
 
-Open the sidebar on desktop or use **Toggle sidebar** on mobile. Choose **Gateways > Telegram**, then select the bot by username and numeric ID. Under **Connected agents**, follow the link for the intended agent to open its settings. Use the dropdowns to choose entries or start detection. Review saved identities under **Users & Groups**. For a new group or topic, select the audience separately.
+Open the sidebar on desktop or use **Toggle sidebar** on mobile. Choose **Gateways > Telegram**, then select the bot by username. Check the numeric ID on its detail page. Under **Connected agents**, follow the link for the intended agent to open its settings. Use the dropdowns to choose entries or start detection. Review saved identities under **Users & Groups**. For a new group or topic, select the audience separately.
 
 Choose **Inherit** in a field or **Reset to inherit** for steering triggers to follow the parent again. Check the effective audience and save settings before running **Check readiness**. If the bot changed during your edit, choose **Discard edits** and review the saved rules again.

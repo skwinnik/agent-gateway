@@ -20,7 +20,7 @@ Let operators connect several Telegram bots to agents and control who can start,
 #### Scenario: Follow a connection from a shared bot
 
 - **WHEN** an operator opens a bot serving Developer and DevOps
-- **THEN** the bot page identifies both agents by name and ID and links to their respective connections
+- **THEN** the bot page lists both agents by name, distinguishes duplicate names and links to their respective connections without displaying IDs
 - **AND** choosing DevOps opens that bot on the DevOps **Integrations** tab without changing either connection
 - **AND** the bot page offers no controls for connecting, editing, toggling or disconnecting individual agents
 
@@ -305,7 +305,7 @@ Every user with access to the current private chat, group or topic SHALL be able
 
 ### Requirement: Save Telegram users, groups and topics once
 
-**Gateways > Telegram > Users & Groups** SHALL list saved users and groups with their topics across all bots and agents on the gateway. Show available names alongside Telegram IDs, falling back to IDs when names are missing. Operators MUST be able to add each kind through a registered bot without an agent or connection. The directory MUST survive restarts and removal of the originating connection or bot.
+**Gateways > Telegram > Users & Groups** SHALL list saved users and groups with their topics across all bots and agents on the gateway. Lists and dropdowns MUST use names or descriptive placeholders for unnamed entries and distinguish duplicate names without showing IDs. Operators MUST be able to add each kind through a registered bot without an agent or connection. The directory MUST survive restarts and removal of the originating connection or bot.
 
 #### Scenario: Add a user before creating an agent
 
@@ -333,7 +333,8 @@ Connection settings SHALL use dropdowns for private users, selected group and to
 #### Scenario: Reuse saved users in several rules
 
 - **WHEN** an operator selects two saved users for private access, one for a group audience and one as a topic approver
-- **THEN** each list shows the selected names and IDs, allows removal and prevents duplicates within that list
+- **THEN** each list shows selected names, allows removal and prevents duplicates within that list
+- **AND** the same numbered names distinguish users with matching names in dropdowns and selections
 - **AND** the same person can appear independently in several lists without inheriting access or approval rights from another rule
 
 #### Scenario: Select a topic within its group
@@ -354,24 +355,24 @@ Connection settings SHALL use dropdowns for private users, selected group and to
 #### Scenario: Open a rule whose IDs are absent from the directory
 
 - **WHEN** a saved rule contains a user, group or topic that has no directory entry
-- **THEN** the existing selection displays its ID and can be retained or removed without typing an ID
+- **THEN** the existing selection shows an unknown user, group or topic label and can be retained or removed without typing an ID
 - **AND** opening or saving the rule never imports entries or silently clears selections
 - **AND** confirming the same identity later supplies its display name without adding a duplicate selection
 
 ### Requirement: Manage connections independently
 
-A bot SHALL support multiple agents and an agent multiple bots, with one connection per pair. Under **Integrations** in `domain/gateway-agents`, **Connect bot** MUST keep the available agent fixed and offer registered bots without an existing connection to it. Each connection starts disabled with no grants. Operators MUST be able to inspect, edit, enable, disable and disconnect it there. Access and behavior settings inherit only within that connection.
+A bot SHALL support multiple agents and an agent multiple bots, with one connection per pair. Under **Integrations** in `domain/gateway-agents`, **Connect > Telegram bot** MUST keep the available agent fixed and offer registered bots without an existing connection to it. Each connection starts disabled with no grants. Operators MUST be able to inspect, edit, enable, disable and disconnect it there. Access and behavior settings inherit only within that connection.
 
 #### Scenario: Choose the first bot
 
-- **WHEN** an operator chooses **Connect bot** before registering any bots
+- **WHEN** an operator chooses **Connect > Telegram bot** before registering any bots
 - **THEN** the dashboard links to **Add bot** under **Gateways > Telegram**
 - **AND** registration alone creates no connection or access
-- **AND** the operator can return to the same agent and explicitly choose the verified bot by username and numeric ID
+- **AND** the operator can return to the same agent and explicitly choose the verified bot by username
 
 #### Scenario: Configure two agents on one bot
 
-- **WHEN** an operator connects a bot to Developer and opens **Connect bot** on DevOps
+- **WHEN** an operator connects a bot to Developer and opens **Connect > Telegram bot** on DevOps
 - **THEN** that bot remains selectable on DevOps and cannot be connected twice to Developer
 - **AND** each agent's card identifies the bot, its polling status, the connection's enabled state, assigned users and group or topic coverage
 - **AND** opening Settings identifies both endpoints and lets the operator set users, groups, topics, response conditions, Queue or Steer and approval rights without an agent selector
@@ -392,7 +393,7 @@ A bot SHALL support multiple agents and an agent multiple bots, with one connect
 #### Scenario: Clean up a deleted agent's connection
 
 - **WHEN** a bot retains a reserved topic for a deleted agent
-- **THEN** the bot's link identifies the deleted agent by ID and opens the retained connection with only disable and disconnect actions
+- **THEN** the bot's link shows **Deleted agent** and opens the retained connection with only disable and disconnect actions
 - **AND** disconnecting requires review of the affected topics, successor and audience or loss of access
 - **AND** cancelling preserves the reservation and no action recreates the agent
 

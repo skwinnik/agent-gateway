@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, Send } from "lucide-react";
+import { Cable, ChevronDown, Plus, Send } from "lucide-react";
 import {
   Alert,
   Badge,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   EmptyState,
   Select,
   Dialog,
@@ -15,9 +19,10 @@ import {
 } from "@agent-gateway/ui-kit";
 import type { Agent, BotAccount, ConnectionRecord } from "../resources";
 import { SettingsEditor } from "./telegram-settings";
-import { ReadinessPanel } from "./telegram-checks";
-import { agentLabel, coverage, releases } from "./telegram-assignments";
+import { directoryLabels } from "./telegram-labels";
+import { assignmentLabels, coverage, releases } from "./telegram-assignments";
 import { client, ManagementError } from "../client";
+import { LoadFailure } from "./loading";
 import { useResource } from "../hooks/use-resource";
 import { agentLink } from "../navigation";
 
@@ -43,9 +48,9 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
   const accounts = bots.data?.bots;
   const missing = selected && !connections.some((c) => c.botId === selected);
   return (
-    <section aria-label="Telegram connections" className="grid min-w-0 grid-cols-1 gap-4">
+    <section aria-label="Integrations" className="grid min-w-0 grid-cols-1 gap-4">
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">Telegram bots</h2>
+        <h2 className="text-lg font-semibold">Integrations</h2>
         {bots.data && (
           <ConnectBot
             agent={agent}
@@ -56,17 +61,15 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
       </div>
       {missing && <Alert>This bot is no longer connected to this agent.</Alert>}
       {bots.failed ? (
-        <Alert>
-          Could not load Telegram bots.{" "}
-          <Button variant="link" onClick={reload}>
-            Retry
-          </Button>
-        </Alert>
+        <LoadFailure retry={reload}>Could not load Telegram bots.</LoadFailure>
       ) : !accounts ? (
         <p role="status">Loading Telegram bots…</p>
       ) : !connections.length ? (
-        <EmptyState title="No connected bots" icon={<Send className="size-7 text-primary" />}>
-          Connect a registered Telegram bot to configure access for this agent.
+        <EmptyState
+          title="No integrations connected"
+          icon={<Cable className="size-7 text-primary" />}
+        >
+          Connect an integration to give people access to this agent.
         </EmptyState>
       ) : (
         connections.map((c) => {
@@ -81,12 +84,9 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
               reload={reload}
             />
           ) : (
-            <Alert key={c.botId}>
-              Bot unavailable.{" "}
-              <Button variant="link" onClick={reload}>
-                Retry
-              </Button>
-            </Alert>
+            <LoadFailure key={c.botId} retry={reload}>
+              Bot unavailable.
+            </LoadFailure>
           );
         })
       )}
@@ -118,65 +118,65 @@ export function ConnectionCard({ bot, connection: c, open, agent, reload }: Card
             >
               @{bot.identity.usernames[0]}
             </a>
-            <span className="text-xs text-muted-foreground">
-              {bot.identity.id} · Bot {bot.status}
-            </span>
+            <span className="text-xs text-muted-foreground">Bot {bot.status}</span>
           </div>
         </div>
         <Badge tone={c.enabled ? "success" : "neutral"}>{c.enabled ? "Enabled" : "Disabled"}</Badge>
       </div>
       {bot.diagnostic && <Alert tone="warning">{bot.diagnostic}</Alert>}
-      <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/50 p-3 sm:grid-cols-4">
-        {(
-          [
-            ["Private users", direct.users.length + (direct.enabled ? "" : " (off)")],
-            ["Groups", groups.length],
-            ["All topics", groups.filter((g) => g.topicScope === "all").length],
-            ["Explicit topics", groups.reduce((n, g) => n + g.topics.length, 0)],
-          ] as const
-        ).map(([label, value]) => (
-          <div key={label} className="grid gap-1">
-            <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="font-medium">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="flex flex-wrap items-center gap-3">
-        {agent && (
-          <a
-            className="mr-auto font-medium text-primary hover:underline"
-            href={agentLink(c.agentId, open ? undefined : c.botId)}
-          >
-            {open ? "Close settings" : "Settings"}
-          </a>
-        )}
-        {(c.enabled || agent) && (
+      <div className="@container flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs @sm:flex @sm:flex-wrap">
+          {(
+            [
+              ["Private users", direct.users.length + (direct.enabled ? "" : " (off)")],
+              ["Groups", groups.length],
+              ["All topics", groups.filter((g) => g.topicScope === "all").length],
+              ["Explicit topics", groups.reduce((n, g) => n + g.topics.length, 0)],
+            ] as const
+          ).map(([label, value]) => (
+            <div key={label} className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="font-semibold whitespace-nowrap tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="flex flex-wrap items-center gap-3">
+          {agent && (
+            <a
+              className="font-medium text-primary hover:underline"
+              href={agentLink(c.agentId, open ? undefined : c.botId)}
+            >
+              {open ? "Close settings" : "Settings"}
+            </a>
+          )}
+          {(c.enabled || agent) && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!c.enabled && !agent?.available}
+              onClick={() => show({ operation: c.enabled ? "Disable" : "Enable", pair: c })}
+            >
+              {c.enabled ? "Disable" : "Enable"}
+            </Button>
+          )}
           <Button
             size="sm"
-            variant="outline"
-            disabled={!c.enabled && !agent?.available}
-            onClick={() => show({ operation: c.enabled ? "Disable" : "Enable", pair: c })}
+            variant="ghost"
+            className="text-destructive"
+            onClick={() => show({ operation: "Disconnect", pair: c })}
           >
-            {c.enabled ? "Disable" : "Enable"}
+            Disconnect
           </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          className="text-destructive"
-          onClick={() => show({ operation: "Disconnect", pair: c })}
-        >
-          Disconnect
-        </Button>
-        {action && (
-          <ConnectionDialog
-            {...action}
-            bot={bot}
-            close={() => show(undefined)}
-            reload={reload}
-            deleted={!agent}
-          />
-        )}
+          {action && (
+            <ConnectionDialog
+              {...action}
+              bot={bot}
+              close={() => show(undefined)}
+              reload={reload}
+              deleted={!agent}
+            />
+          )}
+        </div>
       </div>
       {open && agent && (
         <ConnectionSettings key={c.agentId + c.botId} bot={bot} connection={c} reload={reload} />
@@ -223,17 +223,27 @@ function ConnectBot({
   }
   return (
     <>
-      <Button
-        disabled={!agent.available}
-        onClick={() => {
-          fail("");
-          select("");
-          show(true);
-        }}
-      >
-        <Plus />
-        Connect bot
-      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" disabled={!agent.available}>
+            <Plus />
+            Connect
+            <ChevronDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            onSelect={() => {
+              fail("");
+              select("");
+              show(true);
+            }}
+          >
+            <Send />
+            Telegram bot
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       {open && (
         <Dialog
           open
@@ -243,11 +253,8 @@ function ConnectBot({
         >
           <DialogContent className="grid-cols-1 p-6" showCloseButton={!pending}>
             <DialogHeader>
-              <DialogTitle>Connect bot</DialogTitle>
-              <DialogDescription className="wrap-anywhere">
-                {agent.name} · {agent.agentId}. New connections start disabled with no access
-                grants.
-              </DialogDescription>
+              <DialogTitle>Connect Telegram bot</DialogTitle>
+              <DialogDescription className="wrap-anywhere">{agent.name}</DialogDescription>
             </DialogHeader>
             {bots.length ? (
               <Select
@@ -258,7 +265,6 @@ function ConnectBot({
                 options={bots.map((b) => ({
                   value: b.botId,
                   label: "@" + b.identity.usernames[0],
-                  detail: b.identity.id,
                 }))}
                 onChange={select}
               />
@@ -314,19 +320,27 @@ function ConnectionDialog({
         client.listAgents(),
       ]);
       if (summary.revision !== revision || summary.botId !== botId) throw Error();
+      const directory = summary.assignments.length
+        ? await client.getDirectory().catch(() => undefined)
+        : undefined;
+      const labels = assignmentLabels(
+        agents,
+        bot.connectedAgentIds,
+        directoryLabels(directory, summary.assignments),
+      );
       if (operation === "Disconnect")
         return releases(
           pair,
           summary.assignments.filter((a) => a.ownerId !== agentId),
-          agents,
+          labels,
         );
       const lines = coverage(
         summary.assignments.map((a) => (a.ownerId === agentId ? { ...a, enabled: true } : a)),
         agentId,
-        agents,
+        labels,
       );
-      return [agentLabel(agents, agentId), ...(lines.length ? lines : ["No access grants."])];
-    }, [operation, agentId, botId, revision, pair]),
+      return [labels.agent(agentId), ...(lines.length ? lines : ["No access grants."])];
+    }, [operation, agentId, botId, revision, pair, bot.connectedAgentIds]),
   );
   async function confirm() {
     if (!preview.data || pending || error) return;
@@ -370,7 +384,7 @@ function ConnectionDialog({
           </DialogDescription>
         </DialogHeader>
         {preview.failed ? (
-          <Alert>Could not verify the current assignments. Cancel and reload.</Alert>
+          <LoadFailure>Could not verify the current assignments. Cancel and reload.</LoadFailure>
         ) : !preview.data ? (
           <p role="status">Checking assignments…</p>
         ) : (
@@ -404,7 +418,7 @@ function ConnectionSettings({
   connection,
   reload,
 }: Pick<CardProps, "bot" | "connection" | "reload">) {
-  const { botId, revision, agentId } = connection;
+  const { botId, revision } = connection;
   const preview = useResource(
     useCallback(async () => {
       const [summary, { agents }] = await Promise.all([
@@ -428,18 +442,8 @@ function ConnectionSettings({
   }
   return (
     <>
-      <ReadinessPanel
-        key={agentId + botId + revision + "/" + bot.revision}
-        bot={bot}
-        agentId={agentId}
-      />
       {preview.failed ? (
-        <Alert>
-          Could not load assignments.{" "}
-          <Button variant="link" onClick={refresh}>
-            Retry
-          </Button>
-        </Alert>
+        <LoadFailure retry={refresh}>Could not load assignments.</LoadFailure>
       ) : !data ? (
         <p role="status">Loading assignments…</p>
       ) : (

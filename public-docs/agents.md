@@ -11,30 +11,37 @@ prompt. A live message can change files and consume paid provider resources.
 1. [Connect a daemon](daemon-setup.md#add-a-daemon-in-the-dashboard) and
    [configure a runtime](runtimes.md#use-the-dashboard) on that host.
 2. Open [Agents](http://127.0.0.1:8080/#/agents) and choose **Add agent**.
-3. Enter an **Agent name**. Select the **Daemon** by ID, then choose its
-   **Runtime**. Changing the daemon clears the previous selection.
+3. Enter an **Agent name**. Choose the **Daemon** by name and status,
+   then choose its **Runtime**. Changing the daemon clears the previous selection.
 4. Enter an absolute **Workspace** such as `/srv/app`. The gateway checks
    path syntax and reads the runtime list. It never opens the directory,
    checks the program or launches it when saving an agent.
-5. Choose **Create agent**. Find the new row by ID if names repeat.
+5. Choose **Create agent**. Check **Environment** if names repeat.
    Select the **New chat** icon (a speech bubble with a plus sign) to
    start a Web chat. Select the chat count to browse this agent's history.
    The count includes read-only and archived chats.
 
 If the host is offline, reconnect it before creating a binding. If it
 cannot list runtimes, [check the versions and proxy](daemon-setup.md#start-the-gateway).
-A failed compatibility check alone leaves the agent available.
+The **Status** filter uses the same labels as the agent page.
+
+- **Ready** means the agent has a valid binding and the daemon reports online.
+- **Not ready** means the gateway has no online report for the daemon.
+  You can still create chats. Reconnect the host before sending messages.
+- **Error** means the agent lost its daemon or runtime. [Repair the binding](#repair-an-unavailable-agent) to start new chats.
+
+These labels do not report ACP compatibility. Check that separately in **Runtimes**.
 
 ## Open an agent
 
-Select the agent's name in **Agents**. Check the ID in the header when names
-repeat. **Integrations** opens first. Choose a recent chat to read it, or
-**View all chats** to open Chats filtered to this agent. Opening the agent
-doesn't start a chat or change access.
+Select the agent's name in **Agents**. If several agents share a name and
+environment, search by agent ID or check the ID in the agent page URL.
+**Integrations** opens first. Select the chat count in the header
+to open Chats filtered to this agent. Opening the agent doesn't start a
+chat or change access.
 
-Choose **Configuration** to check the name and ID under **Basics** and
-the daemon, runtime and workspace under **Environment**. You can bookmark
-either tab or a particular bot's settings.
+Under **Configuration**, the **Basics** card shows the name, daemon,
+runtime and workspace. You can bookmark either tab or a particular bot's settings.
 
 ## Rename or change the environment
 
@@ -56,7 +63,7 @@ Deleting a daemon or [losing a runtime](runtimes.md#recover-after-removal)
 makes affected agents unavailable. A temporary disconnect or a key change
 leaves chat access intact.
 
-1. Filter **Agents** by **Unavailable**. Open the agent and choose **Configuration** then **Repair environment**.
+1. Filter **Agents** by **Error**. Open the agent and choose **Configuration** then **Repair environment**.
 2. Choose **Rebind**. Select a connected daemon, a configured runtime and
    the workspace. Review all three even if you recreated the same runtime ID.
 3. Choose **Rebind agent**, then **New chat**. Earlier chats remain read-only
@@ -67,7 +74,7 @@ leaves chat access intact.
 Deletion keeps chat history under the agent's last name and permanently
 closes its chats to messages. Other agents sharing the runtime keep their
 settings and permissions. Telegram assignments stay reserved. To release
-them later, follow the deleted agent's ID under **Connected agents** on
+them later, follow the **Deleted agent** link under **Connected agents** on
 the bot page and review the effects of **Disconnect**.
 
 Choose **Delete agent** in the header or on the row. Check the name, ID and affected chat
@@ -80,11 +87,11 @@ environment details and restoring an archived conversation.
 ## Route Telegram requests
 
 Register each [Telegram bot](telegram.md#connect-a-bot) once with its token.
-Open the agent's **Integrations** tab, choose **Connect bot** and select
-the verified username and numeric ID. Choose **Connect**. In **Settings**,
+Open the agent's **Integrations** tab, choose **Connect > Telegram bot** and select
+the verified username. Choose **Connect**. In **Settings**,
 choose users, groups and topics from the [shared directory](telegram.md#save-users-groups-and-topics).
 You can select a user saved through a different bot without asking them
-to repeat the setup command. Check the ID when names match.
+to repeat the setup command. If names match, use **Add user** to verify the person in Telegram.
 
 If a topic is missing, select the group and open **Choose topic**.
 Choose **Add topic**, send the displayed command in that topic and choose

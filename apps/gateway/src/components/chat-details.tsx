@@ -1,3 +1,4 @@
+import { listLabels } from "./list-labels";
 import { useState } from "react";
 import { Copy, Info, LockKeyhole } from "lucide-react";
 import type { Conversation, Summary, Audit } from "../resources";
@@ -11,6 +12,15 @@ const reasons = {
 };
 export function sourceLabel(source: string) {
   return source === "web" ? "Web" : source === "telegram" ? "Telegram" : source;
+}
+
+export function senderLabels(audit?: Audit) {
+  return listLabels(
+    audit?.inputs.map(({ sender, senderId }) => [
+      senderId,
+      sender && sender !== senderId ? sender : "Telegram user",
+    ]) ?? [],
+  );
 }
 
 export function isWritable(chat: Summary) {
@@ -45,6 +55,7 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
   const [copy, setCopy] = useState("Copy ID");
   const env = chat.snapshot;
   const writable = isWritable(chat);
+  const senders = senderLabels(audit);
   return (
     <Sheet onOpenChange={() => setCopy("Copy ID")}>
       <SheetTrigger asChild>
@@ -107,12 +118,8 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
             <code className="text-xs">{audit.botId}</code>
             {audit.inputs.map((i) => (
               <div key={i.requestId} className="rounded-lg bg-muted p-3">
-                <strong>
-                  {i.sender} · {i.senderId}
-                </strong>
-                <p>
-                  Message {i.telegramMessageId} · {i.disposition}
-                </p>
+                <strong>{senders.get(i.senderId)}</strong>
+                <p>{i.disposition}</p>
                 <p className="whitespace-pre-wrap">{i.text}</p>
                 {audit.deliveries
                   .filter((d) => d.requestId === i.requestId && d.kind !== "clear")
@@ -125,7 +132,7 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
             ))}
             {audit.decisions.map((d) => (
               <p key={d.id}>
-                Decision · {d.state} {d.source} {d.actor} {d.choice}
+                Decision · {d.state} {d.source} {d.actor && senders.get(d.actor)} {d.choice}
               </p>
             ))}
           </section>

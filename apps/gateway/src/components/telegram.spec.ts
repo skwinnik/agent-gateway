@@ -47,6 +47,13 @@ test.each([true, false])("Telegram deep link survives reload on mobile=%s", asyn
   fireEvent.click(link);
   expect(close).toHaveBeenCalled();
 });
+test("the bot list links to the bot by username and shows connected agent names", async () => {
+  mount(false);
+  const row = await screen.findByRole("link", { name: /@test_bot.*Developer/ });
+  expect(row.textContent).not.toContain(b.identity.id);
+  expect(row.textContent).not.toContain(agentId);
+  expect(row.getAttribute("href")).toBe("#/gateways/telegram/" + id);
+});
 test("creates a bot without any agents", async () => {
   mount(false, []);
   const create = vi.spyOn(client, "createBot").mockResolvedValue({ ...b, connectedAgentIds: [] });
@@ -130,7 +137,7 @@ test("links to both agent cards without any connection controls", async () => {
   });
   fireEvent.focus(window);
   for (const a of [agent, other]) {
-    const link = await screen.findByRole("link", { name: new RegExp(a.name + ".*" + a.agentId) });
+    const link = await screen.findByRole("link", { name: a.name });
     expect(link.getAttribute("href")).toBe("#/agents/" + a.agentId + "?bot=" + id);
   }
   expect(screen.queryByRole("combobox")).toBeNull();
@@ -154,10 +161,10 @@ test("shows a setup link for an empty account and accepts a same-account rotatio
   expect(edit).toHaveBeenCalledExactlyOnceWith(id, { revision: 1, token: "100:new" });
 });
 
-test("links to a retained connection by deleted agent ID", async () => {
+test("links to a retained connection without exposing the deleted agent ID", async () => {
   mount(true, []);
   const link = await screen.findByRole("link", { name: /Deleted agent/ });
-  expect(link.textContent).toContain(agentId);
+  expect(link.textContent).not.toContain(agentId);
   expect(link.getAttribute("href")).toBe("#/agents/" + agentId + "?bot=" + id);
   expect(screen.queryByText("Disconnect")).toBeNull();
 });

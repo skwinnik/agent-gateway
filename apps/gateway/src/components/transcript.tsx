@@ -12,7 +12,7 @@ import { client, ManagementError } from "../client";
 import type { Audit, Conversation, Message, Snapshot, Turn } from "../resources";
 import { MessageInput, MessageQueue } from "./chat-composer";
 import { Activity, Review, visible } from "./turn-details";
-import { isWritable } from "./chat-details";
+import { isWritable, senderLabels } from "./chat-details";
 import { Alert, Button } from "@agent-gateway/ui-kit";
 
 function convertMessage(message: Message) {
@@ -30,11 +30,13 @@ const RichText = lazy(() => import("./rich-text"));
 function Entry({
   agent,
   turns,
+  senders,
   audit,
   telegram,
 }: {
   agent: string;
   turns: Turn[];
+  senders: Map<string, string>;
   audit?: Audit;
   telegram: boolean;
 }) {
@@ -61,7 +63,7 @@ function Entry({
         <span className="truncate font-medium text-foreground">
           {user
             ? source
-              ? source.sender + " · " + source.senderId + " · " + source.disposition
+              ? senders.get(source.senderId) + " · " + source.disposition
               : telegram
                 ? "Telegram user"
                 : "You"
@@ -126,6 +128,7 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
   const id = chat.conversationId;
   const { daemonName, runtimeId, workspace } = chat.snapshot;
   const writable = isWritable(chat);
+  const senders = senderLabels(audit);
   const telegram = chat.source === "telegram";
   const controls = writable || (telegram && audit?.active && !chat.readOnlyReason);
   const available = !disconnected && snapshot?.availability === "available";
@@ -242,7 +245,7 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
         </div>
         {audit && (
           <div className="flex flex-wrap gap-2 border-b px-4 py-2 text-xs sm:px-6">
-            <strong>@{audit.username}</strong> · Chat {audit.chatId} · Topic {audit.topicId} ·{" "}
+            <strong>@{audit.username}</strong> ·{" "}
             {audit.retired ? "Retired" : audit.active ? "Active route" : "Disabled"}
           </div>
         )}
@@ -265,7 +268,13 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
             )}
             <ThreadPrimitive.Messages>
               {() => (
-                <Entry agent={chat.agentName} turns={turns} audit={audit} telegram={telegram} />
+                <Entry
+                  senders={senders}
+                  agent={chat.agentName}
+                  turns={turns}
+                  audit={audit}
+                  telegram={telegram}
+                />
               )}
             </ThreadPrimitive.Messages>
             {current && controls && (
@@ -337,9 +346,7 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
                   audit
                     ? queue.map((q) => {
                         const i = audit.inputs.find((i) => i.requestId === q.requestId);
-                        return i
-                          ? { ...q, text: i.sender + " · " + i.senderId + " · " + q.text }
-                          : q;
+                        return i ? { ...q, text: senders.get(i.senderId) + " · " + q.text } : q;
                       })
                     : queue
                 }

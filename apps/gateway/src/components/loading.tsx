@@ -1,6 +1,34 @@
-import { Skeleton } from "@agent-gateway/ui-kit";
+import { Alert, Button, Skeleton } from "@agent-gateway/ui-kit";
+import { CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
+
+export function LoadFailure({
+  children,
+  retry,
+  retryLabel = "Retry",
+  className,
+}: {
+  children: ReactNode;
+  retry?: () => void;
+  retryLabel?: string;
+  className?: string;
+}) {
+  return (
+    <Alert
+      tone="warning"
+      className={cn("flex min-w-0 items-center gap-3 border border-amber-200 text-sm", className)}
+    >
+      <CircleAlert className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1 wrap-anywhere">{children}</span>
+      {retry && (
+        <Button type="button" variant="outline" size="sm" onClick={retry}>
+          {retryLabel}
+        </Button>
+      )}
+    </Alert>
+  );
+}
 
 function Loading({
   label,
@@ -53,7 +81,7 @@ export function TableSkeleton({
             {label === "daemons" && <Skeleton className="hidden size-9 rounded-lg lg:block" />}
             <div className={cn("grid min-w-0 flex-1 gap-2 py-1", agents && "@max-4xl:basis-full")}>
               <Skeleton className={row % 2 ? "h-3.5 w-1/3" : "h-3.5 w-1/2"} />
-              <Skeleton className="h-2.5 w-5/6 max-w-64" />
+              {!agents && label !== "daemons" && <Skeleton className="h-2.5 w-5/6 max-w-64" />}
             </div>
             {agents && (
               <div className="grid flex-1 gap-2 @max-4xl:basis-full">

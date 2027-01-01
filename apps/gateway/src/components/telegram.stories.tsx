@@ -76,6 +76,7 @@ export const Empty = page({
   }),
 });
 export const Bots = page({ route, data });
+export const AgentIntegrations = page({ route: agentLink(agentFixtures().agent.agentId), data });
 export const ConnectionSettings = page({
   route: agentLink(agentFixtures().agent.agentId, botId),
   data,

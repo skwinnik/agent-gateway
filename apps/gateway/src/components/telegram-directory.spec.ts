@@ -94,7 +94,7 @@ test("chooses a bot, checks the group and refreshes the directory without patchi
     button: 0,
     pointerType: "mouse",
   });
-  fireEvent.click(await screen.findByRole("option", { name: /test_bot/ }));
+  fireEvent.click(await screen.findByRole("option", { name: "@test_bot" }));
   await screen.findByText(challenge.command);
   expect(client.startDirectoryDiscovery).toHaveBeenCalledWith(bot.botId, {
     kind: "topic",
@@ -233,11 +233,11 @@ test("reuses names across bots after restart and separates draft changes from li
     const ui = render(createElement(Dashboard));
     await screen.findByText("Connection defaults");
     fireEvent.click(screen.getByText("Enable private chats"));
-    await pick("Private users", "Anna · 12");
-    await pick("Choose group", "Team · -5");
+    await pick("Private users", "Anna");
+    await pick("Choose group", "Team");
     await pick("Choose topic", "Add topic");
     await receive(botId, "topic");
-    await screen.findByText("8");
+    await screen.findByText("Unnamed topic");
     expect((await client.getDirectory()).groups[0].topics).toEqual([{ topicId: "8", name: null }]);
     expect(await read()).toEqual(pair);
     expect(allowed()).toBeUndefined();
@@ -245,9 +245,9 @@ test("reuses names across bots after restart and separates draft changes from li
     await waitFor(() => expect(screen.queryByText("Save settings")).toBeNull());
     expect(await read()).toEqual(pair);
     fireEvent.click(screen.getByText("Enable private chats"));
-    await pick("Private users", "Anna · 12");
-    await pick("Choose group", "Team · -5");
-    await pick("Choose topic", "8");
+    await pick("Private users", "Anna");
+    await pick("Choose group", "Team");
+    await pick("Choose topic", "Unnamed topic");
     await click("Save settings");
     // The save button changes its label while the connection and preview refresh.
     await waitFor(() => expect(screen.queryByText("Discard edits")).toBeNull());

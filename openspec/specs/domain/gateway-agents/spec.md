@@ -12,8 +12,10 @@ The dashboard SHALL keep Daemons as its landing page and provide separate Agents
 
 #### Scenario: Find a specific assistant
 
-- **WHEN** an operator filters Agents by availability and searches for a name
-- **THEN** matching rows distinguish agents by ID even when names repeat
+- **WHEN** an operator filters Agents by readiness and searches for a name
+- **THEN** matching rows show names and environments without displaying agent IDs
+- **AND** searching by agent ID selects the matching row even when names repeat
+- **AND** the filter and single-line badges distinguish a valid binding on an online daemon (**Ready**), a valid binding without an online daemon (**Not ready**) and a lost binding (**Error**)
 - **AND** choosing a chat count opens Chats filtered to the selected agent, with archived chats accessible under the same filter
 
 #### Scenario: Start a test from the table
@@ -24,7 +26,7 @@ The dashboard SHALL keep Daemons as its landing page and provide separate Agents
 #### Scenario: Open one of two agents with the same name
 
 - **WHEN** an operator selects the second agent's name
-- **THEN** its page identifies that agent by name, ID, availability, daemon and runtime
+- **THEN** its header shows the selected agent's name, readiness, daemon and runtime without the agent ID
 - **AND** the chat count, New chat and delete actions target only that agent
 
 ### Requirement: Choose an agent's environment
@@ -96,19 +98,19 @@ The dashboard SHALL ask for confirmation with the selected agent and affected ch
 
 ### Requirement: Configure an agent from its detail page
 
-An agent's page SHALL open **Integrations** by default and offer **Configuration** alongside it. Each tab MUST have a link that restores the selected agent and tab on reload. **Integrations** MUST show that agent's connections as defined in `domain/telegram-gateway` and recent chats. **Configuration** MUST show the agent's name, daemon, runtime and workspace with an **Edit** action.
+An agent's page SHALL open **Integrations** by default and offer **Configuration** alongside it. Each tab MUST have a link that restores the selected agent and tab on reload. **Integrations** MUST show that agent's connections as defined in `domain/telegram-gateway` across the available width. **Configuration** MUST show the agent’s name, daemon, runtime and workspace together under **Basics** with an **Edit** action.
 
 #### Scenario: Review an agent's integrations and chats
 
 - **WHEN** an operator opens an agent that shares a Telegram bot with another agent
-- **THEN** the page shows only the selected agent's connections and recent chats, most recent first
-- **AND** the operator can open a listed conversation or view Chats filtered to that agent
+- **THEN** the tab shows only the selected agent's connections and omits the recent chat list
+- **AND** the chat count in the header opens Chats filtered to that agent
 - **AND** opening the page creates no conversation and changes no access
 
 #### Scenario: Configure an agent without integrations
 
 - **WHEN** an operator opens an available agent with no connected bots
-- **THEN** the empty Integrations tab offers bot setup and still shows the agent's recent chats
+- **THEN** the empty Integrations tab offers **Connect** with an integration icon and a description independent of any provider
 - **AND** Configuration and New chat remain available without a Telegram connection
 
 #### Scenario: Set up Telegram for a new agent

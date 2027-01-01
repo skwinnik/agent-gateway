@@ -24,7 +24,7 @@ export function Review({
   disabled: boolean;
   select: (option: string) => void;
 }) {
-  const { tool, permissionId } = request;
+  const { tool } = request;
   return (
     <fieldset
       disabled={disabled}
@@ -72,8 +72,7 @@ export function Review({
         ))}
       </div>
       <p className="text-xs text-muted-foreground">
-        Request {permissionId.slice(0, 8)} · Expires at{" "}
-        {new Date(request.expiresAt).toLocaleTimeString()}
+        Expires at {new Date(request.expiresAt).toLocaleTimeString()}
       </p>
     </fieldset>
   );

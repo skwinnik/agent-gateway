@@ -53,10 +53,15 @@ test("keeps agent configuration, rename and New chat independent of Telegram fai
   const start = vi
     .spyOn(client, "createConversation")
     .mockResolvedValue({ conversationId } as Conversation);
-  await screen.findByText(/Telegram unavailable/);
-  expect(screen.getByText("Basics")).toBeTruthy();
-  expect(screen.getByText("Environment")).toBeTruthy();
-  expect(screen.getByText(agent.workspace)).toBeTruthy();
+  const basics = within(await screen.findByRole("region", { name: "Basics" }));
+  expect(client.listConnections).not.toHaveBeenCalled();
+  expect(screen.queryByText("Environment")).toBeNull();
+  expect(basics.queryByText("Agent ID")).toBeNull();
+  expect(screen.queryByText(agentId)).toBeNull();
+  expect(screen.queryByText(host.daemonId)).toBeNull();
+  for (const value of [agent.name, host.name, agent.runtimeId, agent.workspace]) {
+    expect(basics.getByText(value)).toBeTruthy();
+  }
   expect(screen.getByRole("link", { name: "3 chats" }).getAttribute("href")).toBe(
     "#/chats?agentId=" + agentId,
   );
@@ -78,7 +83,7 @@ test("keeps agent configuration, rename and New chat independent of Telegram fai
 test("repairs an unavailable binding or confirms deletion for this ID", async () => {
   const edit = configuration({ ...agent, available: false, unavailableReason: "runtime_deleted" });
   const remove = vi.spyOn(client, "deleteAgent").mockResolvedValue();
-  await screen.findByText("Unavailable");
+  await screen.findByText("Error");
   expect(screen.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(true);
   click("Repair environment");
   click("Rebind");
@@ -109,58 +114,30 @@ function integrations() {
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
   return vi.spyOn(client, "listConversations").mockResolvedValue({ conversations: [] });
 }
-test("lists the five most recent chats for just this agent, retaining read-only links", async () => {
+test("shows the labeled environment and neutral integrations without requesting recent chats", async () => {
   const list = integrations();
-  const chat = {
-    agentId,
-    agentName: agent.name,
-    source: "web",
-    archivedAt: null,
-    status: "active" as const,
-    preview: null,
-    canSend: true,
-  };
-  const rows = Array.from({ length: 6 }, (_, i) => ({
-    ...chat,
-    conversationId: crypto.randomUUID(),
-    lastActivityAt: new Date(i * 1000).toISOString(),
-    title: "Chat " + i,
-  }));
-  list.mockResolvedValue({
-    conversations: [
-      ...rows.slice(0, 5),
-      { ...rows[5], source: "telegram", status: "read-only", canSend: false },
-      { ...rows[5], agentId: crypto.randomUUID(), title: "Unrelated" },
-    ],
-  });
-  const start = vi.spyOn(client, "createConversation");
-  render(createElement(AgentDetail, { agentId, configuration: false }));
-  await screen.findByText("No connected bots");
-  const recent = within(screen.getByRole("region", { name: "Recent chats" }));
-  expect(list).toHaveBeenCalledWith({ agentId });
-  expect(recent.getAllByRole("link").map((a) => a.textContent?.slice(0, 6))).toEqual([
-    "View a",
-    "Chat 5",
-    "Chat 4",
-    "Chat 3",
-    "Chat 2",
-    "Chat 1",
-  ]);
-  expect(recent.getByText("Telegram · Read-only")).toBeTruthy();
-  expect(recent.getByText("Chat 5").closest("a")?.getAttribute("href")).toBe(
-    "#/chats/" + rows[5].conversationId + "?agentId=" + agentId + "&status=read-only",
-  );
-  expect(recent.getByText("View all chats").getAttribute("href")).toBe(
+  render(createElement(AgentDetail, { agentId, configuration: false, daemons: [host] }));
+  await screen.findByText("No integrations connected");
+  expect(screen.queryByText(agentId)).toBeNull();
+  expect(screen.getByText("Daemon").nextElementSibling?.textContent).toBe(host.name);
+  expect(screen.getByText("Runtime").nextElementSibling?.textContent).toBe(agent.runtimeId);
+  expect(screen.getByText("Ready")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+  expect(screen.queryByText(/Recent chats|Telegram|View all chats/i)).toBeNull();
+  expect(list).not.toHaveBeenCalled();
+  expect(screen.getByRole("link", { name: "3 chats" }).getAttribute("href")).toBe(
     "#/chats?agentId=" + agentId,
   );
-  expect(start).not.toHaveBeenCalled();
 });
-test("keeps an empty chat list accessible when bot accounts fail", async () => {
+
+test("retries a failed bot list without losing the chat link", async () => {
   integrations();
-  vi.mocked(client.listBots).mockRejectedValue(Error());
+  vi.mocked(client.listBots).mockRejectedValueOnce(Error());
   render(createElement(AgentDetail, { agentId, configuration: false }));
   await screen.findByText(/Could not load Telegram bots/);
-  expect(screen.getByText(/No recent chats/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "3 chats" })).toBeTruthy();
+  click("Retry");
+  await screen.findByText("No integrations connected");
 });
 
 test("a failed agent read alone never offers cleanup", async () => {
@@ -223,6 +200,10 @@ test.each([true, false])(
       .spyOn(client, "editConnection")
       .mockResolvedValue({ ...pair, enabled: false, revision: 2 });
     const remove = vi.spyOn(client, "deleteConnection").mockResolvedValue();
+    vi.spyOn(client, "getDirectory").mockResolvedValue({
+      users: [],
+      groups: [{ chatId: "-5", name: "Team", topics: [] }],
+    });
     vi.spyOn(client, "getAssignments").mockResolvedValue({
       revision: 2,
       botId,
@@ -233,7 +214,7 @@ test.each([true, false])(
     render(createElement(AgentDetail, { agentId, botId, configuration: false }));
     await screen.findByText("Deleted agent");
     expect(read).toHaveBeenCalledWith(agentId, botId);
-    expect(screen.queryByText(/Settings|New chat|Check readiness|Connect bot/)).toBeNull();
+    expect(screen.queryByText(/Settings|New chat|Check readiness|^Connect$/)).toBeNull();
     read.mockResolvedValue({ ...pair, enabled: false, revision: 2 });
     vi.mocked(client.getBot).mockResolvedValue({ ...bot, revision: 2 });
     click("Disable");

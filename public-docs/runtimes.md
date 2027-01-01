@@ -11,7 +11,7 @@ pnpm dev:daemon runtimes list
 pnpm dev:daemon runtimes configure
 ```
 
-For a daemon created through **Add daemon**, use its manual ID from the same dashboard.
+For a daemon created through **Add daemon**, use the ID shown after registration. You can also [look it up in the daemon records](management-api.md#create-and-inspect-a-daemon).
 
 ```sh
 pnpm dev:daemon --id '<manual-id>' runtimes list
@@ -35,7 +35,7 @@ To roll back, pause writes, stop the daemon and back up the new files. Restore b
 
 ## Use the dashboard
 
-1. On **Daemons**, choose **Runtimes** in the host's row. Check the ID under the host name, especially if names repeat. Wait for the host to come online. Older hosts may need an upgrade.
+1. On **Daemons**, search for the host by name or paste its ID if names repeat. Choose **Runtimes** in that row. Wait for the host to come online. Older hosts may need an upgrade.
 2. Choose **Add runtime** and enter a **Runtime ID**. Use **Detected** to scan installed programs and **Rescan** to pick up changes. Use **ACP Registry** to search available distributions and see missing prerequisites. Use **Custom** for your own executable, literal arguments and environment variables.
 3. Choose **Review**. Check the host, runtime ID, command or package and any download notice. **Cancel** leaves the host unchanged. **Add and check** executes the program under the daemon account and saves the runtime if initialization succeeds.
 4. Choose **Check** for one saved program or **Check all** for a separate result per ID. **Refresh** reads the runtimes and their last check results without launching any programs.
@@ -107,7 +107,7 @@ Each chat uses a separate process while active. The daemon keeps up to four live
 
 ## Interpret a check
 
-Each runtime shows **Unchecked** until the daemon has a result for its current settings. The daemon keeps the last **Passed** or **Failed** result across page reloads and restarts in the account's private `~/.agent-gateway/runtime-checks.json`. Changes to other runtimes leave that result intact. Run **Check** again after updating the program or its execution environment.
+The dashboard shows **Unknown** until the daemon has a result for the current settings. **Ready** confirms ACP v1 compatibility. Hover over **Error**, focus it with the keyboard or tap it to read the failure details. The daemon keeps the last check result across page reloads and restarts in the account's private `~/.agent-gateway/runtime-checks.json`. Changes to other runtimes leave that result intact. Run **Check** again after updating the program or its execution environment.
 
 A successful check means the program answered ACP v1 initialization over stdio. The daemon closes it immediately, without opening a session, prompting a model or starting sign-in. Advertised capabilities and login methods do not establish provider access.
 

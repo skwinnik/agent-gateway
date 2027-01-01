@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { RuntimeError } from "@agent-gateway/protocol";
 import { client, ManagementError } from "../client";
+import { listLabels } from "./list-labels";
+import { LoadFailure } from "./loading";
 import type { Daemon } from "../contract";
 import { name as nameRule } from "../contract";
 import { type Agent, changedBinding, workspace as pathRule } from "../resources";
@@ -155,7 +157,6 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
               </label>
               {agent && (
                 <div className="grid gap-2 rounded-lg border bg-muted/50 p-3 text-xs wrap-anywhere">
-                  <code>{agent.agentId}</code>
                   <span>
                     {agent.runtimeId} · {agent.workspace}
                   </span>
@@ -197,11 +198,10 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
                         placeholder="Select a daemon"
                         disabled={pending}
                         value={daemonId}
-                        options={daemons.map((d) => ({
-                          value: d.daemonId,
-                          label: `${d.name} (${d.state})`,
-                          detail: d.daemonId,
-                        }))}
+                        options={Array.from(
+                          listLabels(daemons.map((d) => [d.daemonId, `${d.name} · ${d.state}`])),
+                          ([value, label]) => ({ value, label }),
+                        )}
                         onChange={(next) => {
                           setHost(next);
                           setRuntimes(undefined);
@@ -231,17 +231,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
                     ) : !daemons || !daemonId ? null : host?.state !== "online" ? (
                       "This host is offline or unavailable. Choose a connected daemon."
                     ) : loadError ? (
-                      <>
-                        {loadError}{" "}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          type="button"
-                          onClick={() => setAttempt((n) => n + 1)}
-                        >
-                          Retry
-                        </Button>
-                      </>
+                      <LoadFailure retry={() => setAttempt((n) => n + 1)}>{loadError}</LoadFailure>
                     ) : runtimes?.length === 0 ? (
                       "No runtimes configured. Add one under Daemons."
                     ) : null}

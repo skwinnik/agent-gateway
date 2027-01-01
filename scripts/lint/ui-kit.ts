@@ -49,6 +49,7 @@ export const reserved = new Set([
   "TableHeader",
   "TableRow",
   "Textarea",
+  "Tooltip",
 ]);
 
 function nameOf(node: ESTree.ModuleExportName) {

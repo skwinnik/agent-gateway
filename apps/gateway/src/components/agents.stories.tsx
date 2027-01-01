@@ -1,5 +1,5 @@
 import { within } from "@testing-library/dom";
-import { agentFixtures } from "../catalog/fixtures";
+import { agentFixtures, daemonFixtures, fixtureId } from "../catalog/fixtures";
 import { page } from "../catalog/page";
 import type { Scenario } from "../catalog/session";
 import { agentLink } from "../navigation";
@@ -8,9 +8,16 @@ export default { title: "Pages/Agents" };
 
 function data(empty = false): Scenario {
   const { host, agent, other } = agentFixtures();
-  const agents = empty ? [] : [agent, other];
+  const { offline } = daemonFixtures();
+  const agents = empty
+    ? []
+    : [
+        agent,
+        other,
+        { ...agent, name: "Reviewer", agentId: fixtureId(12), daemonId: offline.daemonId },
+      ];
   return {
-    daemons: [host],
+    daemons: [host, offline],
     runtimes: [{ runtimeId: "work", command: "agent --acp" }],
     responses: {
       listAgents: () => ({ agents }),
@@ -30,6 +37,7 @@ const { agent, other } = agentFixtures();
 const route = "#/agents";
 export const Empty = page({ route, data: () => data(true) });
 export const Populated = page({ route, data });
+export const InitialFailure = page({ route, data, backend: "Disconnected" });
 export const Create = page({
   route,
   data,

@@ -21,19 +21,29 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
     .spyOn(client, "createConversation")
     .mockResolvedValue({ conversationId } as Conversation);
   render(createElement(Agents, { daemons: [host] }));
-  const row = async (id: string) => within((await screen.findByText(id)).closest("tr")!);
-  const unavailable = await row(other.agentId);
+  const unavailable = within(await screen.findByRole("row", { name: /Error/ }));
+  const table = screen.getByRole("table", { name: "Agents" });
+  expect(table.textContent).not.toContain(agent.agentId);
+  expect(table.textContent).not.toContain(other.agentId);
+  expect(table.textContent).not.toContain(host.daemonId.slice(0, 8));
   expect(unavailable.getByRole("link", { name: agent.name }).getAttribute("href")).toBe(
     "#/agents/" + other.agentId,
   );
   expect(unavailable.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(true);
-  expect(unavailable.getByText("Unavailable")).toBeTruthy();
-  fireEvent.click(screen.getByText("available"));
-  expect(screen.queryByText(other.agentId)).toBeNull();
+  expect(unavailable.getByText("Error")).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: other.agentId } });
+  expect(screen.getByRole("link", { name: agent.name }).getAttribute("href")).toBe(
+    "#/agents/" + other.agentId,
+  );
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Error" }));
+  expect(screen.queryByRole("row", { name: /Ready/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ready" }));
+  expect(screen.queryByRole("row", { name: /Error/ })).toBeNull();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nothing" } });
   expect(screen.getByText("No matching agents")).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "DEV" } });
-  const active = await row(agent.agentId);
+  const active = within(screen.getByRole("row", { name: /Ready/ }));
   expect(active.getByRole("link", { name: agent.name }).getAttribute("href")).toBe(
     "#/agents/" + agent.agentId,
   );
@@ -47,6 +57,18 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
   await waitFor(() => expect(location.hash).toBe("#/chats/" + conversationId));
   expect(start).toHaveBeenCalledExactlyOnceWith(agent.agentId);
 });
+test("the Not ready filter follows the daemon without treating a disconnect as binding loss", async () => {
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent, other] });
+  const view = render(createElement(Agents, { daemons: [{ ...host, state: "offline" }] }));
+  fireEvent.click(await screen.findByRole("button", { name: "Not ready" }));
+  const row = within(screen.getByRole("row", { name: /Not ready/ }));
+  expect(row.getByText("Not ready").classList.contains("whitespace-nowrap")).toBe(true);
+  expect(row.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(false);
+  expect(screen.queryByRole("row", { name: /Error/ })).toBeNull();
+  view.rerender(createElement(Agents, { daemons: [host] }));
+  await screen.findByText("No matching agents");
+});
+
 test("retry failed reads independently from daemon updates", async () => {
   vi.spyOn(client, "listAgents").mockRejectedValueOnce(Error()).mockResolvedValue({ agents: [] });
   render(createElement(Agents, { daemons: undefined }));
@@ -82,27 +104,29 @@ test("selection ignores late lists and blocks invalid paths, empty and offline h
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
   const daemon = screen.getByRole("combobox", { name: "Daemon" });
   const runtime = () => screen.getByRole("combobox", { name: "Runtime" });
-  async function chooseHost(id: string) {
+  async function chooseHost(name: string) {
     fireEvent.keyDown(daemon, { key: "ArrowDown" });
     const list = within(await screen.findByRole("listbox"));
-    fireEvent.click(list.getByRole("option", { name: new RegExp(id) }));
-    expect(daemon.title).toContain(id);
+    for (const option of list.getAllByRole("option"))
+      expect(option.textContent).not.toMatch(/[0-9a-f]{8}-/);
+    fireEvent.click(list.getByRole("option", { name }));
+    expect(daemon.title).toBe(name);
   }
   expect(daemon.textContent).toBe("Select a daemon");
   expect(runtime().hasAttribute("disabled")).toBe(true);
   change("Agent name", "A");
-  await chooseHost(host.daemonId);
+  await chooseHost("Build Mac · online (1)");
   expect(screen.getByText(/Loading runtimes/)).toBeTruthy();
   expect(screen.queryByLabelText("Runtime")).toBeNull();
-  await chooseHost(second.daemonId);
+  await chooseHost("Build Mac · online (2)");
   await screen.findByText(/No runtimes configured/);
   expect(screen.queryByText(/Loading runtimes/)).toBeNull();
   expect(runtime().hasAttribute("disabled")).toBe(true);
   finish(list("stale"));
-  await chooseHost(offline.daemonId);
+  await chooseHost("Build Mac · offline");
   await screen.findByText(/host is offline/);
   expect(daemon.textContent).toContain("offline");
-  await chooseHost(second.daemonId);
+  await chooseHost("Build Mac · online (2)");
   await waitFor(() => expect(runtime().hasAttribute("disabled")).toBe(false));
   expect(runtime().textContent).toBe("Select a runtime");
   fireEvent.keyDown(runtime(), { key: "ArrowDown" });
@@ -133,10 +157,13 @@ test("cancel a move or deletion, rename offline and rebind explicitly", async ()
   const edit = vi.spyOn(client, "editAgent").mockResolvedValue(agent);
   const remove = vi.spyOn(client, "deleteAgent").mockResolvedValue();
   render(createElement(Agents, { daemons: [host] }));
-  const open = async (a: Agent, name = "Edit agent") =>
-    fireEvent.click(
-      within((await screen.findByText(a.agentId)).closest("tr")!).getByRole("button", { name }),
-    );
+  const open = async (a: Agent, name = "Edit agent") => {
+    const row = await screen.findByRole("row", { name: a.available ? /Ready/ : /Error/ });
+    fireEvent.click(within(row).getByRole("button", { name }));
+    const dialog = screen.getByRole("dialog");
+    if (name === "Delete agent") expect(dialog.textContent).toContain(a.agentId);
+    else expect(dialog.textContent).not.toContain(a.agentId);
+  };
   await open(agent);
   fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "New" } });
   expect(screen.queryByRole("alert")).toBeNull();
