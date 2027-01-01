@@ -105,6 +105,27 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
     },
     runtimes(id, method) {
       detail(id);
+      if (method === "runtimes.discover")
+        return {
+          candidates: [
+            { id: "studio", command: "/opt/studio", args: ["--acp"], fingerprint: "a".repeat(64) },
+          ],
+          hints: [],
+        };
+      if (method === "runtimes.registry")
+        return {
+          choices: [
+            {
+              registryId: "studio",
+              name: "Studio",
+              version: "1.0.0",
+              distribution: "npx",
+              reference: "studio@1.0.0",
+              fingerprint: "b".repeat(64),
+              reason: "Requires npx on this host",
+            },
+          ],
+        };
       if (method !== "runtimes.list") throw unsupported(method);
       return { revision: "a".repeat(64), runtimes: scenario.runtimes ?? [] };
     },

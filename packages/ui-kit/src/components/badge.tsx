@@ -10,15 +10,19 @@ const tones = {
 };
 
 export function Badge({
+  variant = "pill",
   tone = "neutral",
   className,
   ...props
-}: ComponentProps<"span"> & { tone?: keyof typeof tones }) {
+}: ComponentProps<"span"> & { tone?: keyof typeof tones; variant?: "pill" | "dot" }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset before:size-1.5 before:rounded-full",
+        "inline-flex items-center gap-1.5 font-medium before:size-1.5 before:shrink-0 before:rounded-full",
         tones[tone],
+        variant === "dot"
+          ? "bg-transparent text-label"
+          : "rounded-full px-2 py-0.5 text-xs ring-1 ring-inset",
         className,
       )}
       {...props}

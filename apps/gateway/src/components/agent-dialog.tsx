@@ -110,12 +110,9 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
         if (!open && !submitted.current) close();
       }}
     >
-      <DialogContent
-        className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6 sm:max-w-md"
-        showCloseButton={!pending}
-      >
+      <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
         <DialogHeader>
-          <DialogTitle className="text-xl font-semibold">
+          <DialogTitle>
             {title}
             {deleting ? "?" : ""}
           </DialogTitle>
@@ -128,14 +125,14 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
           </DialogDescription>
         </DialogHeader>
         <form
-          className="grid grid-cols-1 gap-4"
+          className="grid grid-cols-1 gap-3"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
           }}
         >
           {deleting && agent ? (
-            <div className="grid gap-1 rounded-lg border bg-muted p-3 wrap-anywhere">
+            <div className="grid gap-1 rounded-md border bg-muted p-3 wrap-anywhere">
               <strong>{agent.name}</strong>
               <code className="text-xs">{agent.agentId}</code>
               <p>
@@ -156,7 +153,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
                 />
               </label>
               {agent && (
-                <div className="grid gap-2 rounded-lg border bg-muted/50 p-3 text-xs wrap-anywhere">
+                <div className="grid gap-2 rounded-md border bg-muted/50 p-3 text-xs wrap-anywhere">
                   <span>
                     {agent.runtimeId} · {agent.workspace}
                   </span>
@@ -239,13 +236,15 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
                   <label className={field}>
                     Workspace
                     <Input
+                      aria-invalid={!!workspace && !pathRule.safeParse(workspace).success}
+                      aria-describedby="workspace-guidance"
                       placeholder="/srv/app"
                       value={workspace}
                       onChange={(e) => setWorkspace(e.target.value)}
                       required
                     />
                   </label>
-                  <p className="-mt-2 text-xs text-muted-foreground">
+                  <p id="workspace-guidance" className="-mt-1 text-xs text-muted-foreground">
                     Enter an absolute path on the daemon host. Saving starts no program.
                   </p>
                   {workspace && !pathRule.safeParse(workspace).success && (
@@ -264,7 +263,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
             </>
           )}
           {error && <Alert tone="danger">{error}</Alert>}
-          <DialogFooter className="-mx-6 -mb-6 px-6">
+          <DialogFooter>
             <Button type="button" variant="outline" onClick={close} disabled={pending}>
               Cancel
             </Button>

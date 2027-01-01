@@ -26,13 +26,13 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
   expect(table.textContent).not.toContain(agent.agentId);
   expect(table.textContent).not.toContain(other.agentId);
   expect(table.textContent).not.toContain(host.daemonId.slice(0, 8));
-  expect(unavailable.getByRole("link", { name: agent.name }).getAttribute("href")).toBe(
+  expect(unavailable.getByRole("link", { name: agent.name + " (2)" }).getAttribute("href")).toBe(
     "#/agents/" + other.agentId,
   );
   expect(unavailable.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(true);
   expect(unavailable.getByText("Error")).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: other.agentId } });
-  expect(screen.getByRole("link", { name: agent.name }).getAttribute("href")).toBe(
+  expect(screen.getByRole("link", { name: agent.name + " (2)" }).getAttribute("href")).toBe(
     "#/agents/" + other.agentId,
   );
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
@@ -44,7 +44,7 @@ test("duplicate names retain independent IDs, filters, counts and chat actions",
   expect(screen.getByText("No matching agents")).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "DEV" } });
   const active = within(screen.getByRole("row", { name: /Ready/ }));
-  expect(active.getByRole("link", { name: agent.name }).getAttribute("href")).toBe(
+  expect(active.getByRole("link", { name: agent.name + " (1)" }).getAttribute("href")).toBe(
     "#/agents/" + agent.agentId,
   );
   expect(active.getByRole("link", { name: /3/ }).getAttribute("href")).toBe(

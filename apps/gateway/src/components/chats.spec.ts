@@ -352,6 +352,14 @@ test("typing during submission and streaming keeps the draft until an explicit s
   expect(input.disabled).toBe(false);
   fireEvent.change(input, { target: { value: "next" } });
   expect(input.value).toBe("next");
+  for (const width of [390, 1440]) {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.getByLabelText("Message")).toBe(input);
+    expect(input.value).toBe("next");
+  }
   await act(async () => accept(turn));
   expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
   fireEvent.keyDown(input, { key: "Enter", shiftKey: true });

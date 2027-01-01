@@ -7,7 +7,7 @@ export default { title: "Pages/Runtimes" };
 async function prepare() {
   const view = within(document.body);
   (await view.findByRole("button", { name: "Runtimes" })).click();
-  await view.findByRole("heading", { name: "Runtimes" });
+  await view.findByRole("heading", { name: /runtimes$/, level: 1 });
 }
 
 export const Empty = page({ data: () => ({ daemons: [daemonFixtures().online] }), prepare });
@@ -26,3 +26,15 @@ export const Populated = page({
   }),
   prepare,
 });
+
+export const Wizard = page({
+  data: () => ({ daemons: [daemonFixtures().online] }),
+  async prepare() {
+    await prepare();
+    const view = within(document.body);
+    await view.findByText("No runtimes configured");
+    view.getByRole("button", { name: "Add runtime" }).click();
+    await view.findByRole("radio", { name: /studio/ });
+  },
+});
+export const Unavailable = page({ data: () => ({ daemons: [daemonFixtures().offline] }), prepare });

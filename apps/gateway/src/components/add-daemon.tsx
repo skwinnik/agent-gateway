@@ -36,13 +36,13 @@ export function AddDaemon(props: Props) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="lg" className="gap-2 px-4">
+        <Button className="w-35 @max-sm:w-auto">
           <Plus />
           Add daemon
         </Button>
       </DialogTrigger>
       {open && (
-        <DialogContent className="max-h-[92svh] overflow-y-auto p-6 wrap-anywhere shadow-xl sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg">
           <Enrollment {...props} />
         </DialogContent>
       )}
@@ -149,10 +149,10 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
     return (
       <>
         <DialogHeader>
-          <DialogTitle className="text-xl font-semibold">Add daemon</DialogTitle>
+          <DialogTitle>Add daemon</DialogTitle>
           <DialogDescription>Choose how this host will connect to the gateway.</DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="mt-2 grid gap-5">
+        <form onSubmit={submit} className="grid gap-3">
           <div>
             <label className="mb-2 block font-medium" htmlFor="daemon-name">
               Daemon name
@@ -161,17 +161,18 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
               id="daemon-name"
               placeholder="Build Mac"
               autoComplete="off"
-              className="h-10"
+
               value={name}
               disabled={sending}
               aria-invalid={invalid}
+              aria-describedby={invalid ? "daemon-name-error" : undefined}
               onChange={(event) => {
                 setName(event.target.value);
                 setInvalid(false);
               }}
             />
             {invalid && (
-              <Alert tone="danger" className="mt-2">
+              <Alert id="daemon-name-error" tone="danger" className="mt-2">
                 Enter a nonblank name of up to 128 characters without control characters.
               </Alert>
             )}
@@ -193,7 +194,7 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
               {modes.map(({ value, title, description, icon: Icon }) => (
                 <label
                   key={value}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg border p-3.5 has-checked:border-primary has-checked:bg-blue-50/60 has-focus-visible:ring-2 has-focus-visible:ring-ring"
+                  className="flex cursor-pointer items-center gap-3 rounded-md border p-2.5 has-checked:border-primary has-checked:bg-secondary/60 has-focus-visible:ring-2 has-focus-visible:ring-ring"
                 >
                   <Icon className="size-5 shrink-0 text-muted-foreground" />
                   <span className="grow">
@@ -203,7 +204,7 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
                         {value}
                       </code>
                     </span>
-                    <span className="mt-1 block text-[13px] text-muted-foreground">
+                    <span className="mt-1 block text-label text-muted-foreground">
                       {description}
                     </span>
                   </span>
@@ -218,13 +219,13 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
               ))}
             </fieldset>
           )}
-          <DialogFooter className="-mx-6 -mb-6 px-6">
+          <DialogFooter>
             <DialogClose asChild>
-              <Button type="button" variant="outline" size="lg">
+              <Button type="button" variant="outline">
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={sending || typeof worktree !== "boolean"} size="lg">
+            <Button type="submit" disabled={sending || typeof worktree !== "boolean"}>
               {sending ? "Creating…" : "Create daemon"}
             </Button>
           </DialogFooter>
@@ -237,7 +238,7 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
     return (
       <>
         <DialogHeader>
-          <DialogTitle className="text-xl font-semibold">Daemon deleted</DialogTitle>
+          <DialogTitle>Daemon deleted</DialogTitle>
           <DialogDescription>
             {name} was deleted from this gateway. Its connection command is no longer valid.
           </DialogDescription>
@@ -253,7 +254,7 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
     <>
       {registered && <CircleCheck className="size-8 text-emerald-600" />}
       <DialogHeader>
-        <DialogTitle className="text-xl font-semibold">
+        <DialogTitle>
           {registered
             ? "Daemon registered"
             : uncertain
@@ -287,7 +288,7 @@ function Enrollment({ daemons, live, refresh, onCreated }: Props) {
         <div>
           {worktree ? "Run this in the gateway worktree" : "Run this on the gateway"}
           {uncertain ? " with the matching ID" : ""}.
-          <code className="mt-2 block rounded-lg bg-muted p-3 break-all">
+          <code className="mt-2 block rounded-md bg-muted p-2.5 break-all">
             {worktree ? "pnpm dev:gateway" : "gateway"} reconnect{" "}
             {uncertain ? "<id>" : step.daemonId} {mode}
           </code>
@@ -317,7 +318,7 @@ function Command({ created, live }: { created: Created; live: boolean }) {
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-xl font-semibold">Connect {created.name}</DialogTitle>
+        <DialogTitle>Connect {created.name}</DialogTitle>
         <DialogDescription>
           Copy this single-use command before closing. The dashboard won’t show it again.
         </DialogDescription>
@@ -327,7 +328,7 @@ function Command({ created, live }: { created: Created; live: boolean }) {
           ref={field}
           readOnly
           aria-label="Connection command"
-          className="h-36 resize-none border-0 bg-slate-950 p-4 font-mono text-[13px] leading-5 break-all text-slate-50 selection:bg-blue-700"
+          className="h-36 resize-none border-0 bg-slate-950 p-3 font-mono text-label leading-5 break-all text-slate-50 selection:bg-blue-700"
           value={created.command}
           onFocus={(event) => event.target.select()}
         />
@@ -353,7 +354,7 @@ function Command({ created, live }: { created: Created; live: boolean }) {
         </div>
         {feedback && feedback !== "Copied" && <span role="status">{feedback}</span>}
       </div>
-      <div className="min-w-0 border-t pt-4">
+      <div className="min-w-0 border-t pt-3">
         <p className="flex items-center gap-2 font-medium" role="status">
           <span className="size-2 rounded-full bg-amber-500" />
           {live ? "Waiting for host" : "Updates interrupted. Reconnecting…"}

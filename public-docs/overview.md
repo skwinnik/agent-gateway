@@ -44,6 +44,22 @@ at desktop login without sudo. The Linux systemd service starts at boot.
 [Review chats](chats.md) to inspect original environments, review tool requests,
 manage interruptions and find earlier Demo replies.
 
+## Navigate the dashboard
+
+Choose **Toggle sidebar** to switch between labels and icons without leaving
+the current page. On a phone, the same button opens a drawer. Choose a page
+to close it, or press Escape to stay where you are.
+
+Select a parent in the header to return to its list. For example, **Chats**
+takes you back to the filtered list from a conversation. **Agent Gateway**
+opens **Daemons**. The number beside **Daemons** or **Agents** counts all
+records, even when a filter hides some rows.
+
+The indicator at the right of the header describes the gateway connection.
+It reads **Connecting**, **Online** or **Reconnecting**. On a phone, only the
+dot is visible and a screen reader can read the status. While reconnecting,
+the daemon list may show the last known state of each host.
+
 ## Connect Telegram
 
 [Register a bot](telegram.md#connect-a-bot) with its token under **Gateways > Telegram**.

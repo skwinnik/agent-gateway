@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronRight, Plus, Send } from "lucide-react";
+import { ChevronRight, Plus, Send } from "lucide-react";
 import { client, ManagementError } from "../client";
 import { agentLabels } from "./telegram-labels";
 import { agentLink } from "../navigation";
 import { ReadinessPanel } from "./telegram-checks";
 import type { BotAccount } from "../resources";
-import { LoadFailure } from "./loading";
+import { LoadFailure, TableSkeleton } from "./loading";
 import { useResource } from "../hooks/use-resource";
 import {
   Alert,
+  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -22,22 +23,16 @@ import {
 
 const href = "#/gateways/telegram";
 function Status({ bot }: { bot: BotAccount }) {
+  const tones = {
+    polling: "success",
+    connecting: "warning",
+    error: "danger",
+    idle: "neutral",
+  } as const;
   return (
-    <span className="inline-flex items-center gap-2 text-sm capitalize">
-      <span
-        className={
-          "size-2 rounded-full " +
-          (bot.status === "polling"
-            ? "bg-emerald-500"
-            : bot.status === "error"
-              ? "bg-destructive"
-              : bot.status === "connecting"
-                ? "bg-amber-500"
-                : "bg-slate-400")
-        }
-      />
+    <Badge variant="dot" className="capitalize" tone={tones[bot.status]}>
       {bot.status}
-    </span>
+    </Badge>
   );
 }
 export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: string }) {
@@ -103,16 +98,16 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
     }
   }
   return (
-    <div className="mx-auto grid max-w-5xl min-w-0 gap-6 text-sm">
+    <div
+      className={
+        id
+          ? "grid min-w-0 max-w-5xl grid-cols-1 gap-3 px-4 py-3 sm:px-5"
+          : "grid min-w-0 grid-cols-1"
+      }
+    >
       {returnAgentId && (
-        <a className="text-primary" href={agentLink(returnAgentId)}>
+        <a className="w-fit px-4 py-2 text-primary" href={agentLink(returnAgentId)}>
           Return to agent
-        </a>
-      )}
-      {id && (
-        <a href={href} className="flex items-center gap-2 text-muted-foreground hover:text-primary">
-          <ArrowLeft size={15} />
-          Telegram bots
         </a>
       )}
       {failed || agents.failed ? (
@@ -125,13 +120,12 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
           Could not load Telegram accounts.
         </LoadFailure>
       ) : !data || !agents.data ? (
-        <p role="status">Loading Telegram…</p>
+        <TableSkeleton label={id ? "bot details" : "bots"} />
       ) : !id ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-3xl font-semibold tracking-tight">Telegram</h1>
-              <p className="mt-1.5 text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 sm:px-5">
+            <div className="min-w-0 flex-1 basis-52">
+              <p className="text-label text-muted-foreground">
                 Register bots and monitor polling. Manage access from each agent’s Integrations tab.
               </p>
             </div>
@@ -143,31 +137,35 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
           {!data.bots.length ? (
             <EmptyState
               title="No Telegram bots yet"
-              className="min-h-72"
-              icon={<Send className="size-10 text-primary" />}
+
+              icon={<Send className="size-6 text-primary" />}
             >
               Add a bot with a token from BotFather, then connect it from an agent’s Integrations
               tab.
             </EmptyState>
           ) : (
-            <div className="divide-y overflow-hidden rounded-xl border shadow-xs">
+            <div className="divide-y border-b">
               {data.bots.map((b) => (
                 <a
                   href={href + "/" + b.botId}
                   key={b.botId}
-                  className="flex items-center gap-4 p-5 hover:bg-muted"
+                  className="flex items-center gap-2.5 px-4 py-2 hover:bg-muted"
                 >
-                  <span className="rounded-xl bg-secondary p-3 text-primary">
-                    <Send size={20} />
+                  <span className="rounded-md border p-1 text-muted-foreground">
+                    <Send size={15} />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <strong className="block truncate">@{b.identity.usernames[0]}</strong>
-                    <p className="truncate text-muted-foreground">
+                    <strong className="block font-medium wrap-anywhere">
+                      @{b.identity.usernames[0]}
+                    </strong>
+                    <p className="text-label wrap-anywhere text-muted-foreground">
                       {b.connectedAgentIds.length
                         ? b.connectedAgentIds.map(agentName).join(", ")
                         : "No connected agents"}
                     </p>
-                    {b.diagnostic && <p className="text-amber-800">{b.diagnostic}</p>}
+                    {b.diagnostic && (
+                      <p className="text-label wrap-anywhere text-amber-800">{b.diagnostic}</p>
+                    )}
                   </div>
                   <Status bot={b} />
                   <ChevronRight size={17} />
@@ -182,10 +180,8 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
         <>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
-              <h1 className="truncate text-2xl font-semibold tracking-tight">
-                @{bot.identity.usernames[0]}
-              </h1>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-muted-foreground">
+              <h2 className="text-base font-medium wrap-anywhere">@{bot.identity.usernames[0]}</h2>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <Status bot={bot} /> · {bot.identity.id} · Revision {bot.revision}
               </div>
             </div>
@@ -196,7 +192,7 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
           {bot.diagnostic && <Alert tone="warning">{bot.diagnostic}</Alert>}
           <ReadinessPanel key={bot.botId + bot.revision} bot={bot} />
           <section className="grid min-w-0 gap-3">
-            <h2 className="text-lg font-semibold">Connected agents</h2>
+            <h2 className="font-medium">Connected agents</h2>
             {!bot.connectedAgentIds.length ? (
               <EmptyState title="No connected agents">
                 Open{" "}
@@ -206,9 +202,9 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
                 and choose Connect → Telegram bot on the Integrations tab.
               </EmptyState>
             ) : (
-              <div className="divide-y rounded-xl border">
+              <div className="divide-y border-y">
                 {bot.status === "idle" && (
-                  <p className="p-4 text-muted-foreground">
+                  <p className="py-2 text-label text-muted-foreground">
                     Open an agent’s Integrations tab to enable a connection.
                   </p>
                 )}
@@ -216,7 +212,7 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
                   <a
                     key={agentId}
                     href={agentLink(agentId, bot.botId)}
-                    className="flex items-center justify-between gap-3 p-4 hover:bg-muted"
+                    className="flex items-center justify-between gap-3 py-2.5 hover:bg-muted"
                   >
                     <span className="wrap-anywhere">
                       {agentName(agentId)}
@@ -244,10 +240,7 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
             if (!v && !pending) close();
           }}
         >
-          <DialogContent
-            className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6 sm:max-w-md"
-            showCloseButton={!pending}
-          >
+          <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
             <DialogHeader>
               <DialogTitle>{modal}</DialogTitle>
               <DialogDescription>
@@ -265,12 +258,18 @@ export function Telegram({ id, returnAgentId }: { id?: string; returnAgentId?: s
                   type="password"
                   autoComplete="off"
                   disabled={pending}
+                  aria-invalid={!!error}
+                  aria-describedby={error ? "token-error" : undefined}
                   value={token}
                   onChange={(e) => secret(e.target.value.trim())}
                 />
               </label>
             )}
-            {error && <Alert tone="danger">{error}</Alert>}
+            {error && (
+              <Alert id="token-error" tone="danger">
+                {error}
+              </Alert>
+            )}
             <DialogFooter>
               <Button variant="outline" disabled={pending} onClick={close}>
                 Cancel

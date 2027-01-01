@@ -1,5 +1,7 @@
 import { useState } from "react";
 import {
+  Button,
+  Select,
   Checkbox,
   Input,
   Radio,
@@ -14,7 +16,15 @@ export const TextInput = {
   render: () => (
     <div className="grid w-64 gap-3">
       <Input aria-label="Name" placeholder="Name" />
-      <Input aria-label="Invalid path" aria-invalid defaultValue="relative/path" />
+      <Input
+        aria-label="Invalid path"
+        aria-invalid
+        aria-describedby="path-error"
+        defaultValue="relative/path"
+      />
+      <p id="path-error" className="text-xs text-destructive">
+        Use an absolute path.
+      </p>
       <Input aria-label="Locked name" disabled defaultValue="Personal workspace" />
     </div>
   ),
@@ -76,6 +86,43 @@ export const Segments = {
         value={value}
         onChange={setValue}
       />
+    );
+  },
+};
+
+export const Toolbar = {
+  parameters: { layout: "fullscreen" },
+  render: function Toolbar() {
+    const [filter, setFilter] = useState("Online");
+    const [host, setHost] = useState("all");
+    return (
+      <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2">
+        <SegmentedControl
+          label="Status"
+          variant="underline"
+          value={filter}
+          onChange={setFilter}
+          options={["All", "Online", "Pending", "Offline"]}
+        />
+        <SearchInput
+          className="min-w-36 flex-1"
+          label="Find workspace"
+          placeholder="Search workspaces"
+        />
+        <div className="w-36">
+          <Select
+            label="Host"
+            options={[
+              { value: "all", label: "All hosts" },
+              { value: "local", label: "Local" },
+            ]}
+            value={host}
+            onChange={setHost}
+          />
+        </div>
+        <Button variant="outline">Export</Button>
+        <Button>Add workspace</Button>
+      </div>
     );
   },
 };

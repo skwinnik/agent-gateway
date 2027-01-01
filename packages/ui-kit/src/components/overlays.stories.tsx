@@ -1,6 +1,15 @@
 import { useState } from "react";
 import {
   Button,
+  Input,
+  Select,
+  Dialog,
+  DialogTrigger,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+  DialogClose,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -58,4 +67,42 @@ export const SideSheet = {
       </SheetContent>
     </Sheet>
   ),
+};
+
+export const LongForm = {
+  render: function Settings() {
+    const [region, setRegion] = useState("east");
+    return (
+      <Dialog defaultOpen>
+        <DialogTrigger asChild>
+          <Button>Open settings</Button>
+        </DialogTrigger>
+        <DialogContent>
+          <DialogTitle>Connection settings</DialogTitle>
+          <DialogDescription>Review the values for this connection.</DialogDescription>
+          <Select
+            label="Region"
+            value={region}
+            options={[
+              { label: "East", value: "east" },
+              { label: "Unavailable", value: "none", disabled: true },
+              { label: "West", value: "west" },
+            ]}
+            onChange={setRegion}
+          />
+          {Array.from({ length: 14 }, (_, index) => (
+            <label key={index} className="grid gap-1">
+              Parameter {index + 1}
+              <Input />
+            </label>
+          ))}
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button>Done</Button>
+            </DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  },
 };

@@ -35,12 +35,16 @@ To roll back, pause writes, stop the daemon and back up the new files. Restore b
 
 ## Use the dashboard
 
-1. On **Daemons**, search for the host by name or paste its ID if names repeat. Choose **Runtimes** in that row. Wait for the host to come online. Older hosts may need an upgrade.
+1. On **Daemons**, search for the host by name or paste its ID if names repeat. Choose **Runtimes** at the end of the row or below the name on a narrow phone. Wait for the host to come online. Older hosts may need an upgrade.
 2. Choose **Add runtime** and enter a **Runtime ID**. Use **Detected** to scan installed programs and **Rescan** to pick up changes. Use **ACP Registry** to search available distributions and see missing prerequisites. Use **Custom** for your own executable, literal arguments and environment variables.
 3. Choose **Review**. Check the host, runtime ID, command or package and any download notice. **Cancel** leaves the host unchanged. **Add and check** executes the program under the daemon account and saves the runtime if initialization succeeds.
 4. Choose **Check** for one saved program or **Check all** for a separate result per ID. **Refresh** reads the runtimes and their last check results without launching any programs.
 
-Use **Edit** to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds.
+The header identifies the selected host. Choose **Daemons** in the header or
+use the back button above the runtime list to choose a different host.
+On a wider screen, **Agent Gateway** also returns to the daemon list.
+
+Use **Edit** in a runtime row to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds.
 
 **Removing a runtime affects every agent using that ID on this daemon.** Once the gateway confirms removal, those agents become unavailable immediately and all their existing chats become permanently read-only, including archived chats. Choose **Remove**, then **Remove runtime**, to delete the selected runtime.
 

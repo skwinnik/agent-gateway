@@ -1,8 +1,11 @@
 # Manage the gateway over HTTP
 
 Open the [dashboard](http://127.0.0.1:8080/) on the gateway host or use the
-same API from a script. The [interactive reference](http://127.0.0.1:8080/docs)
-runs locally. Expand the list operation, choose **Try it out**, then **Execute**.
+same API from a script. Choose **API reference** at the bottom of the sidebar
+or the book icon on the collapsed rail. On a phone, open **Toggle sidebar**
+first. The [interactive reference](http://127.0.0.1:8080/docs) opens in
+a separate tab and leaves the dashboard on the current page. Expand the
+list operation, choose **Try it out**, then **Execute**.
 
 **There is no management login.** Anyone who can reach the listener can
 read transcripts and workspace paths, change agents, issue enrollment commands,

@@ -7,6 +7,7 @@ import type { DirectoryEntry } from "../telegram/directory";
 import type { Readiness, BotAccount, DirectoryDiscovery } from "../resources";
 import {
   Select,
+  Badge,
   Alert,
   Button,
   Dialog,
@@ -52,14 +53,14 @@ export function ReadinessPanel({
     }
   }
   return (
-    <section className="grid gap-3 rounded-xl border p-4 sm:p-5">
+    <section className="@container grid min-w-0 gap-2 border-y py-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 font-semibold">
+        <h2 className="flex items-center gap-2 font-medium">
           <Activity size={17} className="text-primary" />
           {agentId ? "Connection readiness" : "Bot readiness"}
         </h2>
         {state !== "error" && (
-          <Button variant="outline" disabled={state === "checking"} onClick={run}>
+          <Button size="sm" variant="outline" disabled={state === "checking"} onClick={run}>
             {state === "checking" ? "Checking…" : "Check readiness"}
           </Button>
         )}
@@ -80,22 +81,22 @@ export function ReadinessPanel({
               .map((r) => (
                 <div
                   key={r.checkId + r.scope + r.agentId}
-                  className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-[10rem_1fr]"
+                  className="grid grid-cols-1 gap-2 py-2 @lg:grid-cols-[10rem_minmax(0,1fr)]"
                 >
-                  <dt className="font-medium capitalize">
+                  <dt className="grid justify-items-start font-medium capitalize">
                     {r.checkId.replaceAll("_", " ")}
-                    <span
-                      className={
-                        "block text-xs " +
-                        (r.status === "ready"
-                          ? "text-emerald-700"
+                    <Badge
+                      variant="dot"
+                      tone={
+                        r.status === "ready"
+                          ? "success"
                           : r.status === "blocked"
-                            ? "text-destructive"
-                            : "text-amber-900")
+                            ? "danger"
+                            : "warning"
                       }
                     >
                       {r.status}
-                    </span>
+                    </Badge>
                   </dt>
                   <dd className="wrap-anywhere">
                     {r.message}
@@ -132,7 +133,7 @@ export function DirectoryDialog({ bots, target, onClose, onSave, returnFocus }: 
       }}
     >
       <DialogContent
-        className="grid-cols-1 p-6 sm:max-w-md"
+        className="sm:max-w-md"
         showCloseButton={!saving}
         onCloseAutoFocus={(e) => {
           if (returnFocus) {
@@ -327,7 +328,7 @@ function DirectoryCommand({
       {command && (
         <div className="grid gap-2">
           <p>Send this command before {new Date(match!.expires).toLocaleTimeString()}.</p>
-          <code className="rounded-lg bg-muted p-3 break-all select-all">{command}</code>
+          <code className="rounded-md bg-muted p-2.5 break-all select-all">{command}</code>
           <Button
             className="justify-self-start"
             variant="outline"
@@ -347,7 +348,7 @@ function DirectoryCommand({
         </div>
       )}
       {candidate && (
-        <div className="grid gap-2 rounded-lg bg-muted p-3 wrap-anywhere">
+        <div className="grid gap-2 rounded-md bg-muted p-2.5 wrap-anywhere">
           <p>Check the name and ID before saving.</p>
           {candidate.kind === "topic" && (
             <p>
