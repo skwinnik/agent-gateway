@@ -43,6 +43,10 @@ it("keeps the edit revision and settings separate from storage version and activ
       "telegramManagedBots",
       "telegramManagedRequests",
       "telegramRotations",
+      "telegramLive",
+      "telegramBlocks",
+      "telegramToolLines",
+      "telegramParts",
     ])
       expect(store.bots.db.prepare(`SELECT * FROM ${table}`).all()).toEqual([]);
     const row = store.bots.row(saved.botId);

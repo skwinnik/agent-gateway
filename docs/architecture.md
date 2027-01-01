@@ -316,6 +316,34 @@ history and paused reviews. A rejected send fails, an interrupted send has
 an unknown outcome and neither is replayed. Synchronization never repeats a
 reaction, decision or agent turn.
 
+### Live Telegram replies
+
+The gateway records each accepted text chunk, tool change or confirmed
+correction in the same transaction as the turn checkpoint. A new Telegram
+turn gets a live delivery record at admission, including queue promotion.
+The first event for each reply or series of tools sets its position. Tool
+updates patch their original line by call ID. The public line contains
+only the action type and status. Permission details use the review flow.
+
+Each visible part has one outbox row. A revision tracks changes to the
+desired text while the bot sends or edits an earlier version. Only a
+confirmed send supplies an edit target. The worker checks access before
+dispatch, keeps explicit rate-limit delays and records interrupted
+operations as unknown. A failed part blocks dependent continuations.
+Independent later replies can still reach the original chat and topic.
+
+Startup adds the live delivery tables in the schema transaction. Turns
+already open at upgrade keep final-only delivery. The gateway preserves
+existing delivery rows and reviews without sending old history.
+
+Before rolling back, pause incoming requests, let live work finish and
+drain the outbox. Check **Chat details** for pending or in-flight deliveries.
+An older worker can interpret a pending edit as a new message. Stop the
+gateway only after the drain and retain the current database and matching
+key. Never replay an uncertain send to clear the queue.
+
+### Telegram routes
+
 A **Channel** is a configured connection to a messaging service. Each Telegram
 bot account is a separate channel with its own credentials. A **Route** matches
 an incoming message on a channel to an **Agent**, the platform's logical assistant.

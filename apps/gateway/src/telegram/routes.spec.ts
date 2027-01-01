@@ -294,3 +294,36 @@ it("pauses every linked connection once when its own manager reports a different
   expect(f.store.history.conversation(id).messages[0].text).toBe("hello");
   expect(f.pair(a).enabled).toBe(false);
 });
+
+it("keeps a single audit entry per visible part across edits", async () => {
+  const f = await setup(),
+    id = f.start();
+  f.ready(id);
+  const { outbox, routes } = f.store;
+  const requestId = routes.active(id)!.requestId;
+  const drain = () => outbox.drain(f.b, new AbortController().signal);
+  let next = 40;
+  f.fake.mockImplementation(async (_, init) =>
+    Response.json({
+      ok: true,
+      result: {
+        message_id: JSON.parse(init?.body as string).message_id ?? ++next,
+      },
+    }),
+  );
+  f.progress(id, { kind: "text", text: "first" });
+  await drain();
+  f.progress(id, { kind: "text", text: "." });
+  f.progress(id, { kind: "tool", tool: { toolCallId: "t" } });
+  f.progress(id, { kind: "text", text: "last" });
+  await drain();
+  expect(routes.audit(id).deliveries).toEqual(
+    ["answer", "tools", "answer"].map((kind, i) => ({
+      kind,
+      requestId,
+      state: "sent",
+      diagnostic: null,
+      messageId: String(41 + i),
+    })),
+  );
+});

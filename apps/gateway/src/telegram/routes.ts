@@ -166,6 +166,7 @@ export class Routes {
   private cancelActive(id: string) {
     const row = this.active(id);
     if (!row) return;
+    this.db.prepare("UPDATE telegramLive SET blocked=1 WHERE turnId=?").run(row.turnId);
     if (row.state !== "cancelling") this.turns.cancel(id, row.turnId, undefined, true);
     this.db
       .prepare(
@@ -175,6 +176,11 @@ export class Routes {
   }
   private abandon(id: string) {
     this.cancelActive(id);
+    this.db
+      .prepare(
+        "UPDATE telegramDelivery SET state='unknown',diagnostic='Delivery interrupted' WHERE conversationId=? AND state='sending'",
+      )
+      .run(id);
     this.db.prepare("DELETE FROM queuedMessages WHERE conversationId=?").run(id);
     this.db
       .prepare("UPDATE telegramInputs SET reaction=disposition WHERE conversationId=?")
