@@ -93,6 +93,20 @@ test("streaming pauses offline and cannot publish after leaving a chat", () => {
   }
 });
 
+test("a pending rotation stays pending across reconnect and never reaches the responder", async () => {
+  const rotateManagedToken = vi.fn();
+  const session = createSession({
+    pending: "rotateManagedToken",
+    responses: { rotateManagedToken },
+  });
+  const result = session.client.rotateManagedToken("child", 1, 1);
+  session.connect("Connecting");
+  session.connect("Connected");
+  session.close();
+  await expect(result).rejects.toMatchObject({ name: "AbortError" });
+  expect(rotateManagedToken).not.toHaveBeenCalled();
+});
+
 test("runtime checks stay local and pending checks never replay after reconnection", async () => {
   const { online } = daemonFixtures();
   const data = { daemons: [online], runtimes: runtimeFixtures() };

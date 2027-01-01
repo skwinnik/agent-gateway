@@ -66,7 +66,6 @@ function attentionCount(node: BotBranch): number {
     unresolved ||
     bot.status === "error" ||
     management?.status === "error" ||
-    management?.recoveryRequired ||
     management?.managedBy?.userChanged;
   return hiddenAttention(node) + (needsAttention ? 1 : 0);
 }

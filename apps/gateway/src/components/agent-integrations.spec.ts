@@ -2,7 +2,7 @@
 import { createElement } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { client } from "../client";
+import { client, ManagementError } from "../client";
 import type { Agent, BotAccount, ConnectionRecord } from "../resources";
 import { defaults } from "../telegram/policy";
 import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
@@ -426,7 +426,6 @@ test.each(["return", "lost", "navigated"])(
           status: "ready",
           diagnostic: null,
           managedBy: null,
-          recoveryRequired: false,
           requestIds: [requestId],
         },
       ],
@@ -473,7 +472,6 @@ test("rechecks the audience at the paused revision and warns before enabling", a
         diagnostic: null,
         managedBy: { managerBotId: crypto.randomUUID(), reportedUserId: "99", userChanged: true },
         requestIds: [],
-        recoveryRequired: false,
       },
     ],
   });
@@ -483,13 +481,125 @@ test("rechecks the audience at the paused revision and warns before enabling", a
     .mockResolvedValue({ botId, revision: 2, assignments: [] });
   const edit = vi.spyOn(client, "editConnection");
   await screen.findByText(/different user ID \(99\)/);
-  expect(screen.getByRole("link", { name: /Replace the token/ }).getAttribute("href")).toBe(
-    "#/gateways/telegram/" + botId,
-  );
+  expect(screen.queryByRole("link", { name: /Replace the token/ })).toBeNull();
+  expect(screen.queryByText("Rotate token")).toBeNull();
   fireEvent.click(screen.getByRole("switch", { checked: false }));
   await screen.findByText(/Could not verify the current assignments/);
   expect(screen.getByRole("dialog").textContent).toContain("different user ID (99)");
   expect(screen.getByText("Confirm").hasAttribute("disabled")).toBe(true);
   expect(preview).toHaveBeenCalledWith(botId);
   expect(edit).not.toHaveBeenCalled();
+});
+
+const parent = {
+  ...bot,
+  botId: crypto.randomUUID(),
+  identity: { ...bot.identity, id: "200", usernames: ["parent_bot"] },
+};
+const root = {
+  botId: parent.botId,
+  revision: 1,
+  managerMode: true,
+  status: "ready" as const,
+  diagnostic: null,
+  requestIds: [],
+  managedBy: null,
+};
+const nested = {
+  ...root,
+  botId,
+  managedBy: { managerBotId: parent.botId, reportedUserId: "99", userChanged: false },
+};
+function linkedCard() {
+  const view = mount([bot, parent], [pair]);
+  const summary = vi
+    .mocked(client.getBotManagement)
+    .mockResolvedValue({ accounts: [root, nested] });
+  fireEvent.focus(window);
+  return { ...view, summary };
+}
+
+test("changes the integration action only after a refreshed parent link", async () => {
+  const { summary } = linkedCard();
+  await screen.findByText("Rotate token");
+  summary.mockResolvedValue({ accounts: [{ ...root, managerMode: false, status: "off" }, nested] });
+  fireEvent(window, new Event("online"));
+  await screen.findByText(/Restore the manager/);
+  expect(screen.getByText("Rotate token").hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByText(/Replace the token|Recover token|^Change$/)).toBeNull();
+  summary.mockResolvedValue({ accounts: [{ ...nested, managedBy: null }] });
+  fireEvent.focus(window);
+  await waitFor(() => expect(screen.queryByText("Rotate token")).toBeNull());
+  expect(screen.getByRole("link", { name: "@test_bot" }).getAttribute("href")).toBe(
+    "#/gateways/telegram/" + botId,
+  );
+});
+
+test.each(["stale", "missing", "failed"])(
+  "keeps connection controls during a %s management read",
+  async (kind) => {
+    const { summary } = linkedCard();
+    await screen.findByText("Rotate token");
+    if (kind === "failed") summary.mockRejectedValueOnce(Error());
+    else
+      summary.mockResolvedValueOnce({
+        accounts: kind === "stale" ? [nested, { ...root, revision: 2 }] : [],
+      });
+    fireEvent.focus(window);
+    await screen.findByText("Retry");
+    expect(screen.queryByText("Rotate token")).toBeNull();
+    expect(screen.getByText("Disconnect")).toBeTruthy();
+    click("Retry");
+    await screen.findByText("Rotate token");
+  },
+);
+
+test("cancels, rejects stale confirmation and retries uncertainty only on explicit approval", async () => {
+  const { summary } = linkedCard();
+  const rotate = vi
+    .spyOn(client, "rotateManagedToken")
+    .mockRejectedValueOnce(new ManagementError("telegram_rotation_uncertain", "Unconfirmed"))
+    .mockResolvedValue(bot);
+  fireEvent.click(await screen.findByText("Rotate token"));
+  expect(screen.getByRole("dialog").textContent).toContain("@test_bot");
+  click("Cancel");
+  click("Rotate token");
+  summary.mockResolvedValueOnce({ accounts: [{ ...root, status: "off" }, nested] });
+  click("Confirm");
+  await screen.findByText(/bot or manager changed/);
+  expect(rotate).not.toHaveBeenCalled();
+  click("Rotate token");
+  summary.mockResolvedValueOnce({ accounts: [root, nested] }).mockResolvedValue({
+    accounts: [
+      { ...root, revision: 2 },
+      { ...nested, revision: 3 },
+    ],
+  });
+  vi.mocked(client.listBots).mockResolvedValue({
+    bots: [
+      { ...bot, revision: 3 },
+      { ...parent, revision: 2 },
+    ],
+  });
+  const confirmButton = screen.getByText("Confirm");
+  fireEvent.click(confirmButton);
+  fireEvent.click(confirmButton);
+  await screen.findByText(/Rotation unconfirmed/);
+  expect(rotate).toHaveBeenCalledExactlyOnceWith(botId, 1, 1);
+  expect(screen.queryByText(/rotation successful|recover token/i)).toBeNull();
+  click("Rotate token");
+  await confirm();
+  expect(rotate).toHaveBeenCalledTimes(2);
+  expect(rotate).toHaveBeenLastCalledWith(botId, 3, 2);
+});
+
+test("keeps an unconfirmed rotation visible when the connection refresh fails", async () => {
+  const { rerender, refresh } = linkedCard();
+  vi.spyOn(client, "rotateManagedToken").mockRejectedValue(Error("offline"));
+  fireEvent.click(await screen.findByText("Rotate token"));
+  click("Confirm");
+  await screen.findByText(/Rotation unconfirmed/);
+  rerender(createElement(AgentIntegrations, { agent, refresh, failed: true }));
+  expect(screen.getByText("Could not load connections.")).toBeTruthy();
+  expect(screen.getByText(/Rotation unconfirmed for @test_bot/)).toBeTruthy();
 });

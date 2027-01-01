@@ -15,7 +15,6 @@ export function botManagement({ botId, revision }: BotAccount): BotManagement {
     diagnostic: null,
     requestIds: [],
     managedBy: null,
-    recoveryRequired: false,
   };
 }
 
@@ -58,10 +57,6 @@ export function telegramScenario(failFirstRead = false): Scenario {
     }
     return current;
   }
-  function recover(id: string) {
-    accountFor(id).recoveryRequired = false;
-    return advanceRevision(id);
-  }
   const readiness = (id: string) => ({
     revision: getBot(id).revision,
     checkedAt: "2026-03-10T09:30:18Z",
@@ -91,8 +86,8 @@ export function telegramScenario(failFirstRead = false): Scenario {
         if (!enabled) account.requestIds = [];
         return account;
       },
-      recoverManagedToken: recover,
-      rotateManagedToken: recover,
+      editBot: advanceRevision,
+      rotateManagedToken: advanceRevision,
       listBots: () => ({ bots }),
       listAgents: () => ({ agents: [agent] }),
       getAgent: () => agent,

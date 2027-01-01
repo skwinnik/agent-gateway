@@ -128,6 +128,7 @@ export class Store {
       ${telegramSchema}
     `);
       migrateTelegram(this.db);
+      this.bots.reconcileRotations();
       this.bots.requests.expire();
       this.db.exec("COMMIT");
     } catch (error) {

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { LoadFailure } from "./loading";
+import { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -22,121 +23,166 @@ export function ChangedUser({ account }: { account?: BotManagement }) {
   );
 }
 
+// Keep the warning in the initiating view even if the subsequent reads fail.
+export function useRotationWarnings() {
+  const [unconfirmed, setUnconfirmed] = useState<Record<string, string>>({});
+  function report(bot: BotAccount, confirmed: boolean) {
+    setUnconfirmed((previous) => {
+      const next = { ...previous };
+      if (confirmed) delete next[bot.botId];
+      else next[bot.botId] = bot.identity.usernames[0];
+      return next;
+    });
+  }
+  const warnings = Object.entries(unconfirmed).map(([id, name]) => (
+    <Alert key={id} tone="warning">
+      Rotation unconfirmed for @{name}. Another rotation will revoke the current token, even if it
+      was just issued.
+    </Alert>
+  ));
+  return { report, warnings };
+}
+
 export function ManagedCredentials({
+  report,
   bot,
+  bots,
   accounts,
-  accountHref,
+  reading,
   reload,
 }: {
   bot: BotAccount;
-  accounts: BotManagement[];
-  accountHref?: string;
+  report: (bot: BotAccount, confirmed: boolean) => void;
+  bots: BotAccount[];
+  accounts?: BotManagement[];
+  reading: boolean;
   reload: () => Promise<void>;
 }) {
-  const [dialog, show] = useState<{ rotate: boolean; revision: number; managerRevision: number }>();
-  const [pending, busy] = useState(false),
-    [error, fail] = useState("");
-  const account = accounts.find((a) => a.botId === bot.botId);
-  const manager = accounts.find((a) => a.botId === account?.managedBy?.managerBotId);
-  if (!account?.managedBy && !account?.recoveryRequired) return null;
-  const available = manager?.status === "ready" && account.revision === bot.revision;
-  function open(rotate: boolean) {
-    if (!manager) return;
-    fail("");
-    show({ rotate, revision: bot.revision, managerRevision: manager.revision });
-  }
+  const [dialog, show] = useState<{
+    revision: number;
+    managerId: string;
+    managerRevision: number;
+  }>();
+  const rotateButton = useRef<HTMLButtonElement>(null);
+  const submitting = useRef(false);
+  const [pending, busy] = useState(false);
+  const [error, fail] = useState("");
+  const account = accounts?.find((a) => a.botId === bot.botId && a.revision === bot.revision);
+  const manager = accounts?.find(
+    (a) =>
+      a.botId === account?.managedBy?.managerBotId &&
+      bots.some((b) => b.botId === a.botId && b.revision === a.revision),
+  );
+  const available = manager?.status === "ready";
+  const valid =
+    !!dialog &&
+    available &&
+    dialog.revision === bot.revision &&
+    dialog.managerId === manager.botId &&
+    dialog.managerRevision === manager.revision;
+  useEffect(() => {
+    if (dialog && !pending && !reading && !valid) show(undefined);
+  }, [dialog, pending, reading, valid]);
   async function apply() {
-    if (!dialog || pending || error || !available) return;
+    if (!dialog || !valid || reading || submitting.current) return;
+    submitting.current = true;
     busy(true);
+    let submitted = false;
     try {
-      const write = dialog.rotate ? client.rotateManagedToken : client.recoverManagedToken;
-      await write(bot.botId, dialog.revision, dialog.managerRevision);
-      show(undefined);
+      const current = await client.getBotManagement();
+      const child = current.accounts.find((a) => a.botId === bot.botId);
+      const parent = current.accounts.find((a) => a.botId === dialog.managerId);
+      if (
+        child?.revision !== dialog.revision ||
+        child.managedBy?.managerBotId !== dialog.managerId ||
+        parent?.revision !== dialog.managerRevision ||
+        parent.status !== "ready"
+      ) {
+        fail("The bot or manager changed. Review the current details before rotating.");
+        return;
+      }
+      submitted = true;
+      await client.rotateManagedToken(bot.botId, dialog.revision, dialog.managerRevision);
+      fail("");
+      report(bot, true);
     } catch (e) {
-      fail(
-        e instanceof ManagementError
-          ? e.message
-          : "Could not confirm the result. Check the account and recover the current token.",
-      );
+      if (!submitted) fail("Could not verify the manager. Check its status before trying again.");
+      else if (
+        e instanceof ManagementError &&
+        !["telegram_rotation_uncertain", "internal_error"].includes(e.code)
+      )
+        fail(e.message);
+      else {
+        fail("");
+        report(bot, false);
+      }
     } finally {
+      show(undefined);
       await reload();
+      submitting.current = false;
       busy(false);
     }
   }
   return (
-    <div className="grid min-w-0 gap-2">
-      <ChangedUser account={account} />
-      {account.recoveryRequired && (
-        <Alert tone="warning">
-          Rotation uncertain. Recover the current token before rotating again.
-        </Alert>
-      )}
-      {!available && (
-        <p className="text-label text-muted-foreground">
-          Manager unavailable.{" "}
-          {accountHref ? (
-            <a className="text-primary underline" href={accountHref}>
-              Replace the token on the bot account
-            </a>
-          ) : (
-            "Use Replace token to enter a token from BotFather."
-          )}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
+    <>
+      {manager && (
         <Button
+          ref={rotateButton}
+          className="justify-self-start"
           size="sm"
           variant="outline"
-          disabled={!available || account.recoveryRequired}
-          onClick={() => open(true)}
+          disabled={reading || pending || !available}
+          onClick={() =>
+            show({
+              revision: bot.revision,
+              managerId: manager.botId,
+              managerRevision: manager.revision,
+            })
+          }
         >
           Rotate token
         </Button>
-        <Button size="sm" variant="outline" disabled={!available} onClick={() => open(false)}>
-          Recover token
-        </Button>
-      </div>
-      {dialog && (
+      )}
+      {manager && !available && (
+        <p className="basis-full text-label text-muted-foreground">
+          Restore the manager and wait for it to be ready before rotating.
+        </p>
+      )}
+      <ChangedUser account={account} />
+      {error && <Alert tone="warning">{error}</Alert>}
+      {accounts && !reading && (!account || (account.managedBy && !manager)) && (
+        <LoadFailure retry={reload}>Could not verify the current manager relationship.</LoadFailure>
+      )}
+      {dialog && (valid || reading || pending) && (
         <Dialog
           open
           onOpenChange={(v) => {
             if (!v && !pending) show(undefined);
           }}
         >
-          <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
+          <DialogContent
+            className="sm:max-w-md"
+            showCloseButton={!pending}
+            onCloseAutoFocus={() => rotateButton.current?.focus()}
+          >
             <DialogHeader>
-              <DialogTitle>{dialog.rotate ? "Rotate token" : "Recover token"}</DialogTitle>
+              <DialogTitle>Rotate token</DialogTitle>
               <DialogDescription className="wrap-anywhere">
-                @{bot.identity.usernames[0]} ·{" "}
-                {dialog.rotate
-                  ? "Telegram will revoke the current token immediately. Other clients using it will stop working."
-                  : "Fetch the current token through the manager without revoking it."}{" "}
-                Connections and history stay in place.
+                Telegram will revoke the current token for @{bot.identity.usernames[0]} immediately.
+                Other clients using it will lose access. Connections and history stay in place.
               </DialogDescription>
             </DialogHeader>
-            {error && <Alert tone="danger">{error}</Alert>}
             <DialogFooter>
               <Button variant="outline" disabled={pending} onClick={() => show(undefined)}>
-                {error ? "Done" : "Cancel"}
+                Cancel
               </Button>
-              <Button
-                variant={dialog.rotate ? "destructive" : "default"}
-                disabled={
-                  pending ||
-                  !!error ||
-                  !available ||
-                  dialog.managerRevision !== manager?.revision ||
-                  dialog.revision !== bot.revision ||
-                  (dialog.rotate && account.recoveryRequired)
-                }
-                onClick={apply}
-              >
-                Confirm
+              <Button variant="destructive" disabled={pending || reading || !valid} onClick={apply}>
+                {pending ? "Rotating…" : "Confirm"}
               </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
       )}
-    </div>
+    </>
   );
 }

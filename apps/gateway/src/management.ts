@@ -148,20 +148,12 @@ export function management(
             : undefined;
         const turnId = route.path.includes("{turnId}") ? resourceId.parse(match[2]) : "";
         switch (operation) {
-          case "rotateManagedToken":
-          case "recoverManagedToken": {
+          case "rotateManagedToken": {
             const { revision, managerRevision } = resources[operation].input.parse(body);
             return json(
               res,
               200,
-              account(
-                await store.bots.managedToken(
-                  botId,
-                  revision,
-                  managerRevision,
-                  operation === "rotateManagedToken" ? "rotate" : "recover",
-                ),
-              ),
+              account(await store.bots.rotateToken(botId, revision, managerRevision)),
             );
           }
           case "getBotManagement":

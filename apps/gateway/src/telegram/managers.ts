@@ -3,6 +3,7 @@ import { HistoryError } from "../history";
 import type { BotManagement } from "../resources";
 
 export class Managers {
+  onReady?: (id: string) => void;
   private changing = new Set<string>();
   private readers = new Map<string, string | null>();
   constructor(private bots: Bots) {}
@@ -23,6 +24,7 @@ export class Managers {
   }
   health(id: string, diagnostic: string | null) {
     this.readers.set(id, diagnostic);
+    if (!diagnostic && !this.changing.has(id)) this.onReady?.(id);
   }
   ready(id: string, revision: number) {
     const b = this.bots.get(id, revision);
@@ -74,9 +76,6 @@ export class Managers {
             userChanged: !!link.userChanged,
           }
         : null,
-      recoveryRequired: !!this.db
-        .prepare("SELECT 1 FROM telegramRotations WHERE botId=?")
-        .get(botId),
     };
   }
   async mode(id: string, revision: number, enabled: boolean) {
@@ -132,6 +131,8 @@ export class Managers {
       this.reset(id);
       bots.changed?.(id);
     }
-    return this.entry(id);
+    const currentEntry = this.entry(id);
+    if (currentEntry.status === "ready") this.onReady?.(id);
+    return currentEntry;
   }
 }

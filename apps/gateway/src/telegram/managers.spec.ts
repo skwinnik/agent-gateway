@@ -1,4 +1,5 @@
 import { expect, it } from "vite-plus/test";
+import { resources } from "../resources";
 import { setup } from "./fixture";
 
 const me = { id: 1, is_bot: true, username: "test_bot", can_manage_bots: true };
@@ -14,7 +15,17 @@ it("requires local opt-in, preserves independent credentials and suspends links 
     { managers } = bots;
   expect(managers.entry(child).managerMode).toBe(false);
   f.fake.mockImplementation(async () => ok(me));
-  const { revision } = await managers.mode(id, f.b.revision, true);
+  const entry = await managers.mode(id, f.b.revision, true);
+  const { revision } = entry;
+  expect(entry).not.toHaveProperty("recoveryRequired");
+  expect(
+    resources.setManagementMode.result.safeParse({ ...entry, recoveryRequired: true }).success,
+  ).toBe(false);
+  expect(
+    resources.getBotManagement.result.safeParse({
+      accounts: [{ ...entry, recoveryRequired: true }],
+    }).success,
+  ).toBe(false);
   expect(revision).toBe(f.b.revision + 1);
   expect(bots.get(id).connections).toEqual(f.b.connections);
   expect(await managers.mode(id, revision, true)).toMatchObject({

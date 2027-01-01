@@ -150,19 +150,21 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
   }
   function request(method: Operation, args: unknown[]) {
     const signal = args[0] instanceof AbortSignal ? args[0] : undefined;
+    const hold = scenario.pending === (method === "runtimes" ? args[1] : method);
     return new Promise((resolve, reject) => {
       function settle() {
-        if (!closed && !signal?.aborted && backend === "Connecting") return;
+        // Keep pending previews in the set until disconnect, cancellation or teardown.
+        if (
+          !closed &&
+          !signal?.aborted &&
+          (backend === "Connecting" || (backend === "Connected" && hold))
+        )
+          return;
         pending.delete(settle);
         signal?.removeEventListener("abort", settle);
         try {
           if (closed || signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
           if (backend === "Disconnected") throw new Error("Backend disconnected");
-          if (scenario.pending === (method === "runtimes" ? args[1] : method)) {
-            // Keep the preview pending until disconnect or teardown.
-            pending.add(settle);
-            return;
-          }
           const respond = responses[method];
           if (!respond) throw unsupported(method);
           resolve(structuredClone(Reflect.apply(respond, undefined, args)));

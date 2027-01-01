@@ -15,9 +15,8 @@ import { directory, directoryEntry } from "./telegram/directory";
 export const telegramFailures = {
   telegram_rotation_uncertain: [
     503,
-    "Telegram may have revoked the token. Recover the current token before rotating again.",
+    "Rotation unconfirmed. Refresh both revisions before deciding whether to revoke the current token again.",
   ],
-  telegram_recovery_required: [409, "Recover the current token before rotating again."],
   telegram_managed_request_conflict: [409, "A live request already uses this username."],
   telegram_managed_request_invalid: [
     409,
@@ -28,10 +27,8 @@ export const telegramFailures = {
   telegram_bot_not_found: [404, "No Telegram bot has that ID."],
   invalid_bot_token: [400, "Telegram rejected the token. Check it in BotFather."],
   telegram_unavailable: [503, "Cannot verify this bot. Check connectivity and retry."],
-  telegram_key_unavailable: [
-    503,
-    "Restore the private telegram.key file or replace the bot token.",
-  ],
+  telegram_key_unavailable: [503, "Restore the matching private telegram.key file."],
+  telegram_bot_managed: [409, "Rotate this bot's token through its manager."],
   telegram_bot_exists: [409, "That Telegram bot is already registered."],
   telegram_identity_mismatch: [409, "Use a token for the same Telegram account."],
   telegram_connection_not_found: [404, "This agent is not connected to the bot."],
@@ -205,7 +202,6 @@ export const botManagement = z.strictObject({
   managedBy: z
     .strictObject({ managerBotId: resourceId, reportedUserId: numericId, userChanged: z.boolean() })
     .nullable(),
-  recoveryRequired: z.boolean(),
 });
 export type BotManagement = z.infer<typeof botManagement>;
 export const startManaged = z.strictObject({
@@ -372,16 +368,8 @@ export const resources = {
     path: byBot + "/rotate-token",
     method: "POST",
     status: 200,
-    summary: "Revoke and replace a managed token once. Recover after an uncertain result.",
-    input: tokenAction,
-    example: { revision: 1, managerRevision: 2 },
-    result: botAccount,
-  },
-  recoverManagedToken: {
-    path: byBot + "/recover-token",
-    method: "POST",
-    status: 200,
-    summary: "Verify and store the current token without revoking it",
+    summary:
+      "Revoke and replace a managed token once. After uncertainty, refresh both revisions before confirming another rotation.",
     input: tokenAction,
     example: { revision: 1, managerRevision: 2 },
     result: botAccount,
@@ -390,7 +378,7 @@ export const resources = {
     path: "/api/v1/gateways/telegram/bot-management",
     method: "GET",
     status: 200,
-    summary: "List manager readiness, live requests, relationships and recovery warnings",
+    summary: "List manager readiness, live requests and relationships",
     result: z.strictObject({ accounts: z.array(botManagement) }),
   },
   setManagementMode: {
@@ -537,7 +525,7 @@ export const resources = {
     path: byBot,
     method: "PATCH",
     status: 200,
-    summary: "Replace the token for the same bot at the given revision",
+    summary: "Replace the token for the same unlinked bot at the given revision",
     input: editBot,
     maxBytes: 262144,
     example: { revision: 1, token: "REDACTED" },
