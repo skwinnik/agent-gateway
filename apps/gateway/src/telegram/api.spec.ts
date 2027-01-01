@@ -11,7 +11,35 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it, vi } from "vite-plus/test";
 import { Store } from "../store";
-import { TelegramApi } from "./api";
+import { TelegramApi, telegramFailure } from "./api";
+
+it.each([undefined, 0, 400, 401, 404, 409, 429])(
+  "retains only the safe Telegram failure for %s",
+  async (code) => {
+    const api = new TelegramApi(async (url) => {
+      if (!code) throw Error(url as string);
+      return Response.json({
+        ok: false,
+        error_code: code,
+        description: url,
+        parameters: { retry_after: 7 },
+      });
+    });
+    const result = await api
+      .inspect(code === undefined ? "sensitive" : "1:sensitive")
+      .catch((e: unknown) => e);
+    expect(result).toMatchObject({
+      code:
+        code === undefined || [400, 401, 404].includes(code)
+          ? "invalid_bot_token"
+          : "telegram_unavailable",
+    });
+    expect(telegramFailure(result)?.code).toBe(code);
+    if (code === 429) expect(telegramFailure(result)?.retryAfter).toBe(7);
+    expect(String(result) + JSON.stringify(result)).not.toMatch(/sensitive|telegram\.org|https:/);
+  },
+);
+
 it("protects the key, binds credentials and rotates only a verified bot", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-")),
     key = join(dir, "telegram.key"),
@@ -114,4 +142,11 @@ it("checks capability read-only, writes just the explicit flag and verifies the 
     });
     expect((failure as Error).message).not.toContain(token);
   }
+});
+
+it("retains an HTTP 401 even without a Telegram error envelope", async () => {
+  const api = new TelegramApi(async () => new Response(null, { status: 401 }));
+  const error = await api.verify("1:sensitive").catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: "invalid_bot_token" });
+  expect(telegramFailure(error)?.code).toBe(401);
 });

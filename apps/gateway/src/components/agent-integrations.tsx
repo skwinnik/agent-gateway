@@ -19,7 +19,7 @@ import {
 } from "@agent-gateway/ui-kit";
 import type { Agent, BotAccount, BotManagement, ConnectionRecord } from "../resources";
 import { ManagedRegistration } from "./managed-registration";
-import { ManagedCredentials, ChangedUser } from "./managed-credentials";
+import { ManagedCredentials, ChangedUser, useRotationWarnings } from "./managed-credentials";
 import { SettingsEditor } from "./telegram-settings";
 import { directoryLabels } from "./telegram-labels";
 import { assignmentLabels, coverage, releases } from "./telegram-assignments";
@@ -30,11 +30,13 @@ import { agentLink, telegramBotLink } from "../navigation";
 
 type Props = {
   agent: Agent;
-  connections: ConnectionRecord[];
+  connections?: ConnectionRecord[];
+  failed?: boolean;
   selected?: string;
   refresh: () => Promise<void>;
 };
-export function AgentIntegrations({ agent, connections, selected, refresh }: Props) {
+export function AgentIntegrations({ agent, connections, selected, refresh, failed }: Props) {
+  const { warnings, report } = useRotationWarnings();
   const bots = useResource(client.listBots);
   const management = useResource(client.getBotManagement);
   const { reload: refreshManagement } = management;
@@ -43,14 +45,30 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
   }
   const { reload: refreshBots } = bots;
   useEffect(() => {
-    const timer = setInterval(() => {
+    function reconnect() {
       void refreshBots();
       void refreshManagement();
       void refresh();
-    }, 10000);
-    return () => clearInterval(timer);
+    }
+    const timer = setInterval(reconnect, 10000);
+    window.addEventListener("online", reconnect);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", reconnect);
+    };
   }, [refresh, refreshBots, refreshManagement]);
   const accounts = bots.data?.bots;
+  if (!connections)
+    return (
+      <>
+        {warnings}
+        {failed ? (
+          <LoadFailure retry={reload}>Could not load connections.</LoadFailure>
+        ) : (
+          <p role="status">Loading connections…</p>
+        )}
+      </>
+    );
   const missing = selected && !connections.some((c) => c.botId === selected);
   return (
     <section aria-label="Integrations" className="grid min-w-0 max-w-5xl grid-cols-1 gap-2">
@@ -67,6 +85,10 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
           />
         )}
       </div>
+      {warnings}
+      {management.failed && (
+        <LoadFailure retry={reload}>Could not load bot management.</LoadFailure>
+      )}
       {missing && <Alert>This bot is no longer connected to this agent.</Alert>}
       {bots.failed ? (
         <LoadFailure retry={reload}>Could not load Telegram bots.</LoadFailure>
@@ -88,6 +110,9 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
               bot={bot}
               connection={c}
               accounts={management.data?.accounts}
+              report={report}
+              bots={accounts}
+              reading={bots.loading || management.loading}
               open={selected === c.botId}
               agent={agent}
               reload={reload}
@@ -104,6 +129,9 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
 }
 type CardProps = {
   accounts?: BotManagement[];
+  bots?: BotAccount[];
+  reading?: boolean;
+  report?: (bot: BotAccount, confirmed: boolean) => void;
   bot: BotAccount;
   connection: ConnectionRecord;
   open: boolean;
@@ -111,7 +139,17 @@ type CardProps = {
   reload: () => Promise<void>;
 };
 type Operation = "Enable" | "Disable" | "Disconnect";
-export function ConnectionCard({ bot, connection: c, open, agent, reload, accounts }: CardProps) {
+export function ConnectionCard({
+  bot,
+  connection: c,
+  open,
+  agent,
+  reload,
+  accounts,
+  bots,
+  reading = false,
+  report,
+}: CardProps) {
   const [action, show] = useState<{ operation: Operation; pair: ConnectionRecord }>();
   const { groups, private: direct } = c.settings;
   return (
@@ -136,11 +174,13 @@ export function ConnectionCard({ bot, connection: c, open, agent, reload, accoun
         </Badge>
       </div>
       {bot.diagnostic && <Alert tone="warning">{bot.diagnostic}</Alert>}
-      {accounts && (
+      {bots && report && (
         <ManagedCredentials
+          report={report}
           bot={bot}
           accounts={accounts}
-          accountHref={telegramBotLink(bot.botId)}
+          bots={bots}
+          reading={reading}
           reload={reload}
         />
       )}

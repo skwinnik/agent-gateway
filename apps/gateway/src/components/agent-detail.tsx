@@ -169,13 +169,12 @@ function AgentConnections({ agent, botId }: { agent: Agent; botId?: string }) {
   const { data, failed, reload } = useResource(
     useCallback(() => client.listConnections(agentId), [agentId]),
   );
-  if (failed) return <LoadFailure retry={reload}>Could not load connections.</LoadFailure>;
-  if (!data) return <p role="status">Loading connections…</p>;
   return (
     <AgentIntegrations
       key={botId ?? "list"}
       agent={agent}
-      connections={data.connections}
+      connections={data?.connections}
+      failed={failed}
       selected={botId}
       refresh={reload}
     />

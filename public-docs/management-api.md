@@ -531,31 +531,37 @@ The first enabled connection starts polling. When you disable or remove the last
 
 Disabling preserves reservations. Removing a topic exception can expose it to **All topics**. Review the assignments before sending DELETE to `/api/v1/agents/{agentId}/telegram/connections/{botId}?revision={revision}` without a body (204). For a deleted agent you can still read, disable or delete the individual connection. Deleting the bot account removes its credentials and all connections.
 
-### Replace a token
+### Replace a token on an unlinked account
 
-PATCH `/api/v1/gateways/telegram/bots/{botId}` with the current revision and a replacement token for the same Telegram account. The bot endpoint rejects `enabled` with HTTP 400. Rotation preserves every connection's settings and enabled state. This example follows the activation at revision 4.
+Read `GET /api/v1/gateways/telegram/bot-management` and find the bot in `accounts`. When `managedBy` is null, you can replace its token even if the bot manages other accounts. A linked account rejects a token PATCH with HTTP 409 `telegram_bot_managed`, including when its manager is off.
+
+PATCH `/api/v1/gateways/telegram/bots/{botId}` with the current revision and a token for the same Telegram account. Replace the placeholder locally. The gateway returns the updated account (200) and preserves connection settings and enabled states. The bot endpoint rejects `enabled` with HTTP 400.
 
 ```json
 { "revision": 5, "token": "REDACTED" }
 ```
 
-### Rotate or recover a managed token
+### Rotate a managed token
 
-Read both current revisions from the management summary. Follow the child's `managedBy.managerBotId` to the ready manager. If `userChanged` is true, the gateway has disabled the connections. Review the reported ID and assignments before explicitly enabling each intended connection at its latest revision.
+Read both current revisions from the management summary. Follow the child's `managedBy.managerBotId` to its immediate manager. If the manager isn't `ready`, restore it first. If `userChanged` is true, review the reported ID and assignments before explicitly enabling each intended connection at its latest revision.
 
-Rotation revokes the existing token. POST to `/api/v1/gateways/telegram/bots/{botId}/rotate-token` using the child's local ID. This example follows the direct detection and enablement steps above.
-
-```json
-{ "revision": 5, "managerRevision": 2 }
-```
-
-After a lost response or `telegram_rotation_uncertain`, read the summary again. Never repeat the revocation to recover a missing response. If `recoveryRequired` is true, POST to `/api/v1/gateways/telegram/bots/{botId}/recover-token` with the latest revisions. Recovery retrieves the current token without revoking it. A verified manual replacement also clears the warning.
+Rotation immediately cuts off other clients using the current token. After confirmation, POST to `/api/v1/gateways/telegram/bots/{botId}/rotate-token` using the child's local ID. This example follows the direct detection and enablement steps above.
 
 ```json
 { "revision": 5, "managerRevision": 2 }
 ```
 
-Both operations return the updated account (200) without a token. Resolve warnings before disabling the manager. PATCH its management mode with its current revision.
+HTTP 200 confirms the gateway stored a new verified token. The response contains the updated account without the token. HTTP 503 `telegram_rotation_uncertain` or a lost response means you cannot confirm revocation. Never retry automatically. Working connections or a changed revision cannot prove success.
+
+Read the summary again. A repeated request with a stale revision returns HTTP 409 `telegram_bot_changed`. If you decide to revoke the **current** token, which may have just been issued, confirm a new rotation and POST again. Use these values only if the child has advanced to revision 6 and the manager remains at revision 2.
+
+```json
+{ "revision": 6, "managerRevision": 2 }
+```
+
+### Disable or remove a manager
+
+To disable the manager, PATCH its management mode with its current revision.
 
 ```json
 { "revision": 2, "managerMode": false }

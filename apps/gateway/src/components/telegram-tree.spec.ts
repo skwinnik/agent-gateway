@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { BotAccount, BotManagement } from "../resources";
-import { botTree, type BotBranch } from "./telegram-tree";
+import { botTree, hiddenAttention, type BotBranch } from "./telegram-tree";
 
 function bot(botId: string): BotAccount {
   return {
@@ -22,7 +22,6 @@ function account(botId: string, parent?: string, managerMode = false): BotManage
     managedBy: parent ? { managerBotId: parent, userChanged: false, reportedUserId: "55" } : null,
     requestIds: [],
     diagnostic: null,
-    recoveryRequired: false,
   };
 }
 
@@ -78,4 +77,22 @@ test("breaks a cycle without losing or duplicating accounts", () => {
   const tree = botTree([bot("a"), bot("b")], [account("b", "a"), account("a", "b")]);
   expect(paths(tree)).toEqual(["a", "a/b"]);
   expect(tree[0].unresolved).toBe(true);
+});
+
+test("counts a nested bot once through synchronization and connection review", () => {
+  const [ops, ...rest] = bots;
+  const [solo, studio, other, team, child] = accounts;
+  const review = { ...child, managedBy: { ...child.managedBy!, userChanged: true } };
+  const count = (current: BotAccount, entry: BotManagement) =>
+    hiddenAttention(botTree([current, ...rest], [solo, studio, other, team, entry])[1]);
+  const working = { ...ops, status: "polling" as const };
+  expect(count(working, child)).toBe(0);
+  expect(
+    count(
+      { ...ops, status: "error", diagnostic: "Check the manager and rotate the token." },
+      review,
+    ),
+  ).toBe(1);
+  expect(count({ ...ops, status: "idle" }, review)).toBe(1);
+  expect(count(working, child)).toBe(0);
 });

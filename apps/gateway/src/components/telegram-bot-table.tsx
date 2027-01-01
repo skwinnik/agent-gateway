@@ -45,11 +45,10 @@ const operatingStatus = {
 
 function OperatingStatus({ bot, management }: BotBranch) {
   const review = management?.managedBy?.userChanged;
-  const recovery = management?.recoveryRequired;
   const failed = bot.status === "error";
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-      {failed || recovery ? (
+      {failed ? (
         <Badge variant="dot" tone="danger">
           Not ready
         </Badge>
@@ -60,7 +59,6 @@ function OperatingStatus({ bot, management }: BotBranch) {
           </Badge>
         )
       )}
-      {recovery && <span className="text-xs font-medium text-amber-800">Token recovery</span>}
       {review && (
         <Badge variant="dot" tone="warning">
           Review connections
@@ -164,11 +162,7 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
     const expanded = !collapsed.has(bot.botId);
     const hidden = expanded ? 0 : hiddenAttention(node);
     const Icon = expanded ? ChevronDown : ChevronRight;
-    const issue =
-      bot.status === "error" ||
-      bot.diagnostic ||
-      management?.recoveryRequired ||
-      management?.managedBy?.userChanged;
+    const issue = bot.status === "error" || bot.diagnostic || management?.managedBy?.userChanged;
     const Leaf = parent ? CornerDownRight : Send;
     return (
       <Fragment key={bot.botId}>

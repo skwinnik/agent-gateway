@@ -1,3 +1,4 @@
+import { ManagementError } from "../client-errors";
 import { fireEvent, within } from "@testing-library/dom";
 import { agentFixtures, fixtureId } from "../catalog/fixtures";
 import { page } from "../catalog/page";
@@ -42,7 +43,10 @@ export const AddBot = page({
     await view.findByLabelText("Bot token");
   },
 });
-export const AgentIntegrations = page({ route: agentLink(agentFixtures().agent.agentId), data });
+export const AgentIntegrations = page({
+  route: agentLink(agentFixtures().agent.agentId),
+  data: tree,
+});
 export const ConnectionSettings = page({
   route: agentLink(agentFixtures().agent.agentId, botId),
   data,
@@ -60,7 +64,9 @@ type State =
   | "expired"
   | "changed"
   | "unavailable"
-  | "uncertain";
+  | "uncertain"
+  | "synchronized"
+  | "failedSync";
 const childId = fixtureId(31);
 const requestId = fixtureId(32);
 function managed(state: State, status: BotAccount["status"] = "idle"): Scenario {
@@ -83,15 +89,26 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
       reportedUserId: state === "changed" ? "76" : "55",
       userChanged: state === "changed",
     },
-    recoveryRequired: state === "uncertain",
   };
   const connections = api.listConnections!(agentFixtures().agent.agentId).connections;
   original.status = status;
   connections[0].enabled = status !== "idle";
   if (status === "error") original.diagnostic = "Polling conflict. Stop the other consumer.";
-  if (state === "changed") {
+  if (["changed", "uncertain", "synchronized", "failedSync"].includes(state)) {
+    const active = state !== "changed";
     child.connectedAgentIds = [connections[0].agentId];
-    connections.push({ ...connections[0], botId: childId });
+    child.status = active ? "polling" : "idle";
+    if (state === "synchronized") link.revision = ++child.revision;
+    if (state === "failedSync") {
+      child.status = "error";
+      child.diagnostic = "Token synchronization failed. Check the manager and rotate the token.";
+    }
+    connections.push({
+      ...connections[0],
+      botId: childId,
+      revision: child.revision,
+      enabled: active,
+    });
   }
   function register() {
     if (!bots.includes(child)) {
@@ -99,7 +116,8 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
       accounts.push(link);
     }
   }
-  if (["linked", "changed", "unavailable", "uncertain"].includes(state)) register();
+  if (state === "linked" || state === "unavailable" || child.connectedAgentIds.length) register();
+  let uncertain = state === "uncertain";
   manager.managerMode = state !== "manual" && state !== "unavailable";
   manager.status = state === "error" ? "error" : manager.managerMode ? "ready" : "off";
   if (state === "error") manager.diagnostic = "Polling conflict. Stop the other consumer.";
@@ -129,6 +147,16 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
     ...scenario,
     responses: {
       ...api,
+      rotateManagedToken(...args) {
+        const account = api.rotateManagedToken!(...args);
+        if (uncertain) {
+          uncertain = false;
+          throw new ManagementError("telegram_rotation_uncertain", "Rotation unconfirmed.");
+        }
+        account.diagnostic = null;
+        if (account.status === "error") account.status = "polling";
+        return account;
+      },
       checkBot: (id) => ({
         revision: api.getBot!(id).revision,
         checkedAt: new Date().toISOString(),
@@ -138,9 +166,12 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
             checkId: "polling",
             scope: id,
             status:
-              id === botId && (original.diagnostic || manager.diagnostic) ? "blocked" : "ready",
+              api.getBot!(id).diagnostic || (id === botId && manager.diagnostic)
+                ? "blocked"
+                : "ready",
             message:
-              (id === botId && (original.diagnostic || manager.diagnostic)) ||
+              api.getBot!(id).diagnostic ||
+              (id === botId && manager.diagnostic) ||
               "No webhook detected. Use only one poller.",
           },
           {
@@ -205,7 +236,8 @@ function tree(): Scenario {
     status,
   });
   const team = account(33, "team_bot", "polling");
-  const ops = account(34, "ops_bot", "idle");
+  const ops = account(34, "ops_bot", "error");
+  ops.diagnostic = "Token synchronization failed. Check the manager and rotate the token.";
   const support = account(35, "support_bot", "connecting");
   const teamRole: BotManagement = {
     ...botManagement(team),
@@ -215,14 +247,13 @@ function tree(): Scenario {
   };
   const opsRole: BotManagement = {
     ...botManagement(ops),
-    recoveryRequired: true,
     managedBy: { managerBotId: team.botId, reportedUserId: "76", userChanged: true },
   };
   bots.push(team, ops, support);
   accounts.push(teamRole, opsRole, botManagement(support));
   const connections = api.listConnections!(studio.connectedAgentIds[0]).connections;
   for (const bot of [team, ops, support]) {
-    connections.push({ ...connections[0], botId: bot.botId, enabled: bot.status !== "idle" });
+    connections.push({ ...connections[0], botId: bot.botId, enabled: bot !== ops });
   }
   return scenario;
 }
@@ -286,7 +317,70 @@ export const ReadyManager = page({ route, data: () => managed("linked") });
 export const ManagerError = page({ route: detail, data: () => managed("error") });
 export const ChangedUser = page({ route: childDetail, data: () => managed("changed") });
 export const UnavailableManager = page({ route: childDetail, data: () => managed("unavailable") });
-export const UncertainRotation = page({ route: childDetail, data: () => managed("uncertain") });
+export const ChangeToken = page({
+  route: detail,
+  data: () => managed("manual"),
+  async prepare() {
+    const view = within(document.body);
+    (await view.findByRole("button", { name: "Change" })).click();
+    await view.findByRole("dialog", { name: "Change token" });
+  },
+});
+export const NestedManager = page({ route: telegramBotLink(fixtureId(33)), data: tree });
+async function openRotation() {
+  const view = within(document.body);
+  (await view.findByRole("button", { name: "Rotate token" })).click();
+  return within(await view.findByRole("dialog", { name: "Rotate token" }));
+}
+export const RotationConfirmation = page({
+  route: childDetail,
+  data: () => managed("linked"),
+  async prepare() {
+    await openRotation();
+  },
+});
+export const RotationPending = page({
+  route: childDetail,
+  data: () => ({ ...managed("linked"), pendingOperation: "rotateManagedToken" }),
+  async prepare() {
+    const dialog = await openRotation();
+    dialog.getByRole("button", { name: "Confirm" }).click();
+    await dialog.findByText("Rotating…");
+  },
+});
+export const UncertainRotation = page({
+  route: childDetail,
+  data: () => managed("uncertain"),
+  async prepare() {
+    const dialog = await openRotation();
+    dialog.getByRole("button", { name: "Confirm" }).click();
+    await within(document.body).findByText(/Rotation unconfirmed/);
+  },
+});
+export const FailedSummary = page({
+  route: childDetail,
+  data() {
+    const scenario = managed("linked");
+    const read = scenario.responses!.getBotManagement!;
+    let failed = false;
+    scenario.responses!.getBotManagement = () => {
+      if (!failed) {
+        failed = true;
+        throw Error("Management summary unavailable");
+      }
+      return read();
+    };
+    return scenario;
+  },
+});
+export const AutomaticSynchronizationSuccess = page({
+  route: childDetail,
+  data: () => managed("synchronized"),
+});
+export const AutomaticSynchronizationFailure = page({
+  route: childDetail,
+  data: () => managed("failedSync"),
+});
 export const AgentChangedUser = page({ route: agentRoute, data: () => managed("changed") });
 async function openCreation() {
   const view = within(document.body);

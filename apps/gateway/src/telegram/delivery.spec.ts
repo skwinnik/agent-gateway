@@ -159,3 +159,33 @@ it("keeps a revoked sender's pending output suppressed after access returns", as
   await outbox.drain(b, new AbortController().signal);
   expect(send).not.toHaveBeenCalled();
 });
+
+it.each(["sendMessage", "setMessageReaction"])(
+  "records %s rejection before signaling a credential change",
+  async (method) => {
+    const f = await setup();
+    const chat = f.start();
+    f.ready(chat);
+    f.progress(chat, { kind: "stopped", reason: "end_turn" });
+    const { outbox, routes } = f.store;
+    const controller = new AbortController();
+    const reject = vi.fn(() => controller.abort());
+    outbox.rejected = reject;
+    f.fake.mockClear();
+    f.fake.mockImplementation(async (url) =>
+      Response.json({ ok: false, error_code: 401, description: url }),
+    );
+    const attempt = (signal: AbortSignal) =>
+      method === "sendMessage" ? outbox.drain(f.b, signal) : outbox.react(f.b, signal);
+    await attempt(controller.signal);
+    await attempt(new AbortController().signal);
+    expect(reject).toHaveBeenCalledOnce();
+    expect(f.fake).toHaveBeenCalledOnce();
+    if (method === "sendMessage")
+      expect(routes.audit(chat).deliveries).toMatchObject([
+        { state: "failed", diagnostic: expect.stringContaining("rejected") },
+      ]);
+    expect(JSON.stringify(routes.audit(chat))).not.toContain("1:token");
+    expect(f.send.mock.calls.filter(([cmd]) => cmd.method === "sessions.start")).toHaveLength(1);
+  },
+);

@@ -78,6 +78,15 @@ export class TelegramFailure extends Error {
     super("Telegram request failed.");
   }
 }
+export function telegramFailure(error: unknown) {
+  if (error instanceof TelegramFailure) return error;
+  if (error instanceof HistoryError && error.cause instanceof TelegramFailure) return error.cause;
+}
+function verificationError(code: HistoryError["code"], error: unknown) {
+  const failure = new HistoryError(code);
+  if (error instanceof TelegramFailure) failure.cause = error;
+  return failure;
+}
 const envelope = z.object({
   ok: z.boolean(),
   result: z.unknown().optional(),
@@ -101,6 +110,7 @@ export class TelegramApi {
         body: JSON.stringify(body),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
+      if (response.status === 401) throw new TelegramFailure(401);
       if (!response.body) throw new TelegramFailure(0);
       let size = 0;
       const chunks: Uint8Array[] = [];
@@ -124,13 +134,17 @@ export class TelegramApi {
   async verify(token: string, signal?: AbortSignal) {
     return (await this.inspect(token, signal)).identity;
   }
-  async managedToken(token: string, id: string) {
+  async managedToken(token: string, id: string, signal?: AbortSignal) {
     try {
-      const value = await this.call(token, "getManagedBotToken", { user_id: Number(id) });
+      const value = await this.call(token, "getManagedBotToken", { user_id: Number(id) }, signal);
       if (typeof value === "string") return value;
     } catch (error) {
-      if (error instanceof TelegramFailure && [400, 403].includes(error.code))
-        throw new HistoryError("telegram_manager_unavailable");
+      throw verificationError(
+        error instanceof TelegramFailure && [400, 403].includes(error.code)
+          ? "telegram_manager_unavailable"
+          : "telegram_unavailable",
+        error,
+      );
     }
     throw new HistoryError("telegram_unavailable");
   }
@@ -164,10 +178,11 @@ export class TelegramApi {
         }),
       };
     } catch (error) {
-      throw new HistoryError(
+      throw verificationError(
         error instanceof TelegramFailure && [400, 401, 404].includes(error.code)
           ? "invalid_bot_token"
           : "telegram_unavailable",
+        error,
       );
     }
   }

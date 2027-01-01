@@ -277,10 +277,8 @@ for (const [operationId, route] of Object.entries(resources)) {
     ...(path.includes("/telegram/") && {
       ...(route === resources.rotateManagedToken && {
         telegram_rotation_uncertain: telegramFailures.telegram_rotation_uncertain,
-        telegram_recovery_required: telegramFailures.telegram_recovery_required,
       }),
       ...((route === resources.rotateManagedToken ||
-        route === resources.recoverManagedToken ||
         route === resources.setManagementMode ||
         route === resources.startManagedRequest ||
         route === resources.confirmManagedRequest) && {
@@ -313,7 +311,10 @@ for (const [operationId, route] of Object.entries(resources)) {
         telegram_key_unavailable: telegramFailures.telegram_key_unavailable,
         ...(route === resources.createBot
           ? { telegram_bot_exists: telegramFailures.telegram_bot_exists }
-          : { telegram_identity_mismatch: telegramFailures.telegram_identity_mismatch }),
+          : {
+              telegram_identity_mismatch: telegramFailures.telegram_identity_mismatch,
+              telegram_bot_managed: telegramFailures.telegram_bot_managed,
+            }),
       }),
       ...((route === resources.editBot ||
         route === resources.editConnection ||

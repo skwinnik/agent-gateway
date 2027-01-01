@@ -21,6 +21,7 @@ export type Scenario = {
   chat?: Snapshot;
   replyChunks?: string[];
   responses?: Responses;
+  pendingOperation?: Operation;
 };
 
 export function createSession(scenario: Scenario, initial: Backend = "Connected") {
@@ -138,7 +139,13 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
     const signal = args[0] instanceof AbortSignal ? args[0] : undefined;
     return new Promise((resolve, reject) => {
       function settle() {
-        if (!closed && !signal?.aborted && backend === "Connecting") return;
+        if (
+          !closed &&
+          !signal?.aborted &&
+          (backend === "Connecting" ||
+            (backend === "Connected" && scenario.pendingOperation === method))
+        )
+          return;
         pending.delete(settle);
         signal?.removeEventListener("abort", settle);
         try {

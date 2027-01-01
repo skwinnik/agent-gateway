@@ -1648,7 +1648,7 @@ test("published Telegram request examples use the current OpenAPI inputs", async
     editConnection,
     editBot,
     resources.rotateManagedToken,
-    resources.recoverManagedToken,
+    resources.rotateManagedToken,
     resources.setManagementMode,
     editConnection,
   ];
@@ -1660,7 +1660,6 @@ test("published Telegram request examples use the current OpenAPI inputs", async
     resources.getManagedRequest,
     resources.confirmManagedRequest,
     resources.rotateManagedToken,
-    resources.recoverManagedToken,
     createConnection,
     startDiscovery,
     resources.startDirectoryDiscovery,
@@ -1770,7 +1769,10 @@ function managedTelegram(uncertain = false) {
     const path = url as string;
     const child = path.includes("bot200:");
     if (path.endsWith("replaceManagedBotToken")) {
-      if (uncertain) throw Error(path);
+      if (uncertain) {
+        uncertain = false;
+        throw Error(path);
+      }
       return Response.json({ ok: true, result: "200:replaced_secret" });
     }
     return Response.json({
@@ -1807,6 +1809,38 @@ async function readyManager() {
   store.bots.managers.health(botId, null);
   return botId;
 }
+test("rejects manual PATCH on a nested manager until its parent is removed", async () => {
+  connectClient();
+  const api = managedTelegram();
+  const manager = await readyManager();
+  const { botId: id } = await client.createBot("200:child_secret");
+  const { bots } = store;
+  bots.db.prepare("INSERT INTO telegramManagedBots VALUES(?,?,'10',0)").run(id, manager);
+  bots.db.prepare("INSERT INTO telegramManagers VALUES(?,1,NULL)").run(id);
+  const child = bots.insert("300:leaf", { ...bots.get(id).identity, id: "300" });
+  bots.db.prepare("INSERT INTO telegramManagedBots VALUES(?,?,'11',0)").run(child.botId, id);
+  const edit = { revision: 1, token: "200:manual" };
+  const before = bots.row(id);
+  api.mockClear();
+  for (const diagnostic of [null, "Unavailable"]) {
+    bots.managers.health(manager, diagnostic);
+    await failure(
+      await write("gateways/telegram/bots/" + id, edit, "PATCH"),
+      409,
+      "telegram_bot_managed",
+    );
+  }
+  expect(api).not.toHaveBeenCalled();
+  expect(bots.row(id)).toEqual(before);
+  expect(await client.editBot(manager, { revision: 2, token: "100:manual" })).toMatchObject({
+    revision: 3,
+  });
+  expect(bots.managers.entry(id).managedBy?.managerBotId).toBe(manager);
+  await client.deleteBot(manager);
+  expect(await client.editBot(id, edit)).toMatchObject({ revision: 2 });
+  expect(bots.managers.entry(child.botId).managedBy?.managerBotId).toBe(id);
+});
+
 test("publishes scoped management requests and recovers a confirmed ID without credentials", async () => {
   connectClient();
   const api = managedTelegram();
@@ -1888,13 +1922,21 @@ test.each([true, false])(
   async (uncertain) => {
     connectClient();
     const api = managedTelegram(uncertain);
-    await verifyPublished(["rotateManagedToken", "recoverManagedToken"]);
+    await verifyPublished(["rotateManagedToken", "editBot"]);
     const spec = await (await fetch("/api/v1/openapi.json")).json();
     const rotate = spec.paths[resources.rotateManagedToken.path].post;
-    expect(rotate.responses[409].description).toContain("telegram_recovery_required");
+    expect(rotate.responses[409].description).toContain("telegram_bot_changed");
+    expect(rotate.responses[409].description).toContain("telegram_manager_unavailable");
+    expect(spec.paths[resources.editBot.path].patch.responses[409].description).toContain(
+      "telegram_bot_managed",
+    );
+    expect(rotate.requestBody.content["application/json"].schema).toMatchObject({
+      additionalProperties: false,
+      required: ["revision", "managerRevision"],
+    });
     expect(rotate.responses[503].description).toContain("telegram_rotation_uncertain");
-    expect(JSON.stringify(spec.paths[resources.recoverManagedToken.path])).not.toContain(
-      "telegram_rotation_uncertain",
+    expect(JSON.stringify(spec)).not.toMatch(
+      /recover-token|recoverManagedToken|recoveryRequired|telegram_recovery_required|recover the current token|recover after/i,
     );
     const manager = await readyManager();
     const { requestId } = await client.startManagedRequest(manager, managedInput);
@@ -1902,21 +1944,52 @@ test.each([true, false])(
     const { botId: id } = await client.confirmManagedRequest(manager, requestId, review);
     const path = "gateways/telegram/bots/" + id + "/rotate-token";
     const body = { revision: 1, managerRevision: 2 };
+    const before = store.bots.row(id);
+    const calls = api.mock.calls.length;
+    await failure(
+      await write("gateways/telegram/bots/" + id + "/recover-token", body),
+      404,
+      "not_found",
+    );
+    expect(api).toHaveBeenCalledTimes(calls);
+    expect(store.bots.row(id)).toEqual(before);
     await failure(await write(path, { ...body, token: "forbidden" }), 400, "invalid_request");
     await failure(await write(path, { ...body, managerRevision: 1 }), 409, "telegram_bot_changed");
+    const responses: unknown[] = [];
     if (uncertain) {
-      await failure(await write(path, body), 503, "telegram_rotation_uncertain");
-      await failure(await write(path, body), 409, "telegram_recovery_required");
-      expect((await client.getBotManagement()).accounts[1].recoveryRequired).toBe(true);
-      await client.recoverManagedToken(id, 1, 2);
-    } else await client.rotateManagedToken(id, 1, 2);
+      const lost = await write(path, body);
+      responses.push(await lost.clone().json());
+      await failure(lost, 503, "telegram_rotation_uncertain");
+      await expect(client.rotateManagedToken(id, 1, 2)).rejects.toMatchObject({
+        code: "telegram_bot_changed",
+      });
+    } else responses.push(await client.rotateManagedToken(id, 1, 2));
     await failure(await write(path, body), 409, "telegram_bot_changed");
     expect(
       api.mock.calls.filter(([url]) => (url as string).endsWith("replaceManagedBotToken")),
     ).toHaveLength(1);
     const summary = await client.getBotManagement();
-    expect(summary.accounts[1]).toMatchObject({ revision: 2, recoveryRequired: false });
-    expect(JSON.stringify([await client.listBots(), summary, spec])).not.toContain("_secret");
+    expect(summary.accounts[1].revision).toBe(2);
+    for (const entry of summary.accounts) expect(entry).not.toHaveProperty("recoveryRequired");
+    if (uncertain) {
+      const [parent, child] = summary.accounts;
+      const fresh = await client.rotateManagedToken(id, child.revision, parent.revision);
+      expect(fresh.revision).toBe(3);
+      responses.push(fresh);
+      expect(
+        api.mock.calls.filter(([url]) => (url as string).endsWith("replaceManagedBotToken")),
+      ).toHaveLength(2);
+    }
+    expect(store.bots.token(id)).toBe("200:replaced_secret");
+    expect(
+      api.mock.calls.filter(([url]) => (url as string).endsWith("getManagedBotToken")),
+    ).toHaveLength(1);
+    const reader = (await fetch("/api/v1/events")).body!.getReader();
+    const events = new TextDecoder().decode((await reader.read()).value);
+    await reader.cancel();
+    expect(
+      JSON.stringify([events, responses, await client.listBots(), summary, spec]),
+    ).not.toContain("_secret");
   },
 );
 
@@ -2036,14 +2109,12 @@ test("two stateless HTTP clients create a managed bot and admit only the separat
       { agentId: agent.agentId },
     ]);
     expect((await client.getConnection(agent.agentId, child.botId)).enabled).toBe(true);
-    for (const [i, action] of ["rotate-token", "recover-token"].entries()) {
-      const changed = await second(bots + child.botId + "/" + action, "POST", {
-        revision: 4 + i,
-        managerRevision: revision,
-      });
-      expect((await client.getBot(child.botId)).revision).toBe(changed.revision);
-      expect(store.bots.token(child.botId)).toBe("200:updated");
-    }
+    const changed = await second(bots + child.botId + "/rotate-token", "POST", {
+      revision: 4,
+      managerRevision: revision,
+    });
+    expect((await client.getBot(child.botId)).revision).toBe(changed.revision);
+    expect(store.bots.token(child.botId)).toBe("200:updated");
     await second(bots + child.botId, "DELETE", undefined, 204);
     expect((await client.listBots()).bots.map((b) => b.botId)).toEqual([botId]);
     await second(bots + botId + "/management-mode", "PATCH", { revision, managerMode: false });

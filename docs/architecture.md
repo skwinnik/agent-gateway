@@ -220,12 +220,12 @@ Local deletion cannot revoke authority in Telegram.
 The startup transaction adds empty SQLite tables for roles, links, requests
 and rotation markers. Reopening a current account preserves its JSON,
 sealed credential, permissions, history, receipts and cursor. A failed
-migration rolls back the tables with the rest of the upgrade. Before a
-downgrade, stop creation, resolve uncertain rotations and disable managers.
-Keep the current database and matching `telegram.key`. Older versions can
-use the accounts but cannot process management updates. Recheck roles and
-links after upgrading again. Restoring an old database can replay updates
-and cannot restore a revoked token.
+migration rolls back the tables with the rest of the upgrade. To roll back, stop writes and let outstanding requests settle.
+Switch the gateway and dashboard together with the current database and
+matching `telegram.key`. The previous development build exposes manual
+recovery again. Before reverting to a version without management support,
+disable managers. Recheck roles and links after upgrading again. Restoring
+an old database can replay updates and cannot restore a revoked token.
 
 The first enabled connection starts a shared reader. Disabling or removing
 the last enabled connection returns the bot to idle. While idle, the reader
@@ -276,14 +276,45 @@ Pending decisions and queued work cannot cross into a replacement. Disabling
 a connection abandons its work while retaining eligible history. Rotating a
 token for the same bot preserves the mapping and polling position.
 
-Rotation checks the child and manager revisions, verifies the manager and
-commits a unique operation marker before calling `replaceManagedBotToken`
-once. A definite refusal clears the marker. A timeout, interrupted process,
-failed identity check or failed commit can leave the old credential revoked.
-The marker survives restart and blocks another rotation. Recovery calls
-`getManagedBotToken` without revocation. Recovery and manual replacement
-verify the same account, seal the token at the next generation and clear
-the marker in one transaction. Only then does the reader switch credentials.
+Only unlinked accounts accept manual token changes. Rotation checks the
+child and manager revisions, verifies the immediate manager and commits a
+unique operation marker before calling `replaceManagedBotToken` once. A
+definite refusal clears only that marker. Success requires a different
+token verified for the same bot. The transaction rechecks the operation,
+link and revisions, seals the token at the next generation, advances the
+child revision and clears the marker.
+
+After an ambiguous result, failed verification or failed commit, the
+gateway keeps the saved credential and reports uncertainty. It removes the
+matching marker and advances the attempted revision together, invalidating
+pending setup requests. An intervening edit already made the request stale.
+If that transaction fails, the marker prevents another dispatch. Startup
+reconciles surviving markers in the migration transaction using the same
+revision check. Reopening the database again has no effect. Only a fresh
+explicit request can revoke the current token.
+
+A Telegram 401 for a stored credential during reader startup (`getMe` or
+`getWebhookInfo`), polling or outbound delivery stops that reader. A linked
+bot with active demand waits for its immediate manager to become ready.
+Concurrent rejections share one `getManagedBotToken` lookup per credential
+generation. Registration has its own lookup. Readiness probes, candidate
+checks, manager events, local validation and other failures cannot start
+synchronization. No lookup confirms a revocation.
+
+The gateway rejects an unchanged token, verifies the same bot and checks
+the generation, link, both revisions, manager readiness and demand again
+before installation. A successful rotation supersedes the lookup. Transient
+failures get at most two retries with polling backoff and Telegram's retry
+delay. An immediate rejection of the synchronized credential stops the
+reader until intervention. Shutdown and configuration changes cancel stale
+work.
+
+The shared reader restarts only for enabled connections, pending discovery
+or management. The latter two leave ordinary polling idle. Credential changes
+preserve the cursor, receipts, activation times, assignments, eligible
+history and paused reviews. A rejected send fails, an interrupted send has
+an unknown outcome and neither is replayed. Synchronization never repeats a
+reaction, decision or agent turn.
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
 bot account is a separate channel with its own credentials. A **Route** matches

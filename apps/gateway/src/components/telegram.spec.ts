@@ -38,7 +38,6 @@ const off: BotManagement = {
   managedBy: null,
   diagnostic: null,
   requestIds: [],
-  recoveryRequired: false,
 };
 const ready: BotManagement = { ...off, managerMode: true, status: "ready" };
 function mockAccounts(agents = [agent], accounts = [off], bots = [b]) {
@@ -112,7 +111,7 @@ test("bot tabs separate settings from connected agents across links, history and
   const remove = screen.getByRole("button", { name: "Remove bot" });
   expect(remove.closest("header")).toBeTruthy();
   expect(remove.getAttribute("title")).toBe("Remove bot");
-  const actions = ["Replace token", "Enable management", "Check readiness"];
+  const actions = ["Change", "Enable management", "Check readiness"];
   for (const name of actions) expect(screen.getByRole("button", { name })).toBeTruthy();
   fireEvent.click(agents);
   await screen.findByText("Connected agents");
@@ -145,7 +144,7 @@ test("keeps Configure usable when the agent list fails and allows retry on Agent
   mockAccounts();
   vi.mocked(client.listAgents).mockRejectedValueOnce(Error());
   const ui = render(createElement(Telegram, { id }));
-  await screen.findByText("Replace token");
+  await screen.findByText("Change");
   ui.rerender(createElement(Telegram, { id, agentsTab: true }));
   await screen.findByText("Could not load connected agents.");
   click("Retry");
@@ -176,9 +175,9 @@ test("clears credentials on rejected creation and rotation and confirms removal"
   click("Cancel");
   ui.rerender(createElement(Telegram, { id }));
   const rotate = vi.spyOn(client, "editBot").mockRejectedValue(Error());
-  click("Replace token");
+  click("Change");
   change("Bot token", "100:rotate");
-  click("Verify and replace");
+  click("Verify and change");
   await waitFor(() => expect(rotate).toHaveBeenCalledOnce());
   expect((screen.getByLabelText("Bot token") as HTMLInputElement).value).toBe("");
   click("Cancel");
@@ -256,10 +255,11 @@ test("links to agent setup from the empty Agents tab", async () => {
 test("accepts a same-account rotation from Configure", async () => {
   mount();
   const edit = vi.spyOn(client, "editBot").mockResolvedValue(b);
-  await screen.findByText("Replace token");
-  click("Replace token");
+  await screen.findByText("Change");
+  click("Change");
+  expect(screen.getByRole("dialog", { name: "Change token" })).toBeTruthy();
   change("Bot token", "100:new");
-  click("Verify and replace");
+  click("Verify and change");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(edit).toHaveBeenCalledExactlyOnceWith(id, { revision: 1, token: "100:new" });
 });
@@ -406,52 +406,64 @@ test.each(["cancel", "expired", "stale"])(
   },
 );
 
-test.each(["off", "uncertain", "ready"])(
-  "separates revocation and recovery when the manager state is %s",
-  async (state) => {
-    const rotate = vi
-      .spyOn(client, "rotateManagedToken")
-      .mockRejectedValue(
-        new ManagementError("telegram_rotation_uncertain", "Recover without rotating."),
-      );
-    const recover = vi.spyOn(client, "recoverManagedToken").mockResolvedValue(child);
-    const ui = mount(
-      "list",
+test.each(["off", "connecting", "error", "ready"] as const)(
+  "offers only rotation on a nested manager with parent %s",
+  async (status) => {
+    mockAccounts(
       [agent],
-      [state === "off" ? off : ready, { ...linked, recoveryRequired: state === "uncertain" }],
+      [
+        { ...ready, status, managerMode: status !== "off" },
+        { ...linked, managerMode: true, status: "ready" },
+      ],
       [b, child],
     );
-    await screen.findByText("@child_bot");
-    ui.rerender(createElement(Telegram, { id: child.botId }));
-    expect(screen.getByText("Replace token").hasAttribute("disabled")).toBe(false);
-    expect(screen.getByText("Rotate token").hasAttribute("disabled")).toBe(state !== "ready");
-    if (state === "off") {
-      expect(screen.getByText("Recover token").hasAttribute("disabled")).toBe(true);
-      expect(screen.getByText(/Use Replace token/)).toBeTruthy();
-      expect(screen.queryByRole("link", { name: /replace the token/i })).toBeNull();
-      return;
-    }
-    if (state === "ready") {
-      click("Rotate token");
-      expect(rotate).not.toHaveBeenCalled();
-      expect(screen.getByText(/will revoke/)).toBeTruthy();
-      vi.mocked(client.getBotManagement).mockResolvedValue({
-        accounts: [ready, { ...linked, recoveryRequired: true }],
-      });
-      click("Confirm");
-      await screen.findByText("Recover without rotating.");
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")).toBe(false),
-      );
-      click("Done");
-    }
-    click("Recover token");
-    expect(screen.getByText(/without revoking/)).toBeTruthy();
-    click("Confirm");
-    await waitFor(() => expect(recover).toHaveBeenCalledExactlyOnceWith(child.botId, 1, 1));
-    expect(rotate).toHaveBeenCalledTimes(state === "ready" ? 1 : 0);
+    render(createElement(Telegram, { id: child.botId }));
+    expect((await screen.findByText("Rotate token")).hasAttribute("disabled")).toBe(
+      status !== "ready",
+    );
+    if (status !== "ready") expect(screen.getByText(/Restore the manager/)).toBeTruthy();
+    expect(screen.queryByText(/^(Change|Recover token|Replace token)$/)).toBeNull();
+    expect(screen.queryByLabelText("Bot token")).toBeNull();
+    vi.mocked(client.getBotManagement).mockResolvedValue({
+      accounts: [{ ...linked, managedBy: null }],
+    });
+    vi.mocked(client.listBots).mockResolvedValue({ bots: [child] });
+    fireEvent(window, new Event("online"));
+    await screen.findByText("Change");
+    expect(screen.queryByText("Rotate token")).toBeNull();
   },
 );
+
+test.each(["failed", "missing", "stale"])(
+  "withholds actions after a %s read and discards stale manual entry",
+  async (kind) => {
+    mount("configure", [agent], [ready]);
+    fireEvent.click(await screen.findByText("Change"));
+    change("Bot token", "100:discard");
+    const read = vi.mocked(client.getBotManagement);
+    if (kind === "failed") read.mockRejectedValueOnce(Error());
+    else
+      read.mockResolvedValueOnce({
+        accounts: kind === "missing" ? [] : [{ ...ready, revision: 2 }],
+      });
+    fireEvent.focus(window);
+    await screen.findByText("Retry");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Change")).toBeNull();
+    click("Retry");
+    fireEvent.click(await screen.findByText("Change"));
+    expect((screen.getByLabelText("Bot token") as HTMLInputElement).value).toBe("");
+  },
+);
+
+test("keeps token registration available during a management outage", async () => {
+  mockAccounts();
+  vi.mocked(client.getBotManagement).mockRejectedValue(Error());
+  render(createElement(Telegram));
+  await screen.findByText("Retry");
+  click("Add bot");
+  expect(screen.getByLabelText("Bot token")).toBeTruthy();
+});
 
 test("discloses a manager's children independently from its account link across refreshes", async () => {
   mount("list", [agent], [linked, ready], [child, b]);
@@ -548,12 +560,12 @@ test("counts distinct hidden descendants and preserves overlapping reasons and p
     ...off,
     botId: grandchild.botId,
     managedBy: { ...linked.managedBy, managerBotId: child.botId, userChanged: true },
-    recoveryRequired: true,
   };
-  mount("list", [], [ready, team, ops], [b, child, grandchild]);
+  const diagnostic = "Token synchronization failed. Check the manager and rotate the token.";
+  mount("list", [], [ready, team, ops], [b, child, { ...grandchild, status: "error", diagnostic }]);
   await screen.findByText("@ops_bot");
   const row = botRow("ops_bot");
-  for (const label of ["Review connections", "Token recovery", "Not ready", "idle"])
+  for (const label of ["Review connections", diagnostic, "Not ready", "error"])
     expect(row.getByText(label)).toBeTruthy();
   click("Collapse @child_bot");
   expect(botRow("child_bot").getByText("1 needs attention")).toBeTruthy();
@@ -568,12 +580,9 @@ test("counts distinct hidden descendants and preserves overlapping reasons and p
   expect(botRow("child_bot").getByText("Stop the other reader.")).toBeTruthy();
   expect(botRow("child_bot").getByText("Not ready")).toBeTruthy();
   expect(screen.queryByText("@ops_bot")).toBeNull();
-  vi.mocked(client.getBotManagement).mockResolvedValue({
-    accounts: [ready, team, { ...ops, recoveryRequired: false }],
-  });
-  fireEvent.focus(window);
   click("Expand @child_bot");
-  await waitFor(() => expect(screen.queryByText("Token recovery")).toBeNull());
+  expect(botRow("ops_bot").getByText("idle")).toBeTruthy();
+  expect(screen.queryByText("Token recovery")).toBeNull();
   expect(botRow("ops_bot").getByText("Review connections")).toBeTruthy();
   expect(botRow("ops_bot").queryByText("Idle")).toBeNull();
 });
@@ -667,3 +676,86 @@ test.each(["cancelled", "expired", "invalidated"] as const)(
     expect(screen.getByText("Managed by @test_bot")).toBeTruthy();
   },
 );
+
+test("confirms once, reports a lost response and requires a fresh rotation from Configure", async () => {
+  mockAccounts([agent], [ready, linked], [b, child]);
+  const rotate = vi.spyOn(client, "rotateManagedToken");
+  let reject!: (error: Error) => void;
+  rotate
+    .mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+    )
+    .mockResolvedValue(child);
+  render(createElement(Telegram, { id: child.botId }));
+  fireEvent.click(await screen.findByText("Rotate token"));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("@child_bot");
+  expect(dialog.textContent).toContain("Other clients using it will lose access");
+  click("Cancel");
+  expect(rotate).not.toHaveBeenCalled();
+  click("Rotate token");
+  const button = screen.getByText("Confirm");
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await waitFor(() => expect(rotate).toHaveBeenCalledExactlyOnceWith(child.botId, 1, 1));
+  expect(screen.getByText("Rotating…").hasAttribute("disabled")).toBe(true);
+  vi.mocked(client.getBotManagement).mockResolvedValue({
+    accounts: [
+      { ...ready, revision: 3 },
+      { ...linked, revision: 2 },
+    ],
+  });
+  vi.mocked(client.listBots).mockResolvedValue({
+    bots: [
+      { ...b, revision: 3 },
+      { ...child, revision: 2, status: "polling" },
+    ],
+  });
+  reject(Error("lost"));
+  await screen.findByText(/Rotation unconfirmed.*revoke the current token/);
+  await screen.findByText("polling");
+  expect(rotate).toHaveBeenCalledOnce();
+  expect(screen.queryByText(/rotation successful|recover token/i)).toBeNull();
+  click("Rotate token");
+  click("Confirm");
+  await waitFor(() => expect(rotate).toHaveBeenLastCalledWith(child.botId, 2, 3));
+  await waitFor(() => expect(screen.queryByText(/Rotation unconfirmed/)).toBeNull());
+  expect(rotate).toHaveBeenCalledTimes(2);
+});
+
+test.each(["parent", "link", "read"])("discards confirmation after a changed %s", async (kind) => {
+  mockAccounts([agent], [ready, linked], [b, child]);
+  const rotate = vi.spyOn(client, "rotateManagedToken");
+  render(createElement(Telegram, { id: child.botId }));
+  fireEvent.click(await screen.findByText("Rotate token"));
+  const read = vi.mocked(client.getBotManagement);
+  if (kind === "read") read.mockRejectedValueOnce(Error());
+  else
+    read.mockResolvedValueOnce({
+      accounts:
+        kind === "link"
+          ? [ready, { ...linked, managedBy: null }]
+          : [{ ...ready, revision: 2 }, linked],
+    });
+  click("Confirm");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(rotate).not.toHaveBeenCalled();
+});
+
+test("keeps uncertainty visible when the post-rotation account refresh also fails", async () => {
+  mockAccounts([agent], [ready, linked], [b, child]);
+  vi.spyOn(client, "rotateManagedToken").mockImplementation(async () => {
+    vi.mocked(client.listBots).mockRejectedValueOnce(Error());
+    throw Error("offline");
+  });
+  render(createElement(Telegram, { id: child.botId }));
+  fireEvent.click(await screen.findByText("Rotate token"));
+  click("Confirm");
+  await screen.findByText("Could not load Telegram accounts.");
+  expect(screen.getByText(/Rotation unconfirmed for @child_bot/)).toBeTruthy();
+  click("Retry");
+  await screen.findByText("Rotate token");
+  expect(screen.getByText(/Rotation unconfirmed for @child_bot/)).toBeTruthy();
+});

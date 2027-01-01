@@ -292,7 +292,7 @@ export class Reviews {
         { chat_id: r.chatId, user_id: Number(actor) },
         signal,
       )
-      .catch(() => undefined);
+      .catch((error: unknown) => this.outbox.rejectCredential(b, signal, error));
     const result = z
       .object({ status: z.string(), user, is_member: z.boolean().optional() })
       .safeParse(raw).data;
@@ -332,7 +332,7 @@ export class Reviews {
               },
               signal,
             )
-            .catch(() => undefined);
+            .catch((error: unknown) => this.outbox.rejectCredential(b, signal, error));
         });
     };
     const lookup = () => {

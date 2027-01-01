@@ -14,7 +14,6 @@ export function botManagement({ botId, revision }: BotAccount): BotManagement {
     diagnostic: null,
     requestIds: [],
     managedBy: null,
-    recoveryRequired: false,
   };
 }
 
@@ -46,10 +45,9 @@ export function telegramScenario(failFirstRead = false): Scenario {
   const connections = [connection];
   const getBot = (id: string) => bots.find((item) => item.botId === id)!;
   const accountFor = (id: string) => accounts.find((item) => item.botId === id)!;
-  function recover(id: string) {
+  function advanceRevision(id: string) {
     const account = accountFor(id);
     const current = getBot(id);
-    account.recoveryRequired = false;
     account.revision = ++current.revision;
     for (const pair of connections) {
       if (pair.botId === id) pair.revision = current.revision;
@@ -83,8 +81,8 @@ export function telegramScenario(failFirstRead = false): Scenario {
         if (!enabled) account.requestIds = [];
         return account;
       },
-      recoverManagedToken: recover,
-      rotateManagedToken: recover,
+      editBot: advanceRevision,
+      rotateManagedToken: advanceRevision,
       listBots: () => ({ bots }),
       listAgents: () => ({ agents: [agent] }),
       getAgent: () => agent,

@@ -181,11 +181,6 @@ export const client = {
       revision,
       managerRevision,
     }),
-  recoverManagedToken: (id: string, revision: number, managerRevision: number) =>
-    request(resources.recoverManagedToken, path(resources.recoverManagedToken.path, id), {
-      revision,
-      managerRevision,
-    }),
   getBotManagement: () => request(resources.getBotManagement, resources.getBotManagement.path),
   setManagementMode: (id: string, revision: number, managerMode: boolean) =>
     request(resources.setManagementMode, path(resources.setManagementMode.path, id), {

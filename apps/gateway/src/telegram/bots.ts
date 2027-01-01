@@ -72,7 +72,7 @@ export class Bots {
   readonly discovery = new Discoveries(this);
   readonly vault: Vault;
   api = new TelegramApi();
-  changed?: (id: string) => void;
+  changed?: (id: string, synchronizedGeneration?: number) => void;
   reconcile?: (old: Bot, next?: Bot) => void;
   constructor(
     readonly db: DatabaseSync,
@@ -156,26 +156,32 @@ export class Bots {
       );
     return b;
   }
-  private credentials = new Set<string>();
+  private credentials = new Map<string, Promise<Bot>>();
+  private synchronizing = new Map<
+    string,
+    { generation: number; revision: number; signal: AbortSignal; result: Promise<Bot> }
+  >();
   private async exclusive(id: string, revision: number, write: () => Promise<Bot>) {
     this.get(id, revision);
     if (this.credentials.has(id)) throw new HistoryError("telegram_bot_changed");
-    this.credentials.add(id);
+    const pending = write();
+    this.credentials.set(id, pending);
     try {
-      return await write();
+      return await pending;
     } finally {
       this.credentials.delete(id);
     }
   }
   edit(id: string, edit: BotEdit) {
-    return this.exclusive(id, edit.revision, () => this.replace(id, edit));
+    return this.exclusive(id, edit.revision, () => {
+      const unlinked = () => {
+        if (this.managers.entry(id).managedBy) throw new HistoryError("telegram_bot_managed");
+      };
+      unlinked();
+      return this.replace(id, edit, unlinked);
+    });
   }
-  managedToken(
-    id: string,
-    revision: number,
-    managerRevision: number,
-    action: "rotate" | "recover",
-  ) {
+  rotateToken(id: string, revision: number, managerRevision: number) {
     return this.exclusive(id, revision, async () => {
       const { managedBy } = this.managers.entry(id);
       if (!managedBy) throw new HistoryError("telegram_manager_unavailable");
@@ -189,14 +195,8 @@ export class Bots {
         return child.identity.id;
       };
       const account = check();
-      if (action === "rotate" && this.managers.entry(id).recoveryRequired)
-        throw new HistoryError("telegram_recovery_required");
       const manager = await this.managers.verify(managerBotId, managerRevision);
-      if (action === "recover") {
-        check();
-        const token = await this.api.managedToken(manager.token, account);
-        return this.replace(id, { revision, token }, check);
-      }
+      const previous = this.token(id);
       const operation = randomUUID();
       // Commit before the only revoking call. Even a process exit must leave evidence.
       this.history.transaction(() => {
@@ -206,19 +206,20 @@ export class Bots {
             .prepare("INSERT OR IGNORE INTO telegramRotations VALUES(?,?,?,?,?)")
             .run(id, operation, revision, managerBotId, managerRevision).changes
         )
-          throw new HistoryError("telegram_recovery_required");
+          throw new HistoryError("telegram_bot_changed");
       });
       try {
         const token = await this.api.call(manager.token, "replaceManagedBotToken", {
           user_id: Number(account),
         });
-        if (typeof token !== "string") throw new HistoryError("telegram_unavailable");
+        if (typeof token !== "string" || token === previous)
+          throw new HistoryError("telegram_unavailable");
         return await this.replace(id, { revision, token }, () => {
           check();
           if (
             !this.db
-              .prepare("SELECT 1 FROM telegramRotations WHERE botId=? AND operationId=?")
-              .get(id, operation)
+              .prepare("DELETE FROM telegramRotations WHERE botId=? AND operationId=?")
+              .run(id, operation).changes
           )
             throw new HistoryError("telegram_bot_changed");
         });
@@ -232,14 +233,88 @@ export class Bots {
             error.code === 429 ? "telegram_unavailable" : "telegram_manager_unavailable",
           );
         }
+        try {
+          this.history.transaction(() => this.retireRotation(operation));
+        } catch {
+          // A failed transaction leaves the marker in place to fence duplicate submissions.
+        }
         throw new HistoryError("telegram_rotation_uncertain");
       }
     });
   }
-  private async replace(id: string, edit: BotEdit, check?: () => void) {
-    const identity = await this.api.verify(edit.token);
+  synchronize(b: Bot, generation: number, signal: AbortSignal) {
+    const { botId: id, revision } = b;
+    const active = this.synchronizing.get(id);
+    if (
+      active &&
+      active.generation === generation &&
+      active.revision === revision &&
+      !active.signal.aborted
+    )
+      return active.result;
+    const result = this.fetchCurrent(b, generation, signal).finally(() => {
+      if (this.synchronizing.get(id)?.result === result) this.synchronizing.delete(id);
+    });
+    this.synchronizing.set(id, { generation, revision, signal, result });
+    return result;
+  }
+  private async fetchCurrent(
+    { botId: id, revision }: Bot,
+    generation: number,
+    signal: AbortSignal,
+  ) {
+    // An explicit rotation takes priority, even when it started after the lookup.
+    const pending = this.credentials.get(id);
+    if (pending) await pending.catch(() => undefined);
+    signal.throwIfAborted();
+    const { managedBy } = this.managers.entry(id);
+    if (!managedBy) throw new HistoryError("telegram_manager_unavailable");
+    const manager = this.managers.entry(managedBy.managerBotId);
+    const check = () => {
+      signal.throwIfAborted();
+      const bot = this.get(id, revision);
+      if (
+        this.credentials.has(id) ||
+        this.row(id).generation !== generation ||
+        this.managers.entry(id).managedBy?.managerBotId !== manager.botId ||
+        !(hasEnabledConnection(bot) || this.managers.listening(id) || this.discovery.waiting(id))
+      )
+        throw new HistoryError("telegram_bot_changed");
+      this.managers.ready(manager.botId, manager.revision);
+      return bot.identity.id;
+    };
+    const account = check();
+    const token = await this.api.managedToken(this.token(manager.botId), account, signal);
+    check();
+    if (token === this.token(id)) throw new HistoryError("invalid_bot_token");
+    return this.replace(id, { revision, token }, check, signal);
+  }
+  // Called inside the startup transaction before writers and readers start.
+  reconcileRotations() {
+    for (const { operationId } of this.db
+      .prepare("SELECT operationId FROM telegramRotations")
+      .all())
+      this.retireRotation(String(operationId));
+  }
+  private retireRotation(operation: string) {
+    const attempt = this.db
+      .prepare("DELETE FROM telegramRotations WHERE operationId=? RETURNING botId,revision")
+      .get(operation);
+    if (!attempt) return;
+    const id = String(attempt.botId);
+    const old = this.get(id);
+    if (old.revision !== attempt.revision) return;
+    const next = { ...old, revision: old.revision + 1 };
+    this.invalidateRequests(id);
+    this.db.prepare("UPDATE telegramBots SET data=? WHERE botId=?").run(JSON.stringify(next), id);
+    this.reconcile?.(old, next);
+    this.history.afterCommit(() => this.changed?.(id));
+  }
+  private async replace(id: string, edit: BotEdit, check: () => void, signal?: AbortSignal) {
+    const identity = await this.api.verify(edit.token, signal);
+    signal?.throwIfAborted();
     const result = this.history.transaction(() => {
-      check?.();
+      check();
       const old = this.get(id, edit.revision);
       if (identity.id !== old.identity.id) throw new HistoryError("telegram_identity_mismatch");
       const row = this.row(id),
@@ -256,11 +331,10 @@ export class Bots {
       this.db
         .prepare("UPDATE telegramBots SET data=?,generation=?,secret=? WHERE botId=?")
         .run(JSON.stringify(b), generation, secret, id);
-      this.db.prepare("DELETE FROM telegramRotations WHERE botId=?").run(id);
       this.reconcile?.(old, b);
       return b;
     });
-    this.changed?.(id);
+    this.changed?.(id, signal ? this.row(id).generation : undefined);
     return result;
   }
   invalidateRequests(id: string) {
