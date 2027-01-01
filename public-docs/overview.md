@@ -17,7 +17,13 @@ before adding runtimes on a previously configured host.
 
 ## Start with Pi
 
-Each upgraded daemon includes **Pi (built-in)**. After the daemon connects, [add a provider](providers.md) with a Chat Completions base URL and a named key if required. Choose **Agents → Add agent**, select the daemon and Pi, leave **Workspace** set to **None**, then select the provider and key. Enter a model ID and choose **Create agent**. Choose **New chat** and send a short question. The daemon contacts the endpoint directly. Pi has no file editing tools.
+Each upgraded daemon includes **Pi (built-in)**. After the daemon connects, [add a provider](providers.md) with a Chat Completions base URL and a named key if required. Choose a trusted daemon because it receives credentials when it loads models, even before you save.
+
+1. Choose **Agents → Add agent**, name the agent and select the daemon and Pi. Leave **Workspace** set to **None**.
+2. Select the provider and a key if required. Choose a chat model from **Model**. If the list is unavailable, choose **Enter ID manually** and supply a known ID.
+3. Choose **Create agent**. In the agent’s row, choose **New chat** and send a short question.
+
+The daemon contacts the endpoint directly. Pi has no file editing tools.
 
 ## Use an external runtime
 

@@ -17,7 +17,7 @@ The chat keeps the instructions it had when created, even if you edit them befor
 3. Enter an **Agent name**. Choose the **Daemon** by name and status,
    then choose its **Runtime**. Changing the daemon clears the previous selection.
 4. Leave **Workspace** set to **None** for a separate temporary directory per session. To use an existing directory, choose **Host path** and enter its absolute path on the daemon, such as `/srv/app`. Both choices work with every runtime. Gateway checks the path syntax and reads the runtime list. Saving never opens the directory or starts the program.
-5. For **Pi (built-in)**, choose a **Provider** and **Key** if required, then type the **Model ID**. Changing providers clears the key and model.
+5. For **Pi (built-in)**, make sure you trust the selected daemon. It receives credentials to list models before you save. Choose a **Provider** and a **Key** if required, then select a chat model from **Model**. For a missing model or unavailable list, choose **Enter ID manually**. [Check model access or retry](providers.md#choose-a-model).
 6. Choose **Create agent**. If names repeat, the list numbers them before
    filtering. Check the daemon and runtime in the row. To see the workspace,
    open the agent and choose **Configuration**.
@@ -59,6 +59,12 @@ workspace. Hover over a dot, focus it with Tab or tap it to see the daemon's
 connection status or the runtime's binding status. **Bound** means the agent
 still has its saved binding, even when the daemon is offline. You can bookmark
 either tab or a particular bot's settings.
+
+## Change a Pi model
+
+Under **Configuration**, choose **Edit**. Opening the form shows the saved ID without contacting the provider. Choose **Refresh models** to load the list. Select a model or use **Enter ID manually**. **Choose from list** returns to the selector and keeps your current ID.
+
+Changing providers clears both the key and model. Changing only the key reloads the list and keeps the model ID. Check that the new key can use it. **Save changes** applies the selection to the next turn and keeps existing chats writable.
 
 ## Rename or change the environment
 

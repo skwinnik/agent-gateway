@@ -1,4 +1,4 @@
-import { providerFailures } from "./provider-contract";
+import { modelFailures, providerFailures } from "./provider-contract";
 import { assignmentConflict } from "./telegram/policy";
 import {
   daemonId,
@@ -275,7 +275,19 @@ for (const [operationId, route] of Object.entries(resources)) {
         schema: z.toJSONSchema(schema.unwrap()),
       });
   const codes: Record<string, readonly [number, string]> = {
-    ...(path.startsWith(resources.listProviders.path) && providerFailures),
+    ...(route === resources.listProviderModels
+      ? {
+          ...modelFailures,
+          daemon_not_found: [404, failures[404].message] as const,
+          provider_not_found: providerFailures.provider_not_found,
+          provider_key_not_found: providerFailures.provider_key_not_found,
+          provider_key_unavailable: providerFailures.provider_key_unavailable,
+          unsupported_daemon: runtimeFailures.unsupported_daemon,
+          daemon_unavailable: runtimeFailures.daemon_unavailable,
+          busy: runtimeFailures.busy,
+          timeout: runtimeFailures.timeout,
+        }
+      : path.startsWith(resources.listProviders.path) && providerFailures),
     ...(path.includes("/telegram/") && {
       ...(route === resources.rotateManagedToken && {
         telegram_rotation_uncertain: telegramFailures.telegram_rotation_uncertain,

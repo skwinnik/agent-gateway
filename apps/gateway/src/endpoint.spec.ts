@@ -3,6 +3,7 @@ import type { Server } from "node:https";
 import {
   steeringProtocol,
   assistantsProtocol,
+  modelsProtocol,
   sessionsProtocol,
   subprotocol,
   runtimeProtocol,
@@ -17,6 +18,7 @@ import { Daemons } from "./daemons";
 import { Store } from "./store";
 
 test("registration selects the highest common protocol", () => {
+  expect(negotiate(new Set([assistantsProtocol, modelsProtocol]))).toBe(modelsProtocol);
   expect(negotiate(new Set([subprotocol, steeringProtocol, assistantsProtocol]))).toBe(
     assistantsProtocol,
   );
@@ -298,7 +300,7 @@ test("execution is fenced by acknowledgement and current registration alongside 
   expect(sessions.disconnected).toHaveBeenCalledOnce();
 });
 
-test.each([sessionsProtocol, steeringProtocol, assistantsProtocol])(
+test.each([sessionsProtocol, steeringProtocol, assistantsProtocol, modelsProtocol])(
   "negotiated frames on %s",
   (protocol) => {
     endpoint.close();
@@ -329,9 +331,27 @@ test.each([sessionsProtocol, steeringProtocol, assistantsProtocol])(
     expect(
       peer.send({
         ...start,
+        params: {
+          ...start.params,
+          workspace: "scratch",
+          runtimeId: "builtin:pi",
+          pi: {
+            version: "a".repeat(64),
+            model: "test",
+            baseUrl: "https://example.test/v1",
+            auth: { mode: "none" },
+            key: null,
+            headers: [],
+          },
+        },
+      }),
+    ).toBe(protocol === assistantsProtocol || protocol === modelsProtocol);
+    expect(
+      peer.send({
+        ...start,
         params: { ...start.params, instructions: { mode: "append", text: "private" } },
       }),
-    ).toBe(protocol === assistantsProtocol);
+    ).toBe(protocol === assistantsProtocol || protocol === modelsProtocol);
     expect(
       peer.send({
         ...start,
@@ -339,7 +359,45 @@ test.each([sessionsProtocol, steeringProtocol, assistantsProtocol])(
         params: { owner, session, inputId: crypto.randomUUID(), text: "stop", deadline: 123 },
       }),
     ).toBe(protocol !== sessionsProtocol);
-    expect(peer.assistants).toBe(protocol === assistantsProtocol);
+    expect(peer.assistants).toBe(protocol === assistantsProtocol || protocol === modelsProtocol);
     expect(peer.steering).toBe(protocol !== sessionsProtocol);
   },
 );
+
+test.each([subprotocol, runtimeProtocol, sessionsProtocol, steeringProtocol, assistantsProtocol])(
+  "never resolves or sends lookup credentials on %s",
+  async (protocol) => {
+    const ws = openPeer(protocol, auth, register);
+    ws.send.mockClear();
+    const resolve = vi.fn();
+    await expect(endpoint.listModels(daemonId, resolve)).rejects.toMatchObject({
+      code: "unsupported_daemon",
+    });
+    expect(resolve).not.toHaveBeenCalled();
+    expect(ws.send).not.toHaveBeenCalled();
+  },
+);
+
+test("model replies stay on the requesting registration", async () => {
+  const resolve = () => ({
+    baseUrl: "https://example.test",
+    auth: { mode: "none" as const },
+    key: null,
+    headers: [],
+  });
+  const first = openPeer(modelsProtocol, auth, register);
+  const pending = endpoint.listModels(daemonId, resolve);
+  const request = JSON.parse(first.send.mock.lastCall![0]);
+  expect(request).toMatchObject({ method: "providers.models", params: resolve() });
+  const second = openPeer(modelsProtocol, auth, register);
+  await expect(pending).rejects.toMatchObject({ code: "daemon_unavailable" });
+  const next = endpoint.listModels(daemonId, resolve);
+  const reply = (id: string, model: string) =>
+    Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, result: { models: [model] } }));
+  const id = JSON.parse(second.send.mock.lastCall![0]).id;
+  expect(id).not.toBe(request.id);
+  first.emit("message", reply(id, "stale"), false);
+  second.emit("message", reply(request.id, "stale"), false);
+  second.emit("message", reply(id, "new"), false);
+  await expect(next).resolves.toMatchObject({ result: { models: ["new"] } });
+});

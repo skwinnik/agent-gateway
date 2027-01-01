@@ -8,7 +8,7 @@ import {
   runtimeFailures,
   type RuntimeCode,
 } from "@agent-gateway/protocol";
-import type { RemoteCall } from "./remote";
+import type { ListModels, RemoteCall } from "./remote";
 import { runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
@@ -26,6 +26,7 @@ import { Store } from "./store";
 const now = Date.parse("2026-01-01T10:00:00Z");
 const url = "wss://public.example/ws";
 const remote = vi.fn<RemoteCall>();
+const listModels = vi.fn<ListModels>();
 let store: Store;
 let sessions: Coordinator;
 let registered = false;
@@ -42,13 +43,19 @@ beforeEach(async () => {
   store = new Store(file, () => now);
   db = new DatabaseSync(file);
   remote.mockReset();
+  listModels.mockReset();
   registered = false;
   sessions = new Coordinator(
     store,
     () => registered,
     () => now,
   );
-  server = management(new Daemons(store, url, () => undefined), store, remote, sessions);
+  server = management(
+    new Daemons(store, url, () => undefined),
+    store,
+    { call: remote, listModels },
+    sessions,
+  );
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
@@ -2308,6 +2315,7 @@ test("published provider and named key operations protect proxy and model creden
     "createProvider",
     "updateProvider",
     "deleteProvider",
+    "listProviderModels",
     "listProviderKeys",
     "getProviderKey",
     "createProviderKey",
@@ -2480,4 +2488,126 @@ test("Pi binding validates references and freezes only the environment across mo
     "invalid_request",
   );
   expect(JSON.stringify(await client.listAgents())).not.toContain("sentinel");
+});
+
+test("model lookup resolves only the selected credentials before an agent exists", async () => {
+  connectClient();
+  const log = vi.spyOn(console, "log");
+  const errors = vi.spyOn(console, "error");
+  const { daemonId } = binding();
+  const { providerId } = await client.createProvider(studio);
+  const { keyId } = await client.createProviderKey(providerId, {
+    name: "Work",
+    secret: "key-sentinel",
+  });
+  const settings: unknown[] = [];
+  listModels.mockImplementation(async (id, resolve) => {
+    expect(id).toBe(daemonId);
+    const value = resolve();
+    settings.push(value);
+    return {
+      jsonrpc: "2.0",
+      id: crypto.randomUUID(),
+      result: { models: value.key ? ["team/chat"] : [] },
+    };
+  });
+  const result = await write("providers/" + providerId + "/models", { daemonId, keyId });
+  expect(result.headers.get("cache-control")).toBe("no-store");
+  expect(await result.json()).toEqual({ models: ["team/chat"] });
+  await client.updateProviderKey(providerId, keyId, { secret: "updated-sentinel" });
+  expect(await client.listProviderModels(providerId, { daemonId, keyId })).toEqual({
+    models: ["team/chat"],
+  });
+  const local = await client.createProvider({ ...studio, auth: { mode: "none" } });
+  expect(await client.listProviderModels(local.providerId, { daemonId, keyId: null })).toEqual({
+    models: [],
+  });
+  const { baseUrl, headers, auth } = studio;
+  expect(settings).toEqual([
+    { baseUrl, headers, auth, key: "key-sentinel" },
+    { baseUrl, headers, auth, key: "updated-sentinel" },
+    { baseUrl, headers, auth: { mode: "none" }, key: null },
+  ]);
+  expect(remote).not.toHaveBeenCalled();
+  expect(await client.listAgents()).toEqual({ agents: [] });
+  expect(
+    JSON.stringify([
+      log.mock.calls,
+      errors.mock.calls,
+      db.prepare("SELECT * FROM providers").all(),
+      db.prepare("SELECT * FROM providerKeys").all(),
+    ]),
+  ).not.toMatch(/sentinel|team\/chat/);
+});
+
+test("rejects foreign origins, invalid references, overrides and unavailable registrations safely", async () => {
+  connectClient();
+  const { daemonId } = binding();
+  const { providerId } = await client.createProvider(studio);
+  const other = await client.createProvider(studio);
+  const { keyId } = await client.createProviderKey(providerId, {
+    name: "Work",
+    secret: "key-sentinel",
+  });
+  const path = "providers/" + providerId + "/models";
+  const body = { daemonId, keyId };
+  await failure(
+    await fetch("/api/v1/" + path, {
+      method: "POST",
+      headers: { origin: "https://other.example", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    403,
+    "forbidden",
+  );
+  for (const invalid of [
+    { daemonId },
+    { keyId },
+    { ...body, keyId: null },
+    { ...body, baseUrl: "https://other.example" },
+    { ...body, headers: [] },
+    { ...body, key: "secret" },
+  ])
+    await failure(await write(path, invalid), 400, "invalid_request");
+  await failure(
+    await write(path, { ...body, daemonId: crypto.randomUUID() }),
+    404,
+    "daemon_not_found",
+  );
+  await failure(
+    await write("providers/" + crypto.randomUUID() + "/models", body),
+    404,
+    "provider_not_found",
+  );
+  await failure(
+    await write("providers/" + other.providerId + "/models", body),
+    404,
+    "provider_key_not_found",
+  );
+  await failure(
+    await write(path, { ...body, keyId: crypto.randomUUID() }),
+    404,
+    "provider_key_not_found",
+  );
+  expect(listModels).not.toHaveBeenCalled();
+  const lookup = vi.spyOn(store.providers, "lookup");
+  for (const code of ["unsupported_daemon", "daemon_unavailable"] as const) {
+    listModels.mockRejectedValueOnce(new RuntimeError(code));
+    await failure(await write(path, body), 503, code);
+  }
+  expect(lookup).not.toHaveBeenCalled();
+  const api = await (await fetch("/api/v1/openapi.json")).json();
+  const responses = api.paths[resources.listProviderModels.path].post.responses;
+  for (const code of ["provider_auth_failed", "provider_models_unavailable", "timeout"] as const) {
+    listModels.mockResolvedValueOnce({
+      jsonrpc: "2.0",
+      id: crypto.randomUUID(),
+      error: { code: -32011, message: "Model lookup failed.", data: code },
+    });
+    const response = await write(path, body);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(responses[response.status].description).toContain(code);
+    expect(await response.clone().text()).not.toContain("sentinel");
+    await failure(response, code === "timeout" ? 504 : 502, code);
+  }
 });

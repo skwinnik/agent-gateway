@@ -151,7 +151,7 @@ test("reuses names across bots after restart and separates draft changes from li
     const server = management(
       new Daemons(store, "wss://test.invalid/ws", () => undefined),
       store,
-      vi.fn(),
+      { call: vi.fn(), listModels: vi.fn() },
       coordinator,
     );
     server.listen(0, "127.0.0.1");

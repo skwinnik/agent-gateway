@@ -1,4 +1,4 @@
-import type { NewProvider, EditProvider, NewKey, EditKey } from "./provider-contract";
+import type { ModelLookup, NewProvider, EditProvider, NewKey, EditKey } from "./provider-contract";
 import { assignmentConflict } from "./telegram/policy";
 import { ManagementError, DaemonNotFound } from "./client-errors";
 import {
@@ -128,6 +128,8 @@ export const client = {
     request(resources.updateProvider, path(resources.updateProvider.path, id), input),
   deleteProvider: (id: string) =>
     request(resources.deleteProvider, path(resources.deleteProvider.path, id)),
+  listProviderModels: (id: string, input: ModelLookup) =>
+    request(resources.listProviderModels, path(resources.listProviderModels.path, id), input),
   listProviderKeys: (id: string) =>
     request(resources.listProviderKeys, path(resources.listProviderKeys.path, id)),
   getProviderKey: (id: string, key: string) =>

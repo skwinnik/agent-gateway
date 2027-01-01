@@ -46,7 +46,7 @@ Creation and editing SHALL use modal dialogs with name, daemon, a runtime listed
 
 ### Requirement: Select one model and credential per Pi agent
 
-Only built-in Pi agents SHALL offer model settings from `domain/model-providers`. Operators MUST select a provider, a named key belonging to it when authentication requires one, and a model ID. Changing providers MUST clear the key selection. No-key mode MUST require no key. External agents MUST retain their own provider setup.
+Only built-in Pi agents SHALL offer model settings from `domain/model-providers`. Operators MUST select a provider, a named key belonging to it when authentication requires one, and a model ID. Changing providers MUST clear the key and model. No-key mode MUST require no key. External agents MUST retain their own provider setup.
 
 #### Scenario: Split usage by agent
 
@@ -59,6 +59,40 @@ Only built-in Pi agents SHALL offer model settings from `domain/model-providers`
 - **WHEN** an operator switches to an external runtime while editing an agent
 - **THEN** model settings disappear and the external binding receives no Pi credentials
 - **AND** the usual confirmation for an environment change still applies
+
+### Requirement: Choose a Pi model from the provider
+
+Add agent and Edit agent SHALL load model choices through `system/model-provider-api` when the operator selects a provider with no key or chooses the required key. Operators MUST be able to refresh the list, select an ID or enter one manually. The form MUST NOT select a model automatically or require a successful lookup to save a valid ID.
+
+#### Scenario: Choose a model without typing
+
+- **WHEN** an operator selects a provider that requires a key and then selects one of its keys
+- **THEN** the form waits for the key before loading and shows the returned IDs for the selected daemon, provider and key
+- **AND** choosing a model and saving stores its exact ID as `modelSelection.model` and shows it in Configuration
+
+#### Scenario: Choose a provider without a key
+
+- **WHEN** the operator selects a no-key provider for Pi
+- **THEN** model choices load immediately without a key field or a request for credentials
+
+#### Scenario: Change the selection during a lookup
+
+- **WHEN** the daemon, runtime, provider or key changes while models are loading
+- **THEN** the previous choices disappear and late results and errors cannot affect the new selection
+- **AND** changing only the key retains the current model ID while loading the new key's choices
+
+#### Scenario: Keep an unlisted model
+
+- **WHEN** an operator opens Edit agent for a saved Pi selection
+- **THEN** the form shows the saved ID without contacting the provider
+- **AND** refreshing the list keeps the ID visible and usable even if absent from the result
+- **AND** the operator can keep it, select a listed model or enter another ID without changing the environment
+
+#### Scenario: Recover from an empty or unavailable list
+
+- **WHEN** the list is empty, the daemon cannot list models or the provider request fails
+- **THEN** the form distinguishes an empty list from a failed lookup and offers manual entry and a retry
+- **AND** neither a failure nor a later successful retry overwrites an ID entered by the operator
 
 ### Requirement: Edit optional instructions for any runtime
 

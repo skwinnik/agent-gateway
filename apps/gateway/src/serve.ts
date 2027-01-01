@@ -108,7 +108,7 @@ export async function serve(
     sessions,
     changed: () => admin.daemons.onChange?.(),
   });
-  const http = management(admin.daemons, admin.store, connections.call, sessions, dashboard);
+  const http = management(admin.daemons, admin.store, connections, sessions, dashboard);
   const telegram = new Telegram(admin.store, sessions);
   let local: ReturnType<typeof shareCertificate>;
   function close() {

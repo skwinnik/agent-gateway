@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define the management contract for provider endpoints, secrets and named keys used by Gateway-configured Pi agents.
+Define the management contract for provider endpoints, model lists, secrets and named keys used by Gateway-configured Pi agents.
 
 ## ADDED Requirements
 
@@ -21,6 +21,43 @@ Gateway SHALL expose provider management under `/api/v1/providers` and keys unde
 - **WHEN** a client deletes an assigned provider or key or changes authentication in a way that invalidates a current selection
 - **THEN** Gateway returns 409 and preserves dependencies and previous settings atomically
 - **AND** an unknown provider or a key outside the addressed provider returns 404
+
+### Requirement: List models for one daemon and provider
+
+Gateway SHALL publish `POST /api/v1/providers/{providerId}/models` in OpenAPI under `system/gateway-management-api`. It MUST accept only `daemonId` and `keyId`, with null required for no-key authentication. It MUST use the saved provider settings and the selected daemon under `system/daemon-connection`. Responses MUST use `Cache-Control: no-store`. Listing MUST require no agent or model and MUST NOT change saved settings.
+
+#### Scenario: List before creating an agent
+
+- **WHEN** a client requests models with a named key and the provider lists `team/chat`, `team/fast` and `team/chat` again
+- **THEN** Gateway returns HTTP 200 with `{"models":["team/chat","team/fast"]}`
+- **AND** the response omits provider metadata, credentials, headers and raw upstream content
+
+#### Scenario: List with no model key
+
+- **WHEN** a client supplies `keyId: null` for a no-key provider with additional proxy headers and the endpoint returns an empty list
+- **THEN** Gateway returns HTTP 200 with `{"models":[]}`
+
+#### Scenario: Reject invalid lookup settings before dispatch
+
+- **WHEN** the request omits a field, conflicts with the provider's auth mode or supplies an endpoint, header or secret override
+- **THEN** Gateway returns HTTP 400 with `invalid_request` without sending a lookup
+
+#### Scenario: Reject missing or unrelated records
+
+- **WHEN** the daemon or provider is unknown or the key does not belong to that provider
+- **THEN** Gateway returns HTTP 404 with `daemon_not_found`, `provider_not_found` or `provider_key_not_found` respectively without sending credentials
+
+#### Scenario: The host cannot perform the lookup
+
+- **WHEN** the selected daemon is offline or lacks negotiated model listing
+- **THEN** Gateway returns HTTP 503 with `daemon_unavailable` or `unsupported_daemon` respectively and sends no credentials
+- **AND** Gateway never contacts the provider itself or tries another host
+
+#### Scenario: Report a failed provider request
+
+- **WHEN** the provider rejects authentication with 401 or 403, returns an unusable response or exceeds the deadline
+- **THEN** the API distinguishes HTTP 502 `provider_auth_failed`, HTTP 502 `provider_models_unavailable` and HTTP 504 `timeout` respectively without disclosing upstream details
+- **AND** clients can still submit a valid model ID through `system/gateway-agent-api` without proving membership in a list
 
 ### Requirement: Validate effective request settings
 

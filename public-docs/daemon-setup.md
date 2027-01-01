@@ -53,18 +53,21 @@ the path and the WebSocket subprotocol offers and response. Enrollment uses
 `agent-gateway.v1`. Allow replies up to 1 MiB. Forward all registration
 offers in the daemon's order of preference.
 
-1. `agent-gateway.v1.sessions.assistants`
-2. `agent-gateway.v1.sessions.steering`
-3. `agent-gateway.v1.sessions`
-4. `agent-gateway.v1.runtimes`
-5. `agent-gateway.v1`
+1. `agent-gateway.v1.sessions.assistants.models`
+2. `agent-gateway.v1.sessions.assistants`
+3. `agent-gateway.v1.sessions.steering`
+4. `agent-gateway.v1.sessions`
+5. `agent-gateway.v1.runtimes`
+6. `agent-gateway.v1`
 
 Update the proxy first. Upgrade Gateway and the daemon in either order.
-They select the first shared offer each time the daemon connects. Keep the
-existing enrollment. Built-in Pi and chat instructions require the first
-offer on both peers. External chats without Gateway instructions can run
-on any of the first three. The fourth supports remote runtime management
-only. The last lets the host register and stay online.
+They select the first shared offer on each connection. Keep the existing enrollment.
+
+The first offer supports [listing models](providers.md). With the second,
+enter the model ID manually. Both support Pi, **None** workspaces and chat
+instructions. The first four support external chats with a host path and
+no Gateway instructions. The fifth supports remote runtime management only.
+The last lets the host register and stay online.
 
 If an online host reports `unsupported_daemon`, check both versions and the
 proxy's `Sec-WebSocket-Protocol` request and response headers. Reconnect

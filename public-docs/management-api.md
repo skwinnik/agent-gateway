@@ -249,7 +249,7 @@ On HTTP 409, inspect `error.code`. For `duplicate_id`, choose a different ID or 
 
 ## Configure Pi and rotate a key
 
-Use the connected daemon ID and API root from above. This example uses synthetic credentials for a [custom key and reverse proxy](providers.md). For live use, supply the JSON on standard input from a protected source. Keep credentials out of shell history, arguments and logs.
+Use the connected daemon ID and API root from above. This example uses synthetic credentials for a [custom key and reverse proxy](providers.md). Replace the example base URL with an endpoint reachable from the daemon. For live use, supply the JSON on standard input from a protected source. Keep credentials out of shell history, arguments and logs.
 
 ```sh
 provider=$(curl -fsS -H 'Content-Type: application/json' --data-binary @- "$api/providers" <<'JSON' | jq -r .providerId
@@ -258,8 +258,36 @@ JSON
 )
 keys="$api/providers/$provider/keys"
 key=$(printf '%s' '{"name":"Work","secret":"key-sentinel"}' | curl -fsS -H 'Content-Type: application/json' --data-binary @- "$keys" | jq -r .keyId)
-jq -nc --arg host "$id" --arg provider "$provider" --arg key "$key" \
-  '{name:"Assistant",daemonId:$host,runtimeId:"builtin:pi",modelSelection:{providerId:$provider,keyId:$key,model:"chat"},instructions:{text:"Answer briefly.",mode:"append"}}' |
+```
+
+Choose a daemon you trust. Listing sends the selected key and any additional headers to that daemon before you create an agent. The daemon requests the provider’s model list without starting Pi or sending a prompt.
+
+```sh
+jq -nc --arg host "$id" --arg key "$key" '{daemonId:$host,keyId:$key}' |
+  curl -fsS -H 'Content-Type: application/json' --data-binary @- "$api/providers/$provider/models" | jq .
+```
+
+For a provider configured with **No key**, set `no_key_provider` to its provider ID and send a null key ID.
+
+```sh
+jq -nc --arg host "$id" '{daemonId:$host,keyId:null}' |
+  curl -fsS -H 'Content-Type: application/json' --data-binary @- "$api/providers/$no_key_provider/models" | jq .
+```
+
+A successful response contains the distinct IDs in provider order. For example, a provider might return the following list.
+
+```json
+{ "models": ["team/chat", "team/fast"] }
+```
+
+An empty array means the provider returned no usable IDs. For HTTP 502, check the selected key and headers for `provider_auth_failed`, or the base URL and support for `GET /models` for `provider_models_unavailable`. For HTTP 503, check [daemon connectivity and versions](daemon-setup.md#start-the-gateway). For HTTP 504, retry after checking the endpoint from the daemon host.
+
+Set `model` to a Chat Completions ID for the first provider. You can also use a known ID if listing fails or omits it. Creating the agent and rotating the key are independent of listing.
+
+```sh
+model='team/chat'
+jq -nc --arg host "$id" --arg provider "$provider" --arg key "$key" --arg model "$model" \
+  '{name:"Assistant",daemonId:$host,runtimeId:"builtin:pi",modelSelection:{providerId:$provider,keyId:$key,model:$model},instructions:{text:"Answer briefly.",mode:"append"}}' |
   curl -fsS -H 'Content-Type: application/json' --data-binary @- "$api/agents" | jq .
 printf '%s' '{"secret":"rotated-sentinel"}' | curl -fsS -X PATCH -H 'Content-Type: application/json' --data-binary @- "$keys/$key" | jq .
 curl -fsS "$api/providers/$provider" | jq .

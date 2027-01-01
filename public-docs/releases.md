@@ -95,6 +95,8 @@ Keep the daemon’s entire data directory, including its private Pi session file
 
 ## Upgrade and roll back
 
-Back up the stopped gateway’s data directory with its matching `providers.key` and `telegram.key` files if present. Preserve the daemon’s state separately. Upgrade Gateway and daemons in either order. Ensure the proxy accepts the [assistants protocol](daemon-setup.md). Pi and chats with instructions need both peers upgraded. Older peers can still run ordinary external chats.
+Back up the stopped gateway’s data directory with its matching `providers.key` and `telegram.key` files if present. Preserve the daemon’s state separately. Upgrade Gateway and daemons in either order. Forward [all registration offers](daemon-setup.md#start-the-gateway) through the proxy before upgrading.
+
+To choose a Pi model from a list, upgrade both peers and allow `agent-gateway.v1.sessions.assistants.models`. If they negotiate `agent-gateway.v1.sessions.assistants`, Pi and chat instructions still work. Keep the saved model or enter an ID manually. Older peers can still run external chats with a host path and no Gateway instructions.
 
 For rollback, stop new Pi work, let active turns settle and preserve the current gateway and daemon data. Roll back daemons first. If you also need an earlier gateway backup, reconcile later messages and Telegram receipts before restoring it with its original keys. Restoring an old database can lose new messages or repeat Telegram deliveries.

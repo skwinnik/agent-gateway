@@ -4,7 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   sessionLimits,
   supportsSessions,
-  assistantsProtocol,
+  supportsAssistants,
+  modelsProtocol,
   assistantsCommand,
   supportsSteering,
   steeringCommand,
@@ -18,6 +19,7 @@ import {
   type Credentials,
 } from "@agent-gateway/protocol";
 import { Registry } from "./sessions/registry";
+import { dispatchModels } from "./models";
 import { dispatch } from "./runtimes/operations";
 import type { Host } from "./local";
 import type WebSocket from "ws";
@@ -79,7 +81,7 @@ export function listenForRuntimes(
   const disconnected = new AbortController();
   const active = AbortSignal.any([signal, disconnected.signal]);
   const pending = new Set<Promise<void>>();
-  const assistants = ws.protocol === assistantsProtocol;
+  const assistants = supportsAssistants(ws.protocol);
   const steering = supportsSteering(ws.protocol);
   const commands = assistants ? assistantsCommand : steering ? steeringCommand : sessionCommand;
   ws.once("close", () => disconnected.abort());
@@ -89,10 +91,13 @@ export function listenForRuntimes(
       ws.terminate();
       return;
     }
+    let lookup: unknown;
     if (supportsSessions(ws.protocol)) {
       try {
         const raw = data.toString();
-        if (JSON.parse(raw)?.method?.startsWith("sessions.")) {
+        const frame = JSON.parse(raw);
+        if (ws.protocol === modelsProtocol && frame?.method === "providers.models") lookup = frame;
+        if (frame?.method?.startsWith("sessions.")) {
           sessions?.(
             sessionFrame<SessionCommand>(commands, raw),
             (message) => {
@@ -108,13 +113,11 @@ export function listenForRuntimes(
         return ws.terminate();
       }
     }
-    const work = dispatch(
-      host,
-      data.toString(),
-      active,
-      pending.size >= maxRuntimeCalls,
-      assistants,
-    )
+    const busy = pending.size >= maxRuntimeCalls;
+    const operation = lookup
+      ? dispatchModels(lookup, active, busy)
+      : dispatch(host, data.toString(), active, busy, assistants);
+    const work = operation
       .then((reply) => {
         if (reply && !active.aborted && ws.readyState === ws.OPEN) ws.send(reply);
       })

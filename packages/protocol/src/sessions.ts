@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { runtimeId, runtimeProtocol } from "./runtimes";
-import { assistantsProtocol, instructions, piId, piSettings } from "./assistants";
+import { supportsAssistants, instructions, piId, piSettings } from "./assistants";
 
 export const sessionsProtocol = "agent-gateway.v1.sessions";
 export const steeringProtocol = "agent-gateway.v1.sessions.steering";
 export const supportsSteering = (protocol: string) =>
-  protocol === steeringProtocol || protocol === assistantsProtocol;
+  protocol === steeringProtocol || supportsAssistants(protocol);
 export const supportsSessions = (protocol: string) =>
   supportsSteering(protocol) || protocol === sessionsProtocol;
 export const supportsRuntimes = (protocol: string) =>

@@ -366,8 +366,10 @@ For every pending permission and fresh-context choice the gateway SHALL offer el
 
 #### Scenario: Replace lost context
 
-- **WHEN** an eligible participant chooses to start fresh after seeing that only the pending message will be sent
-- **THEN** the pending message is used once and no earlier history, grants or waiting corrections are injected into that replacement
+- **WHEN** an eligible participant reviews a fresh-context choice in Telegram
+- **THEN** the review identifies the pending message and explains that a fresh session uses it with any original chat instructions and no earlier history
+- **AND** the explanation is the same with or without instructions and reveals neither their contents nor their mode
+- **AND** confirmation sends the pending message once under `system/acp-sessions` without injecting earlier history, grants or waiting corrections
 - **AND** declining or timing out never starts the replacement
 
 #### Scenario: Compete with the operator

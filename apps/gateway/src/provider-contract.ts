@@ -5,6 +5,8 @@ import {
   headerName,
   headerValue,
   modelId,
+  modelsResult,
+  daemonId,
   distinctHeaders,
 } from "@agent-gateway/protocol";
 import { name } from "./contract";
@@ -18,6 +20,11 @@ export const providerFailures = {
     "Enter fresh keys and header values before changing the base URL.",
   ],
   provider_key_unavailable: [503, "Restore the matching private providers.key file."],
+} as const;
+
+export const modelFailures = {
+  provider_auth_failed: [502, "The provider rejected the credentials. Check the key and headers."],
+  provider_models_unavailable: [502, "Could not load models from the provider."],
 } as const;
 
 const providerId = z.uuidv4(),
@@ -67,6 +74,14 @@ export type EditProvider = z.infer<typeof editProvider>;
 export type NewKey = z.infer<typeof newKey>;
 export type EditKey = z.infer<typeof editKey>;
 
+const lookup = z.strictObject({
+  daemonId,
+  keyId: keyId
+    .nullable()
+    .describe("Select a key on this provider, or null for no-key authentication."),
+});
+export type ModelLookup = z.infer<typeof lookup>;
+
 const providers = "/api/v1/providers";
 const byProvider = providers + "/{providerId}";
 const keys = byProvider + "/keys";
@@ -113,6 +128,15 @@ export const providerResources = {
     status: 204,
     summary: "Remove an unused provider and its keys",
     result: z.void(),
+  },
+  listProviderModels: {
+    path: byProvider + "/models",
+    method: "POST",
+    status: 200,
+    summary: "List models from a provider using the selected daemon and credentials",
+    input: lookup,
+    result: modelsResult,
+    example: { daemonId: "11111111-1111-4111-8111-111111111111", keyId: null },
   },
   listProviderKeys: {
     path: keys,

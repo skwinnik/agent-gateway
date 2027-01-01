@@ -4,7 +4,7 @@ Choose an OpenAI-compatible Chat Completions endpoint reachable **from the daemo
 
 ## Add a provider
 
-In **Providers**, select **Add provider**. Enter a **Name** and **Base URL**, such as `https://example.org/v1`. Pi appends `/chat/completions`. Leave out user information, query parameters and fragments. Use HTTPS for remote traffic. For a local server, remember that localhost inside a container refers to that container.
+In **Providers**, select **Add provider**. Enter a **Name** and **Base URL**, such as `https://example.org/v1`. Use the base path only. The daemon appends `/models` to list models and Pi appends `/chat/completions` for chat requests. Leave out user information, query parameters and fragments. Use HTTPS for remote traffic. For a local server, remember that localhost inside a container refers to that container.
 
 Choose the authentication scheme your endpoint expects.
 
@@ -17,10 +17,20 @@ Choose the authentication scheme your endpoint expects.
 
 Use **Add header** for a reverse proxy. For example, use a custom `X-Model-Key` with prefix `Token ` for the model and a separate `Authorization` value for the proxy. Include any required space at the end of the prefix. Header names must be distinct even when capitalization differs. Routing and message framing headers such as `Host` and `Content-Length` are reserved. Select **Save**.
 
+## Choose a model
+
+Use a daemon you trust. When you select a provider and any required key in **Add agent** or **Edit agent**, Gateway sends the selected credentials and additional headers to that daemon. This happens before you save, even if you later cancel. With **No key**, the daemon requests the list as soon as you choose the provider.
+
+Choose a model that supports Chat Completions. A provider can list other kinds of models too. Loading the list sends no chat message. Keys on the same provider may return different lists.
+
+- Choose **Refresh models** to update the list, including after rotating a key. The current ID stays selected even if the new list omits it.
+- If the request fails, check the key, extra headers and endpoint access from the daemon. Choose **Retry**. For an older daemon, [check the versions and proxy](daemon-setup.md#start-the-gateway).
+- If the provider has no list, returns no models or omits your model, choose **Enter ID manually**. Enter the exact **Model ID**. You can save it without a successful lookup.
+
 ## Use two keys
 
 1. On the provider card, select **Add key**. Enter **Work** in **Name**, enter the **Secret** and save. Repeat for **Personal**. You cannot view a saved secret.
-2. In **Agents**, choose Pi and the same provider for both agents. Select Work for the first agent and Personal for the second. Enter each model ID exactly as the provider lists it.
+2. In **Agents**, [add two Pi agents](agents.md#add-an-agent) with the same provider. Select **Work** for the first agent and **Personal** for the second. For each agent, choose a chat model from the list for that key.
 3. Check the saved selection under **Model** in **Configuration**. Start a chat with each agent and send a short message. Check both requests in the provider’s usage records.
 
 To rotate Work, select the pencil beside **Work**, enter a **New secret** and save. All agents using Work pick it up on their next turn. Personal stays unchanged. A running turn finishes with its original settings.

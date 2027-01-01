@@ -1,7 +1,8 @@
 import { Socket } from "node:net";
 import { isAbsolute } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
-import { authHeader, piSettings, type PiSettings } from "@agent-gateway/protocol";
+import { providerBaseUrl, requestHeaders } from "../provider";
+import { piSettings, type PiSettings } from "@agent-gateway/protocol";
 import { normalizeContext, type Message, type Model } from "@earendil-works/pi-ai";
 import { stream } from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
@@ -23,28 +24,13 @@ export async function bootstrap() {
   return setup.parse(JSON.parse(Buffer.concat(chunks).toString()));
 }
 
-// Construct the final headers at the HTTP boundary. SDK defaults (including
-// ambient OpenAI credentials) must never be merged into this request.
-function requestHeaders(settings: PiSettings) {
-  const headers = new Headers({ "Content-Type": "application/json" });
-  const { auth, key } = settings;
-  const name = authHeader(auth);
-  if (name && key !== null) {
-    const prefix =
-      auth.mode === "bearer" ? "Bearer " : auth.mode === "custom" ? (auth.prefix ?? "") : "";
-    headers.set(name, prefix + key);
-  }
-  for (const field of settings.headers) headers.set(field.name, field.value);
-  return headers;
-}
-
 export function provider(settings: PiSettings) {
   const model: Model<"openai-completions"> = {
     id: settings.model,
     name: settings.model,
     api: "openai-completions",
     provider: "gateway",
-    baseUrl: settings.baseUrl.replace(/\/+$/, ""),
+    baseUrl: providerBaseUrl(settings),
     input: ["text"],
     reasoning: false,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },

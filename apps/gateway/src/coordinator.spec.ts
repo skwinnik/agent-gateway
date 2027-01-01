@@ -172,6 +172,8 @@ async function pair() {
     messages: () => store.history.conversation(id).messages,
     skip: () => (skip = true),
     drop: () => (dropAck = true),
+    listModels: (providerId: string, keyId: string) =>
+      link.endpoint.listModels(daemonId, () => store.providers.lookup(providerId, keyId)),
     check: () => link.endpoint.call(daemonId, "runtimes.check", { runtimeId: "local" }),
     interrupt: async () => {
       const previous = peer;
@@ -522,7 +524,7 @@ test("rejects oversized encoded assistant frames without saving the Web message"
   expect(db.history.conversation(id).messages).toEqual([]);
 });
 
-async function localModel() {
+async function localModel(list?: (auth?: string) => string[] | undefined) {
   const requests: {
     auth?: string;
     proxy?: string | string[];
@@ -530,6 +532,11 @@ async function localModel() {
     messages: { role: string; content: string }[];
   }[] = [];
   const server = modelServer(async (req, res) => {
+    if (req.url === "/v1/models" && req.method === "GET") {
+      const ids = list?.(req.headers.authorization);
+      if (!ids) return res.writeHead(404).end();
+      return res.end(JSON.stringify({ data: ids.map((id) => ({ id })) }));
+    }
     let raw = "";
     for await (const part of req) raw += part;
     const { model, messages, tools } = JSON.parse(raw);
@@ -563,6 +570,60 @@ async function localModel() {
   const baseUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/v1";
   return { baseUrl, requests };
 }
+
+test("real WSS lists models by key and keeps the same Pi chat after listed and manual edits", async () => {
+  const p = await pair();
+  const { history, providers, turns } = p.store;
+  let enabled = true;
+  const { baseUrl, requests } = await localModel((auth) => {
+    if (!enabled) return;
+    if (auth === "Bearer work-key") return ["team/chat"];
+    if (auth === "Bearer private-key") return ["personal/chat"];
+  });
+  const { providerId } = providers.create({ name: "Studio", baseUrl, auth: { mode: "bearer" } });
+  const work = providers.createKey(providerId, { name: "Work", secret: "work-key" });
+  const personal = providers.createKey(providerId, { name: "Personal", secret: "private-key" });
+  async function select(keyId: string) {
+    const reply = await p.listModels(providerId, keyId);
+    if ("error" in reply) throw Error(reply.error.data);
+    expect(reply.result.models).toHaveLength(1);
+    return { providerId, keyId, model: reply.result.models[0] };
+  }
+  let agent = history.createAgent({
+    name: "Assistant",
+    daemonId: p.agent.daemonId,
+    runtimeId: "builtin:pi",
+    workspace: "scratch",
+    modelSelection: await select(work.keyId),
+  });
+  expect(requests).toEqual([]);
+  expect(p.events).toEqual([]);
+  const { conversationId } = history.createConversation(agent.agentId);
+  async function send(text: string) {
+    p.sessions.submit(conversationId, crypto.randomUUID(), text);
+    await expect
+      .poll(() => turns.list(conversationId).at(-1)?.state, { timeout: 10000 })
+      .toBe("stopped");
+  }
+  await send("first");
+  agent = history.editAgent(agent, { modelSelection: await select(personal.keyId) });
+  await send("second");
+  enabled = false;
+  await expect(p.listModels(providerId, work.keyId)).resolves.toMatchObject({
+    error: { data: "provider_models_unavailable" },
+  });
+  const edited = history.editAgent(agent, {
+    modelSelection: { providerId, keyId: work.keyId, model: "custom/manual" },
+  });
+  expect(edited).toMatchObject({ environmentRevision: 1, writableChatCount: 1 });
+  await send("third");
+  expect(requests.map((r) => [r.auth, r.model])).toEqual([
+    ["Bearer work-key", "team/chat"],
+    ["Bearer private-key", "personal/chat"],
+    ["Bearer work-key", "custom/manual"],
+  ]);
+  expect(JSON.stringify(requests.at(-1)?.messages)).toContain("first");
+}, 30000);
 
 test("two connected daemons isolate Web and Telegram sessions in both workspace modes", async () => {
   const p = await pair();

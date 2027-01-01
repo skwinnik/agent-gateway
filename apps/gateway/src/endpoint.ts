@@ -13,7 +13,7 @@ import {
   maxMessage,
   maxRuntimeMessage,
   registrationProtocols,
-  assistantsProtocol,
+  supportsAssistants,
   assistantsCommand,
   sessionCommand,
   steeringCommand,
@@ -23,6 +23,7 @@ import {
   supportsRuntimes,
   RuntimeError,
   type RuntimeMethod,
+  type ProviderSettings,
   request,
   subprotocol,
   type Request,
@@ -149,7 +150,7 @@ export function attach(
                   params.generation !== identity.generation
                 )
                   return ws.terminate();
-                const assistants = ws.protocol === assistantsProtocol;
+                const assistants = supportsAssistants(ws.protocol);
                 const steering = supportsSteering(ws.protocol);
                 const commands = assistants
                   ? assistantsCommand
@@ -228,8 +229,9 @@ export function attach(
           const previous = active.get(identity.daemonId);
           active.set(identity.daemonId, {
             ws,
-            registration:
-              ws.protocol === assistantsProtocol ? { ...rpc.params, assistants: true } : rpc.params,
+            registration: supportsAssistants(ws.protocol)
+              ? { ...rpc.params, assistants: true }
+              : rpc.params,
             remote,
           });
           if (previous?.peer) sessions?.disconnected(previous.peer);
@@ -251,6 +253,12 @@ export function attach(
       if (!current || current.ws.readyState !== WebSocket.OPEN)
         throw new RuntimeError("daemon_unavailable");
       return current.remote.call(method, params);
+    },
+    async listModels(this: void, id: string, resolve: () => ProviderSettings) {
+      const current = active.get(id);
+      if (!current || current.ws.readyState !== WebSocket.OPEN)
+        throw new RuntimeError("daemon_unavailable");
+      return current.remote.models(resolve);
     },
     registration(id: string) {
       const current = active.get(id);

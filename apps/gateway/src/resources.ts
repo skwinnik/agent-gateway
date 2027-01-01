@@ -1,4 +1,9 @@
-import { modelSelection, providerFailures, providerResources } from "./provider-contract";
+import {
+  modelSelection,
+  modelFailures,
+  providerFailures,
+  providerResources,
+} from "./provider-contract";
 import {
   daemonId,
   workspace,
@@ -44,6 +49,7 @@ export const telegramFailures = {
 } as const;
 export const historyFailures = {
   ...providerFailures,
+  ...modelFailures,
   ...telegramFailures,
   turn_not_found: [404, "No turn in this conversation has that ID."],
   permission_not_found: [404, "No permission on this turn has that ID."],

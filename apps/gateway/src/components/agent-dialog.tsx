@@ -370,7 +370,8 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
               )}
               {pi && (
                 <ModelFields
-                  key={daemonId}
+                  key={daemonId + String(binding)}
+                  daemonId={daemonId}
                   value={selection}
                   change={setSelection}
                   validate={setValidModel}

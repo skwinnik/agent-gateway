@@ -164,7 +164,7 @@ Each management request and reply MUST be bound to the selected daemon, the live
 
 ### Requirement: Negotiate live execution on a registered connection
 
-For registration, a steering-capable daemon SHALL offer `agent-gateway.v1.sessions.steering`, `agent-gateway.v1.sessions`, `agent-gateway.v1.runtimes` and `agent-gateway.v1` in preference order. A capable gateway MUST select the highest common option. Both session variants include runtime management and require current authenticated, acknowledged registration for execution. Enrollment MUST retain the base protocol.
+For registration, an assistant-capable daemon SHALL offer `agent-gateway.v1.sessions.assistants` followed by `agent-gateway.v1.sessions.steering`, `agent-gateway.v1.sessions`, `agent-gateway.v1.runtimes` and `agent-gateway.v1` in preference order. A capable gateway MUST select the highest common option. All session variants include runtime management and require current authenticated, acknowledged registration for execution. Enrollment MUST retain the base protocol.
 
 #### Scenario: Both peers support live sessions
 
@@ -174,7 +174,7 @@ For registration, a steering-capable daemon SHALL offer `agent-gateway.v1.sessio
 
 #### Scenario: Mixed versions
 
-- **WHEN** either peer supports runtime management but lacks both session variants
+- **WHEN** either peer supports runtime management but lacks all session variants
 - **THEN** registration, heartbeats, reconnects and runtime operations work over the runtime extension
 - **AND** the gateway sends no execution commands on that connection and reports `unsupported_daemon` for live submissions
 
@@ -188,6 +188,24 @@ For registration, a steering-capable daemon SHALL offer `agent-gateway.v1.sessio
 - **WHEN** a gateway or daemon supports only the original sessions extension and its peer supports steering
 - **THEN** they negotiate `agent-gateway.v1.sessions` and retain the original frames, text turns, decisions, recovery and cancellation
 - **AND** eligible follow-ups use Queue without a steering frame or a new enrollment
+
+#### Scenario: An older peer supports steering
+
+- **WHEN** only one peer supports assistants and both support steering
+- **THEN** the peers negotiate the steering variant and retain its original runtime and session frames
+- **AND** external Host path turns without Gateway instructions remain usable
+
+#### Scenario: Negotiate model listing
+
+- **WHEN** a daemon supporting model listing registers
+- **THEN** it prepends `agent-gateway.v1.sessions.assistants.models` to the full registration offer above
+- **AND** a supporting Gateway selects it and retains all existing assistants behavior
+
+#### Scenario: Fall back to the original assistants variant
+
+- **WHEN** both peers support assistants but only one offers model listing or a proxy filters the new offer
+- **THEN** the connection uses `agent-gateway.v1.sessions.assistants` with its existing frames and supports Pi turns with a configured model ID
+- **AND** Gateway sends no model lookup or credentials for listing on that connection
 
 ### Requirement: Bind execution traffic to its owner
 
@@ -242,7 +260,7 @@ The gateway MUST reject reconciliation by a replacement daemon instance or crede
 
 ### Requirement: Scope steering to a live turn and its session
 
-Only peers using `agent-gateway.v1.sessions.steering` SHALL exchange steering capability and `sessions.steer` requests. Each request MUST carry a unique input ID, bounded text and the exact execution owner and session. The daemon MUST reject unrelated, obsolete or repeated input without injecting it again. A transport receipt MUST NOT imply the agent accepted the input.
+Only peers using `agent-gateway.v1.sessions.steering` or either assistants variant SHALL exchange steering capability and `sessions.steer` requests. Each request MUST carry a unique input ID, bounded text and the exact execution owner and session. The daemon MUST reject unrelated, obsolete or repeated input without injecting it again. A transport receipt MUST NOT imply the agent accepted the input.
 
 #### Scenario: Deliver a correction
 
@@ -264,3 +282,77 @@ The daemon SHALL report steering outcomes through the existing bounded, sequence
 - **WHEN** a successful injection is followed by a connection loss before the result is acknowledged
 - **THEN** the original owner can replay the outcome on reconciliation without another injection
 - **AND** on recovery expiry the gateway retains confirmed data and never converts a possibly applied correction into queued work
+
+### Requirement: Send the original workspace choice
+
+Both assistants variants SHALL carry the conversation's `workspace` from `system/gateway-agent-api` in `sessions.start` for both Pi and external runtimes. Only the daemon resolves `scratch` to an absolute directory. Earlier session variants MUST retain their absolute path contract. Gateway MUST reject unsupported Scratch turns with `unsupported_daemon` before admission.
+
+#### Scenario: Dispatch a Scratch turn
+
+- **WHEN** a Web or Telegram conversation uses Scratch on a compatible connection
+- **THEN** the start carries `scratch` without a generated path or working directory override
+- **AND** the daemon resolves the workspace under `system/acp-sessions` independently of provider settings
+
+#### Scenario: Reconnect through an absolute-path-only peer
+
+- **WHEN** the current registration lacks Scratch support
+- **THEN** a Scratch submission saves no user message, sends no turn or credentials and preserves the binding for a later upgrade
+- **AND** an otherwise supported Host path turn still uses the original absolute path
+
+### Requirement: Negotiate assistant data before dispatch
+
+Only the two assistants variants SHALL exchange extended runtime summaries, instruction snapshots and provider data. Both MUST retain all steering and session guarantees. Each start MUST use the original chat's instruction settings. When a turn requires assistants support and the peer lacks it, Gateway MUST report `unsupported_daemon` before admission without changing chat access or silently dropping settings.
+
+#### Scenario: A proxy permits only older protocols
+
+- **WHEN** a registered peer lacks both assistants variants and a Web or Telegram turn needs Pi or Gateway instructions
+- **THEN** Gateway sends no turn, credentials or unsupported fields and leaves established bindings intact
+- **AND** restoring either variant permits subsequent turns without re-enrollment
+
+### Requirement: List provider models on the selected daemon
+
+Only `agent-gateway.v1.sessions.assistants.models` SHALL permit the `providers.models` management request on a current acknowledged registration. Gateway MUST send only the selected endpoint, auth settings, required key and additional headers. The daemon MUST use them in memory for one `GET` to the base URL with `/models` appended. It MUST NOT follow redirects, launch a program, check a runtime, access a workspace or start a session.
+
+#### Scenario: Query an endpoint reachable only from the daemon
+
+- **WHEN** Gateway requests models for a provider at `http://localhost:9000/v1/`
+- **THEN** the selected daemon requests `http://localhost:9000/v1/models` with the same literal authentication and additional headers as `system/pi-runtime`, including no generated credential for no-key auth
+- **AND** no prompt, chat instructions, model ID or host credentials are sent
+
+#### Scenario: Return only usable identifiers
+
+- **WHEN** the endpoint returns a JSON `data` array of model records
+- **THEN** the daemon returns only distinct `data[].id` strings valid for `modelSelection.model` in first-seen order, preserving spelling and case
+- **AND** it ignores unrelated fields and invalid entries and treats an empty array as a successful empty result
+
+#### Scenario: Contain a failed or unsafe response
+
+- **WHEN** the endpoint redirects, returns an error, echoes a credential in an ID, omits the `data` array or exceeds time or size limits
+- **THEN** the daemon returns a safe failure under `system/model-provider-api` without forwarding raw output or retrying with other credentials
+- **AND** secrets stay out of responses, diagnostics, persistent state and replay buffers
+
+#### Scenario: Replace a connection during model listing
+
+- **WHEN** a connection closes or is replaced before the lookup completes
+- **THEN** the outstanding management request ends, any late reply is ignored and the replacement receives no replay
+- **AND** the next explicit lookup uses current credentials and a new request ID
+
+### Requirement: Limit turn credentials to the selected built-in launch
+
+Gateway SHALL send only the selected Pi model, endpoint, auth settings, selected key when required and provider headers to the bound registered host over WSS for that turn. The daemon MUST verify the owner and built-in identity before providing this material to Pi. External programs, checks, replay buffers, event streams, errors and logs MUST receive no provider secrets.
+
+#### Scenario: An external program claims the same name
+
+- **WHEN** a custom program identifies itself as Pi or a start targets an external ID with provider data
+- **THEN** the program receives no provider configuration and a mismatched start is rejected before launch
+
+#### Scenario: Refresh a credential between turns
+
+- **WHEN** an idle chat continues after an operator changes its selected key or provider headers
+- **THEN** the next turn uses current settings while retaining the chat's original instructions and recoverable session
+- **AND** a failure to obtain current settings prevents the request without falling back to an old credential
+
+#### Scenario: Reconcile a turn after disconnection
+
+- **WHEN** the same execution owner reconciles missing progress for a dispatched Pi turn
+- **THEN** no replayed progress contains credentials and reconciliation neither repeats the start nor invokes the provider again

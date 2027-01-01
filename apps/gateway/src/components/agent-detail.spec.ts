@@ -6,6 +6,7 @@ import { defaults } from "../telegram/policy";
 import { client, ManagementError } from "../client";
 import type { Agent, Conversation } from "../resources";
 import type { Daemon } from "../contract";
+import { studio, keys, selection } from "../catalog/providers";
 import { AgentDetail } from "./agent-detail";
 
 const host: Daemon = {
@@ -333,3 +334,13 @@ test.each([true, false])(
     expect(remove).toHaveBeenCalledExactlyOnceWith(agentId, botId, 2);
   },
 );
+
+test("Configuration shows the saved Pi ID without contacting the provider", async () => {
+  vi.spyOn(client, "listProviders").mockResolvedValue({ providers: [studio] });
+  vi.spyOn(client, "listProviderKeys").mockResolvedValue({ keys });
+  const lookup = vi.spyOn(client, "listProviderModels");
+  configuration({ ...agent, runtimeId: "builtin:pi", modelSelection: selection });
+  expect(await screen.findByText(selection.model)).toBeTruthy();
+  expect(await screen.findByText("Studio · Work")).toBeTruthy();
+  expect(lookup).not.toHaveBeenCalled();
+});

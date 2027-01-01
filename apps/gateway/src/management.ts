@@ -22,7 +22,7 @@ import {
   revision,
   maxRuntimeBody,
 } from "@agent-gateway/protocol";
-import type { RemoteCall } from "./remote";
+import type { RemoteCall, ListModels } from "./remote";
 import type { Daemons } from "./daemons";
 import { GatewayError, type Store } from "./store";
 import { Bindings } from "./bindings";
@@ -99,12 +99,12 @@ function demoReply(text: string) {
 export function management(
   daemons: Daemons,
   store: Store,
-  remote: RemoteCall,
+  remote: { call: RemoteCall; listModels: ListModels },
   sessions = new Coordinator(store, (id) => !!daemons.registration(id)),
   dashboard?: RequestListener,
 ) {
   const { history } = store;
-  const bindings = new Bindings(daemons, store.history, remote);
+  const bindings = new Bindings(daemons, store.history, remote.call);
   const streams = snapshots(daemons);
   const chats = conversationStreams(store, sessions);
   const daemonChanged = daemons.onChange;
@@ -170,6 +170,21 @@ export function management(
             store.providers.remove(id);
             res.writeHead(204).end();
             return;
+          case "listProviderModels": {
+            const input = resources.listProviderModels.input.parse(body);
+            daemons.detail(input.daemonId);
+            store.providers.validate({ providerId: id, keyId: input.keyId });
+            const reply = await remote.listModels(input.daemonId, () =>
+              store.providers.lookup(id, input.keyId),
+            );
+            if ("error" in reply) {
+              const code = reply.error.data;
+              if (code === "provider_auth_failed" || code === "provider_models_unavailable")
+                throw new HistoryError(code);
+              throw new RuntimeError(code);
+            }
+            return json(res, 200, reply.result);
+          }
           case "listProviderKeys":
             return json(res, 200, { keys: store.providers.keys(id) });
           case "getProviderKey":

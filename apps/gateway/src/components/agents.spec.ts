@@ -312,6 +312,7 @@ test("Pi clears dependent choices and accepts a manual model ID and no key", asy
   const create = vi.spyOn(client, "createAgent").mockResolvedValue(agent);
   render(createElement(Agents, { daemons: [host] }));
   fireEvent.click(await screen.findByText("Add agent"));
+  const models = vi.spyOn(client, "listProviderModels").mockRejectedValue(new Error("unavailable"));
   const change = (name: string, value: string) =>
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
   change("Agent name", "Pi");
@@ -326,10 +327,17 @@ test("Pi clears dependent choices and accepts a manual model ID and no key", asy
   expect(screen.getByRole("dialog").textContent).not.toMatch(/private workspace/);
   await selectValue("Provider", "Studio");
   await selectValue("Key", "Work");
+  fireEvent.click(await screen.findByText("Enter ID manually"));
   change("Model ID", "manual");
   await selectValue("Provider", "Local");
   expect(screen.queryByLabelText("Key")).toBeNull();
   expect(screen.queryByText(/No key required/)).toBeNull();
+  expect(models).toHaveBeenLastCalledWith(local.providerId, {
+    daemonId: host.daemonId,
+    keyId: null,
+  });
+  expect(await screen.findByText("Could not load models.")).toBeTruthy();
+  fireEvent.click(screen.getByText("Enter ID manually"));
   expect(screen.getByLabelText<HTMLInputElement>("Model ID").value).toBe("");
   change("Model ID", "no-key-model");
   expect(screen.getByText("Create agent").hasAttribute("disabled")).toBe(false);
@@ -337,6 +345,7 @@ test("Pi clears dependent choices and accepts a manual model ID and no key", asy
   expect(screen.getByRole("combobox", { name: "Key" }).textContent).toBe("Select a key");
   await selectValue("Runtime", "pi");
   expect(screen.queryByLabelText("Provider")).toBeNull();
+  expect(models).toHaveBeenCalledTimes(2);
   expect(screen.getByLabelText<HTMLInputElement>("Host path").value).toBe("/project");
   await selectValue("Workspace", "None");
   expect(screen.queryByLabelText("Host path")).toBeNull();
@@ -350,6 +359,7 @@ test("Pi clears dependent choices and accepts a manual model ID and no key", asy
   await selectValue("Provider", "Local");
   await selectValue("Instruction mode", "Replace");
   change("Instructions", "Answer\nbriefly.");
+  fireEvent.click(await screen.findByText("Enter ID manually"));
   change("Model ID", "private-model");
   fireEvent.click(screen.getByText("Create agent"));
   await waitFor(() =>
@@ -436,13 +446,116 @@ test("changes a Pi key without rebinding or locking chats", async () => {
   const edit = vi.spyOn(client, "editAgent").mockResolvedValue(agent);
   render(createElement(Agents, { daemons: [host] }));
   fireEvent.click(await screen.findByLabelText("Edit agent"));
+  const lookup = vi
+    .spyOn(client, "listProviderModels")
+    .mockResolvedValue({ models: ["different"] });
+  expect(screen.getByRole("combobox", { name: "Model" }).textContent).toBe(selection.model);
   await selectValue("Key", "Personal");
+  expect(lookup).toHaveBeenCalledExactlyOnceWith(studio.providerId, {
+    daemonId: host.daemonId,
+    keyId: keys[1].keyId,
+  });
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(screen.getByText("Save changes"));
   await waitFor(() =>
     expect(edit).toHaveBeenCalledWith(agent.agentId, {
       name: agent.name,
       modelSelection: { ...selection, keyId: keys[1].keyId },
+    }),
+  );
+});
+
+function pendingModels() {
+  let resolve!: (value: { models: string[] }) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<{ models: string[] }>((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+test("selects an exact Pi model ID without typing or accepting stale choices", async () => {
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
+  vi.spyOn(client, "runtimes").mockResolvedValue({
+    revision: "a".repeat(64),
+    runtimes: [piRuntime],
+  });
+  vi.spyOn(client, "listProviders").mockResolvedValue({ providers: [studio, local] });
+  vi.spyOn(client, "listProviderKeys").mockResolvedValue({ keys });
+  const first = pendingModels();
+  const second = pendingModels();
+  const models = vi
+    .spyOn(client, "listProviderModels")
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValue({ models: ["Team/chat:latest", "other"] });
+  const create = vi.spyOn(client, "createAgent").mockResolvedValue(agent);
+  render(createElement(Agents, { daemons: [host] }));
+  fireEvent.click(await screen.findByText("Add agent"));
+  fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Pi" } });
+  await selectValue("Daemon", "Build Mac · online");
+  await selectValue("Runtime", "Pi (built-in)");
+  await selectValue("Provider", "Studio");
+  expect(models).not.toHaveBeenCalled();
+  await selectValue("Key", "Work");
+  expect(screen.getByRole("combobox", { name: "Model" }).hasAttribute("disabled")).toBe(true);
+  await selectValue("Key", "Personal");
+  await selectValue("Key", "Work");
+  expect(models).toHaveBeenCalledTimes(3);
+  first.resolve({ models: ["stale"] });
+  second.reject(Error("late"));
+  expect(screen.getByText("Create agent").hasAttribute("disabled")).toBe(true);
+  await selectValue("Model", "Team/chat:latest");
+  fireEvent.click(screen.getByText("Create agent"));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelSelection: { ...selection, model: "Team/chat:latest" },
+      }),
+    ),
+  );
+});
+
+test("refresh, retry and manual entry retain an unlisted ID without an automatic lookup", async () => {
+  vi.spyOn(client, "listAgents").mockResolvedValue({
+    agents: [{ ...agent, runtimeId: "builtin:pi", modelSelection: selection }],
+  });
+  vi.spyOn(client, "listProviders").mockResolvedValue({ providers: [studio] });
+  vi.spyOn(client, "listProviderKeys").mockResolvedValue({ keys });
+  vi.spyOn(client, "runtimes").mockResolvedValue({
+    revision: "a".repeat(64),
+    runtimes: [piRuntime],
+  });
+  const retry = pendingModels();
+  const models = vi
+    .spyOn(client, "listProviderModels")
+    .mockResolvedValueOnce({ models: [] })
+    .mockRejectedValueOnce(Error("private"))
+    .mockReturnValueOnce(retry.promise);
+  const edit = vi.spyOn(client, "editAgent").mockResolvedValue(agent);
+  render(createElement(Agents, { daemons: [host] }));
+  fireEvent.click(await screen.findByLabelText("Edit agent"));
+  const refresh = await screen.findByLabelText("Refresh models");
+  await waitFor(() => expect(refresh.hasAttribute("disabled")).toBe(false));
+  expect(models).not.toHaveBeenCalled();
+  fireEvent.click(refresh);
+  expect(await screen.findByText("No models returned.")).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Model" }).textContent).toBe(selection.model);
+  fireEvent.click(refresh);
+  fireEvent.click(await screen.findByText("Retry"));
+  fireEvent.click(screen.getByText("Enter ID manually"));
+  fireEvent.change(screen.getByLabelText("Model ID"), { target: { value: "custom-id" } });
+  retry.resolve({ models: ["different"] });
+  fireEvent.click(screen.getByText("Choose from list"));
+  const combo = screen.getByRole("combobox", { name: "Model" });
+  await waitFor(() => expect(combo.hasAttribute("disabled")).toBe(false));
+  expect(combo.textContent).toBe("custom-id");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByText("Save changes"));
+  await waitFor(() =>
+    expect(edit).toHaveBeenCalledWith(agent.agentId, {
+      name: agent.name,
+      modelSelection: { ...selection, model: "custom-id" },
     }),
   );
 });

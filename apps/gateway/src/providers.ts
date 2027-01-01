@@ -235,30 +235,40 @@ export class Providers {
       this.db.prepare("DELETE FROM providerKeys WHERE keyId=?").run(keyId);
     });
   }
-  validate({ providerId, keyId }: ModelSelection) {
+  validate({ providerId, keyId }: Pick<ModelSelection, "providerId" | "keyId">) {
     const provider = this.read(providerId);
     if ((provider.auth.mode === "none") !== (keyId === null))
       throw new HistoryError("invalid_request");
     if (keyId) this.key(providerId, keyId);
   }
-  resolve(selection: ModelSelection) {
-    const { providerId: id, keyId, model } = selection;
+  private settings(id: string, keyId: string | null) {
     const { baseUrl, auth, headers, generation } = this.read(id);
     const key = keyId ? this.key(id, keyId) : null;
+    return {
+      generation,
+      keyGeneration: key?.generation,
+      settings: {
+        baseUrl,
+        auth,
+        key: key
+          ? this.vault.open(key.secret, binding(id, "key", key.keyId, key.generation))
+          : null,
+        headers: headers.map((h) => ({
+          name: h.name,
+          value: this.vault.open(h.secret, binding(id, "header", h.name, h.generation)),
+        })),
+      },
+    };
+  }
+  lookup(providerId: string, keyId: string | null) {
+    return this.settings(providerId, keyId).settings;
+  }
+  resolve({ providerId: id, keyId, model }: ModelSelection) {
+    const { generation, keyGeneration, settings } = this.settings(id, keyId);
     const version = createHash("sha256")
-      .update(JSON.stringify([id, generation, keyId, key?.generation, model]))
+      .update(JSON.stringify([id, generation, keyId, keyGeneration, model]))
       .digest("hex");
-    const result = piSettings.safeParse({
-      baseUrl,
-      model,
-      auth,
-      version,
-      key: key ? this.vault.open(key.secret, binding(id, "key", key.keyId, key.generation)) : null,
-      headers: headers.map((h) => ({
-        name: h.name,
-        value: this.vault.open(h.secret, binding(id, "header", h.name, h.generation)),
-      })),
-    });
+    const result = piSettings.safeParse({ ...settings, model, version });
     if (!result.success) throw new HistoryError("invalid_request");
     return result.data;
   }
