@@ -4,7 +4,7 @@ import { promptText } from "@agent-gateway/protocol";
 import type { Coordinator } from "../coordinator";
 import type { Store } from "../store";
 import { HistoryError } from "../history";
-import { TelegramFailure } from "./api";
+import { TelegramFailure, telegramFailure } from "./api";
 import { normalize } from "./normalize";
 import { access, hasEnabledConnection, type Bot } from "./policy";
 
@@ -14,7 +14,19 @@ const packet = z.object({
   message: z.unknown().optional(),
   callback_query: z.unknown().optional(),
 });
+function backoff(attempt: number, retryAfter = 0) {
+  return Math.max(retryAfter * 1000, Math.min(60000, 1000 * 2 ** attempt) + Math.random() * 500);
+}
+type Rejection = {
+  bot: Bot;
+  generation: number;
+  manager: string;
+  signal: AbortSignal;
+  waiting: boolean;
+};
 export class Telegram {
+  private rejections = new Map<string, Rejection>();
+  private synchronized = new Map<string, number>();
   private readers = new Map<string, AbortController>();
   private closed = false;
   constructor(
@@ -22,12 +34,34 @@ export class Telegram {
     readonly sessions: Coordinator,
   ) {
     const { bots } = store;
-    bots.changed = (id) => this.refresh(id);
+    store.outbox.rejected = (b, signal) => this.rejected(b, signal);
+    bots.changed = (id, generation) => {
+      // A replacement rejected before its first successful poll must not start a lookup loop.
+      if (generation !== undefined) this.synchronized.set(id, generation);
+      else this.synchronized.delete(id);
+      this.refresh(id);
+    };
+    bots.managers.onReady = (id) => {
+      for (const pending of this.rejections.values()) {
+        if (
+          pending.waiting &&
+          pending.manager === id &&
+          bots.managers.entry(id).status === "ready"
+        ) {
+          pending.waiting = false;
+          void this.synchronize(pending);
+        }
+      }
+    };
     for (const b of bots.list()) this.refresh(b.botId);
   }
   close() {
     this.closed = true;
+    this.store.outbox.rejected = undefined;
     this.store.bots.changed = undefined;
+    this.store.bots.managers.onReady = undefined;
+    this.rejections.clear();
+    this.synchronized.clear();
     for (const [id, controller] of this.readers) {
       controller.abort();
       this.store.bots.managers.reset(id);
@@ -39,7 +73,13 @@ export class Telegram {
     const b = bots.list().find((b) => b.botId === id);
     this.readers.get(id)?.abort();
     this.readers.delete(id);
-    if (!b || this.closed) return;
+    this.rejections.delete(id);
+    if (!b || this.closed) {
+      this.synchronized.delete(id);
+      for (const [child, pending] of this.rejections)
+        if (pending.manager === id) this.refresh(child);
+      return;
+    }
     const active = hasEnabledConnection(b),
       manager = bots.managers.listening(id);
     bots.managers.reset(id);
@@ -55,6 +95,84 @@ export class Telegram {
       controller.abort();
       if (this.readers.get(id) === controller) this.readers.delete(id);
     });
+  }
+  private rejected(b: Bot, signal: AbortSignal) {
+    const { bots } = this.store,
+      id = b.botId;
+    if (signal.aborted || this.readers.get(id)?.signal !== signal) return;
+    const { managedBy } = bots.managers.entry(id);
+    const generation = bots.row(id).generation;
+    this.readers.get(id)?.abort();
+    this.store.outbox.recover(id);
+    if (!managedBy) {
+      this.failure(b, "Telegram rejected the token. Change the bot token.");
+      return;
+    }
+    const controller = new AbortController();
+    this.readers.set(id, controller);
+    const pending = {
+      bot: b,
+      generation,
+      manager: managedBy.managerBotId,
+      signal: controller.signal,
+      waiting: false,
+    };
+    this.rejections.set(id, pending);
+    if (this.synchronized.get(id) === generation) {
+      this.failure(
+        b,
+        "Telegram rejected the synchronized token. Check the manager and rotate the token.",
+      );
+      return;
+    }
+    void this.synchronize(pending);
+  }
+  private failure(b: Bot, diagnostic: string) {
+    const { bots } = this.store;
+    if (bots.managers.listening(b.botId)) bots.managers.health(b.botId, diagnostic);
+    if (hasEnabledConnection(b) || bots.discovery.waiting(b.botId))
+      bots.health(b, "error", diagnostic);
+    else bots.health(b, "idle", null);
+  }
+  private async synchronize(pending: Rejection) {
+    const { bots } = this.store,
+      { bot: b, generation, manager, signal } = pending,
+      id = b.botId;
+    const current = () =>
+      !signal.aborted &&
+      bots.managers.entry(id).managedBy?.managerBotId === manager &&
+      bots.row(id).generation === generation &&
+      bots.get(id).revision === b.revision &&
+      (hasEnabledConnection(b) || bots.managers.listening(id) || bots.discovery.waiting(id));
+    for (let attempt = 0; current(); attempt++) {
+      const parent = bots.managers.entry(manager);
+      if (parent.status !== "ready") {
+        this.failure(b, "Telegram rejected the token. Restore the manager to synchronize it.");
+        pending.waiting = true;
+        return;
+      }
+      this.failure(b, "Telegram rejected the token. Synchronizing through the manager.");
+      try {
+        await bots.synchronize(b, generation, signal);
+        return;
+      } catch (error) {
+        if (!current()) return;
+        const latest = bots.managers.entry(manager);
+        if (latest.status !== "ready") continue;
+        const failure = telegramFailure(error);
+        const transient =
+          latest.revision !== parent.revision ||
+          (failure && (failure.code === 0 || failure.code === 429 || failure.code >= 500));
+        if (!transient || attempt >= 2) {
+          this.failure(b, "Token synchronization failed. Check the manager and rotate the token.");
+          return;
+        }
+        this.failure(b, "Token synchronization delayed. Waiting to retry.");
+        await delay(backoff(attempt, failure?.retryAfter), undefined, { signal }).catch(
+          () => undefined,
+        );
+      }
+    }
   }
   private async feedback(b: Bot, signal: AbortSignal) {
     while (!signal.aborted) {
@@ -138,6 +256,7 @@ export class Telegram {
             );
           if (signal.aborted) return;
           retries = 0;
+          this.synchronized.delete(id);
           for (const raw of batch) {
             if (signal.aborted) return;
             await this.consume(bots.get(id, b.revision), raw, signal);
@@ -146,6 +265,11 @@ export class Telegram {
         }
       } catch (error) {
         if (signal.aborted) return;
+        const failure = telegramFailure(error);
+        if (failure?.code === 401) {
+          this.rejected(b, signal);
+          return;
+        }
         const code = error instanceof TelegramFailure ? error.code : 0;
         const fatal = error instanceof HistoryError && error.code !== "telegram_unavailable";
         const diagnostic = fatal
@@ -155,16 +279,11 @@ export class Telegram {
             : code === 429
               ? "Rate limited. Waiting to retry."
               : "Telegram unavailable. Check connectivity.";
-        if (manager) bots.managers.health(id, diagnostic);
-        if (active || bots.discovery.waiting(id)) bots.health(b, "error", diagnostic);
-        else bots.health(b, "idle", null);
-        if (fatal || code === 409 || code === 401) return;
-        const retry = error instanceof TelegramFailure ? error.retryAfter : 0;
-        await delay(
-          Math.max(retry * 1000, Math.min(60000, 1000 * 2 ** retries++) + Math.random() * 500),
-          undefined,
-          { signal },
-        ).catch(() => undefined);
+        this.failure(b, diagnostic);
+        if (fatal || code === 409) return;
+        await delay(backoff(retries++, failure?.retryAfter), undefined, { signal }).catch(
+          () => undefined,
+        );
       }
     }
   }

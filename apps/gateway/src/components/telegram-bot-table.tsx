@@ -49,23 +49,12 @@ function Diagnostic({ children, reason }: { children: ReactElement; reason?: str
 }
 
 function OperatingStatus({ bot, management, hidden }: BotBranch & { hidden: number }) {
-  const recovery = management?.recoveryRequired;
-  const failed = bot.status === "error" || recovery;
-  const reason = [
-    recovery && "Token recovery required. Open the bot to recover or replace its token.",
-    bot.diagnostic || (bot.status === "error" && "Polling failed."),
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const reason = bot.diagnostic || (bot.status === "error" ? "Polling failed." : null);
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <Diagnostic reason={reason}>
-        <Badge
-          variant="dot"
-          className="whitespace-nowrap"
-          tone={failed ? "danger" : pollingTones[bot.status]}
-        >
-          {failed ? "Not ready" : operatingStatus[bot.status]}
+        <Badge variant="dot" className="whitespace-nowrap" tone={pollingTones[bot.status]}>
+          {operatingStatus[bot.status]}
         </Badge>
       </Diagnostic>
       {management?.managedBy?.userChanged && (
@@ -172,11 +161,7 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
     const hidden = expanded ? 0 : hiddenAttention(node);
     const Icon = expanded ? ChevronDown : ChevronRight;
     const issue =
-      hidden > 0 ||
-      bot.status === "error" ||
-      bot.diagnostic ||
-      management?.recoveryRequired ||
-      management?.managedBy?.userChanged;
+      hidden > 0 || bot.status === "error" || bot.diagnostic || management?.managedBy?.userChanged;
     return (
       <Fragment key={bot.botId}>
         <TableRow className={rowClass}>

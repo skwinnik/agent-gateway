@@ -8,7 +8,7 @@ import { AgentIdentity } from "./agent-identity";
 import { AgentStatus, agentStatus } from "./agent-status";
 import { agentLabels } from "./telegram-labels";
 import { useManagedRegistration } from "./managed-registration";
-import { ChangedUser, ManagedCredentials } from "./managed-credentials";
+import { ChangedUser, ManagedCredentials, useRotationWarnings } from "./managed-credentials";
 import { DetailNavigation } from "./detail-navigation";
 import { agentLink, links, telegramBotLink } from "../navigation";
 import { ReadinessPanel } from "./telegram-checks";
@@ -35,15 +35,16 @@ import {
 } from "@agent-gateway/ui-kit";
 
 type BotAction =
-  | "Replace token"
+  | "Change token"
   | "Remove bot"
   | "Enable Bot Management Mode"
   | "Disable Bot Management Mode";
 type Props = { daemons?: Daemon[]; id?: string; returnAgentId?: string; agentsTab?: boolean };
 
 export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Props) {
+  const { warnings, report } = useRotationWarnings();
   const agents = useResource(client.listAgents);
-  const { data, failed, reload } = useResource(client.listBots);
+  const { data, failed, loading, reload } = useResource(client.listBots);
   const management = useResource(client.getBotManagement);
   const { reload: refreshManagement } = management;
   const accounts = management.data?.accounts ?? [];
@@ -60,6 +61,12 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
   const [pending, setPending] = useState(false),
     [error, setError] = useState("");
   const bot = data?.bots.find((b) => b.botId === id);
+  const reading = loading || management.loading;
+  const unlinked = !!bot && entry?.revision === bot.revision && entry.managedBy === null;
+  const sameBot = !!bot && bot.botId === dialog?.bot?.botId && bot.revision === dialog.bot.revision;
+  useEffect(() => {
+    if (modal === "Change token" && !pending && !reading && (!sameBot || !unlinked)) close();
+  }, [modal, pending, reading, sameBot, unlinked]);
   const previousFocus = useRef<HTMLElement | null>(null);
   function show(action: Action) {
     previousFocus.current =
@@ -104,12 +111,15 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
       if (location.hash === origin) location.hash = telegramBotLink(child);
     },
   });
-  const credentials = modal === "Add bot" || modal === "Replace token";
+  const credentials = modal === "Add bot" || modal === "Change token";
   const reviewingMode =
     modal === "Enable Bot Management Mode" || modal === "Disable Bot Management Mode";
-  const currentRevision =
-    !!entry && entry.revision === dialog?.bot?.revision && bot?.revision === entry.revision;
-  const canApply = !pending && (credentials ? !!token : currentRevision);
+  const currentRevision = sameBot && entry?.revision === bot.revision;
+  const canApply =
+    !pending &&
+    (modal === "Add bot"
+      ? !!token
+      : !reading && currentRevision && (modal !== "Change token" || (unlinked && !!token)));
   function close() {
     secret("");
     setError("");
@@ -129,7 +139,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
         if (modal === "Remove bot") {
           await client.deleteBot(bot.botId);
           next = undefined;
-        } else if (modal === "Replace token")
+        } else if (modal === "Change token")
           await client.editBot(bot.botId, { revision: bot.revision, token });
         else
           await client.setManagementMode(
@@ -164,6 +174,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
         id ? "grid min-w-0 grid-cols-1 gap-3 px-4 py-3 sm:px-5" : "grid min-w-0 grid-cols-1"
       }
     >
+      {id && warnings}
       {management.failed && !id && (
         <LoadFailure retry={refreshManagement}>
           Could not load bot management. You can still add a bot by token.
@@ -297,11 +308,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
           />
           {bot.diagnostic && <Alert tone="warning">{bot.diagnostic}</Alert>}
           {management.failed && (
-            <LoadFailure retry={refreshManagement}>
-              {agentsTab
-                ? "Could not check the bot’s management status."
-                : "Could not load bot management. You can still replace the token."}
-            </LoadFailure>
+            <LoadFailure retry={refresh}>Could not load bot management.</LoadFailure>
           )}
           {agentsTab ? (
             <>
@@ -322,14 +329,30 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
           ) : (
             <>
               <section className="grid min-w-0 gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 [&>[role=alert]]:basis-full">
                   <h2 className="flex items-center gap-2 font-medium">
                     <KeyRound size={17} className="text-primary" />
                     Bot token
                   </h2>
-                  <Button size="sm" variant="outline" onClick={() => show("Replace token")}>
-                    Replace token
-                  </Button>
+                  {unlinked && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={reading}
+                      onClick={() => show("Change token")}
+                    >
+                      Change
+                    </Button>
+                  )}
+                  <ManagedCredentials
+                    report={report}
+                    key={bot.botId}
+                    bot={bot}
+                    bots={data.bots}
+                    accounts={management.data?.accounts}
+                    reading={reading}
+                    reload={refresh}
+                  />
                 </div>
                 {entry?.managedBy && (
                   <p className="text-label wrap-anywhere text-muted-foreground">
@@ -342,7 +365,6 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
                     </a>
                   </p>
                 )}
-                <ManagedCredentials bot={bot} accounts={accounts} reload={refresh} />
               </section>
               {entry && (
                 <ManagementMode
@@ -376,7 +398,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
               <DialogDescription>
                 {modal === "Add bot"
                   ? "Verify a BotFather token. The bot stays idle until you enable a connection on an agent."
-                  : modal === "Replace token"
+                  : modal === "Change token"
                     ? "Only a verified token for the same bot can replace this credential."
                     : modal === "Enable Bot Management Mode"
                       ? "This bot can obtain and revoke managed bots’ tokens. Its agent connections stay unchanged."
@@ -430,8 +452,8 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
                   ? "Saving…"
                   : modal === "Add bot"
                     ? "Verify and add"
-                    : modal === "Replace token"
-                      ? "Verify and replace"
+                    : modal === "Change token"
+                      ? "Verify and change"
                       : "Confirm"}
               </Button>
             </DialogFooter>

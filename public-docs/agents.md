@@ -132,9 +132,11 @@ other agents. The separate **Bot Management Mode** switch on **Configure**
 controls [managed bot registration](telegram.md#create-a-managed-bot).
 
 If Telegram reports a different user for a managed bot, the gateway pauses
-all of that bot's connections. Verify the reported identity and review the
-audience before enabling each connection again. [Recovering a token](telegram.md#maintain-managed-bots)
-does not authorize the reported user or resume a paused connection.
+all of that bot's connections. For example, a bot that also manages other
+bots can [synchronize its token](telegram.md#maintain-managed-bots) and
+resume management while its Developer connection stays paused. The reported
+user gains no access. Verify the identity and review the audience and
+assignments before switching each intended connection back on and confirming.
 
 For example, give Anna private access to Developer. All her private topics
 reach Developer, each with a separate history. Give Developer **All topics**

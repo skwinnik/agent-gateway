@@ -693,7 +693,7 @@ it("replaces a managed credential on the shared reader without losing a route or
   await expect.poll(() => polls.length + siblingSignals.length).toBe(2);
   const chat = f.start();
   f.ready(chat);
-  await bots.managedToken(id, f.b.revision, revision, "rotate");
+  await bots.rotateToken(id, f.b.revision, revision);
   await expect.poll(() => polls.length).toBe(2);
   expect(polls[0].signal.aborted).toBe(true);
   expect(polls[1].offset).toBe(90);
@@ -707,4 +707,299 @@ it("replaces a managed credential on the shared reader without losing a route or
   expect(f.store.bots.token(id)).toBe("1:replaced");
   expect(f.store.bots.row(id).offset).toBe(90);
   expect(f.store.routes.allowed(chat)).toBe(true);
+});
+
+import { check } from "./readiness";
+
+async function rejectedReader(method: string, enabled = true) {
+  const f = await setup();
+  const { bots } = f.store,
+    id = f.b.botId;
+  const manager = (await bots.create("2:manager")).botId;
+  bots.db.prepare("INSERT INTO telegramManagedBots VALUES(?,?,'10',0)").run(id, manager);
+  if (enabled) bots.db.prepare("INSERT INTO telegramManagers VALUES(?,1,NULL)").run(manager);
+  const attempts: number[] = [];
+  const polls: { offset: number; signal: AbortSignal }[] = [];
+  const reject = (error_code = 401, retry_after = 0) =>
+    Response.json({ ok: false, error_code, parameters: { retry_after } });
+  const ok = (result: unknown) => Response.json({ ok: true, result });
+  const lookup = vi.fn<() => Promise<Response>>(async () => ok("1:current"));
+  f.fake.mockClear();
+  f.fake.mockImplementation(async (url, init) => {
+    const path = url as string,
+      account = path.includes("bot2:") ? 2 : path.includes("bot3:") ? 3 : 1;
+    const name = path.split("/").at(-1);
+    if (name === "getManagedBotToken") {
+      attempts.push(Date.now());
+      return lookup();
+    }
+    if (path.includes("bot1:token/") && name === method) return reject();
+    if (name === "getUpdates") {
+      if (account === 1)
+        polls.push({ signal: init!.signal!, offset: JSON.parse(init!.body as string).offset });
+      return new Promise((_, reject) =>
+        init!.signal!.addEventListener("abort", () => reject(Error("closed"))),
+      );
+    }
+    return ok({
+      id: account,
+      is_bot: true,
+      username: "test_bot",
+      can_manage_bots: true,
+      url: "",
+      message_id: 1,
+    });
+  });
+  const start = () => {
+    const reader = new Telegram(f.store, f.sessions);
+    onTestFinished(() => reader.close());
+    return reader;
+  };
+  return { f, bots, id, manager, start, attempts, polls, lookup, reject, ok };
+}
+
+it.each(["getMe", "getWebhookInfo", "getUpdates"])(
+  "synchronizes one shared reader on a stored-token 401 at %s",
+  async (method) => {
+    const { f, bots, id, start, attempts, polls } = await rejectedReader(method);
+    const chat = f.start();
+    f.ready(chat);
+    const before = bots.row(id);
+    bots.db.prepare("INSERT INTO telegramReceipts VALUES(?,89,NULL)").run(id);
+    bots.db.prepare("UPDATE telegramBots SET offset=90 WHERE botId=?").run(id);
+    start();
+    await expect.poll(() => polls.length).toBe(1);
+    expect(attempts).toHaveLength(1);
+    expect(polls[0].offset).toBe(90);
+    expect(polls[0].signal.aborted).toBe(false);
+    expect(bots.db.prepare("SELECT updateId FROM telegramReceipts").all()).toEqual([
+      { updateId: 89 },
+    ]);
+    expect(bots.row(id)).toMatchObject({
+      activations: before.activations,
+      generation: 2,
+      offset: 90,
+    });
+    expect(bots.get(id)).toMatchObject({
+      status: "polling",
+      diagnostic: null,
+      connections: f.b.connections,
+      revision: f.b.revision + 1,
+    });
+    expect(f.store.routes.allowed(chat)).toBe(true);
+    expect(f.store.history.conversation(chat).messages[0].text).toBe("hello");
+    expect(
+      f.fake.mock.calls.some(([url]) => (url as string).endsWith("replaceManagedBotToken")),
+    ).toBe(false);
+  },
+);
+
+it.each(["ready", "shutdown", "unlink", "pause"])(
+  "waits for the immediate manager and rechecks demand on %s",
+  async (outcome) => {
+    const { f, bots, id, manager, start, attempts, polls } = await rejectedReader("getMe", false);
+    const reader = start();
+    await expect.poll(() => bots.get(id).diagnostic).toContain("Restore the manager");
+    expect(attempts).toEqual([]);
+    if (outcome === "shutdown") reader.close();
+    if (outcome === "pause") f.update(f.settings, f.agent.agentId, id, false);
+    if (outcome === "unlink") {
+      bots.remove(manager);
+      await expect.poll(() => bots.get(id).diagnostic).toContain("Change the bot token");
+    } else {
+      await bots.managers.mode(manager, 1, true);
+      if (outcome !== "shutdown")
+        await expect.poll(() => bots.managers.entry(manager).status).toBe("ready");
+    }
+    if (outcome === "ready") await expect.poll(() => polls.length).toBe(1);
+    expect(attempts).toHaveLength(outcome === "ready" ? 1 : 0);
+  },
+);
+
+it("honors the manager's retry delay on transient lookup failure", async () => {
+  const { start, attempts, lookup, reject, polls } = await rejectedReader("getMe");
+  lookup.mockResolvedValueOnce(reject(429, 2));
+  start();
+  await expect.poll(() => polls.length, { timeout: 4000 }).toBe(1);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1] - attempts[0]).toBeGreaterThanOrEqual(1950);
+});
+
+it.each(["same", "candidate", "shutdown", "replacement"])(
+  "bounds lookups after %s rejection or cancellation",
+  async (cause) => {
+    const { f, id, bots, start, attempts, lookup, ok, reject } = await rejectedReader("getMe");
+    const transport = f.fake.getMockImplementation()!;
+    let release!: (response: Response) => void;
+    if (cause === "shutdown")
+      lookup.mockReturnValueOnce(
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      );
+    if (cause === "same") lookup.mockResolvedValueOnce(ok("1:token"));
+    f.fake.mockImplementation(async (url, init) => {
+      if ((url as string).includes("1:current/" + (cause === "candidate" ? "getMe" : "getUpdates")))
+        return reject();
+      return transport(url, init);
+    });
+    const reader = start();
+    if (cause === "shutdown") {
+      await expect.poll(() => attempts.length).toBe(1);
+      reader.close();
+      release(ok("1:current"));
+    } else await expect.poll(() => bots.get(id).diagnostic).toContain("rotate the token");
+    await delay(100);
+    expect(attempts).toHaveLength(1);
+    expect(bots.row(id).generation).toBe(cause === "replacement" ? 2 : 1);
+  },
+);
+
+it("keeps a changed user paused during management-only synchronization and ignores passive checks and events", async () => {
+  const { bots, f, id, manager, start, attempts } = await rejectedReader("getMe");
+  bots.reportUser(id, manager, "77");
+  start();
+  await expect.poll(() => bots.managers.entry(manager).status).toBe("ready");
+  await check(bots, id);
+  bots.requests.observe(bots.get(manager), managed(1, 1, 77).managed_bot);
+  expect(attempts).toHaveLength(0);
+  expect(bots.get(id).status).toBe("idle");
+  bots.db.prepare("INSERT INTO telegramManagers VALUES(?,1,NULL)").run(id);
+  bots.changed?.(id);
+  await expect.poll(() => bots.managers.entry(id).status).toBe("ready");
+  expect(attempts).toHaveLength(1);
+  expect(bots.get(id).status).toBe("idle");
+  expect(f.pair().enabled).toBe(false);
+  expect(bots.managers.entry(id).managedBy?.userChanged).toBe(true);
+});
+
+it.each([400, 404, 409, 429, 0])(
+  "does not fetch a token after a non-401 failure (%s)",
+  async (code) => {
+    const { f, bots, id, start, attempts, reject } = await rejectedReader("getMe");
+    const transport = f.fake.getMockImplementation()!;
+    f.fake.mockImplementation(async (url, init) => {
+      if ((url as string).includes("1:token/getMe")) {
+        if (!code) throw Error(url as string);
+        return reject(code);
+      }
+      return transport(url, init);
+    });
+    start();
+    await expect.poll(() => bots.get(id).status).toBe("error");
+    expect(attempts).toEqual([]);
+    expect(bots.token(id)).toBe("1:token");
+  },
+);
+
+it("discards a lookup when discovery is the only demand and its code is cancelled", async () => {
+  const { f, bots, id, start, manager, attempts, lookup, ok } = await rejectedReader("getMe");
+  const { revision } = f.update(f.settings, f.agent.agentId, id, false);
+  start();
+  await expect.poll(() => bots.managers.entry(manager).status).toBe("ready");
+  let release!: (response: Response) => void;
+  lookup.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  const discovery = bots.discovery.startDirectory(id, { kind: "user", revision });
+  await expect.poll(() => attempts.length).toBe(1);
+  bots.discovery.cancelDirectory(id, discovery.id);
+  release(ok("1:current"));
+  await delay(50);
+  expect(bots.get(id)).toMatchObject({ revision, status: "idle" });
+  expect(bots.token(id)).toBe("1:token");
+});
+
+it.each(["sendMessage", "setMessageReaction"])(
+  "coalesces a rejected %s with a racing long poll",
+  async (method) => {
+    const { f, bots, id, start, attempts, polls, reject } = await rejectedReader(method);
+    const sibling = bots.insert("3:sibling", { ...f.b.identity, id: "3" });
+    f.connectAgent(f.agent.agentId, sibling.botId);
+    f.update(f.settings, f.agent.agentId, sibling.botId, true);
+    const chat = f.start();
+    f.ready(chat);
+    if (method === "sendMessage") f.progress(chat, { kind: "stopped", reason: "end_turn" });
+    const transport = f.fake.getMockImplementation()!;
+    let finishPoll!: (response: Response) => void;
+    const poll = new Promise<Response>((resolve) => {
+      finishPoll = resolve;
+    });
+    let siblingSignal: AbortSignal | undefined;
+    f.fake.mockImplementation(async (url, init) => {
+      const path = url as string;
+      if (path.endsWith("1:token/getUpdates")) return poll;
+      if (path.endsWith("3:sibling/getUpdates")) siblingSignal = init!.signal!;
+      if (path.endsWith("1:token/" + method)) {
+        const response = reject();
+        setTimeout(() => finishPoll(reject()), 0);
+        return response;
+      }
+      return transport(url, init);
+    });
+    start();
+    await expect.poll(() => polls.length).toBe(1);
+    expect(attempts).toHaveLength(1);
+    expect(bots.token(id)).toBe("1:current");
+    expect(bots.get(sibling.botId).status).toBe("polling");
+    expect(siblingSignal?.aborted).toBe(false);
+    expect(
+      f.fake.mock.calls.filter(([url]) => (url as string).endsWith("/" + method)),
+    ).toHaveLength(1);
+    expect(f.send.mock.calls.filter(([cmd]) => cmd.method === "sessions.start")).toHaveLength(1);
+    if (method === "sendMessage")
+      expect(f.store.routes.audit(chat).deliveries[0].state).toBe("failed");
+  },
+);
+
+it("does not repeat a committed decision when a reaction and poll both lose authorization", async () => {
+  const { f, bots, id, start, attempts, polls } = await rejectedReader("setMessageReaction");
+  const chat = f.start();
+  f.ready(chat);
+  const permissionId = crypto.randomUUID();
+  f.progress(chat, {
+    kind: "permission",
+    permission: {
+      permissionId,
+      expiresAt: Date.now() + 60000,
+      tool: { toolCallId: "tool", title: "Test" },
+      options: [{ optionId: "no", kind: "reject_once", name: "No" }],
+    },
+  });
+  const turn = f.store.routes.active(chat)!;
+  f.sessions.decide(chat, turn.turnId, permissionId, "no", "10");
+  const transport = f.fake.getMockImplementation()!;
+  f.fake.mockImplementation(async (url, init) =>
+    (url as string).endsWith("1:token/getUpdates")
+      ? Response.json({ ok: false, error_code: 401 })
+      : transport(url, init),
+  );
+  start();
+  await expect.poll(() => polls.length).toBe(1);
+  expect(attempts).toHaveLength(1);
+  expect(bots.token(id)).toBe("1:current");
+  expect(f.store.reviews.get(permissionId)?.choice).toBe("no");
+  expect(f.send.mock.calls.filter(([cmd]) => cmd.method === "sessions.decide")).toHaveLength(1);
+  expect(
+    f.fake.mock.calls.filter(([url]) => (url as string).endsWith("/setMessageReaction")),
+  ).toHaveLength(1);
+});
+
+it("discards a late lookup and replaces stale manager guidance on unlink", async () => {
+  const { bots, id, manager, start, attempts, lookup, ok } = await rejectedReader("getMe");
+  let release!: (response: Response) => void;
+  lookup.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  start();
+  await expect.poll(() => attempts.length).toBe(1);
+  bots.remove(manager);
+  release(ok("1:current"));
+  await expect.poll(() => bots.get(id).diagnostic).toContain("Change the bot token");
+  expect(bots.token(id)).toBe("1:token");
+  expect(bots.managers.entry(id).managedBy).toBeNull();
 });

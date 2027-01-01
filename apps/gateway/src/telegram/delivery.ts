@@ -33,6 +33,11 @@ export type Delivery = {
   messageId: string | null;
 };
 export class Outbox {
+  rejected?: (b: Bot, signal: AbortSignal) => void;
+  rejectCredential(b: Bot, signal: AbortSignal, error: unknown) {
+    if (!signal.aborted && error instanceof TelegramFailure && error.code === 401)
+      this.rejected?.(b, signal);
+  }
   constructor(readonly routes: Routes) {
     routes.revalidateDelivery = (b) => {
       for (const d of this.db
@@ -187,6 +192,9 @@ export class Outbox {
     const m = this.routes.input(requestId)!;
     const emoji =
       pending.disposition === "started" ? "👀" : pending.disposition === "queued" ? "✍️" : "⚡";
+    // Record the attempt before dispatch. A concurrent reader restart must not replay it.
+    const reaction = this.db.prepare("UPDATE telegramInputs SET reaction=? WHERE requestId=?");
+    reaction.run(pending.disposition, requestId);
     if (this.routes.allowed(id, requestId)) {
       try {
         await bots.api.call(
@@ -201,15 +209,15 @@ export class Outbox {
         );
       } catch (error) {
         if (signal.aborted) return 0;
-        if (error instanceof TelegramFailure && error.code === 429)
+        if (error instanceof TelegramFailure && error.code === 429) {
+          reaction.run(null, requestId);
           return Math.max(1000, error.retryAfter * 1000);
-        bots.health(b, "polling", "Reactions unavailable. Use /status and /queue.");
+        }
+        this.rejectCredential(b, signal, error);
+        if (!signal.aborted)
+          bots.health(b, "polling", "Reactions unavailable. Use /status and /queue.");
       }
     }
-    if (!signal.aborted)
-      this.db
-        .prepare("UPDATE telegramInputs SET reaction=? WHERE requestId=?")
-        .run(pending.disposition, requestId);
     return 0;
   }
   reviewAllowed?: (b: Bot, d: Delivery, signal: AbortSignal) => Promise<boolean>;
@@ -256,6 +264,11 @@ export class Outbox {
         this.record(d, "sent", undefined, String(sent.message_id));
       } catch (e) {
         if (signal.aborted) return;
+        if (e instanceof TelegramFailure && e.code === 401) {
+          this.record(d, "failed", "Telegram rejected the bot token. Check bot status.");
+          this.rejectCredential(b, signal, e);
+          return;
+        }
         if (e instanceof TelegramFailure && e.code === 429) {
           if (!this.valid(bots.get(b.botId), d)) {
             this.record(d, "suppressed");
