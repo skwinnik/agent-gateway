@@ -1,8 +1,7 @@
 # Run and review chats
 
 Open [Chats](http://127.0.0.1:8080/#/chats) to work with a [gateway agent](agents.md).
-**Sending a message runs the configured program on the host.** It can change
-files with the daemon account's permissions and incur provider charges.
+**Sending a message can incur provider charges.** Built-in Pi has no file editing tools. External programs, including an external runtime named `pi`, can change files with the daemon account’s permissions.
 Anyone with management access can read messages, paths and tool requests
 and make decisions. Keep secrets out of the conversation.
 
@@ -14,7 +13,7 @@ and make decisions. Keep secrets out of the conversation.
    has separate history and agent context, even for the same agent.
 3. Check **Web**, the original host, runtime and workspace above the messages.
    After an upgrade, earlier **Demo** replies stay labeled. The next send is
-   live. The agent receives only the new message.
+   live. The agent receives the new message and any original chat instructions.
 4. Type a message. Use Shift+Enter for a line break and Enter or **Send message**
    to submit. Watch the reply and tool activity.
 
@@ -56,16 +55,14 @@ the thread before sending again.
 
 - **Host offline** — reconnect the daemon. If the host lacks live support,
   upgrade the daemon. No message is queued while the host is unavailable.
-- **Provider authentication required** — [configure access on the host](runtimes.md#prepare-a-runtime-for-live-chats).
+- **Provider authentication required** — check the runtime recorded in **Chat details**. For `builtin:pi`, check the selected key, authorization scheme and proxy headers in [Providers](providers.md). For external programs, [configure access in the daemon account](runtimes.md#prepare-a-runtime-for-live-chats).
   A passed runtime check alone cannot establish provider access.
 - **Reconnecting** — allow up to a minute for the original daemon to restore
   progress. For **Outcome unknown**, check the workspace and provider records.
   The agent might have acted even if the reply is incomplete.
-- **Start with fresh context?** — the program cannot restore its previous
-  session. The pending message is still unsent. Choose **Start fresh and send**
-  to send only that message. The chat marks where the new context begins.
-  Older messages stay visible here. They are never forwarded or summarized.
-  Choose **Cancel** or let the choice expire to leave the message unsent.
+- **Fresh context** — if the program cannot restore its session, review the pending message and this question. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Choose **Start fresh and send** once, or choose **Cancel** or let the choice expire to leave the message unsent. Older messages stay visible in Chats.
+
+After a successful recovery the program continues the existing session. To use the agent’s current instructions instead, start a new conversation.
 
 See [live API operations](management-api.md#run-a-live-turn) to observe the
 same chat from another client.
@@ -120,6 +117,6 @@ history even if the conversation is active in its own channel.
 
 Choose **Read-only** in Chats and open the Telegram thread. Check the bot and route status. Open **Chat details** to inspect the chat ID, topic, senders, queued and steered messages, delivery results and decision sources. Active routes allow Stop, queue removal and manual resume. Retired routes keep their transcript. Send new requests from Telegram.
 
-Check the author and pending request. Review the full operation before choosing an offered permission. Persistent grants and refusals may affect later requests. If context is lost, continue only if sending the pending message alone is safe. Decline or stop to avoid starting a new session.
+Check the author and pending request. Review the full operation before choosing an offered permission. Persistent grants and refusals may affect later requests. If context is lost, continue only if the pending message is safe to send with the chat’s original instructions. Decline or stop to avoid starting a new session.
 
 Telegram and management share one choice. The first valid answer wins. Stop and expiry invalidate outstanding choices. **Nobody** and an empty reviewer list leave dashboard and API review available. Refresh if another reviewer answered first.

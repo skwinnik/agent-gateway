@@ -6,7 +6,7 @@ export const reviewRequest = "Review the changes to the deployment script and ch
 export type ChatSource = "web" | "telegram";
 
 export function chatFixture(
-  state: "stopped" | "running" | "awaiting_permission" | "failed",
+  state: "stopped" | "running" | "awaiting_context" | "awaiting_permission" | "failed",
   source: ChatSource = "web",
 ): Snapshot {
   const { host, agent } = agentFixtures();
@@ -21,7 +21,7 @@ export function chatFixture(
       createdAt,
     },
   ];
-  if (state !== "failed") {
+  if (state !== "failed" && state !== "awaiting_context") {
     const reply = {
       stopped:
         "All 12 tests passed. The script now checks the target before publishing.\n\n- Added a dry run\n- Removed the duplicate upload",
@@ -70,9 +70,9 @@ export function chatFixture(
         : [],
     tools: [],
     freshContext: false,
-    choiceBy: null,
+    choiceBy: state === "awaiting_context" ? Date.now() + 300000 : null,
     reconnecting: false,
-    promptAuthorized: state !== "failed",
+    promptAuthorized: state !== "failed" && state !== "awaiting_context",
   };
   return {
     conversationId,
@@ -132,15 +132,18 @@ export function telegramAuditFixture({ conversation, turns: [turn] }: Snapshot):
         text: reviewRequest,
       },
     ],
-    deliveries: [
-      {
-        kind: "answer",
-        requestId: turn.requestId,
-        state: "sent",
-        messageId: "42",
-        diagnostic: null,
-      },
-    ],
+    deliveries:
+      turn.state === "awaiting_context"
+        ? []
+        : [
+            {
+              kind: "answer",
+              requestId: turn.requestId,
+              state: "sent",
+              messageId: "42",
+              diagnostic: null,
+            },
+          ],
     decisions: [],
   };
 }

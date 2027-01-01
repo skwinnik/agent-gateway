@@ -3,6 +3,8 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { z } from "zod";
 import {
   runtimeId,
+  piId,
+  type InstructionModes,
   RuntimeError,
   type Definition,
   launchDefinition,
@@ -11,6 +13,7 @@ import {
   revision,
 } from "@agent-gateway/protocol";
 import { assertPrivate, lock, writePrivate, privatePath, type Host } from "../local";
+import { piCheckKey, workspaceRoot } from "./builtin";
 
 const file = z.strictObject({ runtimes: z.record(runtimeId, launchDefinition) });
 export function fingerprint(value: string) {
@@ -86,6 +89,14 @@ export function listRuntimes(host: Host, runtimes: Runtimes) {
     lastCheck: checks[checkKey(runtimeId, definition)],
   }));
 }
+export function builtInPi(host: Host) {
+  return {
+    runtimeId: piId,
+    builtin: true,
+    workspaceRoot: workspaceRoot(host),
+    lastCheck: readChecks(host)[piCheckKey()],
+  } as const;
+}
 
 // Called while holding runtimes.lock. Drop results for removed or edited definitions.
 function saveChecks(host: Host, runtimes: Runtimes, id: string, result?: LastCheck) {
@@ -93,6 +104,9 @@ function saveChecks(host: Host, runtimes: Runtimes, id: string, result?: LastChe
     privatePath(host, host.runtimeChecks);
     const previous = readChecks(host);
     const next: Record<string, LastCheck> = {};
+    const piKey = piCheckKey();
+    const piResult = id === piId ? result : previous[piKey];
+    if (piResult) next[piKey] = piResult;
     for (const [key, definition] of Object.entries(runtimes)) {
       const hash = checkKey(key, definition);
       const value = key === id ? result : previous[hash];
@@ -109,6 +123,7 @@ export function reviewed(
   { runtimeId, revision }: Mutation,
   create: boolean,
 ) {
+  if (runtimeId === piId) throw new RuntimeError("runtime_read_only");
   if (current.revision !== revision) throw new RuntimeError("stale_revision");
   if (Object.hasOwn(current.runtimes, runtimeId) === create)
     throw new RuntimeError(create ? "duplicate_id" : "runtime_not_found");
@@ -123,14 +138,23 @@ export function recordCheck(host: Host, change: Mutation, result: LastCheck) {
     throw new RuntimeError("busy");
   }
   try {
-    const runtimes = reviewed(readRuntimes(host), change, false);
+    const current = readRuntimes(host);
+    if (current.revision !== change.revision) throw new RuntimeError("stale_revision");
+    const runtimes =
+      change.runtimeId === piId ? current.runtimes : reviewed(current, change, false);
     saveChecks(host, runtimes, change.runtimeId, result);
   } finally {
     release();
   }
 }
 
-export function commit(host: Host, change: Mutation, definition?: Definition, create = false) {
+export function commit(
+  host: Host,
+  change: Mutation,
+  definition?: Definition,
+  create = false,
+  instructionModes?: InstructionModes,
+) {
   let release;
   try {
     release = lock(host, "runtimes");
@@ -145,7 +169,7 @@ export function commit(host: Host, change: Mutation, definition?: Definition, cr
       host,
       stored.runtimes,
       change.runtimeId,
-      definition ? { status: "passed" } : undefined,
+      definition ? { status: "passed", instructionModes } : undefined,
     );
     return { runtimeId: change.runtimeId, revision: fingerprint(data) };
   } catch (error) {

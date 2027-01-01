@@ -46,3 +46,9 @@ export const MobileDrawer = {
   }),
   globals: { viewport: { value: "mobile", isRotated: false } },
 };
+
+import { catalog } from "./catalog/providers";
+export const Providers = page({
+  route: "#/providers",
+  data: () => ({ ...data(), responses: catalog() }),
+});

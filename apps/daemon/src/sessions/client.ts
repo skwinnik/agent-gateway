@@ -7,7 +7,6 @@ import {
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
 import {
-  type Definition,
   type ExecutionError,
   executionError,
   RuntimeError,
@@ -15,7 +14,9 @@ import {
 } from "@agent-gateway/protocol";
 import { version } from "../../package.json";
 import type { Host } from "../local";
-import { launch, LiveError } from "../runtimes/process";
+import { launch, LiveError, type Bootstrap } from "../runtimes/process";
+import type { Launch } from "../runtimes/builtin";
+import { supportedInstructions } from "../runtimes/check";
 
 export function failure(error: unknown): ExecutionError {
   if (error instanceof LiveError) return error.code;
@@ -40,8 +41,8 @@ export function steeringSupport(result: {
     (info?.name === "@agentclientprotocol/claude-agent-acp" && info.version === "0.120.1")
   );
 }
-export function client(host: Host, definition: Definition, cwd: string) {
-  const { child, close } = launch(host, definition, cwd);
+export function client(host: Host, definition: Launch, cwd: string, bootstrap?: Bootstrap) {
+  const { child, close } = launch(host, definition, cwd, bootstrap);
   let fault: LiveError | undefined;
   const app = new ClientApp();
   let handlers:
@@ -130,6 +131,8 @@ export function client(host: Host, definition: Definition, cwd: string) {
   void connection.closed.then(close);
   return {
     connection,
+    pid: child.pid,
+    entry: child.spawnargs.at(-1),
     fail,
     close() {
       connection.close();
@@ -161,6 +164,7 @@ export function client(host: Host, definition: Definition, cwd: string) {
       if (result.protocolVersion !== 1) throw new LiveError("incompatible_version");
       return {
         capabilities: result.agentCapabilities ?? {},
+        instructionModes: supportedInstructions(result.agentCapabilities?.sessionCapabilities),
         agentInfo: result.agentInfo,
         steering: result._meta?.steering,
         compatible: steeringSupport(result),

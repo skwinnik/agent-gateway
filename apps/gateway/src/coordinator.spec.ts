@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
+import { createServer as modelServer } from "node:http";
+import { workspaceRoot } from "../../daemon/src/runtimes/builtin";
 import { createServer } from "node:https";
 import { join } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync, statSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { expect, test, onTestFinished, vi } from "vite-plus/test";
 import { runDaemon } from "../../daemon/src/daemon-loop";
@@ -133,6 +135,7 @@ async function pair() {
   await online();
   return {
     id,
+    host,
     agent,
     events,
     get store() {
@@ -380,3 +383,246 @@ test.each(["lost", "replace", "complete", "legacy"])(
     );
   },
 );
+
+test("assistant admission fences older peers and credentials never enter replay or turn views", () => {
+  const db = new Store(":memory:");
+  const { daemonId, token } = db.create("Host");
+  const identity = { ...db.authenticate(db.redeem(token)), instanceId: crypto.randomUUID() };
+  const send = vi.fn<SessionPeer["send"]>(() => true);
+  const peer = { identity, send, assistants: false, steering: true };
+  const sessions = new Coordinator(db, () => true);
+  onTestFinished(() => {
+    sessions.close();
+    db.close();
+  });
+  sessions.connected(peer);
+  const { providerId } = db.providers.create({
+    name: "Test",
+    baseUrl: "https://example.test",
+    auth: { mode: "bearer" },
+  });
+  const { keyId } = db.providers.createKey(providerId, { name: "Work", secret: "key-sentinel" });
+  const modelSelection = { providerId, keyId, model: "test" };
+  const instructions = { mode: "append" as const, text: "chat-snapshot" };
+  const agent = db.history.createAgent(
+    { daemonId, runtimeId: "builtin:pi", modelSelection, name: "Pi", instructions },
+    "/private",
+  );
+  const id = db.history.createConversation(agent.agentId).conversationId;
+  const requestId = crypto.randomUUID();
+  const submit = () => sessions.submit(id, requestId, "Hello");
+  expect(submit).toThrow(expect.objectContaining({ code: "unsupported_daemon" }));
+  expect(() => sessions.enqueue(id, { requestId, text: "Hello" })).toThrow();
+  expect(db.history.conversation(id).messages).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  peer.assistants = true;
+  const resolve = vi.spyOn(db.providers, "resolve").mockImplementationOnce(() => {
+    throw Error("missing provider key");
+  });
+  expect(submit).toThrow("missing provider key");
+  expect(db.history.conversation(id).messages).toEqual([]);
+  resolve.mockRestore();
+  db.history.editAgent(agent, { instructions: null });
+  const { turn } = submit();
+  expect(submit().created).toBe(false);
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toMatchObject({
+    method: "sessions.start",
+    params: { instructions, pi: { key: "key-sentinel" } },
+  });
+  const row = db.turns.row(turn.turnId)!;
+  expect(JSON.stringify([row, db.turns.start(row), db.history.conversation(id)])).not.toMatch(
+    /sentinel|chat-snapshot/,
+  );
+  sessions.disconnected(peer);
+  sessions.connected(peer);
+  expect(send.mock.calls[1][0].method).toBe("sessions.reconcile");
+  expect(JSON.stringify(send.mock.calls.slice(1))).not.toMatch(/sentinel|chat-snapshot/);
+  sessions.disconnected(peer);
+  sessions.connected({ ...peer, identity: { ...identity, instanceId: crypto.randomUUID() } });
+  expect(db.turns.row(turn.turnId)?.finishedAt).toBeTruthy();
+  expect(send).toHaveBeenCalledTimes(2);
+});
+test("rejects oversized encoded assistant frames without saving the Web message", () => {
+  const db = new Store(":memory:");
+  const { daemonId, token } = db.create("Host");
+  const identity = { ...db.authenticate(db.redeem(token)), instanceId: crypto.randomUUID() };
+  const sessions = new Coordinator(db, () => true);
+  onTestFinished(() => {
+    sessions.close();
+    db.close();
+  });
+  sessions.connected({ identity, assistants: true, send: () => true });
+  const { providerId } = db.providers.create({
+    name: "Test",
+    baseUrl: "https://example.test",
+    auth: { mode: "none" },
+    headers: Array.from({ length: 6 }, (_, i) => ({ name: "X-" + i, value: "a".repeat(4096) })),
+  });
+  const text = "x" + "\u0001".repeat(16383);
+  const agent = db.history.createAgent(
+    {
+      daemonId,
+      runtimeId: "builtin:pi",
+      modelSelection: { providerId, keyId: null, model: "test" },
+      name: "Pi",
+      instructions: { mode: "append", text },
+    },
+    "/" + "界".repeat(16000),
+  );
+  const id = db.history.createConversation(agent.agentId).conversationId;
+  expect(() => sessions.submit(id, crypto.randomUUID(), text)).toThrow(
+    expect.objectContaining({ code: "invalid_request" }),
+  );
+  expect(db.history.conversation(id).messages).toEqual([]);
+});
+
+test("real WSS isolates two Pi keys and an external agent through eviction, rotation, fresh setup and stop", async () => {
+  const p = await pair(),
+    { history, providers, turns } = p.store;
+  const requests: {
+    auth?: string;
+    proxy?: string | string[];
+    model: string;
+    messages: { role: string; content: string }[];
+  }[] = [];
+  const server = modelServer(async (req, res) => {
+    let raw = "";
+    for await (const part of req) raw += part;
+    const { model, messages } = JSON.parse(raw);
+    requests.push({
+      auth: req.headers.authorization,
+      proxy: req.headers["x-proxy"],
+      model,
+      messages,
+    });
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const chunk = (content: string, reason: string | null) =>
+      "data: " +
+      JSON.stringify({
+        id: "test",
+        object: "chat.completion.chunk",
+        model,
+        choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: reason }],
+      }) +
+      "\n\n";
+    res.write(chunk("Hello", null));
+    if (messages.at(-1).content === "hold") return;
+    res.end(chunk(" there", "stop") + "data: [DONE]\n\n");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const baseUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/v1";
+  const { providerId } = providers.create({
+    name: "Test",
+    baseUrl,
+    auth: { mode: "bearer" },
+    headers: [{ name: "X-Proxy", value: "proxy-sentinel" }],
+  });
+  const make = (name: string) => {
+    const { keyId } = providers.createKey(providerId, { name, secret: name + "-sentinel" });
+    const agent = history.createAgent(
+      {
+        daemonId: p.agent.daemonId,
+        name,
+        runtimeId: "builtin:pi",
+        modelSelection: { providerId, keyId, model: "original" },
+        instructions: { mode: "replace", text: "Policy " + name },
+      },
+      workspaceRoot(p.host),
+    );
+    return { agent, keyId, id: history.createConversation(agent.agentId).conversationId };
+  };
+  const a = make("A"),
+    b = make("B");
+  const send = (id: string, text: string) =>
+    p.sessions.submit(id, crypto.randomUUID(), text).turn.turnId;
+  const wait = async (id: string, state = "stopped") =>
+    expect.poll(() => turns.list(id).at(-1)?.state, { timeout: 10000 }).toBe(state);
+  const run = async (id: string, text: string) => {
+    send(id, text);
+    await wait(id);
+  };
+  await run(a.id, "one");
+  await run(b.id, "two");
+  expect(requests.map((r) => [r.auth, r.messages[0].content])).toEqual([
+    ["Bearer A-sentinel", "Policy A"],
+    ["Bearer B-sentinel", "Policy B"],
+  ]);
+  for (let i = 0; i < 4; i++)
+    await run(history.createConversation(p.agent.agentId).conversationId, "external");
+  expect(JSON.stringify(p.trace())).not.toMatch(/sentinel|Policy/);
+  await run(a.id, "after eviction");
+  expect(JSON.stringify(requests.at(-1)?.messages)).toContain("one");
+  providers.editKey(providerId, a.keyId, { secret: "updated-sentinel" });
+  await run(a.id, "rotate");
+  expect(requests.at(-1)).toMatchObject({
+    auth: "Bearer updated-sentinel",
+    proxy: "proxy-sentinel",
+  });
+  providers.edit(providerId, { headers: [{ name: "X-Proxy", value: "next-sentinel" }] });
+  history.editAgent(a.agent, {
+    modelSelection: { providerId, keyId: a.keyId, model: "different" },
+    instructions: null,
+  });
+  await run(a.id, "refresh");
+  expect(requests.at(-1)).toMatchObject({ model: "different", proxy: "next-sentinel" });
+  expect(requests.at(-1)?.messages[0].content).toBe("Policy A");
+  const key = join(p.host.home, "providers.key");
+  renameSync(key, key + ".save");
+  expect(() => send(a.id, "blocked")).toThrow("providers.key");
+  renameSync(key + ".save", key);
+  expect(requests).toHaveLength(5);
+  unlinkSync(join(p.host.dir, "binding-builtin:pi.json"));
+  const pending = send(a.id, "fresh");
+  await wait(a.id, "awaiting_context");
+  providers.editKey(providerId, a.keyId, { secret: "confirmed-sentinel" });
+  p.sessions.confirm(a.id, pending);
+  await wait(a.id);
+  expect(requests.at(-1)?.auth).toBe("Bearer confirmed-sentinel");
+  expect(requests.at(-1)?.messages.map((m) => m.content)).toEqual(["Policy A", "fresh"]);
+  const stop = send(a.id, "hold");
+  await expect.poll(() => requests.length).toBe(7);
+  turns.cancel(a.id, stop);
+  await wait(a.id);
+  expect(turns.list(a.id).at(-1)?.stopReason).toBe("cancelled");
+  expect(JSON.stringify(history.conversation(a.id))).not.toMatch(/Policy|sentinel|blocked/);
+  for (const name of readdirSync(p.host.dir, { recursive: true, encoding: "utf8" })) {
+    const file = join(p.host.dir, name);
+    if (statSync(file).isFile()) expect(readFileSync(file, "utf8")).not.toContain("sentinel");
+  }
+}, 35000);
+
+test("external context blocks stay private across interrupted delivery, reuse and confirmed replacement", async () => {
+  const p = await pair(),
+    h = p.store.history;
+  const a = h.editAgent(p.agent, { instructions: { mode: "append", text: "private-context" } });
+  const id = h.createConversation(a.agentId).conversationId;
+  h.editAgent(a, { instructions: null });
+  const send = (text: string) => p.sessions.submit(id, crypto.randomUUID(), text).turn.turnId;
+  const state = () => p.store.turns.list(id).at(-1)?.state;
+  send("first");
+  await expect.poll(state).toBe("stopped");
+  send("exit");
+  await expect.poll(state).toBe("outcome_unknown");
+  const next = send("pending");
+  await expect.poll(state).toBe("awaiting_context");
+  p.sessions.confirm(id, next);
+  await expect.poll(state).toBe("stopped");
+  const prompts = p
+    .trace()
+    .filter((r) => r.method === "session/prompt")
+    .map((r) => r.params.prompt.map((b: { text: string }) => b.text));
+  expect(prompts).toEqual([["private-context", "first"], ["exit"], ["private-context", "pending"]]);
+  expect(JSON.stringify([h.conversations(), h.conversation(id)])).not.toContain("private-context");
+  expect(
+    h
+      .conversation(id)
+      .messages.filter((m) => m.role === "user")
+      .map((m) => m.text),
+  ).toEqual(["first", "exit", "pending"]);
+});

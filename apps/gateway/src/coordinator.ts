@@ -2,6 +2,9 @@ import { attributed } from "./telegram/routes";
 import { randomUUID } from "node:crypto";
 import {
   RuntimeError,
+  piId,
+  assistantsCommand,
+  type Instructions,
   sameInstance,
   sameOwner,
   sessionLimits,
@@ -12,7 +15,7 @@ import {
 import type { SessionPeer, SessionListener } from "./endpoint";
 import type { Store } from "./store";
 import type { Turns } from "./turns";
-import type { QueuedMessage } from "./resources";
+import type { Agent, QueuedMessage } from "./resources";
 import { HistoryError } from "./history";
 type Row = ReturnType<Turns["scoped"]>;
 const rpc = { jsonrpc: "2.0" } as const;
@@ -124,7 +127,26 @@ export class Coordinator implements SessionListener {
         this.turns.correction(row, inputId, "promptRequired");
     });
   }
+  private settings(agent: Agent, instructions?: Instructions) {
+    if ((agent.runtimeId === piId || instructions) && !this.peers.get(agent.daemonId)?.assistants)
+      throw new RuntimeError("unsupported_daemon");
+    if (agent.runtimeId !== piId) return;
+    if (!agent.modelSelection) throw new HistoryError("invalid_request");
+    return this.store.providers.resolve(agent.modelSelection);
+  }
+
+  telegramFailure(agent: Agent, id?: string) {
+    try {
+      this.settings(agent, id ? this.store.history.instructions(id) : agent.instructions);
+    } catch (error) {
+      if (error instanceof RuntimeError || error instanceof HistoryError) return error.code;
+      throw error;
+    }
+  }
+
   enqueue(id: string, message: QueuedMessage) {
+    const { agentId } = this.store.history.writable(id);
+    this.settings(this.store.history.agent(agentId), this.store.history.instructions(id));
     if (this.turns.enqueue(id, message)) this.advanceQueue(id);
   }
   private advanceQueue(id: string) {
@@ -160,35 +182,66 @@ export class Coordinator implements SessionListener {
     return this.admit(id, item.requestId, item.text, true);
   }
   private admit(id: string, requestId: string, text: string, internal: boolean) {
-    const admitted = this.turns.submit(id, requestId, text, this.online, internal);
-    if (admitted.created)
-      this.store.history.afterCommit(() => {
-        this.start(this.turns.scoped(id, admitted.turn.turnId));
-      });
-    return admitted;
+    return this.store.history.transaction(() => {
+      const admitted = this.turns.submit(id, requestId, text, this.online, internal);
+      if (admitted.created) {
+        const { turnId } = admitted.turn;
+        // Reject unsupported peers and oversized or unusable payloads before committing admission.
+        this.command(this.turns.scoped(id, turnId), false);
+        this.store.history.afterCommit(() => this.start(this.turns.scoped(id, turnId)));
+      }
+      return admitted;
+    });
   }
-  private start(row: Row) {
-    if (row.state !== "preparing") return;
-    const params = this.turns.start(row);
+  private command(row: Row, continuing: boolean) {
+    this.check(row);
+    const id = row.conversationId;
+    const { agentId, environmentRevision } = this.store.history.control(id, row.requestId);
+    if (environmentRevision !== row.environmentRevision)
+      throw new HistoryError("conversation_read_only");
+    const instructions = this.store.history.instructions(id);
+    const pi = this.settings(this.store.history.agent(agentId), instructions);
+    const launch = pi ? { runtimeId: piId, pi } : {};
+    const command = continuing
+      ? {
+          ...request(),
+          method: "sessions.continue",
+          params: { owner: this.turns.identity(row), bindingId: row.lostBinding, ...launch },
+        }
+      : {
+          ...request(),
+          method: "sessions.start",
+          params: { ...this.turns.start(row), ...(instructions && { instructions }), ...launch },
+        };
+    const parsed = assistantsCommand.safeParse(command);
+    if (!parsed.success || Buffer.byteLength(JSON.stringify(command)) > sessionLimits.frame)
+      throw new HistoryError("invalid_request");
+    return parsed.data;
+  }
+  private start(row: Row, continuing = false) {
+    if (row.state !== "preparing" || row.finishedAt) return;
+    let command: SessionCommand;
+    try {
+      command = this.command(row, continuing);
+    } catch (error) {
+      this.turns.abandon(
+        row.turnId,
+        error instanceof HistoryError ? "invalid_config" : "daemon_unavailable",
+      );
+      return;
+    }
     this.store.bots.db
       .prepare("UPDATE telegramInputs SET dispatched=1 WHERE requestId=? AND conversationId=?")
       .run(row.requestId, row.conversationId);
-    if (!this.deliver(row, { ...request(), method: "sessions.start", params }))
-      this.turns.abandon(row.turnId);
+    if (!this.deliver(row, command)) this.turns.abandon(row.turnId);
   }
   confirm(id: string, turnId: string, actor?: string) {
-    const row = this.turns.confirm(id, turnId, this.check, actor);
-    this.store.history.afterCommit(() => {
-      if (
-        !this.deliver(row, {
-          ...request(),
-          method: "sessions.continue",
-          params: { owner: this.turns.identity(row), bindingId: row.lostBinding! },
-        })
-      )
-        this.turns.abandon(turnId);
+    return this.store.history.transaction(() => {
+      const row = this.turns.confirm(id, turnId, this.check, actor);
+      this.command(row, true);
+      this.store.history.afterCommit(() => this.start(row, true));
+      return this.turns.view(row);
     });
-    return this.turns.view(row);
   }
   decide(id: string, turnId: string, permissionId: string, optionId: string, actor?: string) {
     const row = this.turns.decide(id, turnId, permissionId, optionId, this.check, actor);
@@ -218,7 +271,7 @@ export class Coordinator implements SessionListener {
         this.store.routes.allowed(row.conversationId, row.requestId)
       ) {
         this.turns.disconnected(row.turnId, null);
-        this.start(row);
+        this.start(this.turns.scoped(row.conversationId, row.turnId));
         continue;
       }
       if (!sameInstance(row, peer.identity) || !this.control(row, "sessions.reconcile"))

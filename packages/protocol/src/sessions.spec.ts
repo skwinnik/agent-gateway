@@ -93,3 +93,75 @@ test("steering frames are scoped, bounded and exclusive to the negotiated extens
     sessionFrame(steeringCommand, JSON.stringify(steer) + " ".repeat(sessionLimits.frame)),
   ).toThrow("large");
 });
+
+import { assistantsCommand } from "./sessions";
+import { piId } from "./assistants";
+const pi = {
+  baseUrl: "https://example.org/v1",
+  model: "test",
+  version: "b".repeat(64),
+  auth: { mode: "bearer" },
+  key: "secret",
+  headers: [{ name: "Proxy-Token", value: "$TOKEN" }],
+};
+const instructions = { mode: "replace", text: "One\ntwo" };
+test("only assistants carry instructions, and only the built-in receives credentials", () => {
+  const start = (extra: object) => ({ ...command, params: { ...params, ...extra } });
+  for (const msg of [
+    command,
+    start({ instructions }),
+    start({ runtimeId: piId, pi, instructions }),
+    {
+      ...command,
+      method: "sessions.continue",
+      params: { owner, bindingId: crypto.randomUUID(), runtimeId: piId, pi },
+    },
+  ]) {
+    expect(assistantsCommand.parse(msg)).toEqual(msg);
+    expect(steeringCommand.safeParse(msg).success).toBe(msg === command);
+    expect(sessionCommand.safeParse(msg).success).toBe(msg === command);
+  }
+  for (const extra of [
+    { runtimeId: piId },
+    { runtimeId: "pi", pi },
+    { pi },
+    { instructions: { ...instructions, key: "secret" } },
+    { instructions: { ...instructions, mode: "context" } },
+    { instructions: { ...instructions, text: " " } },
+    { instructions: { ...instructions, text: "a".repeat(16385) } },
+  ])
+    expect(assistantsCommand.safeParse(start(extra)).success).toBe(false);
+  for (const extra of [
+    { other: 1 },
+    { key: null },
+    { key: "a".repeat(4097) },
+    { auth: { mode: "none" } },
+    { headers: [{ name: "authorization", value: "other" }] },
+    {
+      headers: Array.from({ length: 10 }, (_, i) => ({ name: "x-" + i, value: "x".repeat(4096) })),
+    },
+  ])
+    expect(
+      assistantsCommand.safeParse(start({ runtimeId: piId, pi: { ...pi, ...extra } })).success,
+    ).toBe(false);
+  expect(() =>
+    sessionFrame(
+      assistantsCommand,
+      JSON.stringify(
+        start({
+          text: "\u0001".repeat(16383) + "x",
+          instructions: { ...instructions, text: "\u0001".repeat(16383) + "x" },
+          workspace: "/" + "界".repeat(16383),
+          runtimeId: piId,
+          pi: {
+            ...pi,
+            headers: Array.from({ length: 6 }, (_, i) => ({
+              name: "x-" + i,
+              value: "a".repeat(4000),
+            })),
+          },
+        }),
+      ),
+    ),
+  ).toThrow("large");
+});

@@ -15,12 +15,14 @@
   "type": "module",
   "scripts": {
     "prepack": "pnpm run build",
-    "build": "vp pack src/index.ts"
+    "build": "vp pack"
   },
   "devDependencies": {
     "@agent-gateway/development": "workspace:*",
     "@agent-gateway/protocol": "workspace:*",
     "@agentclientprotocol/sdk": "^2.16.1",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
     "@inquirer/prompts": "8.8.2",
     "@types/unbzip2-stream": "^1.4.3",
     "@types/ws": "^8.18.1",

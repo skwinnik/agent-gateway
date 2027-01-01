@@ -18,6 +18,9 @@ const Telegram = lazy(async () => ({ default: (await import("./components/telegr
 const AgentDetail = lazy(async () => ({
   default: (await import("./components/agent-detail")).AgentDetail,
 }));
+const Providers = lazy(async () => ({
+  default: (await import("./components/providers")).Providers,
+}));
 const Agents = lazy(async () => ({ default: (await import("./components/agents")).Agents }));
 const Chats = lazy(async () => ({ default: (await import("./components/chats")).Chats }));
 
@@ -88,7 +91,11 @@ export function Dashboard() {
           live={live}
         />
         <main ref={main} className="@container min-h-0 flex-1 overflow-y-auto">
-          {route.page === "telegram-directory" ? (
+          {route.page === "providers" ? (
+            <Suspense fallback={<TableSkeleton label="providers" />}>
+              <Providers live={live} />
+            </Suspense>
+          ) : route.page === "telegram-directory" ? (
             <Suspense fallback={<TableSkeleton label="users and groups" />}>
               <TelegramDirectory />
             </Suspense>

@@ -275,7 +275,10 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
               </p>
             </div>
           )}
-          {list.runtimes.map(({ runtimeId, command, source }) => {
+          {list.runtimes.map((runtime) => {
+            const { runtimeId } = runtime;
+            const { command, source } =
+              "builtin" in runtime ? { command: "Built-in Pi", source: undefined } : runtime;
             const outcome = outcomes.get(runtimeId);
             return (
               <div
@@ -297,29 +300,37 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
                     disabled={!!busy}
                     check={() => verify([runtimeId])}
                   />
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Edit runtime ${runtimeId}`}
-                    disabled={!!busy}
-                    onClick={(event) =>
-                      setAction({ trigger: event.currentTarget, kind: "replace", id: runtimeId })
-                    }
-                  >
-                    <Pencil />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Remove runtime ${runtimeId}`}
-                    className="text-muted-foreground hover:text-destructive"
-                    disabled={!!busy}
-                    onClick={(event) =>
-                      setAction({ trigger: event.currentTarget, kind: "remove", id: runtimeId })
-                    }
-                  >
-                    <Trash2 />
-                  </Button>
+                  {!("builtin" in runtime) && (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Edit runtime ${runtimeId}`}
+                        disabled={!!busy}
+                        onClick={(event) =>
+                          setAction({
+                            trigger: event.currentTarget,
+                            kind: "replace",
+                            id: runtimeId,
+                          })
+                        }
+                      >
+                        <Pencil />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Remove runtime ${runtimeId}`}
+                        className="text-muted-foreground hover:text-destructive"
+                        disabled={!!busy}
+                        onClick={(event) =>
+                          setAction({ trigger: event.currentTarget, kind: "remove", id: runtimeId })
+                        }
+                      >
+                        <Trash2 />
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
             );

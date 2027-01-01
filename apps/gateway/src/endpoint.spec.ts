@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import type { Server } from "node:https";
 import {
   steeringProtocol,
+  assistantsProtocol,
   sessionsProtocol,
   subprotocol,
   runtimeProtocol,
@@ -16,6 +17,9 @@ import { Daemons } from "./daemons";
 import { Store } from "./store";
 
 test("registration selects the highest common protocol", () => {
+  expect(negotiate(new Set([subprotocol, steeringProtocol, assistantsProtocol]))).toBe(
+    assistantsProtocol,
+  );
   expect(
     negotiate(new Set([subprotocol, runtimeProtocol, sessionsProtocol, steeringProtocol])),
   ).toBe(steeringProtocol);
@@ -293,3 +297,49 @@ test("execution is fenced by acknowledgement and current registration alongside 
   expect(sessions.receive).toHaveBeenCalledOnce();
   expect(sessions.disconnected).toHaveBeenCalledOnce();
 });
+
+test.each([sessionsProtocol, steeringProtocol, assistantsProtocol])(
+  "negotiated frames on %s",
+  (protocol) => {
+    endpoint.close();
+    const sessions = { connected: vi.fn(), receive: vi.fn(), disconnected: vi.fn() };
+    endpoint = attach({} as Server, "/ws", store as unknown as Store, { sessions });
+    const params = { ...identity, instanceId: crypto.randomUUID() };
+    const ws = openPeer(protocol, auth, register);
+    ws.emit(
+      "message",
+      Buffer.from(JSON.stringify({ jsonrpc: "2.0", method: "sessions.instance", params })),
+      false,
+    );
+    const peer = sessions.connected.mock.calls[0][0];
+    const owner = {
+      ...params,
+      conversationId: crypto.randomUUID(),
+      environmentRevision: 1,
+      turnId: crypto.randomUUID(),
+    };
+    const session = { bindingId: crypto.randomUUID(), sessionId: "live" };
+    const start = {
+      jsonrpc: "2.0",
+      id: "s:1",
+      method: "sessions.start",
+      params: { owner, session, runtimeId: "local", workspace: "/app", text: "hi", deadline: 123 },
+    };
+    expect(peer.send(start)).toBe(true);
+    expect(
+      peer.send({
+        ...start,
+        params: { ...start.params, instructions: { mode: "append", text: "private" } },
+      }),
+    ).toBe(protocol === assistantsProtocol);
+    expect(
+      peer.send({
+        ...start,
+        method: "sessions.steer",
+        params: { owner, session, inputId: crypto.randomUUID(), text: "stop", deadline: 123 },
+      }),
+    ).toBe(protocol !== sessionsProtocol);
+    expect(peer.assistants).toBe(protocol === assistantsProtocol);
+    expect(peer.steering).toBe(protocol !== sessionsProtocol);
+  },
+);

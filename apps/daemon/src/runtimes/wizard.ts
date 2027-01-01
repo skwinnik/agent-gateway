@@ -377,12 +377,25 @@ async function configure({ call, context, ui, list }: Session, existing?: string
 
 type Runtime = RuntimeList["runtimes"][number];
 
-function summary({ command, source }: Runtime) {
+function summary(runtime: Runtime) {
+  if ("builtin" in runtime) return "Built-in Pi (read-only)";
+  const { command, source } = runtime;
   return source ? [source.registryId, source.version, source.distribution].join("  ·  ") : command;
 }
 
 async function manage(session: Session, runtime: Runtime) {
   const { ui, call, context, list } = session;
+  if ("builtin" in runtime) {
+    const action = await ui.menu(banner(context(), "Built-in Pi"), "Read-only runtime", [
+      { value: "check", name: "Check Pi" },
+      { value: "back", name: "Back" },
+    ]);
+    if (action === "check") {
+      await call("runtimes.check", { runtimeId: runtime.runtimeId });
+      return "Pi is ACP v1 compatible";
+    }
+    return;
+  }
   const { runtimeId, command, source } = runtime;
   const header =
     banner(context(), "Runtimes") +

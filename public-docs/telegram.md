@@ -185,7 +185,7 @@ An offline or incompatible agent cannot start a request. Restore the connection 
 
 In a group, choose **Review** on the bot's message. Open the private link with the same Telegram account. It expires within two minutes and works once. The bot checks current access and group membership. The link gives you no private chat access. In an allowed private conversation, the bot can show choices directly.
 
-Read the full operation, paths, command and option scopes. Select one offered option. An always choice may affect later requests. Typing a reply cannot grant permission. For lost context, starting fresh sends only the pending message. Declining, stopping or allowing the choice to expire cannot start a replacement.
+Read the full operation, paths, command and option scopes. Select one offered option. An always choice may affect later requests. Typing a reply cannot grant permission. If recovery fails because the session is lost, check the request number and pending text in the private review. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Choose **Start fresh** to confirm. A successful recovery keeps the existing session. To use the agent’s current instructions, use `/new` when idle and send a new request. Declining, stopping or allowing the choice to expire cannot start a replacement.
 
 The first valid response wins. A resolution notice appears in the original conversation. If a button expires, membership cannot be verified or delivery fails, check [Chats](chats.md). **Nobody** disables Telegram decisions, including old buttons, while retaining operator review.
 

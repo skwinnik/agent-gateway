@@ -42,6 +42,7 @@ function thread(
   state: Parameters<typeof chatFixture>[0],
   source: ChatSource = "web",
   queued = false,
+  runtimeId = "work",
 ) {
   const telegram = source === "telegram";
   return page({
@@ -49,6 +50,10 @@ function thread(
     data() {
       const { host, agent } = agentFixtures();
       const chat = chatFixture(state, source);
+      chat.conversation.snapshot.runtimeId = runtimeId;
+      if (runtimeId === "builtin:pi")
+        chat.conversation.snapshot.workspace =
+          "/home/daemon/.agent-gateway/pi-workspaces/" + agent.agentId;
       if (queued)
         chat.queue = [
           {
@@ -85,7 +90,7 @@ function thread(
     async prepare() {
       const view = within(document.body);
       await view.findByText(reviewRequest, { selector: "p" }, { timeout: 5000 });
-      if (telegram) await view.findByText("Telegram reply · sent");
+      if (telegram && state !== "awaiting_context") await view.findByText("Telegram reply · sent");
     },
   });
 }
@@ -96,3 +101,8 @@ export const StreamingReply = thread("running");
 export const PermissionRequested = thread("awaiting_permission");
 export const Queued = thread("running", "web", true);
 export const FailedTurn = thread("failed");
+
+export const PiAuthentication = thread("failed", "web", false, "builtin:pi");
+export const ExternalPiAuthentication = thread("failed", "web", false, "pi");
+export const WebFreshSession = thread("awaiting_context", "web", false, "builtin:pi");
+export const TelegramFreshSession = thread("awaiting_context", "telegram", false, "pi");

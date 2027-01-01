@@ -1,3 +1,7 @@
+import { posix } from "node:path";
+import { instructions, piId } from "@agent-gateway/protocol";
+import { modelSelection, type ModelSelection } from "./provider-contract";
+import { Providers } from "./providers";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -47,20 +51,37 @@ const summaryQuery = `SELECT c.conversationId,c.agentId,a.name AS agentName,c.so
 const joinAgents = " FROM conversations c JOIN agents a ON a.agentId=c.agentId ";
 
 const agentQuery = `SELECT a.agentId, a.name, a.daemonId, a.runtimeId, a.workspace,
-  a.environmentRevision, a.createdAt, a.updatedAt, a.unavailableReason,
+  a.modelSelection, a.instructions, a.environmentRevision, a.createdAt, a.updatedAt, a.unavailableReason,
   (SELECT count(*) FROM conversations c WHERE c.agentId = a.agentId) AS chatCount,
   (SELECT count(*) FROM conversations c WHERE c.agentId = a.agentId AND ${writable}) AS writableChatCount
   FROM agents a WHERE a.deletedAt IS NULL`;
 
 function agentView(row: Record<string, unknown>): Agent {
-  return { ...row, available: row.unavailableReason === null } as Agent;
+  const { instructions: text, modelSelection: selection, ...rest } = row;
+  return {
+    ...rest,
+    ...(typeof text === "string" && { instructions: instructions.parse(JSON.parse(text)) }),
+    ...(typeof selection === "string" && {
+      modelSelection: modelSelection.parse(JSON.parse(selection)),
+    }),
+    available: row.unavailableReason === null,
+  } as Agent;
+}
+
+function managed(root: string | undefined, id: string) {
+  if (!root || !posix.isAbsolute(root)) throw new HistoryError("invalid_request");
+  return posix.join(root, id);
 }
 
 export class History {
+  readonly providers: Providers;
   constructor(
     private db: DatabaseSync,
     private now: () => number,
-  ) {}
+    providerPath: string | null,
+  ) {
+    this.providers = new Providers(db, this, providerPath);
+  }
 
   private notices = new Map<string, string | undefined>();
   beforeCommit?: (id: string, turnId?: string) => void;
@@ -143,14 +164,39 @@ export class History {
     return agentView(row);
   }
 
-  createAgent(input: AgentInput) {
+  private selection(runtimeId: string, selection?: ModelSelection) {
+    if (runtimeId !== piId && !selection) return null;
+    if (runtimeId !== piId || !selection) throw new HistoryError("invalid_request");
+    try {
+      this.providers.validate(selection);
+    } catch (error) {
+      if (error instanceof HistoryError) throw new HistoryError("invalid_request");
+      throw error;
+    }
+    return JSON.stringify(selection);
+  }
+
+  createAgent(input: AgentInput, root?: string) {
     return this.transaction(() => {
       const id = randomUUID();
       const now = this.timestamp();
       this.db
-        .prepare(`INSERT INTO agents (agentId,name,daemonId,runtimeId,workspace,createdAt,updatedAt)
-        VALUES (?,?,?,?,?,?,?)`)
-        .run(id, input.name, input.daemonId, input.runtimeId, input.workspace, now, now);
+        .prepare(`INSERT INTO agents (agentId,name,daemonId,runtimeId,workspace,createdAt,updatedAt,modelSelection,instructions)
+        VALUES (?,?,?,?,?,?,?,?,?)`)
+        .run(
+          id,
+          input.name,
+          input.daemonId,
+          input.runtimeId,
+          "workspace" in input ? input.workspace : managed(root, id),
+          now,
+          now,
+          this.selection(
+            input.runtimeId,
+            "modelSelection" in input ? input.modelSelection : undefined,
+          ),
+          input.instructions ? JSON.stringify(input.instructions) : null,
+        );
       return this.agent(id);
     });
   }
@@ -172,27 +218,42 @@ export class History {
       .run(reason, id);
   }
 
-  editAgent(expected: Agent, edit: AgentEdit) {
+  editAgent(expected: Agent, edit: AgentEdit, root?: string) {
     return this.transaction(() => {
       const a = this.agent(expected.agentId);
       if (
         a.environmentRevision !== expected.environmentRevision ||
         a.name !== expected.name ||
         a.unavailableReason !== expected.unavailableReason ||
+        JSON.stringify(a.instructions) !== JSON.stringify(expected.instructions) ||
+        JSON.stringify(a.modelSelection) !== JSON.stringify(expected.modelSelection) ||
         a.updatedAt !== expected.updatedAt
       )
         throw new HistoryError("agent_changed");
       const binding = "daemonId" in edit ? edit : a;
       const move = "daemonId" in edit && (!a.available || changedBinding(a, edit));
+      const selection = this.selection(
+        binding.runtimeId,
+        "modelSelection" in edit
+          ? edit.modelSelection
+          : "daemonId" in edit
+            ? undefined
+            : a.modelSelection,
+      );
+      const next = edit.instructions === undefined ? a.instructions : edit.instructions;
+      const path =
+        "workspace" in binding ? binding.workspace : move ? managed(root, a.agentId) : a.workspace;
       if (move) this.lock(a.agentId, "environment_changed");
       this.db
-        .prepare(`UPDATE agents SET name=?, daemonId=?, runtimeId=?, workspace=?,
+        .prepare(`UPDATE agents SET name=?, daemonId=?, runtimeId=?, workspace=?,modelSelection=?,instructions=?,
         environmentRevision=?, unavailableReason=?, updatedAt=? WHERE agentId=?`)
         .run(
           edit.name ?? a.name,
           binding.daemonId,
           binding.runtimeId,
-          binding.workspace,
+          path,
+          selection,
+          next ? JSON.stringify(next) : null,
           a.environmentRevision + Number(move),
           move ? null : a.unavailableReason,
           this.timestamp(),
@@ -252,13 +313,21 @@ export class History {
       const now = this.timestamp();
       const inserted = this.db
         .prepare(`INSERT INTO conversations
-        (conversationId,agentId,source,createdAt,lastActivityAt,daemonId,daemonName,runtimeId,workspace,environmentRevision)
-        SELECT ?,a.agentId,?,?,?,a.daemonId,d.name,a.runtimeId,a.workspace,a.environmentRevision
+        (conversationId,agentId,source,createdAt,lastActivityAt,daemonId,daemonName,runtimeId,workspace,environmentRevision,instructions)
+        SELECT ?,a.agentId,?,?,?,a.daemonId,d.name,a.runtimeId,a.workspace,a.environmentRevision,a.instructions
         FROM agents a JOIN daemons d ON d.daemonId=a.daemonId WHERE a.agentId=?`)
         .run(id, source, now, now, agentId);
       if (!inserted.changes) throw new HistoryError("agent_unavailable");
       return this.conversation(id);
     });
+  }
+
+  instructions(id: string) {
+    const row = this.db
+      .prepare("SELECT instructions FROM conversations WHERE conversationId=?")
+      .get(id);
+    if (!row) throw new HistoryError("conversation_not_found");
+    return row.instructions ? instructions.parse(JSON.parse(String(row.instructions))) : undefined;
   }
 
   conversations(filters: Filters = {}) {
@@ -346,7 +415,7 @@ export class History {
   }
   control(id: string, requestId?: string, webOnly = false) {
     const chat = this.db
-      .prepare(`SELECT c.source, (${environment}) AS canSend, c.daemonId,c.environmentRevision,c.runtimeId,c.workspace
+      .prepare(`SELECT c.source,c.agentId, (${environment}) AS canSend, c.daemonId,c.environmentRevision,c.runtimeId,c.workspace
       ${joinAgents} WHERE c.conversationId=?`)
       .get(id);
     if (!chat) throw new HistoryError("conversation_not_found");
@@ -356,7 +425,7 @@ export class History {
     )
       throw new HistoryError("source_read_only");
     if (!chat.canSend) throw new HistoryError("conversation_read_only");
-    return chat as Binding & { environmentRevision: number };
+    return chat as Binding & { agentId: string; environmentRevision: number };
   }
 
   append(id: string, role: Message["role"], text: string, simulated = false): Message {

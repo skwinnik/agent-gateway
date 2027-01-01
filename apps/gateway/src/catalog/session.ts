@@ -85,8 +85,22 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
     if (!record) throw new DaemonNotFound();
     return record;
   }
+  function review(id: string, confirmed: boolean) {
+    const turn = chat?.turns.find((t) => t.turnId === id);
+    if (!chat || turn?.state !== "awaiting_context") throw unsupported("review");
+    turn.state = confirmed ? "running" : "cancelled_before_send";
+    turn.freshContext = confirmed;
+    turn.promptAuthorized = confirmed;
+    turn.choiceBy = null;
+    if (!confirmed) turn.finishedAt = new Date().toISOString();
+    chat.cursor++;
+    publish();
+    return turn;
+  }
   let nextId = 100;
   const responses: Responses = {
+    continueTurn: (_id, turnId) => review(turnId, true),
+    cancelTurn: (_id, turnId) => review(turnId, false),
     worktreeGateway: () => true,
     list: () => ({ daemons }),
     detail,
@@ -133,11 +147,13 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
         const runtime = runtimes.find((item) => item.runtimeId === params.runtimeId);
         if (!runtime) throw new RuntimeError("runtime_not_found");
         if (runtime.lastCheck?.status === "failed") throw new RuntimeError(runtime.lastCheck.code);
-        runtime.lastCheck = { status: "passed" };
+        const instructionModes =
+          runtime.lastCheck?.instructionModes ?? (["append", "replace"] as ["append", "replace"]);
+        runtime.lastCheck = { status: "passed", instructionModes };
         return {
           runtimeId: runtime.runtimeId,
           revision,
-          check: { protocolVersion: 1, capabilities: [] },
+          check: { protocolVersion: 1, capabilities: [], instructionModes },
         };
       }
       if (method !== "runtimes.list") throw unsupported(method);

@@ -4,7 +4,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   sessionLimits,
   supportsSessions,
-  steeringProtocol,
+  assistantsProtocol,
+  assistantsCommand,
+  supportsSteering,
   steeringCommand,
   supportsRuntimes,
   sessionCommand,
@@ -77,6 +79,9 @@ export function listenForRuntimes(
   const disconnected = new AbortController();
   const active = AbortSignal.any([signal, disconnected.signal]);
   const pending = new Set<Promise<void>>();
+  const assistants = ws.protocol === assistantsProtocol;
+  const steering = supportsSteering(ws.protocol);
+  const commands = assistants ? assistantsCommand : steering ? steeringCommand : sessionCommand;
   ws.once("close", () => disconnected.abort());
   ws.on("message", (data, binary) => {
     if (active.aborted) return;
@@ -89,15 +94,13 @@ export function listenForRuntimes(
         const raw = data.toString();
         if (JSON.parse(raw)?.method?.startsWith("sessions.")) {
           sessions?.(
-            ws.protocol === steeringProtocol
-              ? sessionFrame(steeringCommand, raw)
-              : sessionFrame(sessionCommand, raw),
+            sessionFrame<SessionCommand>(commands, raw),
             (message) => {
               if (active.aborted || ws.readyState !== ws.OPEN) return;
               if (ws.bufferedAmount > sessionLimits.buffer) return ws.terminate();
               ws.send(JSON.stringify(message));
             },
-            ws.protocol === steeringProtocol,
+            steering,
           );
           return;
         }
@@ -105,7 +108,13 @@ export function listenForRuntimes(
         return ws.terminate();
       }
     }
-    const work = dispatch(host, data.toString(), active, pending.size >= maxRuntimeCalls)
+    const work = dispatch(
+      host,
+      data.toString(),
+      active,
+      pending.size >= maxRuntimeCalls,
+      assistants,
+    )
       .then((reply) => {
         if (reply && !active.aborted && ws.readyState === ws.OPEN) ws.send(reply);
       })

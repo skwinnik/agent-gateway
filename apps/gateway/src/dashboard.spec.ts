@@ -1047,3 +1047,26 @@ test("home, the parent and leaving the section clear the runtime host even on an
   await screen.findByRole("table", { name: "Daemons" });
   expect(client.runtimes).toHaveBeenCalledTimes(3);
 });
+
+test("mobile Providers navigation and separate Pi and external pi controls", async () => {
+  vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
+  vi.spyOn(client, "listProviders").mockResolvedValue({ providers: [] });
+  vi.spyOn(client, "runtimes").mockResolvedValue({
+    revision,
+    runtimes: [
+      { runtimeId: "builtin:pi", builtin: true, workspaceRoot: "/private/pi" },
+      { runtimeId: "pi", command: "external" },
+    ],
+  });
+  showRuntimes();
+  openRuntime("online");
+  await screen.findByText("Built-in Pi");
+  for (const action of ["Edit", "Remove"]) {
+    expect(screen.queryByLabelText(action + " runtime builtin:pi")).toBeNull();
+    expect(screen.getByLabelText(action + " runtime pi")).toBeTruthy();
+  }
+  fireEvent.click(screen.getByLabelText("Toggle sidebar"));
+  fireEvent.click(navigation().getByRole("link", { name: "Providers" }));
+  await screen.findByText("No providers yet");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

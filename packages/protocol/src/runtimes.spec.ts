@@ -103,3 +103,50 @@ test("registry selections preserve reviewed distribution metadata", () => {
   const request = { ...base, method: "runtimes.add", params: { ...removed, selection } };
   expect(parseRuntimeRequest(JSON.stringify(request))).toEqual(request);
 });
+
+import {
+  assistantsRuntimeRequest,
+  assistantsRuntimeResults,
+  runtimeResults,
+  runtimeRequest,
+} from "./runtimes";
+test("only upgraded peers can read and check the built-in, never edit it", () => {
+  const runtimeId = "builtin:pi";
+  const request = { ...base, method: "runtimes.check", params: { runtimeId } };
+  expect(assistantsRuntimeRequest.parse(request)).toEqual(request);
+  expect(runtimeRequest.safeParse(request).success).toBe(false);
+  expect(idSchema.safeParse(runtimeId).success).toBe(false);
+  for (const method of ["runtimes.add", "runtimes.replace", "runtimes.remove"])
+    expect(
+      assistantsRuntimeRequest.safeParse({
+        ...base,
+        method,
+        params: { ...(method === "runtimes.remove" ? removed : save), runtimeId },
+      }).success,
+    ).toBe(false);
+  const builtin = { runtimeId, builtin: true, workspaceRoot: "/private/pi" };
+  const list = {
+    revision,
+    runtimes: [
+      builtin,
+      {
+        runtimeId: "pi",
+        command: "external",
+        lastCheck: { status: "passed", instructionModes: [] },
+      },
+    ],
+  };
+  expect(assistantsRuntimeResults["runtimes.list"].parse(list)).toEqual(list);
+  expect(runtimeResults["runtimes.list"].safeParse(list).success).toBe(false);
+  for (const extra of [
+    { command: "fake" },
+    { lastCheck: { status: "passed", instructionModes: ["replace"] } },
+    { lastCheck: { status: "failed", code: "timeout", instructionModes: [] } },
+  ])
+    expect(
+      assistantsRuntimeResults["runtimes.list"].safeParse({
+        revision,
+        runtimes: [{ ...builtin, ...extra }],
+      }).success,
+    ).toBe(false);
+});

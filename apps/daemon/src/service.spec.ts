@@ -26,7 +26,7 @@ test("launchd writes escaped arguments to the user's LaunchAgent plist", () => {
   expect(plist).not.toContain("UserName");
   expect(plist)
     .toContain(`<key>ProgramArguments</key><array><string>/opt/Node &amp; Tools/bin/node</string>
-<string>/home/Builder &amp; &lt;User&gt;/.agent-gateway/bin/daemon.mjs</string>
+<string>/home/Builder &amp; &lt;User&gt;/.agent-gateway/bin/releases/${installation}/index.mjs</string>
 <string>service</string>
 <string>${installation}</string></array>`);
   for (const key of ["RunAtLoad", "KeepAlive"])
@@ -66,7 +66,7 @@ test("systemd runs at boot with a UID-scoped unit and restarts only after failur
   expect(definition).toContain("WantedBy=multi-user.target");
   expect(definition).toContain("Restart=on-failure\nRestartSec=5s");
   expect(definition.split("\n")).toContain(
-    `ExecStart="/opt/Node %%i $$HOME \\"bin\\"/node" "/home/Builder & <User>/.agent-gateway/bin/daemon.mjs" "service" "${installation}"`,
+    `ExecStart="/opt/Node %%i $$HOME \\"bin\\"/node" "/home/Builder & <User>/.agent-gateway/bin/releases/${installation}/index.mjs" "service" "${installation}"`,
   );
   expect(run.mock.calls.map(([, args]) => args.slice(2))).toEqual([
     [path],

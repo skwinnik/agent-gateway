@@ -6,6 +6,7 @@ import { useResource } from "../hooks/use-resource";
 import type { Snapshot, Agent, Filters, Summary, Conversation } from "../resources";
 import type { Daemon } from "../contract";
 import { listLabels } from "./list-labels";
+import { runtimeWarning } from "./chat-details";
 import { ChatLayout } from "./chat-layout";
 import { Transcript } from "./transcript";
 import { ChatMenu } from "./chat-menu";
@@ -93,8 +94,10 @@ function NewChat({
         <DialogHeader>
           <DialogTitle>New chat</DialogTitle>
           <DialogDescription>
-            Creating a chat runs nothing. Sending a message runs the agent on its host and may
-            change files or incur provider charges.
+            Creating a chat runs nothing.{" "}
+            {agent
+              ? runtimeWarning(agent.runtimeId)
+              : "Sending messages may incur provider charges."}
           </DialogDescription>
         </DialogHeader>
         {failed ? (

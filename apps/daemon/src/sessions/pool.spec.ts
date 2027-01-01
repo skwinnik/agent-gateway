@@ -1,4 +1,9 @@
-import { unlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { piId, type PiSettings } from "@agent-gateway/protocol";
+import { piArgs, workspaceRoot } from "../runtimes/builtin";
+import { writePrivate } from "../local";
+import { Prompt } from "./prompt";
+import { mkdirSync, symlinkSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { agentFixture } from "./test-agent";
@@ -82,3 +87,139 @@ test.each(["codex", "claude", "unknown", "full"])(
     expect(result.evidence.agentInfo?.version).toBeTruthy();
   },
 );
+
+const settings: PiSettings = {
+  model: "test",
+  auth: { mode: "bearer" },
+  key: "key-sentinel",
+  headers: [{ name: "X-Proxy", value: "header-sentinel" }],
+  version: "a".repeat(64),
+  baseUrl: "http://127.0.0.1:1/v1",
+};
+test("Pi owns its workspace and runs only the bundled entry with private session storage", async () => {
+  const { host, start, signal, pool } = agentFixture();
+  start.runtimeId = piId;
+  const root = workspaceRoot(host);
+  start.workspace = join(root, crypto.randomUUID());
+  for (const workspace of [host.home, start.workspace + "/..", join(root, "manual")])
+    await expect(
+      pool.prepare({ ...start, workspace }, signal, undefined, settings),
+    ).rejects.toThrow("workspace_unavailable");
+  symlinkSync(host.home, root);
+  await expect(pool.prepare(start, signal, undefined, settings)).rejects.toThrow(
+    "workspace_unavailable",
+  );
+  unlinkSync(root);
+  mkdirSync(root, { mode: 0o700 });
+  symlinkSync(host.home, start.workspace);
+  await expect(pool.prepare(start, signal, undefined, settings)).rejects.toThrow(
+    "workspace_unavailable",
+  );
+  unlinkSync(start.workspace);
+  const first = await pool.prepare(start, signal, undefined, settings);
+  expect(first.live.pid).toBeGreaterThan(0);
+  expect(first.live.pid).not.toBe(process.pid);
+  expect(first.live.entry).toBe(piArgs().at(-1));
+  const processInfo = execFileSync(
+    "ps",
+    [process.platform === "darwin" ? "-Eww" : "eww", "-p", String(first.live.pid)],
+    { encoding: "utf8" },
+  );
+  expect(processInfo).toContain(first.live.entry);
+  expect(processInfo).not.toContain("sentinel");
+  expect(first.evidence.agentInfo?.name).toBe("agent-gateway-pi");
+  const id = start.owner.conversationId;
+  const current = { ...start, session: first.binding };
+  pool.release(id, true);
+  const next = await pool.prepare(current, signal, undefined, settings);
+  expect(next.binding).toEqual(first.binding);
+  expect(next.live.pid).not.toBe(first.live.pid);
+  pool.release(id);
+  await expect(pool.prepare(current, signal)).rejects.toThrow("invalid_config");
+  const path = join(host.dir, "pi-sessions", id, first.binding.sessionId + ".json");
+  const entries = JSON.parse(readFileSync(path, "utf8"));
+  expect(JSON.stringify(entries)).not.toContain("sentinel");
+  entries[0].version = -1;
+  writePrivate(path, JSON.stringify(entries));
+  await expect(pool.prepare(current, signal, undefined, settings)).rejects.toThrow();
+}, 15000);
+test("a spoofed Pi identity remains external and cannot receive bootstrap settings", async () => {
+  const { pool, start, signal, trace } = agentFixture("spoof");
+  const external = await pool.prepare(start, signal);
+  expect(external.evidence.agentInfo?.name).toBe("agent-gateway-pi");
+  pool.release(start.owner.conversationId);
+  await expect(pool.prepare(start, signal, undefined, settings)).rejects.toThrow("invalid_config");
+  expect(JSON.stringify(trace())).not.toContain("sentinel");
+});
+test.each(["resume", "load"])(
+  "live system prompts on new and %s, including changed capabilities",
+  async (mode) => {
+    const { host, pool, start, signal, trace } = agentFixture(mode);
+    const path = join(host.home, "log.cap");
+    writePrivate(path, "{}");
+    start.instructions = { mode: "replace", text: "Policy" };
+    await expect(pool.prepare(start, signal)).rejects.toThrow("unsupported_instruction_mode");
+    writePrivate(path, JSON.stringify({ mode: { override: {} } }));
+    const { binding } = await pool.prepare(start, signal);
+    pool.release(start.owner.conversationId, true);
+    const reuse = { ...start, session: binding };
+    await pool.prepare(reuse, signal);
+    pool.release(start.owner.conversationId, true);
+    writePrivate(path, "null");
+    await expect(pool.prepare(reuse, signal)).rejects.toThrow("invalid_config");
+    const setups = trace().filter((r) => ["session/new", "session/" + mode].includes(r.method));
+    expect(setups).toHaveLength(2);
+    for (const call of setups)
+      expect(call.params.systemPrompt).toEqual({
+        mode: "override",
+        content: [{ type: "text", text: "Policy" }],
+      });
+    expect(trace().some((r) => r.method === "session/prompt")).toBe(false);
+  },
+);
+test.each(["resume", "load"])(
+  "context prefix occurs once and never switches to native on %s",
+  async (mode) => {
+    const { pool, host, start, signal, trace } = agentFixture(mode);
+    const id = start.owner.conversationId;
+    start.instructions = { mode: "append", text: "Original" };
+    const first = await pool.prepare(start, signal);
+    const run = async (prepared: typeof first, text: string) =>
+      new Prompt(prepared, () => {}).run(text);
+    const telegram = "Telegram user 10\nhello";
+    await run(first, telegram);
+    pool.release(id);
+    start.session = first.binding;
+    await run(await pool.prepare(start, signal), "second");
+    pool.release(id, true);
+    writePrivate(join(host.home, "log.cap"), "{}");
+    await run(await pool.prepare(start, signal), "recovered");
+    pool.release(id, true);
+    writePrivate(join(host.home, "log.cap"), "null");
+    await run(await pool.prepare(start, signal, first.binding.bindingId), "pending");
+    const block = (text: string) => ({ type: "text", text });
+    expect(
+      trace()
+        .filter((r) => r.method === "session/prompt")
+        .map((r) => r.params.prompt),
+    ).toEqual([
+      [block("Original"), block(telegram)],
+      [block("second")],
+      [block("recovered")],
+      [block("Original"), block("pending")],
+    ]);
+    expect(trace().every((r) => !r.params?.systemPrompt)).toBe(true);
+  },
+);
+test("native Append is explicit, blank settings omit systemPrompt and denied setup never prompts", async () => {
+  const { pool, start, signal, trace, host, configure } = agentFixture("auth-new");
+  writePrivate(join(host.home, "log.cap"), "{}");
+  start.instructions = { text: "Test", mode: "append" };
+  await expect(pool.prepare(start, signal)).rejects.toThrow();
+  configure("both");
+  await pool.prepare({ ...start, instructions: undefined }, signal);
+  const setups = trace().filter((r) => r.method === "session/new");
+  expect(setups[0].params.systemPrompt.mode).toBe("append");
+  expect(setups[1].params.systemPrompt).toBeUndefined();
+  expect(trace().some((r) => r.method === "session/prompt")).toBe(false);
+});

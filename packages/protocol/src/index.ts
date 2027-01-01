@@ -1,6 +1,16 @@
 import { z } from "zod";
+import { assistantsProtocol } from "./assistants";
+import { steeringProtocol, sessionsProtocol } from "./sessions";
+import { runtimeProtocol } from "./runtimes";
 
 export const subprotocol = "agent-gateway.v1";
+export const registrationProtocols = [
+  assistantsProtocol,
+  steeringProtocol,
+  sessionsProtocol,
+  runtimeProtocol,
+  subprotocol,
+];
 
 // Only direct, same-account WSS connections can share a local certificate.
 export function loopbackCertificate(url: URL) {
@@ -65,3 +75,4 @@ export const response = z.union([
 export type Response = z.infer<typeof response>;
 export * from "./runtimes";
 export * from "./sessions";
+export * from "./assistants";

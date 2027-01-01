@@ -117,7 +117,7 @@ test("runtime checks stay local and pending checks never replay after reconnecti
   await expect(check("local")).resolves.toMatchObject({ runtimeId: "local" });
   expect(
     (await client.runtimes(online.daemonId, "runtimes.list", {})).runtimes[2].lastCheck,
-  ).toEqual({ status: "passed" });
+  ).toEqual({ status: "passed", instructionModes: ["append", "replace"] });
   const session = createSession({ ...data, pending: "runtimes.check" });
   const request = session.client.runtimes(online.daemonId, "runtimes.check", {
     runtimeId: "local",

@@ -29,6 +29,26 @@ The largest applicable change since the preceding stable release wins for both a
 | `fix`, `perf`, `revert`                                           | Patch      | Patch    |
 | `build`, `chore`, `ci`, `docs`, `refactor`, `style`, `test` alone | None       | None     |
 
+## Verify the packaged pair
+
+Follow [the verification workflow](../.github/workflows/verify.yml) from a full checkout with tags. Run the project checks above. CI stamps the version before the root build for a canary. For a local check, leave the checkout version unchanged. Use Node.js 24, OpenSSL and a non-root account. Run the image steps on both Linux architectures, setting `ARCH` to `amd64` or `arm64` as appropriate.
+
+```sh
+RUNNER_TEMP=$(mktemp -d)
+GITHUB_SHA=$(git rev-parse HEAD)
+ARCH=arm64
+export GITHUB_SHA
+node scripts/release/pack.ts "$RUNNER_TEMP/packages"
+node scripts/release/images.ts "$RUNNER_TEMP/packages" "$ARCH" "$GITHUB_SHA"
+DOCKER_NAMESPACE=skwinnik node scripts/release/smoke.ts "$ARCH" "$GITHUB_SHA"
+```
+
+Packing checks the two public identities, installs both archives offline with an empty cache and disabled scripts, and measures installed daemon bytes and cold startup. An isolated account home and a local model fixture exercise Pi discovery, initialization, two named keys and streaming without remote model traffic.
+
+Both image jobs use those same archives. They compare the CLI, runtime, metadata and notices with the archive, check non-root execution and time a cold Pi check. The smoke test reuses the saved volumes, verifies recovered context and checks logs and daemon storage for synthetic credentials. It also checks registration with the previous stable daemon when a stable tag exists. Investigate failures before promotion. These commands do not publish.
+
+Before rolling back a deployment, stop Pi work and preserve the current database, matching key files and daemon volumes. Roll back daemons first. Coordinate restores with operators to reconcile later writes and Telegram receipts. See [operator rollback steps](../public-docs/releases.md#upgrade-and-roll-back).
+
 ## Configure GitHub
 
 Allow only squash merging and set the default squash message to the pull

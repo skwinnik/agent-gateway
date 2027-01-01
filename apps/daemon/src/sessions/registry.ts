@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
+  piId,
+  type PiSettings,
   sameInstance,
   sameOwner,
   sessionLimits,
@@ -71,7 +73,8 @@ export class Registry {
     };
     if (work && !sameOwner(work.start.owner, owner)) return respond("rejected");
     if (command.method === "sessions.start") {
-      const start = command.params,
+      const { pi, ...start } =
+          "pi" in command.params ? command.params : { ...command.params, pi: undefined },
         hash = fingerprint(JSON.stringify(start)),
         now = Date.now();
       for (const [id, value] of this.seen) if (value.until <= now) this.seen.delete(id);
@@ -100,7 +103,7 @@ export class Registry {
       this.work.set(owner.turnId, next);
       this.seen.set(owner.turnId, { hash, until: now + this.limits.turn + this.limits.recovery });
       respond("accepted");
-      void this.prepare(next);
+      void this.prepare(next, undefined, pi);
       return;
     }
     if (!work) return respond("missing");
@@ -154,11 +157,20 @@ export class Registry {
             : "rejected",
         );
       case "sessions.continue":
-        if (!work.lost || command.params.bindingId !== work.lost) return respond("rejected");
+        if (
+          (work.start.runtimeId === piId) !== "pi" in command.params ||
+          !work.lost ||
+          command.params.bindingId !== work.lost
+        )
+          return respond("rejected");
         clearTimeout(work.choice);
         work.lost = undefined;
         respond("accepted");
-        void this.prepare(work, command.params.bindingId);
+        void this.prepare(
+          work,
+          command.params.bindingId,
+          "pi" in command.params ? command.params.pi : undefined,
+        );
         return;
       case "sessions.prompt": {
         const { session, sequence } = command.params;
@@ -183,9 +195,9 @@ export class Registry {
       }
     }
   };
-  private async prepare(work: Work, fresh?: string) {
+  private async prepare(work: Work, fresh?: string, pi?: PiSettings) {
     try {
-      const ready = await this.pool.prepare(work.start, work.abort.signal, fresh);
+      const ready = await this.pool.prepare(work.start, work.abort.signal, fresh, pi);
       if (work.done) {
         this.pool.release(work.start.owner.conversationId, true);
         return;

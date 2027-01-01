@@ -1,4 +1,9 @@
-import { daemonId, runtimeId, selection, runtimeResults } from "@agent-gateway/protocol";
+import {
+  daemonId,
+  effectiveRuntimeId as runtimeId,
+  selection,
+  assistantsRuntimeResults as runtimeResults,
+} from "@agent-gateway/protocol";
 import { z } from "zod";
 
 export const mode = z.enum(["run", "setup"]);
@@ -82,7 +87,7 @@ export const runtimeApi = {
     method: "GET",
     path: runtimes,
     status: 200,
-    summary: "List configured runtimes, last check results and configuration revision",
+    summary: "List built-in and editable runtimes, last checks and editable configuration revision",
   },
   "runtimes.discover": {
     method: "GET",
@@ -114,7 +119,7 @@ export const runtimeApi = {
     method: "POST",
     path: runtime + "/check",
     status: 200,
-    summary: "Launch the configured program to verify ACP v1",
+    summary: "Check ACP v1 initialization and instruction modes without provider access",
   },
   "runtimes.remove": {
     method: "DELETE",

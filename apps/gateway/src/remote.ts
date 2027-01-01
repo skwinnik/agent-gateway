@@ -4,6 +4,8 @@ import {
   RuntimeError,
   supportsRuntimes,
   runtimeRequest,
+  assistantsProtocol,
+  assistantsRuntimeRequest,
   gatewayDeadline,
   maxRuntimeCalls,
   readReply,
@@ -28,13 +30,22 @@ export class Remote {
     if (!supportsRuntimes(this.ws.protocol)) throw new RuntimeError("unsupported_daemon");
     if (this.pending.size >= maxRuntimeCalls) throw new RuntimeError("busy");
     const id = randomUUID();
-    const request = runtimeRequest.parse({ jsonrpc: "2.0", method, id, params });
+    const assistants = this.ws.protocol === assistantsProtocol;
+    const parsed = (assistants ? assistantsRuntimeRequest : runtimeRequest).safeParse({
+      jsonrpc: "2.0",
+      method,
+      id,
+      params,
+    });
+    if (!parsed.success)
+      throw new RuntimeError(assistants ? "invalid_request" : "unsupported_daemon");
+    const request = parsed.data;
     return new Promise<RuntimeResult>((resolve, reject) => {
       const finish = (reply?: unknown) => {
         if (!this.pending.delete(id)) return;
         clearTimeout(timer);
         try {
-          const result = readReply(method, reply);
+          const result = readReply(method, reply, assistants);
           if (
             "runtimeId" in request.params &&
             (!("runtimeId" in result) || result.runtimeId !== request.params.runtimeId)

@@ -19,6 +19,7 @@ import { useStartChat } from "../hooks/use-start-chat";
 import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
 import { AgentStatus, agentStatus } from "./agent-status";
 import type { Agent } from "../resources";
+import { ModelSummary } from "./model-fields";
 import { AgentDialog } from "./agent-dialog";
 import { DetailNavigation } from "./detail-navigation";
 import { agentLink, chatLink } from "../navigation";
@@ -183,6 +184,29 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
                     </dd>
                   </div>
                 ))}
+                {a.modelSelection && (
+                  <div className="grid gap-2 py-3 @md:grid-cols-[10rem_1fr]">
+                    <dt className="text-muted-foreground">Model, provider and key</dt>
+                    <dd>
+                      <ModelSummary selection={a.modelSelection} />
+                    </dd>
+                  </div>
+                )}
+                <div className="grid min-w-0 gap-2 py-3 @md:grid-cols-[10rem_1fr]">
+                  <dt className="text-muted-foreground">Instructions</dt>
+                  <dd className="min-w-0 whitespace-pre-wrap wrap-anywhere">
+                    {a.instructions ? (
+                      <>
+                        <span className="mb-1 block font-medium">
+                          {a.instructions.mode === "append" ? "Append" : "Replace"}
+                        </span>
+                        {a.instructions.text}
+                      </>
+                    ) : (
+                      "None"
+                    )}
+                  </dd>
+                </div>
               </dl>
             </section>
           ) : (

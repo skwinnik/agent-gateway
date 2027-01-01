@@ -307,6 +307,8 @@ export class Routes {
         (!current && sessions.availability(agent.daemonId) !== "available")
       )
         return { unavailable: true as const };
+      const code = sessions.telegramFailure(agent, route?.conversationId);
+      if (code) return { unavailable: true as const, code };
       const id =
         route?.conversationId ??
         this.bots.history.createConversation(agent.agentId, "telegram").conversationId;

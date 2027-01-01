@@ -51,10 +51,23 @@ export async function publishRuntimes(host: Host, mode: Mode, signal: AbortSigna
     frame(socket, maxRuntimeBody + 1024, (text) => {
       socket.setTimeout(gatewayDeadline);
       socket.resume();
-      const work = dispatch(host, text, AbortSignal.any([signal, local.signal]))
+      const modern = text.startsWith("v2 ");
+      const work = dispatch(
+        host,
+        modern ? text.slice(3) : text,
+        AbortSignal.any([signal, local.signal]),
+        false,
+        modern,
+      )
         .then((reply) => {
           if (!socket.destroyed)
-            socket.end(JSON.stringify({ mode, reply: reply && JSON.parse(reply) }) + "\n");
+            socket.end(
+              JSON.stringify({
+                mode,
+                ...(modern && { version: 2 }),
+                reply: reply && JSON.parse(reply),
+              }) + "\n",
+            );
         })
         .finally(() => pending.delete(work));
       pending.add(work);
@@ -99,7 +112,7 @@ export function localCall(
       });
       socket.once("connect", () => {
         sent = true;
-        socket.write(text + "\n");
+        socket.write("v2 " + text + "\n");
         frame(socket, maxRuntimeMessage + 256, (data) => {
           resolve(data);
           socket.destroy();
@@ -107,11 +120,12 @@ export function localCall(
       });
     });
     if (response !== undefined) {
-      const { reply, mode } = JSON.parse(response);
+      const { reply, mode, version } = JSON.parse(response);
+      if (version !== 2) throw new RuntimeError("busy");
       if (reply?.id !== id || !["run", "service"].includes(mode))
         throw new RuntimeError("outcome_unknown");
       context(mode);
-      return readReply(method, reply);
+      return readReply(method, reply, true);
     }
     let release;
     try {
@@ -121,8 +135,8 @@ export function localCall(
     }
     try {
       context("direct");
-      const reply = await dispatch(host, text, signal);
-      return readReply(method, JSON.parse(reply!));
+      const reply = await dispatch(host, text, signal, false, true);
+      return readReply(method, JSON.parse(reply!), true);
     } finally {
       release();
     }

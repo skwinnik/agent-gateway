@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { existsSync, readFileSync, appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -70,6 +70,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     const capabilities = {
       loadSession: ["both", "load", "missing", "transient", "auth-load"].includes(MODE ?? ""),
       sessionCapabilities: {
+        systemPrompt:
+          TRACE && existsSync(TRACE + ".cap")
+            ? JSON.parse(readFileSync(TRACE + ".cap", "utf8"))
+            : null,
         resume: ["both", "resume"].includes(MODE ?? "") ? {} : null,
         close: MODE === "close" ? {} : null,
       },
@@ -85,7 +89,7 @@ for await (const line of createInterface({ input: process.stdin })) {
               ? { name: "@agentclientprotocol/codex-acp", version: "2.18.0" }
               : MODE === "claude"
                 ? { name: "@agentclientprotocol/claude-agent-acp", version: "0.120.1" }
-                : { name: "Tést", version: "1" },
+                : { name: MODE === "spoof" ? "agent-gateway-pi" : "Tést", version: "1" },
           ...(["codex", "claude", "unknown"].includes(MODE ?? "") && {
             _meta: { steering: { supported: true } },
           }),
@@ -134,7 +138,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "session/prompt") {
     promptId = id;
     count++;
-    const input = params.prompt[0].text;
+    const input = params.prompt.at(-1).text;
     if (input === "exit") {
       text("partial");
       process.exit(0);

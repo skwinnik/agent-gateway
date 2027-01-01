@@ -15,6 +15,12 @@ without a login.
 [Transfer settings from an earlier canary](runtimes.md#transfer-settings-from-a-canary-build)
 before adding runtimes on a previously configured host.
 
+## Start with Pi
+
+Each upgraded daemon includes **Pi (built-in)**. After the daemon connects, [add a provider](providers.md) with a Chat Completions base URL and a named key if required. Choose **Agents → Add agent**, select the daemon and Pi, then select the provider and key. Enter a model ID and choose **Create agent**. Choose **New chat** and send a short question. The daemon contacts the endpoint directly. Pi has no file editing tools.
+
+## Use an external runtime
+
 A **runtime** saves how a daemon starts an ACP program. You can save several
 runtimes for the same program with different arguments and environment settings.
 
@@ -33,8 +39,7 @@ Open [Agents](http://127.0.0.1:8080/#/agents) and select an agent by name or cli
 Use **Configuration** to manage its environment and **Integrations** to
 manage its connections. Select the chat count to see the agent's history.
 Choose **New chat** for an independent Web chat. **Sending now runs the configured program on the host.**
-It can change files and incur provider charges. Back up the stopped gateway's
-database before upgrading. Upgrade the dashboard and gateway together, then
+External programs can change files. Pi and external programs can incur provider charges. Back up the stopped gateway's database and matching `providers.key` and `telegram.key` files if present before upgrading. Upgrade the dashboard and gateway together, then
 upgrade daemons for live sends. Older daemons can still connect.
 
 [Delete a daemon from the gateway](daemon-setup.md#delete-a-daemon-from-the-gateway)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -138,6 +138,53 @@ try {
     assert.equal(info.daemonId, daemonId);
     return info.state === state;
   };
+  let conversation: string | undefined;
+  function verifyPi() {
+    for (const service of [server, client]) assert.notEqual(run("exec", service, "id", "-u"), "0");
+    // Run the fixture separately from the service, with management still
+    // bound to loopback. Nothing is installed in either image or volume.
+    const result = spawnSync(
+      engine,
+      [
+        "exec",
+        "-i",
+        server,
+        "node",
+        "--input-type=module-typescript",
+        "-",
+        "http://127.0.0.1:8080/api/v1",
+        daemonId,
+        "gateway",
+        ...(conversation ? [conversation] : []),
+      ],
+      {
+        input: readFileSync(join(import.meta.dirname, "pi-probe.ts")),
+        encoding: "utf8",
+        timeout: 120000,
+      },
+    );
+    if (result.status !== 0)
+      throw Error(
+        "Packaged Pi inference failed on " +
+          platform +
+          " (" +
+          (conversation ? "recovery" : "first chat") +
+          ")",
+      );
+    const timing = result.stderr.match(/Cold Pi check: \d+ ms/);
+    assert(timing);
+    console.log(platform + " " + timing[0]);
+    if (!conversation) {
+      conversation = result.stdout.trim();
+      assert.match(conversation, /^[0-9a-f-]{36}$/);
+    }
+    const scan = spawnSync(
+      engine,
+      ["exec", client, "grep", "-arq", "smoke-private-", "/home/node/.agent-gateway"],
+      { stdio: "ignore" },
+    );
+    assert.equal(scan.status, 1, "Provider credential in daemon volume or inspection failed");
+  }
   async function connect(tag: string, ...args: string[]) {
     run(
       "run",
@@ -160,6 +207,7 @@ try {
     );
     await until("registration", () => status("online"));
     assert(logs(client).includes(daemonId));
+    if (tag === image("daemon")) verifyPi();
     stop(client);
     await until("disconnect", () => status("offline"));
   }

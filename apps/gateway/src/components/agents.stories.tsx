@@ -91,3 +91,92 @@ export const DeleteConfirmation = page({
     await view.findByRole("dialog");
   },
 });
+
+import { catalog, piRuntime, local, selection } from "../catalog/providers";
+import type { InstructionModes } from "@agent-gateway/protocol";
+import type { Agent } from "../resources";
+import { fireEvent, waitFor } from "@testing-library/dom";
+function configure(
+  kind: "pi" | "no-key" | "missing" | "external",
+  edit = true,
+  modes?: InstructionModes,
+) {
+  return page({
+    route: agentLink(agent.agentId) + "?tab=config",
+    data() {
+      const a: Agent = {
+        ...agent,
+        instructions: { mode: "append", text: "Answer in English.\nInclude the test results." },
+      };
+      if (kind !== "external") {
+        a.runtimeId = piRuntime.runtimeId;
+        a.workspace = piRuntime.workspaceRoot + "/" + a.agentId;
+        a.modelSelection =
+          kind === "no-key"
+            ? { ...selection, providerId: local.providerId, keyId: null }
+            : selection;
+      }
+      return {
+        ...data(),
+        runtimes: [
+          piRuntime,
+          {
+            runtimeId: agent.runtimeId,
+            command: "external",
+            lastCheck: modes ? { status: "passed" as const, instructionModes: modes } : undefined,
+          },
+        ],
+        responses: {
+          ...data().responses,
+          ...catalog(kind === "missing"),
+          getAgent: () => a,
+          listAgents: () => ({ agents: [a] }),
+        },
+      };
+    },
+    async prepare() {
+      const view = within(document.body);
+      const button = await view.findByRole("button", { name: "Edit" });
+      if (edit) {
+        button.click();
+        await view.findByLabelText("Instructions");
+      }
+    },
+  });
+}
+export const PiConfiguration = configure("pi", false);
+export const EditPi = configure("pi");
+export const NoKey = configure("no-key");
+export const MissingProvider = configure("missing");
+export const UnknownSupport = configure("external");
+export const AppendOnly = configure("external", true, ["append"]);
+export const BothModes = configure("external", true, ["append", "replace"]);
+export const ContextDelivery = configure("external", true, []);
+export const CreatePi = page({
+  route,
+  data: () => ({
+    ...data(),
+    runtimes: [piRuntime, { runtimeId: "pi", command: "external" }],
+    responses: { ...data().responses, ...catalog() },
+  }),
+  async prepare() {
+    const view = within(document.body);
+    (await view.findByRole("button", { name: "Add agent" })).click();
+    for (const [name, label] of [
+      ["Daemon", /Build Mac · online/],
+      ["Runtime", /Pi \(built-in\)/],
+    ] as const) {
+      const trigger = await waitFor(() => {
+        const button = view.getByRole("combobox", { name });
+        if (button.hasAttribute("disabled")) throw Error("Loading");
+        return button;
+      });
+      fireEvent.keyDown(trigger, { key: "ArrowDown" });
+      fireEvent.keyDown(await view.findByRole("option", { name: label }), { key: "Enter" });
+      await waitFor(() => {
+        if (!label.test(trigger.textContent ?? "")) throw Error("Selecting runtime");
+      });
+    }
+    await view.findByLabelText("Model ID");
+  },
+});

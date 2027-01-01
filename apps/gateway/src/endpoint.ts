@@ -12,11 +12,14 @@ import {
   type SessionCommand,
   maxMessage,
   maxRuntimeMessage,
-  runtimeProtocol,
-  steeringProtocol,
+  registrationProtocols,
+  assistantsProtocol,
+  assistantsCommand,
+  sessionCommand,
+  steeringCommand,
+  supportsSteering,
   steeringReply,
   supportsSessions,
-  sessionsProtocol,
   supportsRuntimes,
   RuntimeError,
   type RuntimeMethod,
@@ -31,6 +34,7 @@ import { GatewayError, type Identity, type Store } from "./store";
 
 export type SessionPeer = {
   identity: Instance;
+  assistants?: boolean;
   steering?: boolean;
   send: (command: SessionCommand) => boolean;
 };
@@ -41,11 +45,7 @@ export type SessionListener = {
   receive(peer: SessionPeer, message: SessionReply): void;
 };
 export function negotiate(protocols: Set<string>) {
-  return (
-    [steeringProtocol, sessionsProtocol, runtimeProtocol, subprotocol].find((p) =>
-      protocols.has(p),
-    ) ?? false
-  );
+  return registrationProtocols.find((p) => protocols.has(p)) ?? false;
 }
 
 export function attach(
@@ -101,9 +101,7 @@ export function attach(
     verifyClient: ({ req }: { req: IncomingMessage }) =>
       req.headers["sec-websocket-protocol"]
         ?.split(",")
-        .some((item) =>
-          [subprotocol, runtimeProtocol, sessionsProtocol, steeringProtocol].includes(item.trim()),
-        ) ?? false,
+        .some((item) => registrationProtocols.includes(item.trim())) ?? false,
     handleProtocols: negotiate,
   });
   wss.on("connection", (ws) => {
@@ -140,10 +138,9 @@ export function attach(
           try {
             const value = JSON.parse(data.toString());
             if (value?.method || String(value?.id).startsWith("s:")) {
-              const message =
-                ws.protocol === steeringProtocol
-                  ? sessionFrame(steeringReply, data.toString())
-                  : sessionFrame(sessionReply, data.toString());
+              const message = supportsSteering(ws.protocol)
+                ? sessionFrame(steeringReply, data.toString())
+                : sessionFrame(sessionReply, data.toString());
               if ("method" in message && message.method === "sessions.instance") {
                 const { params } = message;
                 if (
@@ -152,14 +149,21 @@ export function attach(
                   params.generation !== identity.generation
                 )
                   return ws.terminate();
+                const assistants = ws.protocol === assistantsProtocol;
+                const steering = supportsSteering(ws.protocol);
+                const commands = assistants
+                  ? assistantsCommand
+                  : steering
+                    ? steeringCommand
+                    : sessionCommand;
                 current.peer = {
                   identity: params,
-                  steering: ws.protocol === steeringProtocol,
+                  steering,
+                  assistants,
                   send(command) {
-                    if (command.method === "sessions.steer" && ws.protocol !== steeringProtocol)
-                      return false;
                     if (active.get(params.daemonId) !== current || ws.readyState !== WebSocket.OPEN)
                       return false;
+                    if (!commands.safeParse(command).success) return false;
                     const frame = JSON.stringify(command);
                     if (
                       Buffer.byteLength(frame) > sessionLimits.frame ||
@@ -222,7 +226,12 @@ export function attach(
           registered = true;
           clearTimeout(deadline);
           const previous = active.get(identity.daemonId);
-          active.set(identity.daemonId, { ws, registration: rpc.params, remote });
+          active.set(identity.daemonId, {
+            ws,
+            registration:
+              ws.protocol === assistantsProtocol ? { ...rpc.params, assistants: true } : rpc.params,
+            remote,
+          });
           if (previous?.peer) sessions?.disconnected(previous.peer);
           previous?.remote.close();
           previous?.ws.terminate();

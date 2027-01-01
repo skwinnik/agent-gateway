@@ -27,6 +27,7 @@ test("one literal initialize request, split UTF-8, no follow-up or leaked settin
     name: "Tést",
     version: "2.1",
     capabilities: ["loadSession", "image"],
+    instructionModes: [],
   });
   expect(JSON.parse(readFileSync(trace, "utf8"))).toEqual({
     request: {
@@ -47,6 +48,7 @@ test("one literal initialize request, split UTF-8, no follow-up or leaked settin
     expect(await check(host, launch(mode), AbortSignal.timeout(3000))).toEqual({
       protocolVersion: 1,
       capabilities: [],
+      instructionModes: [],
     });
 });
 test.each([
@@ -86,4 +88,21 @@ test.each(["timeout", "cancelled"])("reaps helper and leader on %s", async (code
         }
       })
       .toBe(false);
+});
+
+test.each([
+  [null, []],
+  [{}, ["append"]],
+  [{ mode: { override: null } }, ["append"]],
+  [{ mode: { override: {} } }, ["append", "replace"]],
+] as const)("checks systemPrompt %j in exactly one handshake", async (capability, modes) => {
+  const host = testHost();
+  const TRACE = join(host.dir, "trace");
+  const result = await check(
+    host,
+    { ...launch("minimal"), env: { TRACE, SYSTEM_PROMPT: JSON.stringify(capability) } },
+    AbortSignal.timeout(3000),
+  );
+  expect(result.instructionModes).toEqual(modes);
+  expect(JSON.parse(readFileSync(TRACE, "utf8")).request.method).toBe("initialize");
 });

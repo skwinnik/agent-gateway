@@ -224,7 +224,7 @@ test("cancel a move or deletion, rename offline and rebind explicitly", async ()
   await open(agent);
   fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "New" } });
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(list).not.toHaveBeenCalled();
+  expect(list).toHaveBeenCalledExactlyOnceWith(host.daemonId, "runtimes.list", {});
   fireEvent.click(screen.getByText("Save changes"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(edit).toHaveBeenCalledExactlyOnceWith(agent.agentId, { name: "New" });
@@ -254,6 +254,144 @@ test("cancel a move or deletion, rename offline and rebind explicitly", async ()
       daemonId: other.daemonId,
       runtimeId: "work",
       workspace: "/app",
+    }),
+  );
+});
+
+import { studio, keys, local, piRuntime, selection } from "../catalog/providers";
+async function selectValue(label: string, value: string) {
+  const trigger = await screen.findByRole("combobox", { name: label });
+  await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: value }));
+}
+test("Pi clears dependent choices and accepts a manual model ID and no key", async () => {
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
+  vi.spyOn(client, "runtimes").mockResolvedValue({
+    revision: "a".repeat(64),
+    runtimes: [piRuntime, { runtimeId: "pi", command: "external" }],
+  });
+  vi.spyOn(client, "listProviders").mockResolvedValue({ providers: [studio, local] });
+  vi.spyOn(client, "listProviderKeys").mockResolvedValue({ keys });
+  const create = vi.spyOn(client, "createAgent").mockResolvedValue(agent);
+  render(createElement(Agents, { daemons: [host] }));
+  fireEvent.click(await screen.findByText("Add agent"));
+  const change = (name: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  change("Agent name", "Pi");
+  await selectValue("Daemon", "Build Mac · online");
+  await selectValue("Runtime", "Pi (built-in)");
+  expect(screen.queryByLabelText("Workspace")).toBeNull();
+  await selectValue("Provider", "Studio");
+  await selectValue("Key", "Work");
+  change("Model ID", "manual");
+  await selectValue("Provider", "Local");
+  expect(screen.queryByLabelText("Key")).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>("Model ID").value).toBe("");
+  change("Model ID", "no-key-model");
+  expect(screen.getByText("Create agent").hasAttribute("disabled")).toBe(false);
+  await selectValue("Provider", "Studio");
+  expect(screen.getByRole("combobox", { name: "Key" }).textContent).toBe("Select a key");
+  await selectValue("Runtime", "pi");
+  expect(screen.queryByLabelText("Provider")).toBeNull();
+  expect(screen.getByLabelText("Workspace")).toBeTruthy();
+  await selectValue("Runtime", "Pi (built-in)");
+  expect(screen.getByRole("combobox", { name: "Provider" }).textContent).toBe("Select a provider");
+  await selectValue("Provider", "Local");
+  await selectValue("Instruction mode", "Replace");
+  change("Instructions", "Answer\nbriefly.");
+  change("Model ID", "private-model");
+  fireEvent.click(screen.getByText("Create agent"));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith({
+      name: "Pi",
+      daemonId: host.daemonId,
+      runtimeId: "builtin:pi",
+      modelSelection: { providerId: local.providerId, keyId: null, model: "private-model" },
+      instructions: { text: "Answer\nbriefly.", mode: "replace" },
+    }),
+  );
+});
+test.each(["unknown", "context", "append", "both"])(
+  "instruction editor reports %s support without automatic checks",
+  async (support) => {
+    const instructions = { mode: "append" as const, text: "Original" };
+    vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [{ ...agent, instructions }] });
+    const list = vi
+      .spyOn(client, "runtimes")
+      .mockResolvedValueOnce({
+        revision: "a".repeat(64),
+        runtimes: [
+          {
+            runtimeId: agent.runtimeId,
+            command: "external",
+            lastCheck:
+              support === "unknown"
+                ? undefined
+                : {
+                    status: "passed",
+                    instructionModes:
+                      support === "context"
+                        ? []
+                        : support === "append"
+                          ? ["append"]
+                          : ["append", "replace"],
+                  },
+          },
+        ],
+      })
+      .mockResolvedValue({
+        runtimeId: agent.runtimeId,
+        revision: "a".repeat(64),
+        check: { protocolVersion: 1, capabilities: [], instructionModes: ["append"] },
+      });
+    const edit = vi.spyOn(client, "editAgent").mockResolvedValue(agent);
+    render(createElement(Agents, { daemons: [host] }));
+    fireEvent.click(await screen.findByLabelText("Edit agent"));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    if (support === "unknown") {
+      fireEvent.click(await screen.findByText("Check"));
+      expect(list).toHaveBeenCalledTimes(2);
+    }
+    if (support === "context") {
+      await screen.findByText(/as context/);
+      expect(screen.queryByLabelText("Instruction mode")).toBeNull();
+    } else {
+      const mode = await screen.findByRole("combobox", { name: "Instruction mode" });
+      expect(mode.textContent).toBe("Append");
+      fireEvent.keyDown(mode, { key: "ArrowDown" });
+      const option = await screen.findByRole("option", { name: /Replace/ });
+      expect(option.hasAttribute("data-disabled")).toBe(support !== "both");
+      fireEvent.keyDown(option, { key: "Escape" });
+    }
+    fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByText("Save changes"));
+    await waitFor(() =>
+      expect(edit).toHaveBeenCalledWith(agent.agentId, { name: agent.name, instructions: null }),
+    );
+  },
+);
+test("changes a Pi key without rebinding or locking chats", async () => {
+  vi.spyOn(client, "listAgents").mockResolvedValue({
+    agents: [{ ...agent, runtimeId: "builtin:pi", modelSelection: selection }],
+  });
+  vi.spyOn(client, "listProviders").mockResolvedValue({ providers: [studio] });
+  vi.spyOn(client, "listProviderKeys").mockResolvedValue({ keys });
+  vi.spyOn(client, "runtimes").mockResolvedValue({
+    revision: "a".repeat(64),
+    runtimes: [piRuntime],
+  });
+  const edit = vi.spyOn(client, "editAgent").mockResolvedValue(agent);
+  render(createElement(Agents, { daemons: [host] }));
+  fireEvent.click(await screen.findByLabelText("Edit agent"));
+  await selectValue("Key", "Personal");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByText("Save changes"));
+  await waitFor(() =>
+    expect(edit).toHaveBeenCalledWith(agent.agentId, {
+      name: agent.name,
+      modelSelection: { ...selection, keyId: keys[1].keyId },
     }),
   );
 });

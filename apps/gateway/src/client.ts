@@ -1,3 +1,4 @@
+import type { NewProvider, EditProvider, NewKey, EditKey } from "./provider-contract";
 import { assignmentConflict } from "./telegram/policy";
 import { ManagementError, DaemonNotFound } from "./client-errors";
 import {
@@ -104,6 +105,8 @@ async function runtimes<M extends RuntimeMethod>(
 
 function path(template: string, id: string, itemId = "", permissionId = "") {
   return template
+    .replace("{providerId}", encodeURIComponent(id))
+    .replace("{keyId}", encodeURIComponent(itemId))
     .replace("{botId}", encodeURIComponent(id))
     .replace("{conversationId}", encodeURIComponent(id))
     .replace("{turnId}", encodeURIComponent(itemId))
@@ -117,6 +120,24 @@ function connectionPath(template: string, agentId: string, botId = "", discovery
     .replace("{discoveryId}", encodeURIComponent(discoveryId));
 }
 export const client = {
+  listProviders: () => request(resources.listProviders, resources.listProviders.path),
+  getProvider: (id: string) => request(resources.getProvider, path(resources.getProvider.path, id)),
+  createProvider: (input: NewProvider) =>
+    request(resources.createProvider, resources.createProvider.path, input),
+  updateProvider: (id: string, input: EditProvider) =>
+    request(resources.updateProvider, path(resources.updateProvider.path, id), input),
+  deleteProvider: (id: string) =>
+    request(resources.deleteProvider, path(resources.deleteProvider.path, id)),
+  listProviderKeys: (id: string) =>
+    request(resources.listProviderKeys, path(resources.listProviderKeys.path, id)),
+  getProviderKey: (id: string, key: string) =>
+    request(resources.getProviderKey, path(resources.getProviderKey.path, id, key)),
+  createProviderKey: (id: string, input: NewKey) =>
+    request(resources.createProviderKey, path(resources.createProviderKey.path, id), input),
+  updateProviderKey: (id: string, key: string, input: EditKey) =>
+    request(resources.updateProviderKey, path(resources.updateProviderKey.path, id, key), input),
+  deleteProviderKey: (id: string, key: string) =>
+    request(resources.deleteProviderKey, path(resources.deleteProviderKey.path, id, key)),
   worktreeGateway: async (signal: AbortSignal) => {
     const res = await fetch("/api/v1/openapi.json", { signal });
     if (!res.ok) throw Error("Cannot determine launch modes.");

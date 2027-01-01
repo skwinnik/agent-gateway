@@ -664,7 +664,7 @@ test("browsing is local and distinguishes offline, unsupported and provider fail
   await screen.findByText("Studio");
   expect(screen.getByText("work")).toBeTruthy();
   expect(screen.getByText("/app")).toBeTruthy();
-  expect(screen.queryByText(/provider charges/)).toBeNull();
+  expect(screen.getByText(/change files.*provider charges/)).toBeTruthy();
   publish(chat, [], "daemon_unavailable");
   expect(screen.getByText(/Host offline/)).toBeTruthy();
   publish(chat, [], "unsupported_daemon");
@@ -749,7 +749,9 @@ test.each(["confirm", "cancel", "lock"])(
       userMessageId: pending.messageId,
     };
     publish(history, [waiting]);
-    await screen.findByText(/only your pending message/);
+    await screen.findByText(
+      "Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.",
+    );
     if (action === "lock") {
       publish(
         { ...history, canSend: false, status: "read-only", readOnlyReason: "runtime_deleted" },
@@ -823,3 +825,34 @@ test("Telegram shows authors and controls without a composer, revokes them on re
   await screen.findByText(/Retired/);
   expect(screen.queryByText("Stop")).toBeNull();
 });
+
+test.each(["builtin:pi", "pi"])(
+  "uses the original %s snapshot after an agent move for warnings and authentication",
+  async (runtimeId) => {
+    open(chat.conversationId);
+    await screen.findByText("Studio");
+    const original = { ...saved, snapshot: { ...saved.snapshot, runtimeId } };
+    const failed = {
+      ...turn,
+      state: "failed" as const,
+      failure: "auth_required" as const,
+      promptAuthorized: false,
+      finishedAt: now,
+    };
+    const builtin = runtimeId === "builtin:pi";
+    publish(original, [failed]);
+    const warning = builtin
+      ? /no file editing tools.*provider charges/
+      : /change files.*provider charges/;
+    expect(await screen.findByText(warning)).toBeTruthy();
+    publish(
+      { ...original, status: "read-only", canSend: false, readOnlyReason: "environment_changed" },
+      [failed],
+    );
+    expect((await screen.findByText(/Provider authentication required/)).textContent).toContain(
+      builtin ? "Providers" : "daemon account",
+    );
+    fireEvent.click(screen.getByLabelText("Chat details"));
+    expect(within(await screen.findByRole("dialog")).getByText(warning)).toBeTruthy();
+  },
+);

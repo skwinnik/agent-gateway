@@ -293,3 +293,33 @@ it("invalidates old review links and buttons after a topic moves away and back",
   expect(sent).toHaveLength(1);
   expect(f.store.reviews.get(p.permissionId)?.state).toBe("cancelled");
 });
+
+it.each(["absent", "edited", "cleared"])(
+  "keeps the same private fresh-session review with %s instructions",
+  async (mode) => {
+    const f = await setup();
+    const target = { private: true, chatId: "10", topicId: "root" };
+    const h = f.store.history;
+    const a =
+      mode === "absent"
+        ? f.agent
+        : h.editAgent(f.agent, { instructions: { text: "policy-sentinel", mode: "append" } });
+    const id = f.start(target);
+    f.ready(id);
+    f.progress(id, { kind: "stopped", reason: "end_turn" });
+    if (mode !== "absent")
+      h.editAgent(a, {
+        instructions: mode === "edited" ? { text: "edited-sentinel", mode: "replace" } : null,
+      });
+    f.start({ ...target, text: "pending question" });
+    f.progress(id, { kind: "lost", bindingId: crypto.randomUUID() });
+    const row = f.store.bots.db
+      .prepare("SELECT body FROM telegramDelivery WHERE kind='details'")
+      .get();
+    const review = JSON.parse(String(row?.body));
+    expect(review.text).toContain(
+      'Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.\n"pending question"',
+    );
+    expect(JSON.stringify(review)).not.toContain("sentinel");
+  },
+);

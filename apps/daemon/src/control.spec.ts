@@ -35,7 +35,10 @@ test("macOS uninstall after logout removes only the service and its staged execu
   expect(check).not.toHaveBeenCalled();
   expect(service.stop).not.toHaveBeenCalled();
   expect(service.remove).toHaveBeenCalledOnce();
-  expect(vi.mocked(rmSync).mock.calls).toEqual([[host.entry, { force: true }]]);
+  expect(vi.mocked(rmSync).mock.calls).toEqual([
+    [host.entry, { force: true }],
+    [host.releases, { recursive: true, force: true }],
+  ]);
   expect(result).toContain(host.config);
   expect(result).toContain(host.log);
   expect(unlock).toHaveBeenCalledOnce();

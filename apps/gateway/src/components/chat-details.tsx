@@ -1,8 +1,15 @@
+import { piId } from "@agent-gateway/protocol";
 import { listLabels } from "./list-labels";
 import { useState } from "react";
 import { Copy, Info, LockKeyhole } from "lucide-react";
 import type { Conversation, Summary, Audit } from "../resources";
 import { Button, Sheet, SheetContent, SheetTitle, SheetTrigger } from "@agent-gateway/ui-kit";
+
+export function runtimeWarning(runtimeId: string) {
+  return runtimeId === piId
+    ? "Pi has no file editing tools. Messages may incur provider charges."
+    : "The agent can change files on this host and incur provider charges.";
+}
 
 const reasons = {
   agent_deleted: "The agent was deleted.",
@@ -101,13 +108,8 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
             </div>
           ))}
         </dl>
-        {writable ? (
-          <p className="text-sm text-muted-foreground">
-            The agent can change files on this host and incur provider charges.
-          </p>
-        ) : (
-          <p className="rounded-md bg-amber-50 p-3 text-amber-900">{reason(chat)}</p>
-        )}
+        <p className="text-sm text-muted-foreground">{runtimeWarning(chat.snapshot.runtimeId)}</p>
+        {!writable && <p className="rounded-md bg-amber-50 p-3 text-amber-900">{reason(chat)}</p>}
         {audit && (
           <section className="grid gap-2 border-t pt-3 text-sm wrap-anywhere">
             <h3 className="font-semibold">Telegram activity</h3>

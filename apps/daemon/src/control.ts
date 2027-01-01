@@ -36,6 +36,7 @@ export async function control(
     if (action === "uninstall") {
       service.remove();
       rmSync(host.entry, { force: true });
+      rmSync(host.releases, { recursive: true, force: true });
       return (
         "Service removed. Retained configuration and logs at " +
         host.config +
