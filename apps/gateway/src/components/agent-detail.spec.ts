@@ -111,6 +111,7 @@ function integrations() {
   vi.spyOn(client, "getAgent").mockResolvedValue(agent);
   vi.spyOn(client, "listConnections").mockResolvedValue({ connections: [] });
   vi.spyOn(client, "listBots").mockResolvedValue({ bots: [] });
+  vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts: [] });
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
   return vi.spyOn(client, "listConversations").mockResolvedValue({ conversations: [] });
 }
@@ -231,7 +232,7 @@ test.each([true, false])(
     click("Disconnect");
     await screen.findByText(line);
     click("Confirm");
-    await waitFor(() => expect(location.hash).toBe("#/gateways/telegram/" + botId));
+    await waitFor(() => expect(location.hash).toBe("#/gateways/telegram/" + botId + "?tab=agents"));
     expect(remove).toHaveBeenCalledExactlyOnceWith(agentId, botId, 2);
   },
 );

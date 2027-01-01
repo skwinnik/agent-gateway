@@ -52,14 +52,23 @@ export function ReadinessPanel({
     }
   }
   return (
-    <section className="grid gap-3 rounded-xl border p-4 sm:p-5">
+    <section
+      className={
+        agentId ? "grid gap-3 rounded-xl border p-4 sm:p-5" : "grid min-w-0 gap-3 p-4 sm:p-5"
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 font-semibold">
           <Activity size={17} className="text-primary" />
           {agentId ? "Connection readiness" : "Bot readiness"}
         </h2>
         {state !== "error" && (
-          <Button variant="outline" disabled={state === "checking"} onClick={run}>
+          <Button
+            variant="outline"
+            size={agentId ? "default" : "sm"}
+            disabled={state === "checking"}
+            onClick={run}
+          >
             {state === "checking" ? "Checking…" : "Check readiness"}
           </Button>
         )}

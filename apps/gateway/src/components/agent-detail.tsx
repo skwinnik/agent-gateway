@@ -18,6 +18,7 @@ import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
 import { AgentStatus, agentStatus } from "./agent-status";
 import type { Agent } from "../resources";
 import { AgentDialog } from "./agent-dialog";
+import { DetailNavigation } from "./detail-navigation";
 import { agentLink, chatLink } from "../navigation";
 import type { Daemon } from "../contract";
 
@@ -119,27 +120,18 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
               }}
             />
           )}
-          <nav
-            aria-label="Agent details"
-            className="flex gap-6 border-b font-medium text-muted-foreground"
-          >
-            {(
-              [
-                [false, "Integrations", Cable],
-                [true, "Configuration", Settings2],
-              ] as const
-            ).map(([config, label, Icon]) => (
-              <a
-                key={label}
-                href={href + (config ? "?tab=config" : "")}
-                aria-current={configuration === config ? "page" : undefined}
-                className="-mb-px flex items-center gap-2 border-b-2 border-transparent py-3 hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-primary"
-              >
-                <Icon size={16} />
-                {label}
-              </a>
-            ))}
-          </nav>
+          <DetailNavigation
+            label="Agent details"
+            links={[
+              { label: "Integrations", icon: Cable, href, current: !configuration },
+              {
+                label: "Configuration",
+                icon: Settings2,
+                href: href + "?tab=config",
+                current: configuration,
+              },
+            ]}
+          />
           {configuration ? (
             <section
               aria-label="Basics"

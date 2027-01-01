@@ -38,6 +38,7 @@ const pair: ConnectionRecord = {
   settings: defaults(),
 };
 function mount(bots: BotAccount[], connections: ConnectionRecord[] = [], available = true) {
+  vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts: [] });
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
   vi.spyOn(client, "listBots").mockResolvedValue({ bots });
   const refresh = vi.fn().mockResolvedValue(undefined);
@@ -186,6 +187,7 @@ function selectedCard() {
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
   vi.spyOn(client, "getAssignments").mockResolvedValue({ botId, revision: 1, assignments: [] });
   vi.spyOn(client, "listBots").mockResolvedValue({ bots: [bot] });
+  vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts: [] });
   render(
     createElement(AgentIntegrations, {
       agent,
@@ -309,4 +311,128 @@ test("filters readiness to the selected pair and shared bot checks", async () =>
   expect(screen.getByText("Review group privacy").textContent).toContain("General");
   expect(screen.queryByText(/-5\/general/)).toBeNull();
   expect(screen.queryByText("Other agent")).toBeNull();
+});
+
+test.each(["return", "lost", "navigated"])(
+  "reviews a managed bot with an already connected manager and an existing choice on %s",
+  async (outcome) => {
+    const child = {
+      ...bot,
+      botId: crypto.randomUUID(),
+      identity: { ...bot.identity, id: "200", usernames: ["child_bot"] },
+      connectedAgentIds: [],
+    };
+    const existing = {
+      ...child,
+      botId: crypto.randomUUID(),
+      identity: { ...bot.identity, id: "300", usernames: ["existing_bot"] },
+    };
+    const requestId = crypto.randomUUID();
+    const connect = vi
+      .spyOn(client, "createConnection")
+      .mockResolvedValue({ ...pair, botId: child.botId, revision: 2 });
+    const edit = vi.spyOn(client, "editConnection");
+    const read = vi
+      .spyOn(client, "getAgent")
+      .mockResolvedValue({ ...agent, available: outcome !== "lost" });
+    vi.spyOn(client, "getBot").mockResolvedValue(child);
+    vi.spyOn(client, "getManagedRequest").mockResolvedValue({
+      requestId,
+      botId,
+      revision: 1,
+      expiresAt: new Date().toISOString(),
+      state: "matched",
+      registeredBotId: null,
+      name: "Child",
+      username: "child_bot",
+      candidate: {
+        creatorUserId: "55",
+        telegramBotId: "200",
+        name: "Child",
+        creatorName: "Anne",
+        username: "child_bot",
+      },
+    });
+    const register = vi.spyOn(client, "confirmManagedRequest").mockImplementation(async () => {
+      vi.mocked(client.listBots).mockResolvedValue({ bots: [bot, existing, child] });
+      if (outcome === "navigated") location.hash = "#/chats";
+      return child;
+    });
+    location.hash = "#/agents/" + agentId;
+    mount([bot, existing], [pair]);
+    vi.mocked(client.getBotManagement).mockResolvedValue({
+      accounts: [
+        {
+          botId,
+          managerMode: true,
+          revision: 1,
+          status: "ready",
+          diagnostic: null,
+          managedBy: null,
+          recoveryRequired: false,
+          requestIds: [requestId],
+        },
+      ],
+    });
+    fireEvent.focus(window);
+    await chooseTelegram();
+    expect(screen.getByRole("combobox", { name: "Telegram bot" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /Review request.*test_bot/ }));
+    fireEvent.click(await screen.findByText("Register bot"));
+    await waitFor(() => expect(register).toHaveBeenCalledOnce());
+    expect(connect).not.toHaveBeenCalled();
+    if (outcome === "return") {
+      await waitFor(() =>
+        expect(screen.getByRole("combobox", { name: "Telegram bot" }).textContent).toContain(
+          "@child_bot",
+        ),
+      );
+      expect(read).toHaveBeenCalledWith(agentId);
+      click("Connect");
+      await waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith(agentId, child.botId, 1));
+      expect(await connect.mock.results[0].value).toMatchObject({
+        enabled: false,
+        settings: defaults(),
+      });
+    } else if (outcome === "lost") {
+      expect((await screen.findByText("Open bot")).getAttribute("href")).toBe(
+        "#/gateways/telegram/" + child.botId,
+      );
+      expect(screen.getByRole("button", { name: "Connect" }).hasAttribute("disabled")).toBe(true);
+    } else expect(location.hash).toBe("#/chats");
+    expect(edit).not.toHaveBeenCalled();
+  },
+);
+
+test("rechecks the audience at the paused revision and warns before enabling", async () => {
+  mount([bot], [pair]);
+  vi.mocked(client.getBotManagement).mockResolvedValue({
+    accounts: [
+      {
+        botId,
+        revision: 1,
+        status: "off",
+        managerMode: false,
+        diagnostic: null,
+        managedBy: { managerBotId: crypto.randomUUID(), reportedUserId: "99", userChanged: true },
+        requestIds: [],
+        recoveryRequired: false,
+      },
+    ],
+  });
+  fireEvent.focus(window);
+  const preview = vi
+    .spyOn(client, "getAssignments")
+    .mockResolvedValue({ botId, revision: 2, assignments: [] });
+  const edit = vi.spyOn(client, "editConnection");
+  await screen.findByText(/different user ID \(99\)/);
+  expect(screen.getByRole("link", { name: /Replace the token/ }).getAttribute("href")).toBe(
+    "#/gateways/telegram/" + botId,
+  );
+  click("Enable");
+  await screen.findByText(/Could not verify the current assignments/);
+  expect(screen.getByRole("dialog").textContent).toContain("different user ID (99)");
+  expect(screen.getByText("Confirm").hasAttribute("disabled")).toBe(true);
+  expect(preview).toHaveBeenCalledWith(botId);
+  expect(edit).not.toHaveBeenCalled();
 });

@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { client, ManagementError } from "../client";
-import type { Agent, BotAccount } from "../resources";
+import type { Agent, BotAccount, BotManagement } from "../resources";
 import { Telegram } from "./telegram";
 import { AppSidebar } from "./app-sidebar";
+import { Dashboard } from "../dashboard";
 
 afterEach(() => {
   cleanup();
@@ -29,10 +30,32 @@ const b: BotAccount = {
   status: "idle",
   diagnostic: null,
 };
-function mount(detail = true, agents = [agent]) {
+const off: BotManagement = {
+  botId: id,
+  revision: 1,
+  managerMode: false,
+  status: "off",
+  managedBy: null,
+  diagnostic: null,
+  requestIds: [],
+  recoveryRequired: false,
+};
+const ready: BotManagement = { ...off, managerMode: true, status: "ready" };
+function mockAccounts(agents = [agent], accounts = [off], bots = [b]) {
+  vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts });
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents });
-  vi.spyOn(client, "listBots").mockResolvedValue({ bots: [b] });
-  return render(createElement(Telegram, { id: detail ? id : undefined }));
+  vi.spyOn(client, "listBots").mockResolvedValue({ bots });
+}
+function mount(
+  view: "list" | "configure" | "agents" = "configure",
+  agents = [agent],
+  accounts = [off],
+  bots = [b],
+) {
+  mockAccounts(agents, accounts, bots);
+  return render(
+    createElement(Telegram, { id: view === "list" ? undefined : id, agentsTab: view === "agents" }),
+  );
 }
 const click = (text: string) => fireEvent.click(screen.getByRole("button", { name: text }));
 const change = (label: string, value: string) =>
@@ -48,14 +71,61 @@ test.each([true, false])("Telegram deep link survives reload on mobile=%s", asyn
   expect(close).toHaveBeenCalled();
 });
 test("the bot list links to the bot by username and shows connected agent names", async () => {
-  mount(false);
+  mount("list");
   const row = await screen.findByRole("link", { name: /@test_bot.*Developer/ });
   expect(row.textContent).not.toContain(b.identity.id);
   expect(row.textContent).not.toContain(agentId);
   expect(row.getAttribute("href")).toBe("#/gateways/telegram/" + id);
 });
+test("bot tabs separate settings from connected agents across links, history and reload", async () => {
+  const href = "#/gateways/telegram/" + id;
+  history.replaceState(null, "", "/" + href);
+  vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  mockAccounts();
+  const ui = render(createElement(Dashboard));
+  const tabs = within(await screen.findByRole("navigation", { name: "Bot details" }));
+  expect(tabs.getByRole("link", { name: "Configure", current: "page" }).getAttribute("href")).toBe(
+    href,
+  );
+  const agents = tabs.getByRole("link", { name: "Agents" });
+  expect(agents.getAttribute("href")).toBe(href + "?tab=agents");
+  expect(screen.queryByText("Connected agents")).toBeNull();
+  const remove = screen.getByRole("button", { name: "Remove bot" });
+  expect(remove.closest("header")).toBeTruthy();
+  expect(remove.getAttribute("title")).toBe("Remove bot");
+  const actions = ["Replace token", "Enable management", "Check readiness"];
+  for (const name of actions) expect(screen.getByRole("button", { name })).toBeTruthy();
+  fireEvent.click(agents);
+  await screen.findByText("Connected agents");
+  expect(tabs.getByRole("link", { name: "Agents", current: "page" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "@test_bot" })).toBeTruthy();
+  for (const name of actions) expect(screen.queryByRole("button", { name })).toBeNull();
+  click("Remove bot");
+  expect(screen.getByRole("dialog", { name: "Remove bot" })).toBeTruthy();
+  click("Cancel");
+  ui.unmount();
+  render(createElement(Dashboard));
+  expect((await screen.findByRole("link", { name: "Developer" })).getAttribute("href")).toBe(
+    "#/agents/" + agentId + "?bot=" + id,
+  );
+  act(() => history.back());
+  await screen.findByText("Bot readiness");
+  expect(screen.queryByText("Connected agents")).toBeNull();
+  act(() => history.forward());
+  await screen.findByText("Connected agents");
+});
+test("keeps Configure usable when the agent list fails and allows retry on Agents", async () => {
+  mockAccounts();
+  vi.mocked(client.listAgents).mockRejectedValueOnce(Error());
+  const ui = render(createElement(Telegram, { id }));
+  await screen.findByText("Replace token");
+  ui.rerender(createElement(Telegram, { id, agentsTab: true }));
+  await screen.findByText("Could not load connected agents.");
+  click("Retry");
+  await screen.findByText("Developer");
+});
 test("creates a bot without any agents", async () => {
-  mount(false, []);
+  mount("list", []);
   const create = vi.spyOn(client, "createBot").mockResolvedValue({ ...b, connectedAgentIds: [] });
   await screen.findByText("@test_bot");
   click("Add bot");
@@ -68,7 +138,7 @@ test("clears credentials on rejected creation and rotation and confirms removal"
   const create = vi
     .spyOn(client, "createBot")
     .mockRejectedValue(new ManagementError("telegram_bot_exists", "Already added"));
-  const ui = mount(false);
+  const ui = mount("list");
   await screen.findByText("@test_bot");
   click("Add bot");
   change("Bot token", "100:private");
@@ -93,16 +163,20 @@ test("clears credentials on rejected creation and rotation and confirms removal"
 });
 test("shows polling health without account activation or assignment previews", async () => {
   const read = vi.spyOn(client, "getAssignments");
-  mount();
-  await screen.findByText("idle");
+  mount("agents");
+  const idle = await screen.findByText("idle");
+  expect(idle.closest("header")).toBeTruthy();
+  expect(idle.classList.contains("whitespace-nowrap")).toBe(true);
   expect(screen.getByText(/Integrations tab to enable/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /enable|disable/i })).toBeNull();
-  vi.mocked(client.listBots).mockResolvedValue({
-    bots: [{ ...b, status: "polling", revision: 2 }],
-  });
-  fireEvent.focus(window);
-  await screen.findByText("polling");
-  expect(screen.queryByRole("button", { name: /enable|disable/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(enable|disable)$/i })).toBeNull();
+  for (const status of ["connecting", "polling", "error"] as const) {
+    vi.mocked(client.listBots).mockResolvedValue({
+      bots: [{ ...b, status, revision: 2 }],
+    });
+    fireEvent.focus(window);
+    expect((await screen.findByText(status)).closest("header")).toBeTruthy();
+  }
+  expect(screen.queryByRole("button", { name: /^(enable|disable)$/i })).toBeNull();
   expect(read).not.toHaveBeenCalled();
 });
 test("readiness retries and rejects stale results", async () => {
@@ -131,7 +205,7 @@ test("readiness retries and rejects stale results", async () => {
 
 test("links to both agent cards without any connection controls", async () => {
   const other = { ...agent, agentId: crypto.randomUUID(), name: "DevOps" };
-  mount(true, [agent, other]);
+  mount("agents", [agent, other]);
   vi.mocked(client.listBots).mockResolvedValue({
     bots: [{ ...b, connectedAgentIds: [agentId, other.agentId] }],
   });
@@ -146,14 +220,16 @@ test("links to both agent cards without any connection controls", async () => {
   ).toBeNull();
   expect(screen.queryByText("Private chats")).toBeNull();
 });
-test("shows a setup link for an empty account and accepts a same-account rotation", async () => {
-  mount();
-  vi.mocked(client.listBots).mockResolvedValue({ bots: [{ ...b, connectedAgentIds: [] }] });
-  const edit = vi.spyOn(client, "editBot").mockResolvedValue(b);
-  fireEvent.focus(window);
-  expect((await screen.findByRole("link", { name: "Agents" })).getAttribute("href")).toBe(
+test("links to agent setup from the empty Agents tab", async () => {
+  mount("agents", [], [off], [{ ...b, connectedAgentIds: [] }]);
+  expect((await screen.findByRole("link", { name: "Choose an agent" })).getAttribute("href")).toBe(
     "#/agents",
   );
+});
+test("accepts a same-account rotation from Configure", async () => {
+  mount();
+  const edit = vi.spyOn(client, "editBot").mockResolvedValue(b);
+  await screen.findByText("Replace token");
   click("Replace token");
   change("Bot token", "100:new");
   click("Verify and replace");
@@ -162,9 +238,190 @@ test("shows a setup link for an empty account and accepts a same-account rotatio
 });
 
 test("links to a retained connection without exposing the deleted agent ID", async () => {
-  mount(true, []);
+  mount("agents", []);
   const link = await screen.findByRole("link", { name: /Deleted agent/ });
   expect(link.textContent).not.toContain(agentId);
   expect(link.getAttribute("href")).toBe("#/agents/" + agentId + "?bot=" + id);
   expect(screen.queryByText("Disconnect")).toBeNull();
 });
+
+const child = {
+  ...b,
+  botId: crypto.randomUUID(),
+  identity: { ...b.identity, id: "200", usernames: ["child_bot"] },
+  connectedAgentIds: [],
+};
+const linked = {
+  ...off,
+  botId: child.botId,
+  managedBy: { managerBotId: id, userChanged: false, reportedUserId: "55" },
+};
+test("offers manual setup and explicitly retries management while ordinary polling stays idle", async () => {
+  const ui = mount("list");
+  await screen.findByText(/enable Bot Management Mode/);
+  ui.rerender(createElement(Telegram, { id }));
+  const mode = vi
+    .spyOn(client, "setManagementMode")
+    .mockRejectedValueOnce(new ManagementError("telegram_unavailable", "Check connectivity."))
+    .mockResolvedValue(ready);
+  click("Enable management");
+  expect(mode).not.toHaveBeenCalled();
+  vi.mocked(client.getBotManagement).mockResolvedValue({
+    accounts: [{ ...off, status: "error", diagnostic: "Verify the token." }],
+  });
+  click("Confirm");
+  await screen.findByText("Check connectivity.");
+  click("Cancel");
+  click("Retry management");
+  vi.mocked(client.getBotManagement).mockResolvedValue({ accounts: [ready] });
+  click("Confirm");
+  await screen.findByText("ready");
+  expect(screen.getByRole("heading", { name: "Bot Management Mode" })).toBeTruthy();
+  expect(screen.getByText("idle")).toBeTruthy();
+  expect(mode).toHaveBeenLastCalledWith(id, 1, true);
+});
+test("names the affected children before disabling or removing a manager", async () => {
+  mount("configure", [agent], [ready, linked], [b, child]);
+  await screen.findByText("@child_bot");
+  for (const action of ["Disable management", "Remove bot"]) {
+    click(action);
+    expect(screen.getByRole("dialog").textContent).toContain("@child_bot");
+    click("Cancel");
+  }
+});
+
+const waiting: import("../resources").ManagedRequest = {
+  botId: id,
+  requestId: crypto.randomUUID(),
+  revision: 1,
+  username: "child_bot",
+  name: "Child",
+  state: "waiting",
+  expiresAt: new Date(Date.now() + 300000).toISOString(),
+  candidate: null,
+  registeredBotId: null,
+};
+const matched: import("../resources").ManagedRequest = {
+  ...waiting,
+  state: "matched",
+  candidate: {
+    name: "Actual",
+    username: "Child_Bot",
+    telegramBotId: "200",
+    creatorName: "Alex",
+    creatorUserId: "55",
+  },
+};
+test("creates a link through a chosen manager and reviews both observed identities after reconnect", async () => {
+  const connect = vi.spyOn(client, "createConnection"),
+    create = vi.spyOn(client, "createBot");
+  mount("list", [agent], [{ ...ready, botId: child.botId }, ready], [child, b]);
+  const start = vi.spyOn(client, "startManagedRequest").mockResolvedValue({
+    ...waiting,
+    creationUrl: "https://t.me/newbot/test_bot/child_bot?name=Child",
+  });
+  const read = vi.spyOn(client, "getManagedRequest").mockResolvedValue(waiting);
+  const register = vi.spyOn(client, "confirmManagedRequest").mockRejectedValue(Error("lost"));
+  await screen.findByText("@test_bot");
+  click("Create managed bot");
+  expect(screen.queryByLabelText("Bot token")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Manager" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "@test_bot" }));
+  change("Bot name", "Child");
+  change("Bot username", "child_bot");
+  expect(screen.getByText(/beyond capitalization/)).toBeTruthy();
+  click("Get creation link");
+  const link = await screen.findByRole("link", { name: /creation form/ });
+  expect(link.getAttribute("href")).toContain("t.me/newbot/test_bot/child_bot");
+  expect(start).toHaveBeenCalledWith(id, { revision: 1, name: "Child", username: "child_bot" });
+  read.mockRejectedValue(Error());
+  fireEvent.focus(window);
+  await screen.findByText("Retry");
+  read.mockResolvedValue(matched);
+  click("Retry");
+  await screen.findByText("Register bot");
+  const text = screen.getByRole("dialog").textContent;
+  for (const name of ["Actual", "@Child_Bot", "200", "Alex", "55"]) expect(text).toContain(name);
+  read.mockResolvedValue({ ...waiting, state: "confirmed", registeredBotId: child.botId });
+  click("Register bot");
+  await screen.findByText("Continue");
+  expect(register).toHaveBeenCalledExactlyOnceWith(id, waiting.requestId, {
+    revision: 1,
+    telegramBotId: "200",
+    creatorUserId: "55",
+  });
+  click("Continue");
+  await waitFor(() => expect(location.hash).toBe("#/gateways/telegram/" + child.botId));
+  expect(create).not.toHaveBeenCalled();
+  expect(connect).not.toHaveBeenCalled();
+});
+test.each(["cancel", "expired", "stale"])(
+  "resumes a live request and handles %s",
+  async (cause) => {
+    mount(
+      "list",
+      [agent],
+      [{ ...ready, revision: cause === "stale" ? 2 : 1, requestIds: [waiting.requestId] }],
+    );
+    vi.spyOn(client, "getManagedRequest").mockResolvedValue(
+      cause === "expired" ? { ...waiting, state: "expired" } : matched,
+    );
+    const cancel = vi.spyOn(client, "cancelManagedRequest").mockResolvedValue();
+    fireEvent.click(await screen.findByRole("button", { name: /Review request/ }));
+    if (cause === "expired") await screen.findByText(/Registration expired/);
+    else if (cause === "stale")
+      expect((await screen.findByText("Register bot")).hasAttribute("disabled")).toBe(true);
+    else {
+      fireEvent.click(await screen.findByText("Cancel request"));
+      await screen.findByText(/Registration cancelled/);
+      expect(cancel).toHaveBeenCalledWith(id, waiting.requestId);
+    }
+  },
+);
+
+test.each(["off", "uncertain", "ready"])(
+  "separates revocation and recovery when the manager state is %s",
+  async (state) => {
+    const rotate = vi
+      .spyOn(client, "rotateManagedToken")
+      .mockRejectedValue(
+        new ManagementError("telegram_rotation_uncertain", "Recover without rotating."),
+      );
+    const recover = vi.spyOn(client, "recoverManagedToken").mockResolvedValue(child);
+    const ui = mount(
+      "list",
+      [agent],
+      [state === "off" ? off : ready, { ...linked, recoveryRequired: state === "uncertain" }],
+      [b, child],
+    );
+    await screen.findByText("@child_bot");
+    ui.rerender(createElement(Telegram, { id: child.botId }));
+    expect(screen.getByText("Replace token").hasAttribute("disabled")).toBe(false);
+    expect(screen.getByText("Rotate token").hasAttribute("disabled")).toBe(state !== "ready");
+    if (state === "off") {
+      expect(screen.getByText("Recover token").hasAttribute("disabled")).toBe(true);
+      expect(screen.getByText(/Use Replace token/)).toBeTruthy();
+      expect(screen.queryByRole("link", { name: /replace the token/i })).toBeNull();
+      return;
+    }
+    if (state === "ready") {
+      click("Rotate token");
+      expect(rotate).not.toHaveBeenCalled();
+      expect(screen.getByText(/will revoke/)).toBeTruthy();
+      vi.mocked(client.getBotManagement).mockResolvedValue({
+        accounts: [ready, { ...linked, recoveryRequired: true }],
+      });
+      click("Confirm");
+      await screen.findByText("Recover without rotating.");
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")).toBe(false),
+      );
+      click("Done");
+    }
+    click("Recover token");
+    expect(screen.getByText(/without revoking/)).toBeTruthy();
+    click("Confirm");
+    await waitFor(() => expect(recover).toHaveBeenCalledExactlyOnceWith(child.botId, 1, 1));
+    expect(rotate).toHaveBeenCalledTimes(state === "ready" ? 1 : 0);
+  },
+);

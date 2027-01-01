@@ -27,6 +27,7 @@ export function useNavigation() {
   return {
     page,
     configuration,
+    botAgents: page === "telegram" && search.get("tab") === "agents",
     connectionId:
       page === "agents" && !configuration
         ? resourceId.safeParse(search.get("bot")).data
@@ -45,4 +46,8 @@ export function chatLink(id?: string, filters: Filters = {}) {
 
 export function agentLink(agentId: string, botId?: string) {
   return "#/agents/" + agentId + (botId ? "?bot=" + botId : "");
+}
+
+export function telegramBotLink(botId: string, tab: "configure" | "agents" = "configure") {
+  return "#/gateways/telegram/" + botId + (tab === "agents" ? "?tab=agents" : "");
 }

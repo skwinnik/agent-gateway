@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Dashboard } from "./dashboard";
 import { RuntimeError } from "@agent-gateway/protocol";
 import { client, DaemonNotFound } from "./client";
 import { daemonFixtures } from "./catalog/fixtures";
 
+beforeEach(() => {
+  vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts: [] });
+});
 afterEach(() => {
   cleanup();
   history.replaceState(null, "", "/");

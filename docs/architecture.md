@@ -209,10 +209,48 @@ or the exact group topic before the group's All topics assignment. Disabled
 and unavailable owners keep their assignments. Authorization then uses only
 the selected connection, including for commands and delayed work.
 
+Bot Management Mode is a separate, explicit role. The gateway checks the
+same account with `getMe` and changes only `can_manage_bots` when needed.
+A manager can read and revoke linked bots' credentials. This authority gives
+neither the manager's audience nor the reported creator access to an agent.
+Disabling the role suspends the links. Local manager deletion removes the
+links and requests but leaves each child account and its history intact.
+Local deletion cannot revoke authority in Telegram.
+
+The startup transaction adds empty SQLite tables for roles, links, requests
+and rotation markers. Reopening a current account preserves its JSON,
+sealed credential, permissions, history, receipts and cursor. A failed
+migration rolls back the tables with the rest of the upgrade. Before a
+downgrade, stop creation, resolve uncertain rotations and disable managers.
+Keep the current database and matching `telegram.key`. Older versions can
+use the accounts but cannot process management updates. Recheck roles and
+links after upgrading again. Restoring an old database can replay updates
+and cannot restore a revoked token.
+
 The first enabled connection starts a shared reader. Disabling or removing
 the last enabled connection returns the bot to idle. While idle, the reader
-runs only for pending discovery codes. Each connection rejects messages
+runs for pending discovery codes or an opted-in manager. Each connection rejects messages
 sent before its latest activation, even when another connection kept polling.
+
+The reader checks management capability separately from ordinary health.
+For example, a `managed_bot` update can match a request, the next
+`/connect` can match directory discovery and a third message can start an
+authorized turn. All three advance one cursor. Each handler commits its
+effect with its own receipt. A replay cannot repeat the effect.
+`managed_bot_created` service messages never enter these flows.
+
+A creation link carries editable suggestions. For five minutes, the gateway
+matches a bot username without regard to case under one manager and revision.
+A conflicting identity invalidates the match. The operator must confirm the
+observed bot and creator IDs. The gateway retrieves the token, verifies the
+bot and username, then rechecks the match before committing the idle
+account, relationship and confirmation together. A manager edit invalidates
+live requests. Terminal results drop candidate data and remain available
+until 24 hours after expiry for clients recovering a lost response.
+
+For an existing link, a different reported user ID pauses all connections
+in one revision and leaves their assignments reserved. The warning persists
+until explicit enablement or unlinking. An unchanged ID proves no ownership.
 
 The gateway stores a shared Telegram directory in SQLite. Users and groups
 have separate ID keys. A topic belongs to a group and uses the pair of chat
@@ -237,6 +275,15 @@ Reassignment, permanent locks, removal and idle reset retire a mapping.
 Pending decisions and queued work cannot cross into a replacement. Disabling
 a connection abandons its work while retaining eligible history. Rotating a
 token for the same bot preserves the mapping and polling position.
+
+Rotation checks the child and manager revisions, verifies the manager and
+commits a unique operation marker before calling `replaceManagedBotToken`
+once. A definite refusal clears the marker. A timeout, interrupted process,
+failed identity check or failed commit can leave the old credential revoked.
+The marker survives restart and blocks another rotation. Recovery calls
+`getManagedBotToken` without revocation. Recovery and manual replacement
+verify the same account, seal the token at the next generation and clear
+the marker in one transaction. Only then does the reader switch credentials.
 
 A **Channel** is a configured connection to a messaging service. Each Telegram
 bot account is a separate channel with its own credentials. A **Route** matches

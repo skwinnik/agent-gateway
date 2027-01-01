@@ -46,12 +46,15 @@ manage interruptions and find earlier Demo replies.
 
 ## Connect Telegram
 
-[Register a bot](telegram.md#connect-a-bot) with its token under **Gateways > Telegram**.
+[Register your first bot](telegram.md#connect-a-bot) with its token under **Gateways > Telegram**.
+For another bot, use **Add bot** with a token or
+[enable a manager](telegram.md#create-a-managed-bot) and choose **Create managed bot**.
+Review the bot and creator IDs before registering. Neither registration method grants access.
 Before you create an agent, you can [save users, groups and topics](telegram.md#save-users-groups-and-topics)
 under **Gateways > Telegram > Users & Groups**. Each entry is available to
 every bot on this gateway. Saving an entry grants no access.
 
-Open the agent's **Integrations** tab and choose **Connect > Telegram bot**. In **Settings**,
+Open the agent's **Integrations** tab, choose **Connect > Telegram bot**, select the bot and choose **Connect**. In **Settings**,
 pick saved entries from the lists or add a missing one from the same dropdown.
 Set access and approval rights for this connection and choose **Save settings**.
 Check readiness, choose **Enable** on the connection and review the audience.

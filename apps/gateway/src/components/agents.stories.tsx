@@ -27,6 +27,7 @@ function data(empty = false): Scenario {
         return match;
       },
       listBots: () => ({ bots: [] }),
+      getBotManagement: () => ({ accounts: [] }),
       listConnections: () => ({ connections: [] }),
       listConversations: () => ({ conversations: [] }),
     },

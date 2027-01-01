@@ -74,8 +74,8 @@ leaves chat access intact.
 Deletion keeps chat history under the agent's last name and permanently
 closes its chats to messages. Other agents sharing the runtime keep their
 settings and permissions. Telegram assignments stay reserved. To release
-them later, follow the **Deleted agent** link under **Connected agents** on
-the bot page and review the effects of **Disconnect**.
+them later, follow the **Deleted agent** link on the bot's **Agents** tab
+and review the effects of **Disconnect**.
 
 Choose **Delete agent** in the header or on the row. Check the name, ID and affected chat
 count. Choose **Cancel** to keep the agent or **Delete agent** to confirm.
@@ -86,9 +86,15 @@ environment details and restoring an archived conversation.
 
 ## Route Telegram requests
 
-Register each [Telegram bot](telegram.md#connect-a-bot) once with its token.
-Open the agent's **Integrations** tab, choose **Connect > Telegram bot** and select
-the verified username. Choose **Connect**. In **Settings**,
+[Register the first bot](telegram.md#connect-a-bot) with its token.
+Open the agent's **Integrations** tab and choose **Connect > Telegram bot**.
+Select an existing bot or choose [Create managed bot](telegram.md#create-a-managed-bot).
+You can use a ready manager even if it already serves this agent. Check the
+bot and creator IDs before choosing **Register bot**. If the agent becomes
+unavailable, the registered bot stays idle under **Gateways > Telegram**.
+
+Check the selected username and choose **Connect**. The connection starts
+disabled with no grants. In **Settings**,
 choose users, groups and topics from the [shared directory](telegram.md#save-users-groups-and-topics).
 You can select a user saved through a different bot without asking them
 to repeat the setup command. If names match, use **Add user** to verify the person in Telegram.
@@ -100,6 +106,11 @@ The topic is selected in your draft. Set its audience and choose **Save settings
 Choose **Check readiness**, then **Enable** on the connection. Review the
 audience and topic exceptions before confirming. Each connection has its
 own permissions.
+
+If Telegram reports a different user for a managed bot, the gateway pauses
+all of that bot's connections. Verify the reported identity and review the
+audience before enabling each connection again. [Recovering a token](telegram.md#maintain-managed-bots)
+does not authorize the reported user or resume a paused connection.
 
 For example, give Anna private access to Developer. All her private topics
 reach Developer, each with a separate history. Give Developer **All topics**

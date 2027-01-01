@@ -275,6 +275,35 @@ for (const [operationId, route] of Object.entries(resources)) {
       });
   const codes: Record<string, readonly [number, string]> = {
     ...(path.includes("/telegram/") && {
+      ...(route === resources.rotateManagedToken && {
+        telegram_rotation_uncertain: telegramFailures.telegram_rotation_uncertain,
+        telegram_recovery_required: telegramFailures.telegram_recovery_required,
+      }),
+      ...((route === resources.rotateManagedToken ||
+        route === resources.recoverManagedToken ||
+        route === resources.setManagementMode ||
+        route === resources.startManagedRequest ||
+        route === resources.confirmManagedRequest) && {
+        telegram_manager_unavailable: telegramFailures.telegram_manager_unavailable,
+        telegram_bot_changed: telegramFailures.telegram_bot_changed,
+        telegram_unavailable: telegramFailures.telegram_unavailable,
+        telegram_key_unavailable: telegramFailures.telegram_key_unavailable,
+        invalid_bot_token: telegramFailures.invalid_bot_token,
+        telegram_identity_mismatch: telegramFailures.telegram_identity_mismatch,
+      }),
+      ...(route === resources.startManagedRequest && {
+        telegram_managed_request_conflict: telegramFailures.telegram_managed_request_conflict,
+      }),
+      ...(route === resources.confirmManagedRequest && {
+        telegram_bot_exists: telegramFailures.telegram_bot_exists,
+      }),
+      ...(path.includes("{requestId}") && {
+        telegram_managed_request_not_found: telegramFailures.telegram_managed_request_not_found,
+      }),
+      ...((route === resources.confirmManagedRequest ||
+        route === resources.cancelManagedRequest) && {
+        telegram_managed_request_invalid: telegramFailures.telegram_managed_request_invalid,
+      }),
       ...((path.includes("{botId}") || route === resources.createConnection) && {
         telegram_bot_not_found: telegramFailures.telegram_bot_not_found,
       }),

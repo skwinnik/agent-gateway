@@ -252,3 +252,133 @@ it("projects accounts, agent records and disabled reservations independently", a
   );
   expect(bots.get(shared.botId)).toEqual(rotated);
 });
+
+async function linked() {
+  const f = await setup(),
+    { bots } = f.store,
+    id = f.b.botId;
+  let outcome = "ok",
+    during = () => {};
+  const writes: unknown[] = [];
+  f.fake.mockImplementation(async (url, init) => {
+    const path = url as string;
+    if (path.endsWith("replaceManagedBotToken")) {
+      writes.push(JSON.parse(init?.body as string));
+      during();
+      if (outcome === "timeout") throw Error(path);
+      if (outcome === "refused") return Response.json({ ok: false, error_code: 403 });
+      return Response.json({ ok: true, result: "1:rotated" });
+    }
+    if (path.endsWith("getManagedBotToken"))
+      return Response.json({ ok: true, result: "1:recovered" });
+    return Response.json({
+      ok: true,
+      result: {
+        is_bot: true,
+        id: path.includes("bot2:") || outcome === "wrong" ? 2 : 1,
+        username: "test_bot",
+        can_manage_bots: true,
+      },
+    });
+  });
+  const manager = (await bots.create("2:manager")).botId;
+  const { revision } = await bots.managers.mode(manager, 1, true);
+  bots.managers.health(manager, null);
+  bots.db.prepare("INSERT INTO telegramManagedBots VALUES(?,?,'10',0)").run(id, manager);
+  const rotate = () => bots.managedToken(id, f.b.revision, revision, "rotate");
+  return {
+    f,
+    bots,
+    id,
+    manager,
+    revision,
+    rotate,
+    writes,
+    simulate: (result: string, fn = () => {}) => {
+      outcome = result;
+      during = fn;
+    },
+  };
+}
+it("checks both revisions, serializes rotations and clears only a definite rejection", async () => {
+  const { f, bots, id, manager, revision, rotate, writes, simulate } = await linked();
+  for (const [a, b] of [
+    [1, revision],
+    [f.b.revision, 1],
+  ])
+    await expect(bots.managedToken(id, a, b, "rotate")).rejects.toMatchObject({
+      code: "telegram_bot_changed",
+    });
+  expect(writes).toEqual([]);
+  simulate("refused");
+  await expect(rotate()).rejects.toMatchObject({ code: "telegram_manager_unavailable" });
+  expect(bots.managers.entry(id).recoveryRequired).toBe(false);
+  writes.length = 0;
+  simulate("ok");
+  const results = await Promise.allSettled([rotate(), rotate()]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect(bots.token(id)).toBe("1:rotated");
+  expect(bots.token(manager)).toBe("2:manager");
+  await expect(rotate()).rejects.toMatchObject({ code: "telegram_bot_changed" });
+  expect(writes).toEqual([{ user_id: 1 }]);
+});
+it.each(["timeout", "wrong", "commit", "delete", "changed"])(
+  "never repeats a revocation after %s",
+  async (cause) => {
+    const { f, bots, id, manager, revision, rotate, writes, simulate } = await linked();
+    simulate(cause, () => {
+      expect(bots.managers.entry(id).recoveryRequired).toBe(true);
+      if (cause === "commit")
+        bots.db.exec(
+          "CREATE TRIGGER fail BEFORE UPDATE OF secret ON telegramBots BEGIN SELECT RAISE(ABORT,'fail'); END",
+        );
+      if (cause === "delete") bots.remove(id);
+      if (cause === "changed") f.update(f.settings);
+    });
+    bots.db.prepare("UPDATE telegramBots SET offset=42 WHERE botId=?").run(id);
+    await expect(rotate()).rejects.toMatchObject({ code: "telegram_rotation_uncertain" });
+    if (cause === "delete") {
+      expect(bots.list()).toHaveLength(1);
+      expect(bots.db.prepare("SELECT * FROM telegramRotations").all()).toEqual([]);
+      return;
+    }
+    if (cause === "commit") bots.db.exec("DROP TRIGGER fail");
+    simulate("ok");
+    f.reopen();
+    const next = f.store.bots;
+    next.managers.health(manager, null);
+    expect(next.token(id)).toBe("1:token");
+    const entry = next.managers.entry(id);
+    expect(entry.recoveryRequired).toBe(true);
+    await expect(next.managedToken(id, entry.revision, revision, "rotate")).rejects.toMatchObject({
+      code: "telegram_recovery_required",
+    });
+    await next.managedToken(id, entry.revision, revision, "recover");
+    expect(next.token(id)).toBe("1:recovered");
+    expect(next.managers.entry(id).recoveryRequired).toBe(false);
+    f.reopen();
+    expect(f.store.bots.row(id).offset).toBe(42);
+    expect(f.store.bots.token(id)).toBe("1:recovered");
+    expect(writes).toEqual([{ user_id: 1 }]);
+  },
+);
+
+it("keeps the warning on failed recovery and accepts a verified manual replacement", async () => {
+  const { f, bots, id, manager, revision, rotate, simulate } = await linked();
+  const before = bots.row(manager);
+  simulate("timeout");
+  const error = await rotate().catch((e: Error) => e);
+  expect((error as Error).message).not.toContain("2:manager");
+  simulate("wrong");
+  await expect(bots.managedToken(id, f.b.revision, revision, "recover")).rejects.toMatchObject({
+    code: "telegram_identity_mismatch",
+  });
+  expect(bots.managers.entry(id).recoveryRequired).toBe(true);
+  simulate("ok");
+  await bots.edit(id, { revision: f.b.revision, token: "1:manual" });
+  expect(bots.managers.entry(id).recoveryRequired).toBe(false);
+  expect(bots.row(manager)).toEqual(before);
+  const records = JSON.stringify([bots.row(id), bots.list().map(account), bots.managers.entry(id)]);
+  for (const secret of ["1:manual", "1:recovered", "2:manager"])
+    expect(records).not.toContain(secret);
+});

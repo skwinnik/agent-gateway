@@ -95,6 +95,33 @@ it("preserves the former field-by-field resolver across destinations and scopes"
   expect(access(b, { chatId: "-5", topicId: "general", private: false }, "20")).toBeUndefined();
 });
 
+function beforeManagement(db: DatabaseSync) {
+  db.exec(`DROP TABLE telegramManagers; DROP TABLE telegramManagedBots;
+    DROP TABLE telegramManagedRequests; DROP TABLE telegramRotations;`);
+}
+
+it("adds empty management storage without rewriting current accounts or their traffic", async () => {
+  const f = await setup();
+  const id = f.start();
+  const { db } = f.store.bots;
+  beforeManagement(db);
+  db.exec("UPDATE telegramBots SET offset=4,lastUpdate=123");
+  db.prepare("INSERT INTO telegramReceipts VALUES(?,3,NULL)").run(f.b.botId);
+  const snapshot = () => ({
+    account: f.store.bots.row(f.b.botId),
+    messages: f.store.history.conversation(id).messages,
+    receipts: f.store.bots.db.prepare("SELECT * FROM telegramReceipts").all(),
+  });
+  const before = snapshot();
+  for (let i = 0; i < 2; i++) {
+    f.reopen();
+    expect(snapshot()).toEqual(before);
+    expect(f.store.bots.token(f.b.botId)).toBe("1:token");
+    expect(f.pair().settings).toEqual(f.settings);
+    expect(f.store.bots.db.prepare("SELECT * FROM telegramManagers").all()).toEqual([]);
+  }
+});
+
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "telegram-upgrade-")),
     file = join(dir, "test.db");
@@ -112,6 +139,7 @@ function fixture() {
     { botId } = old;
   const { conversationId: id } = store.history.createConversation(agentId, "telegram");
   store.history.append(id, "user", "Retained");
+  beforeManagement(db);
   db.exec(`ALTER TABLE telegramBots DROP COLUMN policyVersion;
     ALTER TABLE telegramBots DROP COLUMN activations;
     ALTER TABLE telegramBots ADD COLUMN activated INTEGER;
@@ -247,6 +275,13 @@ it("rolls back all rows and schema changes on an invalid second policy", () => {
       "INSERT INTO telegramBots VALUES('bad','2','sensitive invalid data','secret',1,NULL,NULL,NULL)",
     );
     expect(() => new Store(file)).toThrow(/^Telegram settings upgrade failed\./);
+    expect(
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE name LIKE 'telegramManag%' OR name='telegramRotations'",
+        )
+        .all(),
+    ).toEqual([]);
     expect(db.prepare("SELECT data FROM telegramBots WHERE account='9'").get()?.data).toBe(
       JSON.stringify(old),
     );
@@ -258,5 +293,127 @@ it("rolls back all rows and schema changes on an invalid second policy", () => {
     expect(db.prepare("SELECT state FROM telegramDiscoveries").get()?.state).toBe("waiting");
   } finally {
     db.close();
+  }
+});
+
+import { Telegram } from "./polling";
+it("replays management receipts across upgrades and recovers without disturbing a manual bot", async () => {
+  const f = await setup(),
+    manual = f.b.botId;
+  const oldChat = f.start();
+  f.ready(oldChat);
+  f.progress(oldChat, { kind: "stopped", reason: "end_turn" });
+  beforeManagement(f.store.bots.db);
+  f.reopen();
+  let mode = false,
+    credential = "3:initial";
+  const updates: unknown[] = [];
+  const settings: unknown[] = [],
+    methods = new Set<string>();
+  let revocations = 0;
+  f.fake.mockImplementation(async (url, init) => {
+    const path = url as string,
+      method = path.split("/").at(-1)!;
+    const id = Number(path.match(/bot(\d+):/)![1]);
+    methods.add(method);
+    let result: unknown = true;
+    if (method === "getMe")
+      result = {
+        id,
+        is_bot: true,
+        username: id === 3 ? "child_bot" : "test_bot",
+        can_manage_bots: id === 2 && mode,
+      };
+    if (method === "getWebhookInfo") result = { url: "" };
+    if (method === "getUpdates") result = id === 2 ? updates.splice(0) : [];
+    if (method === "setMySettings") {
+      const body = JSON.parse(init?.body as string);
+      settings.push(body);
+      mode = body.can_manage_bots;
+    }
+    if (method === "getManagedBotToken") result = credential;
+    if (method === "replaceManagedBotToken") {
+      revocations++;
+      credential = "3:latest";
+      throw Error("lost response");
+    }
+    return Response.json({ ok: true, result });
+  });
+  const manager = (await f.store.bots.create("2:manager")).botId;
+  let reader = new Telegram(f.store, f.sessions);
+  const ready = () => expect.poll(() => f.store.bots.managers.entry(manager).status).toBe("ready");
+  function restart() {
+    reader.close();
+    f.reopen();
+    reader = new Telegram(f.store, f.sessions);
+  }
+  try {
+    await f.store.bots.managers.mode(manager, 1, true);
+    await ready();
+    const input = { revision: 2, name: "Child", username: "Child_Bot" };
+    const { requestId } = await f.store.bots.requests.start(manager, input);
+    const event = (update_id: number, id: number) => ({
+      update_id,
+      managed_bot: {
+        user: { id, is_bot: false },
+        bot: { id: 3, is_bot: true, username: "child_bot" },
+      },
+    });
+    updates.push(event(42, 55));
+    await expect.poll(() => f.store.bots.requests.get(manager, requestId).state).toBe("matched");
+    updates.push(event(42, 66));
+    restart();
+    await ready();
+    const { bots } = f.store;
+    await expect(bots.requests.start(manager, input)).rejects.toMatchObject({
+      code: "telegram_managed_request_conflict",
+    });
+    const child = await bots.requests.confirm(manager, requestId, {
+      revision: 2,
+      creatorUserId: "55",
+      telegramBotId: "3",
+    });
+    await expect(bots.create("3:initial")).rejects.toMatchObject({ code: "telegram_bot_exists" });
+    f.connectAgent(f.agent.agentId, child.botId);
+    f.update(f.settings, f.agent.agentId, child.botId, true);
+    const newChat = f.start({}, child.botId);
+    f.ready(newChat);
+    f.progress(newChat, { kind: "stopped", reason: "end_turn" });
+    await expect(bots.managedToken(child.botId, 3, 2, "rotate")).rejects.toMatchObject({
+      code: "telegram_rotation_uncertain",
+    });
+    updates.push(event(43, 66));
+    await expect.poll(() => bots.managers.entry(child.botId).managedBy?.userChanged).toBe(true);
+    restart();
+    await ready();
+    const next = f.store.bots;
+    updates.push(event(42, 55), event(43, 66), event(44, 66));
+    await expect.poll(() => next.row(manager).offset).toBe(45);
+    expect(next.managers.entry(child.botId)).toMatchObject({
+      revision: 4,
+      recoveryRequired: true,
+      managedBy: { reportedUserId: "66", userChanged: true },
+    });
+    await expect(next.managedToken(child.botId, 4, 2, "rotate")).rejects.toMatchObject({
+      code: "telegram_recovery_required",
+    });
+    await next.managedToken(child.botId, 4, 2, "recover");
+    expect(next.token(child.botId)).toBe("3:latest");
+    expect(next.token(manual)).toBe("1:token");
+    expect(next.token(manager)).toBe("2:manager");
+    expect(next.managers.entry(child.botId).managedBy?.userChanged).toBe(true);
+    expect(f.pair(f.agent.agentId, child.botId).enabled).toBe(false);
+    expect(f.pair().enabled).toBe(true);
+    for (const id of [oldChat, newChat])
+      expect(f.store.history.conversation(id).messages[0].text).toBe("hello");
+    expect(revocations).toBe(1);
+    expect(settings).toEqual([{ can_manage_bots: true }]);
+    expect(
+      [...methods].filter(
+        (m) => m.startsWith("set") && m !== "setMySettings" && m !== "setMessageReaction",
+      ),
+    ).toEqual([]);
+  } finally {
+    reader.close();
   }
 });

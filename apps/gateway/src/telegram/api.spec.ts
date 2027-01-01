@@ -70,3 +70,48 @@ it("protects the key, binds credentials and rotates only a verified bot", async 
     rmSync(dir, { recursive: true });
   }
 });
+
+it("checks capability read-only, writes just the explicit flag and verifies the result", async () => {
+  const token = "1:sensitive",
+    me = { id: 1, is_bot: true, active_usernames: ["test_bot"] };
+  const ok = (result: unknown) => Response.json({ ok: true, result });
+  const transport = vi.fn<typeof fetch>(async () => ok(me));
+  const api = new TelegramApi(transport),
+    change = { enabled: true, beforeWrite: vi.fn() };
+  await expect(api.manager(token, "1")).rejects.toMatchObject({
+    code: "telegram_manager_unavailable",
+  });
+  await expect(api.manager(token, "2", change)).rejects.toMatchObject({
+    code: "telegram_identity_mismatch",
+  });
+  const enabled = { ...me, can_manage_bots: true };
+  transport.mockResolvedValueOnce(ok(enabled));
+  expect(await api.manager(token, "1", change)).toMatchObject({ usernames: ["test_bot"] });
+  expect(change.beforeWrite).not.toHaveBeenCalled();
+  expect(transport.mock.calls.every(([url]) => (url as string).endsWith("/getMe"))).toBe(true);
+  for (const result of [me, enabled, { ...enabled, id: 2 }]) {
+    transport
+      .mockResolvedValueOnce(ok(me))
+      .mockResolvedValueOnce(ok(true))
+      .mockResolvedValueOnce(ok(result));
+    const attempt = api.manager(token, "1", change);
+    if (result === enabled) await expect(attempt).resolves.toMatchObject({ id: "1" });
+    else
+      await expect(attempt).rejects.toMatchObject({
+        code: result === me ? "telegram_manager_unavailable" : "telegram_identity_mismatch",
+      });
+    const [url, init] = transport.mock.calls.at(-2)!;
+    expect(url as string).toMatch(/\/setMySettings$/);
+    expect(JSON.parse(init?.body as string)).toEqual({ can_manage_bots: true });
+  }
+  for (const reply of [Response.json({ ok: false, error_code: 403, description: token }), null]) {
+    transport.mockResolvedValueOnce(ok(me));
+    if (reply) transport.mockResolvedValueOnce(reply);
+    else transport.mockRejectedValueOnce(Error(token));
+    const failure = await api.manager(token, "1", change).catch((error: Error) => error);
+    expect(failure).toMatchObject({
+      code: reply ? "telegram_manager_unavailable" : "telegram_unavailable",
+    });
+    expect((failure as Error).message).not.toContain(token);
+  }
+});

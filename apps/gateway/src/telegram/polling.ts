@@ -10,6 +10,7 @@ import { access, hasEnabledConnection, type Bot } from "./policy";
 
 const packet = z.object({
   update_id: z.int().nonnegative(),
+  managed_bot: z.unknown().optional(),
   message: z.unknown().optional(),
   callback_query: z.unknown().optional(),
 });
@@ -27,7 +28,10 @@ export class Telegram {
   close() {
     this.closed = true;
     this.store.bots.changed = undefined;
-    for (const controller of this.readers.values()) controller.abort();
+    for (const [id, controller] of this.readers) {
+      controller.abort();
+      this.store.bots.managers.reset(id);
+    }
     this.readers.clear();
   }
   private refresh(id: string) {
@@ -36,15 +40,18 @@ export class Telegram {
     this.readers.get(id)?.abort();
     this.readers.delete(id);
     if (!b || this.closed) return;
-    const active = hasEnabledConnection(b);
-    if (!active && !bots.discovery.waiting(id)) {
+    const active = hasEnabledConnection(b),
+      manager = bots.managers.listening(id);
+    bots.managers.reset(id);
+    if (!active && !manager && !bots.discovery.waiting(id)) {
       if (b.status !== "idle") bots.health(b, "idle", null);
       return;
     }
     if (active && b.status !== "connecting") bots.health(b, "connecting", null);
+    if (!active && manager && b.status !== "idle") bots.health(b, "idle", null);
     const controller = new AbortController();
     this.readers.set(id, controller);
-    void this.poll(b, active, controller.signal).finally(() => {
+    void this.poll(b, active, manager, controller.signal).finally(() => {
       controller.abort();
       if (this.readers.get(id) === controller) this.readers.delete(id);
     });
@@ -70,15 +77,16 @@ export class Telegram {
       await delay(200, undefined, { signal }).catch(() => undefined);
     }
   }
-  private async poll(b: Bot, active: boolean, signal: AbortSignal) {
+  private async poll(b: Bot, active: boolean, manager: boolean, signal: AbortSignal) {
     const { bots } = this.store,
       id = b.botId;
     let retries = 0,
       started = false;
-    while (!signal.aborted && (active || bots.discovery.waiting(id))) {
+    const needed = () => active || manager || bots.discovery.waiting(id);
+    while (!signal.aborted && needed()) {
       try {
         const token = bots.token(id);
-        const identity = await bots.api.verify(token, signal);
+        const { identity, canManage } = await bots.api.inspect(token, signal);
         if (signal.aborted) return;
         if (identity.id !== b.identity.id) throw new HistoryError("telegram_identity_mismatch");
         const webhook = z
@@ -86,6 +94,13 @@ export class Telegram {
           .parse(await bots.api.call(token, "getWebhookInfo", {}, signal));
         if (signal.aborted) return;
         if (webhook.url) throw new TelegramFailure(409);
+        if (manager) {
+          bots.requests.expire();
+          bots.managers.health(
+            id,
+            canManage ? null : new HistoryError("telegram_manager_unavailable").message,
+          );
+        }
         if (active && !started) {
           started = true;
           this.store.outbox.recover(id);
@@ -93,7 +108,10 @@ export class Telegram {
           void this.feedback(b, signal);
         }
         bots.health(b, active ? "polling" : "idle", null, identity);
-        while (!signal.aborted && (active || bots.discovery.waiting(id))) {
+        const recheck = bots.now() + 60000;
+        while (!signal.aborted && needed()) {
+          if (manager && bots.now() >= recheck) break;
+          if (manager && !canManage && !active && !bots.discovery.waiting(id)) return;
           const row = bots.row(id);
           const offset =
             row.lastUpdate && bots.now() - row.lastUpdate > 6 * 86400000
@@ -108,9 +126,12 @@ export class Telegram {
                 "getUpdates",
                 {
                   offset,
-                  timeout: active ? 25 : 5,
+                  timeout: active || manager ? 25 : 5,
                   limit: 50,
-                  allowed_updates: ["message", "callback_query"],
+                  allowed_updates:
+                    manager && canManage
+                      ? ["message", "callback_query", "managed_bot"]
+                      : ["message", "callback_query"],
                 },
                 signal,
               ),
@@ -127,17 +148,16 @@ export class Telegram {
         if (signal.aborted) return;
         const code = error instanceof TelegramFailure ? error.code : 0;
         const fatal = error instanceof HistoryError && error.code !== "telegram_unavailable";
-        bots.health(
-          b,
-          "error",
-          fatal
-            ? error.message
-            : code === 409
-              ? "Polling conflict. Stop the other consumer."
-              : code === 429
-                ? "Rate limited. Waiting to retry."
-                : "Telegram unavailable. Check connectivity.",
-        );
+        const diagnostic = fatal
+          ? error.message
+          : code === 409
+            ? "Polling conflict. Stop the other consumer."
+            : code === 429
+              ? "Rate limited. Waiting to retry."
+              : "Telegram unavailable. Check connectivity.";
+        if (manager) bots.managers.health(id, diagnostic);
+        if (active || bots.discovery.waiting(id)) bots.health(b, "error", diagnostic);
+        else bots.health(b, "idle", null);
         if (fatal || code === 409 || code === 401) return;
         const retry = error instanceof TelegramFailure ? error.retryAfter : 0;
         await delay(
@@ -154,8 +174,12 @@ export class Telegram {
     const { update_id, message } = packetData,
       { bots, history, routes } = this.store,
       id = b.botId;
-    const m = normalize(message, b.identity);
+    const management =
+      "managed_bot" in packetData ||
+      (!!message && typeof message === "object" && "managed_bot_created" in message);
+    const m = management ? undefined : normalize(message, b.identity);
     const review =
+      !management &&
       (packetData.callback_query || m?.command === "start") &&
       hasEnabledConnection(b) &&
       !bots.db
@@ -174,7 +198,8 @@ export class Telegram {
         // Both discovery flows use the receipt transaction, even before a bot has an agent.
         const policy =
           m && m.command !== "connect" && hasEnabledConnection(b) && access(b, m, m.senderId);
-        if (m?.command === "connect") bots.discovery.observe(b, m);
+        if (management) bots.requests.observe(b, packetData.managed_bot);
+        else if (m?.command === "connect") bots.discovery.observe(b, m);
         else if (review) review();
         else if (
           policy &&
