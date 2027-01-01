@@ -9,6 +9,13 @@ type Page = {
   prepare?: () => Promise<void>;
 };
 
+// Storybook can write the next story ID and globals before the old page cleans up.
+function replaceDashboardRoute(route: string) {
+  const url = new URL(location.href);
+  url.hash = route;
+  history.replaceState(history.state, "", url);
+}
+
 // Storybook targets the parent window by default. Keep dashboard routes in the preview.
 function navigateDashboard(event: MouseEvent) {
   if (event.defaultPrevented || !(event.target instanceof Element)) return;
@@ -36,9 +43,8 @@ export function page({ route = "", backend = "Connected", data, prepare }: Page)
         if (ready) session.connect(selected);
         return;
       }
-      const url = location.href;
       document.addEventListener("click", navigateDashboard);
-      history.replaceState(null, "", location.pathname + location.search + route);
+      replaceDashboardRoute(route);
       ready = !prepare;
       session = createSession(data(), ready ? selected : "Connected");
       installSession(session);
@@ -46,7 +52,7 @@ export function page({ route = "", backend = "Connected", data, prepare }: Page)
         session?.close();
         session = undefined;
         document.removeEventListener("click", navigateDashboard);
-        history.replaceState(null, "", url);
+        replaceDashboardRoute("");
       };
     },
     render: () => <Dashboard />,
