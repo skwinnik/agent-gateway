@@ -64,7 +64,7 @@ export function ManagedCredentials({
     }
   }
   return (
-    <div className="grid min-w-0 gap-3 text-sm">
+    <div className="grid min-w-0 gap-2">
       <ChangedUser account={account} />
       {account.recoveryRequired && (
         <Alert tone="warning">
@@ -72,7 +72,7 @@ export function ManagedCredentials({
         </Alert>
       )}
       {!available && (
-        <p className="text-muted-foreground">
+        <p className="text-label text-muted-foreground">
           Manager unavailable.{" "}
           {accountHref ? (
             <a className="text-primary underline" href={accountHref}>
@@ -103,7 +103,7 @@ export function ManagedCredentials({
             if (!v && !pending) show(undefined);
           }}
         >
-          <DialogContent className="grid-cols-1 p-6 sm:max-w-md" showCloseButton={!pending}>
+          <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
             <DialogHeader>
               <DialogTitle>{dialog.rotate ? "Rotate token" : "Recover token"}</DialogTitle>
               <DialogDescription className="wrap-anywhere">

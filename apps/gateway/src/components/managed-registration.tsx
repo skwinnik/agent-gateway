@@ -184,10 +184,7 @@ function RegistrationDialog({
         if (!v && !pending) close();
       }}
     >
-      <DialogContent
-        className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6 sm:max-w-md"
-        showCloseButton={!pending}
-      >
+      <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
         <DialogHeader>
           <DialogTitle>Create managed bot</DialogTitle>
           <DialogDescription>
@@ -195,15 +192,18 @@ function RegistrationDialog({
           </DialogDescription>
         </DialogHeader>
         {!ref ? (
-          <div className="grid gap-4">
-            <Select
-              label="Manager"
-              options={options}
-              value={manager}
-              onChange={select}
-              disabled={pending}
-            />
-            <label className="grid gap-2">
+          <div className="grid grid-cols-1 gap-3">
+            <label className="grid gap-1.5 font-medium">
+              Manager
+              <Select
+                label="Manager"
+                options={options}
+                value={manager}
+                onChange={select}
+                disabled={pending}
+              />
+            </label>
+            <label className="grid gap-1.5 font-medium">
               Bot name
               <Input
                 value={name}
@@ -212,7 +212,7 @@ function RegistrationDialog({
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
-            <label className="grid gap-2">
+            <label className="grid gap-1.5 font-medium">
               Bot username
               <Input
                 value={username}
@@ -221,14 +221,14 @@ function RegistrationDialog({
                 onChange={(e) => setUsername(e.target.value)}
               />
             </label>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-label text-muted-foreground">
               Use 1–64 characters for the name. For the username, use 5–32 letters A–Z, digits or
               underscores ending in bot. Keep this username in Telegram. If it changes beyond
               capitalization, add the bot by token instead.
             </p>
           </div>
         ) : request ? (
-          <div className="grid gap-3 text-sm wrap-anywhere">
+          <div className="grid gap-2 wrap-anywhere">
             <p className="font-medium">
               Requested @{request.username} · {request.state}
             </p>
@@ -266,8 +266,8 @@ function RegistrationDialog({
               </>
             )}
             {candidate && (
-              <div className="grid gap-2 rounded-lg bg-muted p-4">
-                <strong>Verify both identities before registering</strong>
+              <div className="grid gap-2 rounded-md bg-muted p-2.5">
+                <strong className="font-medium">Verify both identities before registering</strong>
                 <p>
                   Bot · {candidate.name} @{candidate.username}
                   <br />
@@ -297,6 +297,7 @@ function RegistrationDialog({
           <Alert tone="warning">
             Cannot read the request. Check the manager and reconnect.{" "}
             <Button
+              size="sm"
               variant="outline"
               onClick={() => {
                 reload();
@@ -314,7 +315,7 @@ function RegistrationDialog({
               : error}
           </Alert>
         )}
-        <DialogFooter className="flex-wrap">
+        <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={close}>
             Close
           </Button>

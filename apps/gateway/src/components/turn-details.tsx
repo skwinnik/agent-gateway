@@ -28,7 +28,7 @@ export function Review({
   return (
     <fieldset
       disabled={disabled}
-      className="min-w-0 space-y-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4 text-sm"
+      className="min-w-0 space-y-2 rounded-md border border-amber-200 bg-amber-50/60 p-3 text-sm"
     >
       <legend className="flex items-center gap-2 px-1 font-semibold text-amber-950">
         <ShieldQuestion className="size-4" />
@@ -43,7 +43,7 @@ export function Review({
           Command
           <pre
             dir="ltr"
-            className="mt-1 rounded-md border bg-white p-3 text-xs wrap-anywhere whitespace-pre-wrap"
+            className="mt-1 rounded-md border bg-background p-2 text-xs wrap-anywhere whitespace-pre-wrap"
           >
             {visible(tool.command)}
           </pre>
@@ -63,7 +63,7 @@ export function Review({
             type="button"
             key={o.optionId}
             variant="outline"
-            className="h-auto max-w-full flex-col items-start py-2 text-left wrap-anywhere whitespace-normal"
+            className="h-auto max-w-full flex-col items-start gap-0.5 py-1.5 text-left wrap-anywhere whitespace-normal"
             onClick={() => select(o.optionId)}
           >
             <span className="font-semibold">{scopes[o.kind]}</span>
@@ -135,7 +135,7 @@ export function Activity({ turn, id }: { turn: Turn; id: string }) {
         .map((tool) => (
           <div
             key={tool.toolCallId}
-            className="flex max-w-full flex-wrap items-center gap-2 rounded-lg border bg-muted px-3 py-2 text-xs"
+            className="flex max-w-full flex-wrap items-center gap-1.5 rounded-md border bg-muted px-2 py-1.5 text-xs"
           >
             <Wrench className="size-3.5" />
             <bdi className="wrap-anywhere">{visible(tool.title ?? tool.kind ?? "Tool")}</bdi>
@@ -146,7 +146,7 @@ export function Activity({ turn, id }: { turn: Turn; id: string }) {
         <p
           aria-live="polite"
           className={
-            "max-w-full self-start text-xs leading-5 " +
+            "max-w-full self-start wrap-anywhere text-xs leading-5 " +
             (["failed", "outcome_unknown"].includes(turn.state)
               ? "text-destructive"
               : "text-muted-foreground")

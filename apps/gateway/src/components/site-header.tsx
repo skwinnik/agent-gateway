@@ -1,28 +1,98 @@
-import { PanelLeft } from "lucide-react";
+import { chatLink, links, type useNavigation } from "../navigation";
+import { ChevronRight, PanelLeft } from "lucide-react";
+import type { RefObject } from "react";
 import { Button, Separator } from "@agent-gateway/ui-kit";
+type Trail = {
+  route: ReturnType<typeof useNavigation>;
+  host?: string;
+  total?: number;
+  home: () => void;
+};
 
-export function SiteHeader({ toggle, live }: { toggle: () => void; live: boolean | undefined }) {
+function Breadcrumbs({ route, host, total, home }: Trail) {
+  const { page, id, filters } = route;
+  const section = page === "telegram-directory" ? "telegram" : page;
+  const parent = links[section];
+  const title =
+    page === "telegram-directory"
+      ? links[page].label
+      : host
+        ? host + " runtimes"
+        : id && page === "agents"
+          ? "Agent details"
+          : id && page === "chats"
+            ? "Conversation"
+            : id && page === "telegram"
+              ? "Bot details"
+              : undefined;
   return (
-    <header className="flex h-16 items-center gap-3 border-b px-4 text-sm sm:px-7">
+    <nav className="flex min-w-0 items-center gap-2" aria-label="Breadcrumb">
+      <div className="hidden shrink-0 items-center gap-2 text-muted-foreground sm:flex">
+        <a href="#/" onClick={home} className="hover:text-foreground">
+          Agent Gateway
+        </a>
+        <ChevronRight size={14} />
+      </div>
+      {title && (
+        <>
+          <a
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+            href={section === "chats" ? chatLink(undefined, filters) : parent.href}
+            onClick={host ? home : undefined}
+          >
+            {parent.label}
+          </a>
+          <ChevronRight className="shrink-0 text-muted-foreground" size={14} />
+        </>
+      )}
+      <h1 className="truncate font-medium" title={title} aria-current="page">
+        {title ?? parent.label}
+      </h1>
+      {!title && total !== undefined && (
+        <span className="rounded-md bg-muted px-1.5 text-xs leading-5 text-muted-foreground">
+          {total}
+        </span>
+      )}
+    </nav>
+  );
+}
+
+export function SiteHeader({
+  toggleRef,
+  toggle,
+  live,
+  expanded,
+  ...trail
+}: Trail & {
+  toggleRef: RefObject<HTMLButtonElement | null>;
+  toggle: () => void;
+  live?: boolean;
+  expanded: boolean;
+}) {
+  const status = live === undefined ? "Connecting" : live ? "Online" : "Reconnecting";
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3 sm:gap-3 sm:px-5">
       <Button
+        ref={toggleRef}
         size="icon"
-        className="-ml-2"
         variant="ghost"
         aria-label="Toggle sidebar"
+        aria-expanded={expanded}
+        className="-ml-2 aria-expanded:bg-transparent aria-expanded:hover:bg-muted"
         onClick={toggle}
       >
-        <PanelLeft className="size-[18px]" />
+        <PanelLeft />
       </Button>
-      <Separator orientation="vertical" className="h-4 w-px md:hidden" />
-      <span className="font-medium md:hidden">Agent Gateway</span>
+      <Separator orientation="vertical" className="my-auto h-4" />
+      <Breadcrumbs {...trail} />
       <span
         role="status"
-        className="ml-auto flex items-center gap-2 text-xs text-muted-foreground sm:text-sm"
+        aria-label="Gateway connection"
+        title={status}
+        className="ml-auto flex shrink-0 items-center gap-2 text-muted-foreground"
       >
-        <span
-          className={`size-2 rounded-full ${live ? "bg-emerald-500 ring-3 ring-emerald-50" : "bg-amber-500"}`}
-        />
-        {live === undefined ? "Connecting" : live ? "Online" : "Reconnecting"}
+        <span className={`size-2 rounded-full ${live ? "bg-emerald-500" : "bg-amber-500"}`} />
+        <span className="max-sm:sr-only">{status}</span>
       </span>
     </header>
   );

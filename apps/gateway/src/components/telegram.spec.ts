@@ -63,7 +63,16 @@ const change = (label: string, value: string) =>
 test.each([true, false])("Telegram deep link survives reload on mobile=%s", async (mobile) => {
   history.replaceState(null, "", "/#/gateways/telegram/" + id);
   const close = vi.fn();
-  render(createElement(AppSidebar, { mobile, open: true, close }));
+  render(
+    createElement(AppSidebar, {
+      mobile,
+      open: true,
+      close,
+      home: vi.fn(),
+      rail: false,
+      toggleRef: { current: null },
+    }),
+  );
   const link = await screen.findByRole("link", { name: "Telegram" });
   expect(link.getAttribute("aria-current")).toBe("page");
   expect(link.getAttribute("href")).toBe("#/gateways/telegram");
@@ -123,6 +132,14 @@ test("bot tabs separate settings from connected agents across links, history and
   expect(screen.queryByText("Connected agents")).toBeNull();
   act(() => history.forward());
   await screen.findByText("Connected agents");
+  const trail = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+  expect(screen.getAllByRole("heading", { level: 1 })).toEqual([
+    trail.getByRole("heading", { name: "Bot details" }),
+  ]);
+  fireEvent.click(trail.getByRole("link", { name: "Telegram" }));
+  await screen.findByRole("table", { name: "Telegram bots" });
+  expect(location.hash).toBe("#/gateways/telegram");
+  expect(screen.queryByRole("navigation", { name: "Bot details" })).toBeNull();
 });
 test("keeps Configure usable when the agent list fails and allows retry on Agents", async () => {
   mockAccounts();

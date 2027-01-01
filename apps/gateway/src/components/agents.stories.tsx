@@ -51,3 +51,23 @@ export const Create = page({
 export const Details = page({ route: agentLink(agent.agentId), data });
 export const Configuration = page({ route: agentLink(agent.agentId) + "?tab=config", data });
 export const UnavailableBinding = page({ route: agentLink(other.agentId) + "?tab=config", data });
+
+export const RepairBinding = page({
+  route: agentLink(other.agentId) + "?tab=config",
+  data,
+  async prepare() {
+    const view = within(document.body);
+    (await view.findByRole("button", { name: "Repair environment" })).click();
+    (await view.findByRole("button", { name: "Rebind" })).click();
+    await view.findByRole("combobox", { name: "Runtime" });
+  },
+});
+export const DeleteConfirmation = page({
+  route,
+  data,
+  async prepare() {
+    const view = within(document.body);
+    (await view.findAllByRole("button", { name: "Delete agent" }))[0].click();
+    await view.findByRole("dialog");
+  },
+});

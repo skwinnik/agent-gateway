@@ -33,7 +33,12 @@ const checkTones = {
 function CheckStatus({ runtimeId, value }: { runtimeId: string; value?: Outcome }) {
   const status = value instanceof RuntimeError ? "Error" : (value ?? "Unknown");
   const badge = (
-    <Badge role="status" aria-label={`ACP v1 check for ${runtimeId}`} tone={checkTones[status]}>
+    <Badge
+      variant="dot"
+      role="status"
+      aria-label={`ACP v1 check for ${runtimeId}`}
+      tone={checkTones[status]}
+    >
       {status}
     </Badge>
   );
@@ -165,31 +170,30 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
     });
   }
   return (
-    <section className="grid gap-6 text-sm wrap-anywhere">
-      <div>
-        <Button variant="link" className="mb-3 px-0" onClick={back}>
+    <section className="grid min-w-0 content-start text-sm wrap-anywhere">
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 sm:px-5">
+        <Button variant="link" className="px-0" onClick={back}>
           <ArrowLeft />
           Daemons
         </Button>
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-1 flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight sm:text-[30px]">Runtimes</h1>
-            <div className="mt-2 flex flex-wrap items-center gap-2 font-medium">
+            <div className="flex flex-wrap items-center gap-2 font-medium">
               {host.name}
               <DaemonStatus state={state} />
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
-              size="lg"
+
               disabled={!available || !!busy}
               onClick={() => run("Loading runtimes", refresh)}
             >
               <RefreshCw />
               Refresh
             </Button>
-            <Button size="lg" disabled={!list || !!busy} onClick={() => setAction({ kind: "add" })}>
+            <Button disabled={!list || !!busy} onClick={() => setAction({ kind: "add" })}>
               <Plus />
               Add runtime
             </Button>
@@ -197,7 +201,7 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
         </div>
       </div>
       {!available && (
-        <p role="status" className="rounded-lg border bg-muted p-5">
+        <p role="status" className="mx-4 my-2 rounded-md border bg-muted p-3">
           {!live
             ? "Waiting for live updates."
             : state === "pending"
@@ -216,16 +220,16 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
         </LoadFailure>
       )}
       {error && (
-        <Alert className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
+        <Alert className="mx-4 my-2 rounded-md border border-red-200 bg-red-50 p-3 text-destructive">
           {error.code} · {error.message}
         </Alert>
       )}
       {list && (
-        <div className="divide-y rounded-xl border shadow-xs">
-          <div className="flex items-center justify-between gap-2 bg-slate-50 px-4 py-3 rounded-t-xl">
+        <div className="divide-y border-b">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1 text-xs text-muted-foreground">
             <h2 className="flex items-center gap-2 font-medium">
               Configured runtimes
-              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-slate-200/80 px-1.5 text-xs tabular-nums text-slate-700">
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-muted px-1.5 text-xs tabular-nums">
                 {list.runtimes.length}
               </span>
             </h2>
@@ -241,7 +245,7 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
           {!list.runtimes.length && (
             <div className="grid justify-items-center gap-2 px-4 py-14 text-center">
               <Terminal className="mb-1 size-8 text-primary" />
-              <h3 className="font-semibold">No runtimes configured</h3>
+              <h3 className="font-medium">No runtimes configured</h3>
               <p className="text-muted-foreground">
                 Add an installed program, a Registry entry or a custom command.
               </p>
@@ -252,17 +256,17 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
             return (
               <div
                 key={runtimeId}
-                className="flex flex-wrap items-center justify-between gap-4 p-4"
+                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
               >
                 <div className="min-w-0 flex-1 basis-60">
                   <h3 className="font-semibold">{runtimeId}</h3>
-                  <p className="mt-1.5 font-mono text-xs text-muted-foreground">
+                  <p className="mt-0.5 font-mono text-xs text-muted-foreground">
                     {source &&
                       [source.registryId, source.version, source.distribution, "· "].join(" ")}
                     {command}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-1 max-[360px]:gap-0 max-[360px]:[&_button]:px-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   <div className="flex items-center gap-2">
                     <CheckStatus runtimeId={runtimeId} value={outcome} />
                     <Button
@@ -304,10 +308,7 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
             if (!open && !busy) setAction(undefined);
           }}
         >
-          <DialogContent
-            showCloseButton={!busy}
-            className="max-h-[92svh] max-w-[calc(100%-2rem)] overflow-y-auto p-5 wrap-anywhere shadow-xl sm:max-w-xl"
-          >
+          <DialogContent showCloseButton={!busy} className="sm:max-w-xl">
             {action.kind === "remove" ? (
               <>
                 <DialogTitle>Remove {action.id}?</DialogTitle>
@@ -316,7 +317,7 @@ export function Runtimes({ host, live, back }: { host: Daemon; live: boolean; ba
                   runtimes stay on the host. Agents using this runtime will become unavailable and
                   their chats will become permanently read-only.
                 </DialogDescription>
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button variant="outline" disabled={!!busy} onClick={() => setAction(undefined)}>
                     Cancel
                   </Button>

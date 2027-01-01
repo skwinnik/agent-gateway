@@ -1,15 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  ArrowLeft,
-  Bot,
-  ChevronRight,
-  KeyRound,
-  Network,
-  Plus,
-  Send,
-  Settings2,
-  Trash2,
-} from "lucide-react";
+import { Bot, ChevronRight, KeyRound, Network, Plus, Send, Settings2, Trash2 } from "lucide-react";
 import { client, ManagementError } from "../client";
 import { managementTones, pollingTones } from "./telegram-tree";
 import { TelegramBotTable } from "./telegram-bot-table";
@@ -17,10 +7,10 @@ import { agentLabels } from "./telegram-labels";
 import { useManagedRegistration } from "./managed-registration";
 import { ChangedUser, ManagedCredentials } from "./managed-credentials";
 import { DetailNavigation } from "./detail-navigation";
-import { agentLink, telegramBotLink } from "../navigation";
+import { agentLink, links, telegramBotLink } from "../navigation";
 import { ReadinessPanel } from "./telegram-checks";
 import type { Agent, BotAccount, BotManagement } from "../resources";
-import { LoadFailure } from "./loading";
+import { LoadFailure, TableSkeleton } from "./loading";
 import { useResource } from "../hooks/use-resource";
 import {
   Alert,
@@ -35,8 +25,6 @@ import {
   EmptyState,
   Input,
 } from "@agent-gateway/ui-kit";
-
-const href = "#/gateways/telegram";
 
 type BotAction =
   | "Replace token"
@@ -136,7 +124,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
             ? agentLink(returnAgentId)
             : next
               ? telegramBotLink(next)
-              : href;
+              : links.telegram.href;
     } catch (e) {
       void refresh();
       setError(
@@ -149,24 +137,21 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
     }
   }
   return (
-    <div className="mx-auto grid max-w-5xl min-w-0 gap-6 text-sm">
+    <div
+      className={
+        id
+          ? "grid min-w-0 max-w-5xl grid-cols-1 gap-3 px-4 py-3 sm:px-5"
+          : "grid min-w-0 grid-cols-1"
+      }
+    >
       {management.failed && !id && (
         <LoadFailure retry={refreshManagement}>
           Could not load bot management. You can still add a bot by token.
         </LoadFailure>
       )}
       {returnAgentId && (
-        <a className="text-primary" href={agentLink(returnAgentId)}>
+        <a className="w-fit px-4 py-2 text-primary" href={agentLink(returnAgentId)}>
           Return to agent
-        </a>
-      )}
-      {id && (
-        <a
-          href={href}
-          className="flex w-fit items-center gap-2 text-muted-foreground hover:text-primary"
-        >
-          <ArrowLeft size={15} />
-          Telegram bots
         </a>
       )}
       {failed || (!id && agents.failed) ? (
@@ -179,17 +164,16 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
           Could not load Telegram accounts.
         </LoadFailure>
       ) : !data || (!id && !agents.data) ? (
-        <p role="status">Loading Telegram…</p>
+        <TableSkeleton label={id ? "bot details" : "bots"} />
       ) : !id ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-3xl font-semibold tracking-tight">Telegram</h1>
-              <p className="mt-1.5 text-muted-foreground">
-                Register bots and monitor polling. Manage access from each agent’s Integrations tab.
-              </p>
-            </div>
-            <div className="flex min-w-0 flex-wrap gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 py-2 sm:px-5">
+            <p className="min-w-0 flex-1 basis-52 text-label text-muted-foreground">
+              {management.data && !accounts.some((a) => a.managerMode || a.diagnostic)
+                ? "To create a managed bot, add a bot by token and enable Bot Management Mode on its account."
+                : "Register bots and monitor polling. Manage access from each agent’s Integrations tab."}
+            </p>
+            <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-2">
               {registration.create}
               {registration.dialog}
               <Button onClick={() => show("Add bot")}>
@@ -198,17 +182,10 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
               </Button>
             </div>
           </div>
-          {management.data && !accounts.some((a) => a.managerMode || a.diagnostic) && (
-            <p className="text-muted-foreground">
-              To create a managed bot, add a bot by token and enable Bot Management Mode on its
-              account.
-            </p>
-          )}
           {!data.bots.length ? (
             <EmptyState
               title="No Telegram bots yet"
-              className="min-h-72"
-              icon={<Send className="size-10 text-primary" />}
+              icon={<Send className="size-6 text-primary" />}
             >
               Add a bot with a token from BotFather, then connect it from an agent’s Integrations
               tab.
@@ -228,20 +205,22 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
         <p>This bot is no longer available.</p>
       ) : (
         <>
-          <header className="flex min-w-0 items-center gap-4">
-            <span className="hidden size-14 shrink-0 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-xs sm:grid">
-              <Send size={28} />
+          <header className="flex min-w-0 items-center gap-2.5">
+            <span className="hidden size-9 shrink-0 place-items-center rounded-md border text-muted-foreground @xl:grid">
+              <Send size={18} />
             </span>
-            <div className="grid min-w-0 gap-1.5 wrap-anywhere">
-              <div className="flex flex-wrap items-center gap-3">
-                <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-                  @{bot.identity.usernames[0]}
-                </h1>
-                <Badge tone={pollingTones[bot.status]} className="whitespace-nowrap capitalize">
+            <div className="grid min-w-0 gap-0.5 wrap-anywhere">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h2 className="text-base font-medium">@{bot.identity.usernames[0]}</h2>
+                <Badge
+                  variant="dot"
+                  tone={pollingTones[bot.status]}
+                  className="whitespace-nowrap capitalize"
+                >
                   {bot.status}
                 </Badge>
               </div>
-              <dl className="flex flex-wrap gap-x-4 gap-y-1">
+              <dl className="flex flex-wrap gap-x-4 gap-y-1 text-label">
                 <div className="flex gap-1.5">
                   <dt className="text-muted-foreground">Bot ID</dt>
                   <dd className="font-medium">{bot.identity.id}</dd>
@@ -295,16 +274,16 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
               {agents.failed ? (
                 <LoadFailure retry={agents.reload}>Could not load connected agents.</LoadFailure>
               ) : !agents.data ? (
-                <p role="status">Loading agents…</p>
+                <TableSkeleton label="agents" />
               ) : (
                 <ConnectedAgents bot={bot} agents={agents.data.agents} names={names} />
               )}
             </>
           ) : (
-            <div className="min-w-0 divide-y rounded-xl border shadow-xs">
-              <section className="grid min-w-0 gap-3 p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="flex items-center gap-2 font-semibold">
+            <>
+              <section className="grid min-w-0 gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 font-medium">
                     <KeyRound size={17} className="text-primary" />
                     Bot token
                   </h2>
@@ -313,7 +292,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
                   </Button>
                 </div>
                 {entry?.managedBy && (
-                  <p className="wrap-anywhere text-muted-foreground">
+                  <p className="text-label wrap-anywhere text-muted-foreground">
                     Managed by{" "}
                     <a
                       className="text-primary underline"
@@ -335,7 +314,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
                 />
               )}
               <ReadinessPanel key={bot.botId + bot.revision} bot={bot} />
-            </div>
+            </>
           )}
         </>
       )}
@@ -346,10 +325,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
             if (!v && !pending) close();
           }}
         >
-          <DialogContent
-            className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6 sm:max-w-md"
-            showCloseButton={!pending}
-          >
+          <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
             <DialogHeader>
               <DialogTitle>{modal}</DialogTitle>
               <DialogDescription>
@@ -373,18 +349,24 @@ export function Telegram({ id, returnAgentId, agentsTab = false }: Props) {
                 </Alert>
               )}
             {credentials && (
-              <label className="grid gap-2">
+              <label className="grid gap-1.5 font-medium">
                 Bot token
                 <Input
                   type="password"
                   autoComplete="off"
                   disabled={pending}
+                  aria-invalid={!!error}
+                  aria-describedby={error ? "token-error" : undefined}
                   value={token}
                   onChange={(e) => secret(e.target.value.trim())}
                 />
               </label>
             )}
-            {error && <Alert tone="danger">{error}</Alert>}
+            {error && (
+              <Alert id="token-error" tone="danger">
+                {error}
+              </Alert>
+            )}
             <DialogFooter>
               <Button variant="outline" disabled={pending} onClick={close}>
                 Cancel
@@ -421,19 +403,19 @@ function ConnectedAgents({
 }) {
   if (!bot.connectedAgentIds.length)
     return (
-      <EmptyState title="No connected agents" icon={<Bot className="size-7 text-primary" />}>
-        <a href="#/agents" className="text-primary underline">
+      <EmptyState title="No connected agents" icon={<Bot className="size-6 text-primary" />}>
+        <a href={links.agents.href} className="text-primary underline">
           Choose an agent
         </a>
         , then select Connect → Telegram bot on its Integrations tab.
       </EmptyState>
     );
   return (
-    <section className="grid min-w-0 gap-3">
-      <h2 className="text-lg font-semibold">Connected agents</h2>
-      <div className="divide-y overflow-hidden rounded-xl border shadow-xs">
+    <section className="grid min-w-0 gap-2">
+      <h2 className="font-medium">Connected agents</h2>
+      <div className="divide-y border-y">
         {bot.status === "idle" && (
-          <p className="p-4 text-muted-foreground">
+          <p className="py-2 text-label text-muted-foreground">
             Open an agent’s Integrations tab to enable a connection.
           </p>
         )}
@@ -441,7 +423,7 @@ function ConnectedAgents({
           <a
             key={agentId}
             href={agentLink(agentId, bot.botId)}
-            className="flex items-center justify-between gap-3 p-4 hover:bg-muted"
+            className="flex items-center justify-between gap-3 py-2.5 hover:bg-muted"
           >
             <span className="wrap-anywhere">
               {names.get(agentId)}
@@ -469,14 +451,14 @@ function ManagementMode({
   show: (action: BotAction) => void;
 }) {
   return (
-    <section className="grid min-w-0 gap-3 p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section className="grid min-w-0 gap-2 border-t pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="flex items-center gap-2 font-semibold">
+          <h2 className="flex items-center gap-2 font-medium">
             <Network size={17} className="text-primary" />
             Bot Management Mode
           </h2>
-          <Badge className="capitalize" tone={managementTones[entry.status]}>
+          <Badge variant="dot" className="capitalize" tone={managementTones[entry.status]}>
             {entry.status}
           </Badge>
         </div>
@@ -491,7 +473,7 @@ function ManagementMode({
           {entry.managerMode ? "Disable management" : "Enable management"}
         </Button>
       </div>
-      <p className="text-muted-foreground">
+      <p className="text-label text-muted-foreground">
         A manager can obtain and revoke tokens for bots it manages. This grants no agent access.
       </p>
       {entry.diagnostic && <Alert tone="warning">{entry.diagnostic}</Alert>}
@@ -507,7 +489,7 @@ function ManagementMode({
         </Button>
       )}
       {managedBots.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-x-2 gap-y-1 text-label text-muted-foreground">
           Manages{" "}
           {managedBots.map(({ botId }) => (
             <a

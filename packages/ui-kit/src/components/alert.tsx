@@ -4,7 +4,7 @@ import { cn } from "cn";
 const tones = {
   plain: "",
   danger: "text-destructive",
-  warning: "rounded-lg bg-amber-50 p-3 text-amber-900",
+  warning: "rounded-md bg-amber-50 px-3 py-2 text-amber-900",
 };
 
 export function Alert({
@@ -12,5 +12,11 @@ export function Alert({
   className,
   ...props
 }: ComponentProps<"div"> & { tone?: keyof typeof tones }) {
-  return <div role="alert" className={cn(tones[tone], className)} {...props} />;
+  return (
+    <div
+      role="alert"
+      className={cn("min-w-0 text-sm wrap-anywhere", tones[tone], className)}
+      {...props}
+    />
+  );
 }

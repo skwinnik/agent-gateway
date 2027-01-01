@@ -1,6 +1,5 @@
 import { useCallback, useState } from "react";
 import {
-  ArrowLeft,
   Cable,
   Settings2,
   Bot,
@@ -11,7 +10,7 @@ import {
 } from "lucide-react";
 import { Alert, Button } from "@agent-gateway/ui-kit";
 import { client, ManagementError } from "../client";
-import { LoadFailure } from "./loading";
+import { LoadFailure, TableSkeleton } from "./loading";
 import { useResource } from "../hooks/use-resource";
 import { useStartChat } from "../hooks/use-start-chat";
 import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
@@ -42,14 +41,7 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
   const hostName =
     host?.name ?? (a?.unavailableReason === "daemon_deleted" ? "Deleted daemon" : "Unknown daemon");
   return (
-    <div className="grid min-w-0 gap-6 text-sm">
-      <a
-        className="inline-flex w-fit items-center gap-2 text-muted-foreground hover:text-primary"
-        href="#/agents"
-      >
-        <ArrowLeft size={15} />
-        Agents
-      </a>
+    <div className="grid min-w-0 grid-cols-1 gap-3 px-4 py-3 text-sm sm:px-5">
       {agent.failed ? (
         <LoadFailure retry={agent.reload}>Could not load agent.</LoadFailure>
       ) : a === null ? (
@@ -59,20 +51,20 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
           <Alert>Agent not found.</Alert>
         )
       ) : !a ? (
-        <p role="status">Loading agent…</p>
+        <TableSkeleton label="agent" />
       ) : (
         <>
-          <header className="flex flex-wrap items-center justify-between gap-5">
-            <div className="flex min-w-0 items-center gap-4">
-              <span className="hidden size-14 shrink-0 place-items-center rounded-2xl border border-blue-100 bg-linear-to-b from-white to-blue-50 text-primary shadow-xs sm:grid">
-                <Bot size={28} />
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="hidden size-9 shrink-0 place-items-center rounded-md border text-muted-foreground @xl:grid">
+                <Bot size={18} />
               </span>
-              <div className="grid min-w-0 gap-1.5 wrap-anywhere">
+              <div className="grid min-w-0 gap-0.5 wrap-anywhere">
                 <div className="flex flex-wrap items-center gap-3">
-                  <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{a.name}</h1>
+                  <h2 className="text-base font-medium">{a.name}</h2>
                   <AgentStatus status={agentStatus(a, host)} />
                 </div>
-                <dl className="flex flex-wrap gap-x-4 gap-y-1">
+                <dl className="flex flex-wrap gap-x-4 gap-y-1 text-label">
                   <div className="flex min-w-0 gap-1.5">
                     <dt className="text-muted-foreground">Daemon</dt>
                     <dd className="font-medium">{hostName}</dd>
@@ -133,18 +125,15 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
             ]}
           />
           {configuration ? (
-            <section
-              aria-label="Basics"
-              className="grid min-w-0 gap-4 rounded-xl border p-5 shadow-xs"
-            >
+            <section aria-label="Basics" className="grid min-w-0 max-w-5xl gap-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold">Basics</h2>
+                <h2 className="font-medium">Basics</h2>
                 <Button size="sm" variant="outline" onClick={() => show("edit")}>
                   <Pencil />
                   Edit
                 </Button>
               </div>
-              <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <dl className="grid gap-3 @sm:grid-cols-2 @3xl:grid-cols-4">
                 {[
                   ["Name", a.name],
                   ["Daemon", hostName],
@@ -215,7 +204,7 @@ function RetainedConnection({ agentId, botId }: { agentId: string; botId: string
   if (!data) return <p role="status">Checking connection…</p>;
   return (
     <>
-      <h1 className="text-2xl font-semibold">Deleted agent</h1>
+      <h2 className="text-base font-medium">Deleted agent</h2>
       <p className="wrap-anywhere">
         {agentId} · Assignments remain reserved. Review the effect on other agents before
         disconnecting.

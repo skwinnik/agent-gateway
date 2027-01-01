@@ -1,75 +1,16 @@
-import { agentFixtures, fixtureId } from "../catalog/fixtures";
 import { fireEvent, within } from "@testing-library/dom";
+import { agentFixtures, fixtureId } from "../catalog/fixtures";
 import { page } from "../catalog/page";
 import type { Scenario } from "../catalog/session";
-import { agentLink, telegramBotLink } from "../navigation";
-import type { BotAccount, ConnectionRecord, BotManagement, ManagedRequest } from "../resources";
-import { claims, defaults } from "../telegram/policy";
+import { agentLink, links, telegramBotLink } from "../navigation";
+import { botId, botManagement, telegramScenario as data } from "../catalog/telegram";
+import type { BotAccount, BotManagement, ManagedRequest } from "../resources";
+import { defaults } from "../telegram/policy";
 
 export default { title: "Pages/Telegram" };
 
-const route = "#/gateways/telegram";
-const directory = route + "/users-groups";
-const botId = fixtureId(30);
-
-function data(failFirstRead = false): Scenario {
-  const { host, agent } = agentFixtures();
-  const bot: BotAccount = {
-    botId,
-    revision: 1,
-    identity: {
-      id: "100",
-      usernames: ["studio_bot"],
-      privacy: true,
-      privateTopics: false,
-      canJoin: true,
-    },
-    connectedAgentIds: [agent.agentId],
-    status: "idle",
-    diagnostic: null,
-  };
-  const connection: ConnectionRecord = {
-    botId,
-    revision: bot.revision,
-    agentId: agent.agentId,
-    enabled: false,
-    settings: { ...defaults(), private: { enabled: true, users: ["12"] } },
-  };
-  return {
-    daemons: [host],
-    responses: {
-      getBotManagement: () => ({ accounts: [management()] }),
-      listBots: () => ({ bots: [bot] }),
-      listAgents: () => ({ agents: [agent] }),
-      getAgent: () => agent,
-      listConversations: () => ({ conversations: [] }),
-      listConnections: () => ({ connections: [connection] }),
-      getAssignments: () => ({ botId, revision: bot.revision, assignments: claims(connection) }),
-      getDirectory() {
-        if (failFirstRead) {
-          failFirstRead = false;
-          throw new Error("Directory unavailable");
-        }
-        return {
-          users: [
-            { userId: "12", name: "Anna" },
-            { userId: "16", name: "Kai" },
-          ],
-          groups: [
-            {
-              chatId: "-10",
-              name: "Engineering",
-              topics: [
-                { topicId: "general", name: "General" },
-                { topicId: "8", name: "Deployments" },
-              ],
-            },
-          ],
-        };
-      },
-    },
-  };
-}
+const route = links.telegram.href;
+const directory = links["telegram-directory"].href;
 
 export const Empty = page({
   route,
@@ -83,6 +24,24 @@ export const Empty = page({
 });
 export const Bots = page({ route, data: tree });
 export const ManualBotList = page({ route, data: () => managed("manual") });
+export const BotDetails = page({
+  route: telegramBotLink(botId),
+  data,
+  async prepare() {
+    const view = within(document.body);
+    (await view.findByRole("button", { name: "Check readiness" })).click();
+    await view.findByText(/Polling starts/);
+  },
+});
+export const AddBot = page({
+  route,
+  data,
+  async prepare() {
+    const view = within(document.body);
+    (await view.findByRole("button", { name: "Add bot" })).click();
+    await view.findByLabelText("Bot token");
+  },
+});
 export const AgentIntegrations = page({ route: agentLink(agentFixtures().agent.agentId), data });
 export const ConnectionSettings = page({
   route: agentLink(agentFixtures().agent.agentId, botId),
@@ -91,18 +50,6 @@ export const ConnectionSettings = page({
 export const UsersAndGroups = { ...page({ route: directory, data }), name: "Users & Groups" };
 export const FailedRead = page({ route: directory, data: () => data(true) });
 
-function management(): BotManagement {
-  return {
-    botId,
-    revision: 1,
-    managerMode: false,
-    status: "off",
-    diagnostic: null,
-    requestIds: [],
-    managedBy: null,
-    recoveryRequired: false,
-  };
-}
 type State =
   | "manual"
   | "ready"
@@ -119,8 +66,10 @@ const requestId = fixtureId(32);
 function managed(state: State, status: BotAccount["status"] = "idle"): Scenario {
   const scenario = data(),
     api = scenario.responses!;
-  const manager = management();
-  const original = api.listBots!().bots[0];
+  const { bots } = api.listBots!();
+  const { accounts } = api.getBotManagement!();
+  const [original] = bots;
+  const [manager] = accounts;
   const child: BotAccount = {
     ...original,
     botId: childId,
@@ -128,8 +77,7 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
     connectedAgentIds: [],
   };
   const link: BotManagement = {
-    ...management(),
-    botId: childId,
+    ...botManagement(child),
     managedBy: {
       managerBotId: botId,
       reportedUserId: state === "changed" ? "76" : "55",
@@ -145,7 +93,13 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
     child.connectedAgentIds = [connections[0].agentId];
     connections.push({ ...connections[0], botId: childId });
   }
-  let linked = ["linked", "changed", "unavailable", "uncertain"].includes(state);
+  function register() {
+    if (!bots.includes(child)) {
+      bots.push(child);
+      accounts.push(link);
+    }
+  }
+  if (["linked", "changed", "unavailable", "uncertain"].includes(state)) register();
   manager.managerMode = state !== "manual" && state !== "unavailable";
   manager.status = state === "error" ? "error" : manager.managerMode ? "ready" : "off";
   if (state === "error") manager.diagnostic = "Polling conflict. Stop the other consumer.";
@@ -171,19 +125,12 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
   };
   if (["waiting", "matched", "expired"].includes(state)) manager.requestIds = [requestId];
   let expireOnOpen = false;
-  const recover = () => {
-    link.recoveryRequired = false;
-    link.revision = ++child.revision;
-    return child;
-  };
   return {
     ...scenario,
     responses: {
       ...api,
-      listBots: () => ({ bots: linked ? [original, child] : [original] }),
-      getBot: (id) => (id === botId ? original : child),
       checkBot: (id) => ({
-        revision: id === botId ? original.revision : child.revision,
+        revision: api.getBot!(id).revision,
         checkedAt: new Date().toISOString(),
         results: [
           { checkId: "identity", scope: id, status: "ready", message: "Verified bot identity." },
@@ -204,19 +151,6 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
           },
         ],
       }),
-      listConnections: () => ({ connections }),
-      getAssignments: (id) => ({
-        botId: id,
-        revision: id === botId ? original.revision : child.revision,
-        assignments: claims(connections.find((c) => c.botId === id)!),
-      }),
-      getBotManagement: () => ({ accounts: linked ? [manager, link] : [manager] }),
-      setManagementMode(_id, _revision, enabled) {
-        manager.managerMode = enabled;
-        manager.status = enabled ? "ready" : "off";
-        manager.diagnostic = null;
-        return manager;
-      },
       startManagedRequest(_id, input) {
         request = { ...request, ...input, state: "waiting", candidate: null };
         manager.requestIds = [requestId];
@@ -239,7 +173,7 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
       confirmManagedRequest() {
         request = { ...request, state: "confirmed", candidate: null, registeredBotId: childId };
         manager.requestIds = [];
-        linked = true;
+        register();
         return child;
       },
       createConnection(agentId, id) {
@@ -255,17 +189,15 @@ function managed(state: State, status: BotAccount["status"] = "idle"): Scenario 
         connections.push(pair);
         return pair;
       },
-      recoverManagedToken: recover,
-      rotateManagedToken: recover,
     },
   };
 }
 function tree(): Scenario {
   const scenario = managed("matched");
   const api = scenario.responses!;
-  const listBots = api.listBots!;
-  const getManagement = api.getBotManagement!;
-  const studio = listBots().bots[0];
+  const { bots } = api.listBots!();
+  const { accounts } = api.getBotManagement!();
+  const [studio] = bots;
   const account = (number: number, username: string, status: BotAccount["status"]): BotAccount => ({
     ...studio,
     botId: fixtureId(number),
@@ -276,44 +208,22 @@ function tree(): Scenario {
   const ops = account(34, "ops_bot", "idle");
   const support = account(35, "support_bot", "connecting");
   const teamRole: BotManagement = {
-    ...management(),
-    botId: team.botId,
+    ...botManagement(team),
     managerMode: true,
     status: "ready",
     managedBy: { managerBotId: botId, reportedUserId: "55", userChanged: false },
   };
   const opsRole: BotManagement = {
-    ...management(),
-    botId: ops.botId,
+    ...botManagement(ops),
     recoveryRequired: true,
     managedBy: { managerBotId: team.botId, reportedUserId: "76", userChanged: true },
   };
-  const supportRole = { ...management(), botId: support.botId };
-  api.listBots = () => ({ bots: [...listBots().bots, team, ops, support] });
-  api.getBotManagement = () => ({
-    accounts: [...getManagement().accounts, teamRole, opsRole, supportRole],
-  });
-  api.getBot = (id) => api.listBots!().bots.find((bot) => bot.botId === id)!;
+  bots.push(team, ops, support);
+  accounts.push(teamRole, opsRole, botManagement(support));
   const connections = api.listConnections!(studio.connectedAgentIds[0]).connections;
   for (const bot of [team, ops, support]) {
     connections.push({ ...connections[0], botId: bot.botId, enabled: bot.status !== "idle" });
   }
-  const accountFor = (id: string) => api.getBotManagement!().accounts.find((a) => a.botId === id)!;
-  api.setManagementMode = (id, _revision, enabled) => {
-    const entry = accountFor(id);
-    entry.managerMode = enabled;
-    entry.status = enabled ? "ready" : "off";
-    entry.diagnostic = null;
-    if (!enabled) entry.requestIds = [];
-    return entry;
-  };
-  api.rotateManagedToken = api.recoverManagedToken = (id) => {
-    const entry = accountFor(id);
-    const bot = api.getBot!(id);
-    entry.recoveryRequired = false;
-    entry.revision = ++bot.revision;
-    return bot;
-  };
   return scenario;
 }
 

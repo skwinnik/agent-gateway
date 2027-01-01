@@ -33,8 +33,8 @@ type Props = {
 };
 
 const rowClass =
-  "@max-3xl:grid @max-3xl:grid-cols-[1fr_1.15fr_minmax(5rem,1fr)] @max-3xl:gap-x-2 @max-3xl:gap-y-2 @max-3xl:p-3 [&_td]:wrap-anywhere [&_td]:whitespace-normal @max-3xl:[&_td]:p-0 @3xl:[&_td]:px-4 @3xl:[&_td]:py-3";
-const mobileLabel = "mb-0.5 block text-xs text-muted-foreground @3xl:hidden";
+  "@max-3xl:grid @max-3xl:grid-cols-[1fr_1.15fr_minmax(5rem,1fr)] @max-3xl:gap-x-2 @max-3xl:gap-y-1 @max-3xl:px-4 @max-3xl:py-2 @max-3xl:[&_td]:h-auto @max-3xl:[&_td]:p-0";
+const mobileLabel = "block text-xs text-muted-foreground @3xl:hidden";
 
 const operatingStatus = {
   idle: "Idle",
@@ -48,18 +48,24 @@ function OperatingStatus({ bot, management }: BotBranch) {
   const recovery = management?.recoveryRequired;
   const failed = bot.status === "error";
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
       {failed || recovery ? (
-        <Badge tone="danger">Not ready</Badge>
+        <Badge variant="dot" tone="danger">
+          Not ready
+        </Badge>
       ) : (
         !review && (
-          <Badge className="whitespace-nowrap" tone={pollingTones[bot.status]}>
+          <Badge variant="dot" className="whitespace-nowrap" tone={pollingTones[bot.status]}>
             {operatingStatus[bot.status]}
           </Badge>
         )
       )}
       {recovery && <span className="text-xs font-medium text-amber-800">Token recovery</span>}
-      {review && <Badge tone="warning">Review connections</Badge>}
+      {review && (
+        <Badge variant="dot" tone="warning">
+          Review connections
+        </Badge>
+      )}
       {(bot.diagnostic || failed) && (
         <span className="basis-full text-xs text-destructive">
           {bot.diagnostic || "Polling failed"}
@@ -118,13 +124,15 @@ function RequestRow({
           <span role="status">Loading request…</span>
         ) : row.state === "unavailable" ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="danger">Unavailable</Badge>
+            <Badge variant="dot" tone="danger">
+              Unavailable
+            </Badge>
             <Button size="sm" variant="outline" onClick={retry}>
               Retry
             </Button>
           </div>
         ) : (
-          <Badge tone={review ? "warning" : "info"}>
+          <Badge variant="dot" tone={review ? "warning" : "info"}>
             {review ? "Review registration" : "Waiting for Telegram"}
           </Badge>
         )}
@@ -195,7 +203,7 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
               {parent && <span className="sr-only">Managed by {parent}</span>}
             </div>
             {hidden > 0 && (
-              <div className="ml-9 mt-1 text-xs font-medium text-amber-800" role="status">
+              <div className="ml-9 text-xs font-medium text-amber-800" role="status">
                 {hidden} {hidden === 1 ? "needs" : "need"} attention
               </div>
             )}
@@ -209,7 +217,7 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
           </TableCell>
           <TableCell>
             <span className={mobileLabel}>Polling</span>
-            <span className="inline-flex min-h-6 items-center capitalize">{bot.status}</span>
+            <span className="capitalize">{bot.status}</span>
           </TableCell>
           <TableCell>
             <span className={mobileLabel}>Management</span>
@@ -217,6 +225,7 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
               "Unavailable"
             ) : management.managerMode || children.length || management.diagnostic ? (
               <Badge
+                variant="dot"
                 tone={managementTones[management.status]}
                 className="whitespace-nowrap capitalize"
               >
@@ -231,11 +240,9 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
           </TableCell>
           <TableCell>
             <span className={mobileLabel}>Agents</span>
-            <span className="inline-flex min-h-6 items-center">
-              {bot.connectedAgentIds.length
-                ? bot.connectedAgentIds.map((id) => names.get(id)).join(", ")
-                : "—"}
-            </span>
+            {bot.connectedAgentIds.length
+              ? bot.connectedAgentIds.map((id) => names.get(id)).join(", ")
+              : "—"}
           </TableCell>
         </TableRow>
         {expanded && children.map((child) => branch(child, depth + 1, name))}
@@ -259,20 +266,18 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
       {hasSummary && roots.some(incomplete) && (
         <LoadFailure retry={refresh}>Some bot relationships are unavailable.</LoadFailure>
       )}
-      <div className="@container overflow-hidden rounded-xl border shadow-xs">
-        <Table aria-label="Telegram bots" className="table-fixed @max-3xl:block">
-          <TableHeader className="bg-slate-50 @max-3xl:sr-only [&_th]:px-4 [&_th]:text-xs [&_th]:text-muted-foreground">
-            <TableRow>
-              <TableHead className="w-[32%]">Bot</TableHead>
-              <TableHead className="w-[23%]">Status</TableHead>
-              <TableHead className="w-[14%]">Polling</TableHead>
-              <TableHead className="w-[16%]">Management</TableHead>
-              <TableHead>Agents</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="@max-3xl:block">{roots.map((node) => branch(node, 0))}</TableBody>
-        </Table>
-      </div>
+      <Table aria-label="Telegram bots" className="table-fixed @max-3xl:block">
+        <TableHeader className="@max-3xl:sr-only">
+          <TableRow>
+            <TableHead className="w-[32%]">Bot</TableHead>
+            <TableHead className="w-[23%]">Status</TableHead>
+            <TableHead className="w-[14%]">Polling</TableHead>
+            <TableHead className="w-[16%]">Management</TableHead>
+            <TableHead>Agents</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody className="@max-3xl:block">{roots.map((node) => branch(node, 0))}</TableBody>
+      </Table>
     </>
   );
 }

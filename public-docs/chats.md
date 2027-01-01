@@ -46,6 +46,10 @@ ends that turn without an automatic retry.
 
 ## Recover after an interruption
 
+If the list says **Could not load chats**, wait for the gateway to reconnect
+and choose **Retry**. This reloads the list with your filters. If the thread
+says **Could not open this chat**, use **Retry** there to reopen it.
+
 Closing a tab or leaving a chat keeps the turn running. Reopen it for the
 latest saved text and result. If a submission response was lost, check
 the thread before sending again.
@@ -68,7 +72,9 @@ same chat from another client.
 
 ## Find a conversation
 
-Use the status filter next to the agent filter to choose which chats to see.
+On a wide screen, the list sits to the right of the conversation. Search
+by title and choose an agent above the list. Use the status filter next to
+the agent filter to choose which chats to see.
 
 - **Current** shows unarchived chats where you can send messages.
 - **Read-only** shows unarchived chats you can only review in the dashboard.
@@ -76,7 +82,9 @@ Use the status filter next to the agent filter to choose which chats to see.
 
 The list shows recent activity first. Your title search and agent filter
 stay in place when you switch status. Open a row to read its messages.
-On a small screen, use **Back to chats** to return to the filtered list.
+Choose **Chats** in the header to return to the filtered list. On a phone,
+the thread takes the place of the list. The **Back to chats** arrow beside
+the title returns to the same search, agent and status.
 Bookmark the open chat's URL to return directly to it.
 
 Choose **Chat details** in the thread header. Use **Copy ID** for the
@@ -86,7 +94,8 @@ name and ID, runtime ID, workspace and revision stay fixed for that chat.
 
 ## Rename, archive or restore
 
-Open **Chat actions** (the three dots) on a Web chat's row or in its header.
+Open **Chat actions** (the three dots) on a Web chat's row or beside
+**Chat details** in the thread. Telegram threads have no rename or archive menu.
 
 - Choose **Rename**, enter a title and choose **Save title**. An untitled
   chat appears as **New chat** until the first message supplies a title.

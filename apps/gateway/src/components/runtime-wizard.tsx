@@ -252,8 +252,8 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
   );
   return (
     <>
-      <div className="grid gap-2 pr-6">
-        <DialogTitle className="text-xl font-semibold">
+      <div className="grid min-w-0 gap-1">
+        <DialogTitle>
           {review ? "Review runtime" : replace ? "Edit runtime" : "Add runtime"}
         </DialogTitle>
         <DialogDescription>{host.name}</DialogDescription>
@@ -279,7 +279,7 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
         )}
         <SegmentedControl
           label="Runtime source"
-          className="my-4"
+          className="my-2"
           stretch
           options={sources}
           value={source}
@@ -310,14 +310,14 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
             {visible?.length === 0 && !hints.length && (
               <p className="text-muted-foreground">No matching programs. Try another source.</p>
             )}
-            <div className="grid max-h-[34svh] gap-2 overflow-y-auto p-1">
+            <div className="grid max-h-[34dvh] gap-2 overflow-y-auto p-1">
               {!choices && !error && <ChoicesSkeleton />}
               {visible?.map((c) => (
                 <div
                   key={JSON.stringify(c.input)}
-                  className="flex items-center rounded-lg border has-checked:border-primary has-checked:bg-blue-50/60 has-focus-visible:ring-2 has-focus-visible:ring-ring"
+                  className="flex items-center rounded-md border has-checked:border-primary has-checked:bg-secondary/60 has-focus-visible:ring-2 has-focus-visible:ring-ring"
                 >
-                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 p-3 has-disabled:cursor-default">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 p-2 has-disabled:cursor-default">
                     <Radio
                       name="choice"
                       className="mt-1"
@@ -325,7 +325,7 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
                       checked={choice === c}
                       onChange={() => setChoice(c)}
                     />
-                    <span className="grid gap-1 font-medium">
+                    <span className="grid min-w-0 gap-1 font-medium">
                       {c.title}
                       {c.input.kind === "detected" && (
                         <span className="text-xs font-normal text-muted-foreground">
@@ -350,9 +350,9 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
                 </div>
               ))}
               {hints.map(({ base, registryId }) => (
-                <div key={base} className="flex items-start gap-3 rounded-lg border p-3">
+                <div key={base} className="flex items-start gap-3 rounded-md border p-3">
                   <Radio disabled aria-label={base} className="mt-1" />
-                  <div className="flex grow flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <div className="flex min-w-0 grow flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <div className="grid gap-1">
                       <span className="font-medium">{base}</span>
                       <span className="text-xs text-amber-800">ACP adapter missing</span>
@@ -375,7 +375,7 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
       </div>
       {review && choice && (
         <>
-          <div className="grid gap-2 rounded-lg border bg-slate-50 p-4">
+          <div className="grid gap-2 rounded-md border bg-muted p-3">
             <strong>
               {id} · {source}
             </strong>
@@ -395,7 +395,7 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
         ) : (
           <Alert tone="danger">{error}</Alert>
         ))}
-      <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
+      <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
         <Button disabled={busy} variant="ghost" onClick={cancel}>
           Cancel
         </Button>

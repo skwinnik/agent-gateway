@@ -11,7 +11,7 @@ export function agentStatus(agent: Agent, host?: Daemon): keyof typeof tones {
 
 export function AgentStatus({ status }: { status: keyof typeof tones }) {
   return (
-    <Badge tone={tones[status]} className="whitespace-nowrap">
+    <Badge variant="dot" tone={tones[status]} className="whitespace-nowrap">
       {status}
     </Badge>
   );

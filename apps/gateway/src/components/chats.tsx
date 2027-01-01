@@ -89,12 +89,9 @@ function NewChat({
         if (!pending && !open) close();
       }}
     >
-      <DialogContent
-        className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6 sm:max-w-md"
-        showCloseButton={!pending}
-      >
+      <DialogContent className="sm:max-w-md" showCloseButton={!pending}>
         <DialogHeader>
-          <DialogTitle className="text-xl font-semibold">New chat</DialogTitle>
+          <DialogTitle>New chat</DialogTitle>
           <DialogDescription>
             Creating a chat runs nothing. Sending a message runs the agent on its host and may
             change files or incur provider charges.
@@ -135,7 +132,7 @@ function NewChat({
               />
             </label>
             {agent && (
-              <div className="grid gap-1 rounded-lg border bg-muted/50 p-3 text-xs wrap-anywhere">
+              <div className="grid gap-1 rounded-md border bg-muted/50 p-3 text-xs wrap-anywhere">
                 <b>{labels.get(agent.agentId)}</b>
                 {hosts.has(agent.daemonId) && <span>Daemon · {hosts.get(agent.daemonId)}</span>}
                 <code>
@@ -146,7 +143,7 @@ function NewChat({
           </>
         )}
         {error && <Alert>Could not confirm creation. Check Chats before trying again.</Alert>}
-        <DialogFooter className="-mx-6 -mb-6 px-6">
+        <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={close}>
             Cancel
           </Button>
@@ -173,9 +170,9 @@ function ChatRow({
   changed: (id: string) => void;
 }) {
   return (
-    <li className={`relative rounded-lg ${selected ? "bg-secondary" : "hover:bg-muted"}`}>
+    <li className={`relative rounded-md ${selected ? "bg-secondary" : "hover:bg-muted"}`}>
       <a
-        className="grid min-w-0 gap-1 rounded-lg p-3 pr-10"
+        className="grid min-w-0 gap-0.5 rounded-md px-2.5 py-2 pr-10"
         aria-current={selected ? "page" : undefined}
         href={chatLink(chat.conversationId, filters)}
       >
@@ -199,12 +196,12 @@ function ChatRow({
           )}
         </div>
         {chat.preview && (
-          <p className="truncate text-[13px] text-muted-foreground">
+          <p className="truncate text-label text-muted-foreground">
             {chat.preview.replace(/\*\*/g, "")}
           </p>
         )}
       </a>
-      <div className="absolute top-2 right-1">
+      <div className="absolute top-1 right-1">
         <ChatMenu chat={chat} changed={changed} />
       </div>
     </li>
@@ -265,8 +262,11 @@ function Thread({
   }, [telegram, snapshot, reloadAudit]);
   const details = telegram && audit.data?.conversationId === id ? audit.data : undefined;
   return (
-    <section aria-label="Conversation" className="flex h-full min-w-0 flex-1 flex-col">
-      <div className="flex min-h-17 items-center gap-3 border-b px-4 py-3 sm:px-6">
+    <section
+      aria-label="Conversation"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
+    >
+      <div className="flex min-h-14 shrink-0 items-center gap-1 border-b px-3 py-2 sm:gap-2 sm:px-5">
         <Button className="md:hidden" variant="ghost" size="icon" asChild>
           <a aria-label="Back to chats" href={chatLink(undefined, filters)}>
             <ArrowLeft />
@@ -280,7 +280,7 @@ function Thread({
         )}
         {chat && (
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-base font-semibold">{chat.title ?? "New chat"}</h2>
+            <h2 className="truncate font-medium">{chat.title ?? "New chat"}</h2>
             <p className="truncate text-xs text-muted-foreground">
               {chat.agentName} · {sourceLabel(chat.source)}
               {chat.archivedAt && " · Archived"}
@@ -291,7 +291,7 @@ function Thread({
         {chat && <ChatMenu chat={chat} changed={changed} />}
       </div>
       {failed && !chat ? (
-        <LoadFailure className="m-4" retry={reload}>
+        <LoadFailure className="m-3 sm:mx-3" retry={reload}>
           Could not open this chat.
         </LoadFailure>
       ) : !chat ? (
@@ -299,7 +299,7 @@ function Thread({
       ) : (
         <>
           {telegram && audit.failed && (
-            <LoadFailure className="m-4" retry={reloadAudit}>
+            <LoadFailure className="m-3 sm:mx-3" retry={reloadAudit}>
               Telegram activity unavailable.
             </LoadFailure>
           )}
@@ -382,28 +382,24 @@ export function Chats({ daemons }: { daemons?: Daemon[] }) {
           )
         }
       >
-        <div className="grid gap-4 border-b p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">Chats</h1>
-            <Button
-              onClick={() => {
-                start(agentId);
+        <div className="grid shrink-0 gap-2 border-b p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchInput
+              className="min-w-28 flex-1"
+              label="Search chats"
+              placeholder="Title"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                change({ q: e.target.value });
               }}
-            >
+            />
+            <Button onClick={() => start(agentId)} className="gap-1 px-2">
               <Plus />
               New chat
             </Button>
           </div>
-          <SearchInput
-            label="Search chats"
-            placeholder="Search by title"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              change({ q: e.target.value });
-            }}
-          />
-          <div className="-mt-2 grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <Select
               label="Filter by agent"
               value={agentId ?? "all"}
@@ -431,17 +427,17 @@ export function Chats({ daemons }: { daemons?: Daemon[] }) {
           </div>
         </div>
         {list.failed ? (
-          <LoadFailure className="m-4" retry={agents.failed ? refresh : list.reload}>
+          <LoadFailure className="m-3 sm:mx-3" retry={agents.failed ? refresh : list.reload}>
             Could not load chats.
           </LoadFailure>
         ) : !matches ? (
           <ChatListSkeleton />
         ) : !matches.length ? (
-          <p className="p-6 text-center text-muted-foreground">
+          <p className="p-4 text-center text-muted-foreground">
             {query || agentId ? "No matching chats" : emptyList[view]}
           </p>
         ) : (
-          <ul className="min-h-0 space-y-1 overflow-y-auto p-2">
+          <ul className="min-h-20 space-y-0.5 overflow-y-auto p-1.5">
             {matches.map((chat) => (
               <ChatRow
                 key={chat.conversationId}

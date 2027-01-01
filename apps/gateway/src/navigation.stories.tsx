@@ -1,0 +1,48 @@
+import { fireEvent, within, waitFor } from "@testing-library/dom";
+import { page } from "./catalog/page";
+import { telegramScenario } from "./catalog/telegram";
+import { daemonFixtures } from "./catalog/fixtures";
+
+export default { title: "Pages/Navigation" };
+
+function data() {
+  const { online, pending, offline } = daemonFixtures();
+  return { ...telegramScenario(), daemons: [online, pending, offline] };
+}
+async function collapse() {
+  const view = within(document.body);
+  const toggle = await view.findByRole("button", { name: "Toggle sidebar" });
+  if (window.innerWidth < 768) return;
+  if (toggle.getAttribute("aria-expanded") === "true") toggle.click();
+  await view.findByRole("button", { name: "Telegram" });
+}
+
+export const CollapsedRail = page({ data, prepare: collapse });
+export const TelegramMenu = page({
+  data,
+  async prepare() {
+    await collapse();
+    if (window.innerWidth < 768) return;
+    const view = within(document.body);
+    fireEvent.keyDown(view.getByRole("button", { name: "Telegram" }), { key: "ArrowDown" });
+    await view.findByRole("menuitem", { name: "Users & Groups" });
+  },
+});
+
+export const MobileDrawer = {
+  ...page({
+    data,
+    async prepare() {
+      if (window.innerWidth >= 768) return;
+      const view = within(document.body);
+      const toggle = await view.findByRole("button", { name: "Toggle sidebar" });
+      await waitFor(() => {
+        if (toggle.getAttribute("aria-expanded") !== "false")
+          throw new Error("Waiting for mobile layout");
+      });
+      toggle.click();
+      await view.findByRole("dialog", { name: "Navigation" });
+    },
+  }),
+  globals: { viewport: { value: "mobile", isRotated: false } },
+};

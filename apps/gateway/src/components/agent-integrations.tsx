@@ -53,9 +53,9 @@ export function AgentIntegrations({ agent, connections, selected, refresh }: Pro
   const accounts = bots.data?.bots;
   const missing = selected && !connections.some((c) => c.botId === selected);
   return (
-    <section aria-label="Integrations" className="grid min-w-0 grid-cols-1 gap-4">
+    <section aria-label="Integrations" className="grid min-w-0 max-w-5xl grid-cols-1 gap-2">
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">Integrations</h2>
+        <h2 className="font-medium">Integrations</h2>
         {bots.data && (
           <ConnectBot
             agent={agent}
@@ -115,15 +115,15 @@ export function ConnectionCard({ bot, connection: c, open, agent, reload, accoun
   const [action, show] = useState<{ operation: Operation; pair: ConnectionRecord }>();
   const { groups, private: direct } = c.settings;
   return (
-    <article className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border p-4 shadow-xs sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="rounded-xl bg-secondary p-2.5 text-primary">
-            <Send size={20} />
+    <article className="grid min-w-0 grid-cols-1 gap-2.5 border-t py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="rounded-md bg-secondary p-1.5 text-primary">
+            <Send size={16} />
           </span>
           <div className="grid min-w-0 gap-1">
             <a
-              className="truncate font-semibold hover:text-primary hover:underline"
+              className="font-medium wrap-anywhere hover:text-primary hover:underline"
               href={telegramBotLink(bot.botId)}
             >
               @{bot.identity.usernames[0]}
@@ -131,7 +131,9 @@ export function ConnectionCard({ bot, connection: c, open, agent, reload, accoun
             <span className="text-xs text-muted-foreground">Bot {bot.status}</span>
           </div>
         </div>
-        <Badge tone={c.enabled ? "success" : "neutral"}>{c.enabled ? "Enabled" : "Disabled"}</Badge>
+        <Badge variant="dot" tone={c.enabled ? "success" : "neutral"}>
+          {c.enabled ? "Enabled" : "Disabled"}
+        </Badge>
       </div>
       {bot.diagnostic && <Alert tone="warning">{bot.diagnostic}</Alert>}
       {accounts && (
@@ -142,7 +144,7 @@ export function ConnectionCard({ bot, connection: c, open, agent, reload, accoun
           reload={reload}
         />
       )}
-      <div className="@container flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+      <div className="@container flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs @sm:flex @sm:flex-wrap">
           {(
             [
@@ -158,7 +160,7 @@ export function ConnectionCard({ bot, connection: c, open, agent, reload, accoun
             </div>
           ))}
         </dl>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {agent && (
             <a
               className="font-medium text-primary hover:underline"
@@ -294,10 +296,7 @@ function ConnectBot({
             if (!pending) show(v);
           }}
         >
-          <DialogContent
-            className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6"
-            showCloseButton={!pending}
-          >
+          <DialogContent showCloseButton={!pending}>
             <DialogHeader>
               <DialogTitle>Connect Telegram bot</DialogTitle>
               <DialogDescription className="wrap-anywhere">{agent.name}</DialogDescription>
@@ -448,10 +447,7 @@ function ConnectionDialog({
         if (!v && !pending) close();
       }}
     >
-      <DialogContent
-        className="max-h-[92svh] grid-cols-1 overflow-y-auto p-6"
-        showCloseButton={!pending}
-      >
+      <DialogContent showCloseButton={!pending}>
         <DialogHeader>
           <DialogTitle>{operation} connection</DialogTitle>
           <DialogDescription className="wrap-anywhere">
@@ -470,7 +466,7 @@ function ConnectionDialog({
           <p role="status">Checking assignments…</p>
         ) : (
           preview.data.lines.map((line) => (
-            <p key={line} className="rounded-lg bg-muted p-3 text-sm wrap-anywhere">
+            <p key={line} className="rounded-md bg-muted p-2.5 text-sm wrap-anywhere">
               {operation === "Disconnect" && "After release · "}
               {line}
             </p>

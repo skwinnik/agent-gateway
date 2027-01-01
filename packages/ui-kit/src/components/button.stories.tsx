@@ -23,3 +23,5 @@ export const Variants: Story = {
     </div>
   ),
 };
+
+export const Saving: Story = { args: { "aria-busy": true, disabled: true, children: "Saving…" } };

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Dashboard } from "./dashboard";
 import { RuntimeError } from "@agent-gateway/protocol";
@@ -29,18 +29,14 @@ test("Daemons is home and chat deep links survive a dashboard reload", () => {
     location.hash = "#/chats/" + id;
     window.dispatchEvent(new Event("hashchange"));
   });
-  expect(
-    within(screen.getByRole("navigation"))
-      .getByRole("link", { name: "Chats" })
-      .getAttribute("aria-current"),
-  ).toBe("page");
+  expect(navigation().getByRole("link", { name: "Chats" }).getAttribute("aria-current")).toBe(
+    "page",
+  );
   view.unmount();
   render(createElement(Dashboard));
-  expect(
-    within(screen.getByRole("navigation"))
-      .getByRole("link", { name: "Chats" })
-      .getAttribute("aria-current"),
-  ).toBe("page");
+  expect(navigation().getByRole("link", { name: "Chats" }).getAttribute("aria-current")).toBe(
+    "page",
+  );
   expect(location.hash).toBe("#/chats/" + id);
 });
 
@@ -85,8 +81,13 @@ test("filtering and searching by ID operate on the latest snapshot", () => {
   act(() => watch.mock.calls[0][0]([pending, online]));
   fireEvent.click(screen.getByRole("button", { name: "pending" }));
   expect(screen.queryByRole("row", { name: /online/ })).toBeNull();
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: online.daemonId } });
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: online.daemonId.slice(-12) },
+  });
   expect(screen.getByText("No matching daemons")).toBeTruthy();
+  expect(
+    within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText("2"),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "all" }));
   expect(daemonRow("online").getByText("Build Mac")).toBeTruthy();
 });
@@ -143,7 +144,7 @@ test("switch between identically named hosts during loading, refresh on reconnec
   openRuntime("online");
   const loading = (await screen.findByText(/Loading runtimes/)).closest('[role="status"]')!;
   expect(loading.querySelector('[data-slot="skeleton"]')).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Runtimes" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Build Mac runtimes", level: 1 })).toBeTruthy();
   expect(screen.queryByText(online.daemonId)).toBeNull();
   expect(screen.getByText("online")).toBeTruthy();
   expect(screen.queryByText(/Each runtime saves/)).toBeNull();
@@ -643,7 +644,7 @@ test.each([390, 1280])(
     expect(screen.getAllByLabelText("Who can approve in Telegram")).toHaveLength(4);
     expect(screen.getAllByText(/Inherited from group/)).toHaveLength(1);
     if (width < 768) fireEvent.click(screen.getByLabelText("Toggle sidebar"));
-    expect(await screen.findByRole("link", { name: "Telegram" })).toBeTruthy();
+    expect(await navigation().findByRole("link", { name: "Telegram" })).toBeTruthy();
   },
 );
 
@@ -754,6 +755,12 @@ test("switching agents or bots clears drafts, late checks and detection commands
   fireEvent.click(screen.getByText("Check readiness"));
   fireEvent.click(screen.getByText("Enable private chats"));
   expect(screen.getByText("Save settings")).toBeTruthy();
+  const draft = screen.getByLabelText("Enable private chats") as HTMLInputElement;
+  const enabled = draft.checked;
+  fireEvent.click(screen.getByLabelText("Toggle sidebar"));
+  expect(screen.getByLabelText("Enable private chats")).toBe(draft);
+  expect(draft.checked).toBe(enabled);
+  expect(screen.getByText("Save settings")).toBeTruthy();
   go(a, y);
   await screen.findByText("Settings · @test_bot1");
   expect(screen.queryByText("Save settings")).toBeNull();
@@ -804,10 +811,134 @@ test.each([390, 1280])(
     if (width < 768) fireEvent.click(screen.getByLabelText("Toggle sidebar"));
     const link = await screen.findByRole("link", { name: "Users & Groups", current: "page" });
     expect(link.getAttribute("href")).toBe(href);
-    fireEvent.click(screen.getByRole("link", { name: "Telegram" }));
+    fireEvent.click(navigation().getByRole("link", { name: "Telegram" }));
     await screen.findByText("No Telegram bots yet");
     act(() => history.back());
     await screen.findByText("Builds");
     expect(read).toHaveBeenCalled();
   },
 );
+
+function navigation() {
+  return within(screen.getByRole("navigation", { name: "Dashboard" }));
+}
+test("the rail preserves filters and the gateway subscription", () => {
+  const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  render(createElement(Dashboard));
+  const [load, offline] = watch.mock.calls[0];
+  act(() => load([pending, online]));
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: online.daemonId } });
+  act(offline);
+  fireEvent.click(screen.getByLabelText("Toggle sidebar"));
+  expect(navigation().getByRole("link", { name: "Daemons", current: "page" })).toBeTruthy();
+  expect(screen.getByRole("searchbox")).toBe(search);
+  expect(daemonRow("online")).toBeTruthy();
+  expect(screen.queryByRole("row", { name: /pending/ })).toBeNull();
+  expect(screen.getByRole("status", { name: "Gateway connection" }).textContent).toBe(
+    "Reconnecting",
+  );
+  expect(watch).toHaveBeenCalledOnce();
+});
+test("mobile navigation restores focus on dismissal and closes after selection", async () => {
+  vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
+  vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  render(createElement(Dashboard));
+  const toggle = screen.getByLabelText("Toggle sidebar");
+  fireEvent.click(toggle);
+  fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+  fireEvent.click(toggle);
+  fireEvent.click(navigation().getByRole("link", { name: "Daemons" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+test("Telegram disclosure stays separate from its link and rail navigation", async () => {
+  vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  vi.spyOn(client, "getDirectory").mockResolvedValue({ users: [], groups: [] });
+  vi.spyOn(client, "listBots").mockResolvedValue({ bots: [] });
+  render(createElement(Dashboard));
+  const toggle = screen.getByLabelText("Toggle sidebar");
+  fireEvent.click(navigation().getByLabelText("Toggle Telegram submenu"));
+  expect(navigation().queryByText("Users & Groups")).toBeNull();
+  expect(location.hash).toBe("");
+  fireEvent.click(toggle);
+  const telegram = navigation().getByRole("button", { name: "Telegram" });
+  expect(navigation().queryByText("Users & Groups")).toBeNull();
+  fireEvent.keyDown(telegram, { key: "ArrowDown" });
+  fireEvent.keyDown(await screen.findByRole("menu"), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(telegram));
+  expect(location.hash).toBe("");
+  fireEvent.keyDown(telegram, { key: "Enter" });
+  const items = await screen.findAllByRole("menuitem");
+  expect(items.map((i) => i.textContent)).toEqual(["Telegram", "Users & Groups"]);
+  fireEvent.keyDown(items[1], { key: "Enter" });
+  await waitFor(() => expect(telegram.getAttribute("aria-current")).toBe("true"));
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.click(toggle);
+  expect(navigation().getByRole("link", { name: "Users & Groups", current: "page" })).toBeTruthy();
+});
+
+test("each route has one heading and detail ancestors keep their links", async () => {
+  const watch = vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
+  vi.spyOn(client, "listBots").mockResolvedValue({ bots: [] });
+  vi.spyOn(client, "listConversations").mockResolvedValue({ conversations: [] });
+  vi.spyOn(client, "getDirectory").mockResolvedValue({ groups: [], users: [] });
+  vi.spyOn(client, "getAgent").mockRejectedValue(Error());
+  vi.spyOn(client, "getConversation").mockRejectedValue(Error());
+  const id = crypto.randomUUID();
+  const filters = "?q=Build&agentId=" + id + "&status=active&archived=true";
+  render(createElement(Dashboard));
+  act(() => watch.mock.calls[0][0]([online, pending]));
+  for (const [path, title, parent, href] of [
+    ["#/", "Daemons"],
+    ["#/agents", "Agents"],
+    ["#/agents/" + id + "?tab=config", "Agent details", "Agents", "#/agents"],
+    ["#/chats", "Chats"],
+    ["#/chats/" + id + filters, "Conversation", "Chats", "#/chats" + filters],
+    ["#/gateways/telegram", "Telegram"],
+    ["#/gateways/telegram/" + id, "Bot details", "Telegram", "#/gateways/telegram"],
+    ["#/gateways/telegram/users-groups", "Users & Groups", "Telegram", "#/gateways/telegram"],
+  ]) {
+    await act(async () => {
+      location.hash = path;
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    const trail = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+    expect(screen.getAllByRole("heading", { level: 1 })).toEqual([
+      trail.getByRole("heading", { name: title }),
+    ]);
+    expect(screen.getByRole("status", { name: "Gateway connection" }).textContent).toBe("Online");
+    if (parent) {
+      const target = new URL(
+        trail.getByRole("link", { name: parent }).getAttribute("href")!,
+        location.href,
+      );
+      const expected = new URL(href, location.href);
+      expect(target.hash.split("?")[0]).toBe(expected.hash.split("?")[0]);
+      const query = (url: URL) => Object.fromEntries(new URLSearchParams(url.hash.split("?")[1]));
+      expect(query(target)).toEqual(query(expected));
+    }
+  }
+});
+
+test("home, the parent and leaving the section clear the runtime host even on an unchanged hash", async () => {
+  history.replaceState(null, "", "/#/");
+  vi.spyOn(client, "runtimes").mockResolvedValue(runtimes);
+  vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [] });
+  showRuntimes();
+  for (const name of ["Daemons", "Agent Gateway"]) {
+    openRuntime("online");
+    await screen.findByText("worker");
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", { name }),
+    );
+    expect(screen.getByRole("table", { name: "Daemons" })).toBeTruthy();
+  }
+  openRuntime("online");
+  fireEvent.click(navigation().getByRole("link", { name: "Agents" }));
+  await screen.findByText("No agents yet");
+  fireEvent.click(navigation().getByRole("link", { name: "Daemons" }));
+  await screen.findByRole("table", { name: "Daemons" });
+  expect(client.runtimes).toHaveBeenCalledTimes(3);
+});

@@ -12,7 +12,7 @@ export function useNavigation() {
   const [, section, item, botId] = path.split("/");
   const telegram = section === "gateways" && item === "telegram";
   const id = telegram ? botId : item;
-  const page =
+  const page: keyof typeof links =
     telegram && botId === "users-groups"
       ? "telegram-directory"
       : telegram
@@ -49,5 +49,16 @@ export function agentLink(agentId: string, botId?: string) {
 }
 
 export function telegramBotLink(botId: string, tab: "configure" | "agents" = "configure") {
-  return "#/gateways/telegram/" + botId + (tab === "agents" ? "?tab=agents" : "");
+  return links.telegram.href + "/" + botId + (tab === "agents" ? "?tab=agents" : "");
 }
+
+export const links = {
+  daemons: { label: "Daemons", href: "#/" },
+  agents: { label: "Agents", href: "#/agents" },
+  chats: { label: "Chats", href: "#/chats" },
+  telegram: { label: "Telegram", href: "#/gateways/telegram" },
+  "telegram-directory": {
+    label: "Users & Groups",
+    href: "#/gateways/telegram/users-groups",
+  },
+};

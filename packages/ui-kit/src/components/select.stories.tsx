@@ -16,6 +16,7 @@ export default { title: "UI Kit/Select" };
 
 const options = [
   { value: "east", label: "Build host", detail: "East" },
+  { value: "offline", label: "Unavailable host", disabled: true },
   { value: "west", label: "Build host", detail: "West" },
   {
     value: "long",

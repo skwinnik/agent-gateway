@@ -5,7 +5,7 @@ const tones = { pending: "warning", online: "success", offline: "neutral" } as c
 
 export function DaemonStatus({ state }: { state: Daemon["state"] }) {
   return (
-    <Badge tone={tones[state]} className="capitalize">
+    <Badge variant="dot" tone={tones[state]} className="capitalize">
       {state}
     </Badge>
   );
