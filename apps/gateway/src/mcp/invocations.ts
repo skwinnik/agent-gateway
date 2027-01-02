@@ -133,9 +133,9 @@ export class Invocations {
       const toolCallId = "gateway-mcp:" + id;
       const title =
         state === "uncertain"
-          ? "MCP · Outcome unknown"
+          ? "MCP outcome unknown"
           : state === "denied"
-            ? "MCP · Request declined or expired"
+            ? "MCP request declined or expired"
             : "MCP";
       const tool = {
         toolCallId,

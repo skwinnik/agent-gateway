@@ -76,7 +76,7 @@ function thread(
           {
             toolCallId: "gateway-mcp:issue",
             position: 1,
-            title: pending || review === "resolved" ? "MCP" : "MCP · Request declined or expired",
+            title: pending || review === "resolved" ? "MCP" : "MCP request declined or expired",
             status: pending ? "in_progress" : review === "resolved" ? "completed" : "failed",
             kind: "other",
           },

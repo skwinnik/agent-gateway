@@ -994,14 +994,14 @@ test.each(["web", "telegram"])(
           {
             position: 1,
             toolCallId: "tool",
-            title: "MCP · Request declined or expired",
+            title: "MCP request declined or expired",
             status: "failed",
           },
         ],
       },
     ]);
     expect(screen.queryByText("Allow once")).toBeNull();
-    await screen.findByText("MCP · Request declined or expired");
+    await screen.findByText("MCP request declined or expired");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Stop" }).hasAttribute("disabled")).toBe(false),
     );

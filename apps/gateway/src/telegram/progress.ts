@@ -21,7 +21,7 @@ type Target = { row: Turn; botId: string; input: Incoming };
 // Only protocol enums belong in a public progress line. A title can be a command.
 function lineFor({ kind, status, toolCallId, title }: Tool) {
   if (toolCallId.startsWith("gateway-mcp:"))
-    return title === "MCP · Outcome unknown"
+    return title === "MCP outcome unknown"
       ? "MCP outcome unknown"
       : "MCP " + (status ?? "pending").replace("_", " ");
   const label = kind ? kind[0].toUpperCase() + kind.slice(1).replace("_", " ") : "Tool";

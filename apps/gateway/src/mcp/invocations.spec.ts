@@ -202,6 +202,7 @@ test("binds concurrent identical calls to separate one-time choices and excludes
   );
   decide(second.permissionId, "reject_once");
   expect((await Promise.all(calls)).map((r) => r.kind).sort()).toEqual(["failure", "result"]);
+  expect(p.view().tools.map((tool) => tool.title)).toContain("MCP request declined or expired");
   expect(p.calls()).toHaveLength(1);
   expect(p.send.mock.calls.filter(([c]) => c.method === "sessions.decide")).toHaveLength(1);
   expect(p.view().permissions).toEqual([]);
@@ -299,7 +300,7 @@ test("reports uncertainty after dispatch without repeating a call or persisting 
   await expect.poll(() => p.calls().length).toBe(1);
   p.set("disabled");
   expect(await pending).toEqual({ kind: "failure", reason: "uncertain" });
-  expect(p.view().tools[0].title).toContain("unknown");
+  expect(p.view().tools[0].title).toBe("MCP outcome unknown");
   p.set("allow");
   expect((await p.call(r)).kind).toBe("failure");
   expect(p.calls()).toHaveLength(1);
