@@ -14,9 +14,19 @@ export const Resolved = thread("stopped", "web", {
   runtimeId: "builtin:pi",
 });
 
+export const TwoCalls = {
+  name: "Two calls before a reply",
+  ...thread("stopped", "web", { repeated: true }),
+};
+
 export const Refused = thread("stopped", "web", { review: "refused" });
 
 export const Expired = thread("stopped", "web", { review: "expired" });
+
+export const Unknown = {
+  name: "Unknown outcome without a reply",
+  ...thread("outcome_unknown"),
+};
 
 export const Disconnected = thread("awaiting_permission", "web", {
   review: "pending",

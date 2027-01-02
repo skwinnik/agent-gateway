@@ -1,6 +1,6 @@
 import { fixture as mcpFixture, readTool } from "./mcp/fixture";
 import { Coordinator } from "./coordinator";
-import { resources, snapshot, turnChange } from "./resources";
+import { resources, snapshot, turnChange, mcpSnapshot, mcpTurnChange } from "./resources";
 import { client } from "./client";
 import { z } from "zod";
 import {
@@ -1078,33 +1078,100 @@ test("permission expiry and mismatches fail before dispatch", async () => {
   ).rejects.toMatchObject({ code: "permission_not_found" });
   expect(send).toHaveBeenCalledOnce();
 });
+async function observe(id: string, include?: "mcp") {
+  const response = await fetch(
+    base + "/api/v1/conversations/" + id + "/events" + (include ? "?include=mcp" : ""),
+  );
+  expect(response.headers.get("content-type")).toBe("text/event-stream");
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  return {
+    close: () => reader.cancel(),
+    async read() {
+      while (!buffer.includes("\n\n")) {
+        const next = await reader.read();
+        if (next.done) throw Error("ended");
+        buffer += next.value;
+      }
+      const [frame, ...rest] = buffer.split("\n\n");
+      buffer = rest.join("\n\n");
+      const [event, data] = frame.split("\n");
+      const schemas = include ? [mcpSnapshot, mcpTurnChange] : [snapshot, turnChange];
+      return schemas[event === "event: snapshot" ? 0 : 1].parse(JSON.parse(data.slice(6)));
+    },
+  };
+}
+
+test("conversation observers share a cursor and only include recorded names on request", async () => {
+  connectClient();
+  const { id, connect, input } = live();
+  connect();
+  const { turnId } = await client.submitTurn(id, input.requestId, input.text);
+  const call = { toolCallId: "gateway-mcp:m:one", title: "MCP", kind: "other", status: "pending" };
+  const legacy = { ...call, toolCallId: "gateway-mcp:m:older", status: "completed" };
+  const mcp = { server: "Team / Tasks", remoteTool: "read.item" };
+  const save = db.prepare("INSERT INTO turnTools VALUES(?,?,?,1)");
+  save.run(turnId, legacy.toolCallId, JSON.stringify(legacy));
+  save.run(turnId, call.toolCallId, JSON.stringify({ ...call, mcp }));
+  const plain = await observe(id);
+  const named = await observe(id, "mcp");
+  const compare = async (status: string) => {
+    const a = await plain.read(),
+      b = await named.read();
+    const tools = [
+      { ...legacy, position: 1 },
+      { ...call, status, position: 1 },
+    ];
+    expect(a.turns[0].tools).toEqual(tools);
+    expect(b).toEqual({
+      ...a,
+      turns: [{ ...a.turns[0], tools: [tools[0], { ...tools[1], mcp }] }],
+    });
+    expect(snapshot.safeParse(b).success).toBe(false);
+    return b;
+  };
+  const initial = await compare("pending");
+  store.history.transaction(() => {
+    store.bots.db
+      .prepare("UPDATE turnTools SET data=? WHERE turnId=? AND toolCallId=?")
+      .run(JSON.stringify({ ...call, mcp, status: "completed" }), turnId, call.toolCallId);
+    store.history.changed(id, turnId);
+  });
+  const change = await compare("completed");
+  expect(change).toMatchObject({ turnId, cursor: initial.cursor + 1 });
+  await named.close();
+  const resumed = await observe(id, "mcp");
+  expect(await resumed.read()).toEqual({ ...initial, cursor: change.cursor, turns: change.turns });
+  await Promise.all([plain.close(), resumed.close()]);
+  const turn = await client.getTurn(id, turnId);
+  expect(turn.tools).toEqual([
+    { ...legacy, position: 1 },
+    { ...call, position: 1, status: "completed" },
+  ]);
+  expect((await client.listTurns(id)).turns).toEqual([turn]);
+  expect(await client.submitTurn(id, input.requestId, input.text)).toEqual(turn);
+  expect((await client.cancelTurn(id, turnId)).tools).toEqual(turn.tools);
+});
+
+test("only a single include=mcp is accepted on conversation events", async () => {
+  const { id } = live();
+  const path = base + "/api/v1/conversations/" + id;
+  for (const query of [
+    "include",
+    "include=other",
+    "include=mcp&include=mcp",
+    "include=mcp&other=x",
+    "mcp=yes",
+  ])
+    await failure(await fetch(path + "/events?" + query), 400, "invalid_request");
+  await failure(await fetch(path + "/turns?include=mcp"), 400, "invalid_request");
+});
+
 test("scoped snapshots and changes reach two observers and recover missed state", async () => {
   const { agent, id, connect, target, input } = live();
   connect();
   const other = store.history.createConversation(agent.agentId);
-  async function observe(id: string) {
-    const response = await fetch(base + "/api/v1/conversations/" + id + "/events");
-    expect(response.headers.get("content-type")).toBe("text/event-stream");
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "";
-    return {
-      close: () => reader.cancel(),
-      async read() {
-        while (!buffer.includes("\n\n")) {
-          const next = await reader.read();
-          if (next.done) throw Error("ended");
-          buffer += next.value;
-        }
-        const [frame, ...rest] = buffer.split("\n\n");
-        buffer = rest.join("\n\n");
-        const [event, data] = frame.split("\n");
-        return (event === "event: snapshot" ? snapshot : turnChange).parse(
-          JSON.parse(data.slice(6)),
-        );
-      },
-    };
-  }
   const a = await observe(id),
     b = await observe(id),
     c = await observe(other.conversationId);
@@ -1137,11 +1204,22 @@ test("scoped snapshots and changes reach two observers and recover missed state"
 });
 test("event schemas and live errors are published without exposing private data", async () => {
   const spec = await (await fetch(base + "/api/v1/openapi.json")).json();
-  const shape =
-    spec.paths[resources.conversationEvents.path].get.responses[200].content["text/event-stream"][
-      "x-event-data-schema"
-    ];
+  const route = spec.paths[resources.conversationEvents.path].get;
+  const stream = route.responses[200].content["text/event-stream"];
+  const shape = stream["x-event-data-schema"];
   expect(shape).toEqual({ snapshot: z.toJSONSchema(snapshot), turn: z.toJSONSchema(turnChange) });
+  expect(route.parameters).toContainEqual(
+    expect.objectContaining({
+      name: "include",
+      in: "query",
+      required: false,
+      schema: z.toJSONSchema(z.literal("mcp")),
+    }),
+  );
+  expect(stream["x-mcp-event-data-schema"]).toEqual({
+    snapshot: z.toJSONSchema(mcpSnapshot),
+    turn: z.toJSONSchema(mcpTurnChange),
+  });
   expect(
     spec.paths[resources.decidePermission.path].post.parameters.map(
       (p: { name: string }) => p.name,

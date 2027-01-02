@@ -447,6 +447,22 @@ duplicate cursors and reconnect on a gap. Closing the stream leaves work running
 curl -fsSN "$thread/events"
 ```
 
+To identify MCP calls, add `include=mcp` to the subscription each time you
+connect. Repeated, unknown or invalid parameters return HTTP 400
+(`invalid_request`).
+
+```sh
+curl -fsSN "$thread/events?include=mcp"
+```
+
+In both `snapshot` and `turn` events, look for `mcp` on each entry in
+`turns[].tools`. It pairs the server name (`server`) with the exact remote
+tool name (`remoteTool`) recorded when the call began. Match updates by
+`toolCallId` within the turn, even when two calls use the same tool.
+Calls without recorded names omit `mcp`, as do the default stream and
+ordinary turn responses. Activity contains no MCP arguments or results.
+For a pending review, see [Answer a pending choice or stop](#answer-a-pending-choice-or-stop).
+
 Create one UUIDv4 per intended message. Save it before sending.
 
 ```sh

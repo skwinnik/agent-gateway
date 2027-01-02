@@ -11,6 +11,9 @@ import {
 import { z } from "zod";
 import {
   telegramFailures,
+  eventQuery,
+  mcpSnapshot,
+  mcpTurnChange,
   turnChange,
   filters,
   historyFailures,
@@ -301,6 +304,13 @@ for (const [operationId, route] of Object.entries(resources)) {
       schema: z.toJSONSchema(z.int().positive()),
     });
   const saving = route === resources.createAgent || route === resources.editAgent;
+  if (route === resources.conversationEvents)
+    parameters.push({
+      name: "include",
+      in: "query",
+      required: false,
+      schema: z.toJSONSchema(eventQuery.shape.include.unwrap()),
+    });
   if (route === resources.listConversations)
     for (const [name, schema] of Object.entries(filters.shape))
       parameters.push({
@@ -482,11 +492,15 @@ for (const [operationId, route] of Object.entries(resources)) {
                     schema: {
                       type: "string",
                       description:
-                        "Snapshots and turn events replace the conversation, turns and waiting messages. An omitted queue is empty. Reconnect for a snapshot on gaps.",
+                        "Snapshots and turn events replace the conversation, turns and waiting messages. An omitted queue is empty. Reconnect for a snapshot on gaps. Set include=mcp once to receive optional tools[].mcp.server and tools[].mcp.remoteTool together on both events. The default omits mcp. Calls without recorded names remain unchanged.",
                     },
                     "x-event-data-schema": {
                       snapshot: z.toJSONSchema(result),
                       turn: z.toJSONSchema(turnChange),
+                    },
+                    "x-mcp-event-data-schema": {
+                      snapshot: z.toJSONSchema(mcpSnapshot),
+                      turn: z.toJSONSchema(mcpTurnChange),
                     },
                     example: `event: snapshot\ndata: ${JSON.stringify(initial)}\n\nevent: turn\ndata: ${JSON.stringify(accepted)}\n\n`,
                   },

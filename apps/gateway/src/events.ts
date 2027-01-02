@@ -3,6 +3,7 @@ import type { Coordinator } from "./coordinator";
 import type { ServerResponse } from "node:http";
 import type { Daemons } from "./daemons";
 import { api } from "./contract";
+import { defaultTurn } from "./turns";
 
 export function snapshots(daemons: Daemons) {
   const subscribers = new Set<ServerResponse>();
@@ -58,9 +59,11 @@ export function snapshots(daemons: Daemons) {
 }
 
 export function conversationStreams(store: Store, sessions: Coordinator) {
-  const subscribers = new Map<string, Set<ServerResponse>>();
+  type Format = "mcp" | undefined;
+  type Subscribers = Map<ServerResponse, Format>;
+  const subscribers = new Map<string, Subscribers>();
   const { history } = store;
-  function frame(id: string, turnId?: string) {
+  function frames(id: string, turnId?: string) {
     const conversation = history.conversation(id);
     const queue = store.turns.queue(id);
     const data = {
@@ -69,38 +72,49 @@ export function conversationStreams(store: Store, sessions: Coordinator) {
       conversation,
       turnId,
       cursor: history.cursor(id),
-      turns: store.turns.list(id),
       availability: sessions.availability(conversation.snapshot.daemonId),
     };
-    return "event: " + (turnId ? "turn" : "snapshot") + "\ndata: " + JSON.stringify(data) + "\n\n";
+    const turns = store.turns.list(id, "mcp");
+    const cache = new Map<Format, string>();
+    return (include: Format) => {
+      const cached = cache.get(include);
+      if (cached) return cached;
+      const body = JSON.stringify({
+        ...data,
+        turns: include === "mcp" ? turns : turns.map(defaultTurn),
+      });
+      const frame = "event: " + (turnId ? "turn" : "snapshot") + "\ndata: " + body + "\n\n";
+      cache.set(include, frame);
+      return frame;
+    };
   }
-  function write(set: Set<ServerResponse>, data: string) {
-    for (const res of set) {
+  function write(set: Subscribers, frame: (include: Format) => string) {
+    for (const [res, include] of set) {
       if (res.writableNeedDrain || res.destroyed) {
         set.delete(res);
         res.destroy();
-      } else res.write(data);
+      } else res.write(frame(include));
     }
   }
   history.onChange = (id, turnId) => {
     const set = subscribers.get(id);
     if (!set?.size) return;
     try {
-      write(set, frame(id, turnId));
+      write(set, frames(id, turnId));
     } catch {
-      for (const res of set) res.destroy();
+      for (const res of set.keys()) res.destroy();
     }
   };
   const keepalive = setInterval(() => {
-    for (const set of subscribers.values()) write(set, ": keepalive\n\n");
+    for (const set of subscribers.values()) write(set, () => ": keepalive\n\n");
   }, 15000);
   keepalive.unref();
   return {
-    subscribe(id: string, res: ServerResponse) {
-      const initial = frame(id);
-      const set = subscribers.get(id) ?? new Set<ServerResponse>();
+    subscribe(id: string, res: ServerResponse, include?: "mcp") {
+      const initial = frames(id)(include);
+      const set = subscribers.get(id) ?? new Map<ServerResponse, Format>();
       subscribers.set(id, set);
-      set.add(res);
+      set.set(res, include);
       res.once("close", () => {
         set.delete(res);
         if (!set.size) subscribers.delete(id);
@@ -115,7 +129,7 @@ export function conversationStreams(store: Store, sessions: Coordinator) {
       clearInterval(keepalive);
       history.onChange = undefined;
       sessions.changed = undefined;
-      for (const set of subscribers.values()) for (const res of set) res.end();
+      for (const set of subscribers.values()) for (const res of set.keys()) res.end();
       subscribers.clear();
     },
   };
