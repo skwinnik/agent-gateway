@@ -2,8 +2,11 @@ import { z } from "zod";
 
 export const assistantsProtocol = "agent-gateway.v1.sessions.assistants";
 export const modelsProtocol = "agent-gateway.v1.sessions.assistants.models";
+export const mcpProtocol = "agent-gateway.v1.sessions.assistants.models.mcp";
+export const supportsModels = (protocol: string) =>
+  protocol === modelsProtocol || protocol === mcpProtocol;
 export const supportsAssistants = (protocol: string) =>
-  protocol === assistantsProtocol || protocol === modelsProtocol;
+  protocol === assistantsProtocol || supportsModels(protocol);
 export const piId = "builtin:pi";
 export const instructionModes = z.union([
   z.tuple([]),

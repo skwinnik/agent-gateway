@@ -129,8 +129,16 @@ export function management(
         const match = pattern.exec(path);
         if (!match) continue;
         const query = new URLSearchParams(req.url?.slice(path.length));
-        if (operation !== "listConversations" && operation !== "deleteConnection" && query.size)
+        const deletingMcp = operation === "deleteMcpServer" || operation === "disconnectMcp";
+        if (
+          operation !== "listConversations" &&
+          operation !== "deleteConnection" &&
+          !deletingMcp &&
+          query.size
+        )
           throw new InvalidBody();
+        if (deletingMcp && query.size !== 1) throw new InvalidBody();
+        const serverId = match.groups?.serverId ? resourceId.parse(match.groups.serverId) : "";
         if (
           !("input" in route) &&
           (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) > 0)
@@ -150,6 +158,53 @@ export function management(
             : undefined;
         const turnId = route.path.includes("{turnId}") ? resourceId.parse(match[2]) : "";
         switch (operation) {
+          case "listMcpServers":
+            return json(res, 200, { servers: store.mcp.list() });
+          case "createMcpServer":
+            return json(res, 201, store.mcp.create(resources.createMcpServer.input.parse(body)));
+          case "getMcpServer":
+            return json(res, 200, store.mcp.get(serverId));
+          case "editMcpServer":
+            return json(
+              res,
+              200,
+              store.mcp.edit(serverId, resources.editMcpServer.input.parse(body)),
+            );
+          case "deleteMcpServer":
+            store.mcp.remove(serverId, resourceId.parse(query.get("revision")));
+            res.writeHead(204).end();
+            return;
+          case "checkMcpServer":
+          case "refreshMcpTools":
+            return json(
+              res,
+              200,
+              await store.mcp.check(
+                serverId,
+                resources[operation].input.parse(body).revision,
+                operation === "refreshMcpTools",
+              ),
+            );
+          case "getMcpTools":
+            return json(res, 200, store.mcp.catalog(serverId));
+          case "listMcpConnections":
+            return json(res, 200, { connections: store.mcp.connections(agentId) });
+          case "connectMcp": {
+            const input = resources.connectMcp.input.parse(body);
+            return json(res, 201, store.mcp.save(agentId, input.serverId, input));
+          }
+          case "getMcpConnection":
+            return json(res, 200, store.mcp.connection(agentId, serverId));
+          case "editMcpConnection":
+            return json(
+              res,
+              200,
+              store.mcp.save(agentId, serverId, resources.editMcpConnection.input.parse(body)),
+            );
+          case "disconnectMcp":
+            store.mcp.disconnect(agentId, serverId, resourceId.parse(query.get("revision")));
+            res.writeHead(204).end();
+            return;
           case "listProviders":
             return json(res, 200, { providers: store.providers.list() });
           case "getProvider":

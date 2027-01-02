@@ -251,3 +251,53 @@ test("native Append is explicit, blank settings omit systemPrompt and denied set
   expect(setups[1].params.systemPrompt).toBeUndefined();
   expect(trace().some((r) => r.method === "session/prompt")).toBe(false);
 });
+
+test.each(["load", "resume", "fresh", "reject-mcp"])(
+  "scopes the adapter to %s setup and releases it on rejection or eviction",
+  async (mode) => {
+    const { pool, start, signal, trace } = agentFixture(mode);
+    start.catalogId = crypto.randomUUID();
+    start.workspace = "scratch";
+    start.instructions = { mode: "append", text: "Keep these instructions" };
+    const rpc = vi.fn<import("./tool-channel").ToolRpc>().mockResolvedValue({
+      kind: "page",
+      tools: [{ name: "Tasks_read", handle: crypto.randomUUID(), inputSchema: { type: "object" } }],
+      next: null,
+    });
+    const prepare = async (fresh?: string) => pool.prepare(start, signal, fresh, undefined, rpc);
+    if (mode === "reject-mcp") {
+      await expect(prepare()).rejects.toThrow();
+      const attempt = trace().filter((t) => t.method === "session/new");
+      expect(attempt).toHaveLength(1);
+      expect(existsSync(attempt[0].params.mcpServers[0].env[0].value)).toBe(false);
+      return;
+    }
+    const first = await prepare();
+    const path = first.adapter!.descriptor.env[0].value;
+    const setup = trace().find((t) => t.method === "session/new").params;
+    expect(setup.mcpServers).toEqual([first.adapter!.descriptor]);
+    expect(first.prefix).toEqual(start.instructions.text);
+    start.session = first.binding;
+    pool.release(start.owner.conversationId);
+    const warm = await prepare();
+    expect(warm.live).toBe(first.live);
+    expect(warm.adapter).toBe(first.adapter);
+    expect(rpc).toHaveBeenCalledOnce();
+    pool.release(start.owner.conversationId, true);
+    expect(existsSync(path)).toBe(false);
+    start.catalogId = crypto.randomUUID();
+    const restored = await prepare(mode === "fresh" ? first.binding.bindingId : undefined);
+    const recovery = trace()
+      .filter((t) => t.method === "session/" + (mode === "fresh" ? "new" : mode))
+      .at(-1).params;
+    expect(recovery.mcpServers).toEqual([restored.adapter!.descriptor]);
+    expect(restored.adapter!.descriptor).not.toEqual(first.adapter!.descriptor);
+    expect(rpc.mock.calls.map(([r]) => r.method)).toEqual(["mcp.list", "mcp.list"]);
+    if (mode !== "fresh") {
+      expect(recovery.cwd).toBe(setup.cwd);
+      expect(restored.prefix).toBeUndefined();
+    } else expect(restored.prefix).toBe(start.instructions.text);
+    await pool.close();
+    expect(existsSync(restored.adapter!.descriptor.env[0].value)).toBe(false);
+  },
+);

@@ -79,8 +79,10 @@ export class History {
 
   private notices = new Map<string, string | undefined>();
   beforeCommit?: (id: string, turnId?: string) => void;
+  validateInvocations?: () => void;
   onChange?: (id: string, turnId?: string) => void;
   onLock?: (id: string) => void;
+  onDeleteAgent?: (id: string) => void;
   onCancel?: (turnId: string) => void;
   private cancellations = new Set<string>();
   cancelAfterCommit(turnId: string) {
@@ -116,6 +118,7 @@ export class History {
     this.cancellations.clear();
     try {
       result = write();
+      this.validateInvocations?.();
       for (const [id, turnId] of this.notices) this.beforeCommit?.(id, turnId);
       this.db.exec("COMMIT");
     } catch (error) {
@@ -263,6 +266,7 @@ export class History {
     this.transaction(() => {
       this.agent(id);
       this.lock(id, "agent_deleted");
+      this.onDeleteAgent?.(id);
       const now = this.timestamp();
       this.db
         .prepare("UPDATE agents SET deletedAt=?, updatedAt=? WHERE agentId=?")

@@ -1,7 +1,7 @@
 /**
  * Adapted from wenzewoo/pi-acp v0.3.6 (server.ts and acp/agent.ts).
  * Apache-2.0. See LICENSE and NOTICE. Modified for ACP SDK 2, one conversation
- * per child, private bootstrap and text-only updates.
+ * per child, private bootstrap and Gateway tools.
  */
 import { Readable, Writable } from "node:stream";
 import {
@@ -33,13 +33,7 @@ app.onRequest("initialize", () => {
 });
 
 async function setup(client: AgentContext, params: NewSessionRequest, id?: string, replay = false) {
-  if (
-    !initialized ||
-    session ||
-    opening ||
-    params.mcpServers.length ||
-    params.additionalDirectories?.length
-  )
+  if (!initialized || session || opening || params.additionalDirectories?.length)
     throw RequestError.invalidParams();
   opening = true;
   try {
@@ -81,4 +75,4 @@ const connection = app.connect(
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
   ),
 );
-void connection.closed.then(() => session?.cancel());
+void connection.closed.then(() => session?.close());

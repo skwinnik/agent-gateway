@@ -2,6 +2,7 @@ import { runtimeLabel } from "./runtime-label";
 import { workspaceLabel } from "./workspace";
 import { useCallback, useState } from "react";
 import {
+  Plug,
   Cable,
   Settings2,
   Bot,
@@ -11,27 +12,39 @@ import {
   Server,
   SquareTerminal,
   Trash2,
-  TriangleAlert,
-  Pencil,
   MessageSquarePlus,
   MessagesSquare,
 } from "lucide-react";
-import { Alert, Button, Tooltip } from "@agent-gateway/ui-kit";
+import { Alert, Button } from "@agent-gateway/ui-kit";
 import { client, ManagementError } from "../client";
 import { LoadFailure, TableSkeleton } from "./loading";
 import { useResource } from "../hooks/use-resource";
 import { useStartChat } from "../hooks/use-start-chat";
-import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
+import { AgentGateways, ConnectionCard } from "./agent-gateways";
 import { AgentStatus, agentStatus, daemonWarning } from "./agent-status";
 import type { Agent } from "../resources";
 import { ModelSummary } from "./model-fields";
 import { AgentDialog } from "./agent-dialog";
+import { DetailBasics } from "./detail-basics";
 import { DetailNavigation } from "./detail-navigation";
-import { agentLink, chatLink } from "../navigation";
+import { AgentMcp } from "./agent-mcp";
+import { agentLink, chatLink, integrationsLink } from "../navigation";
 import type { Daemon } from "../contract";
 
-type Props = { agentId: string; botId?: string; configuration: boolean; daemons?: Daemon[] };
-export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
+type Props = {
+  agentId: string;
+  botId?: string;
+  configuration: boolean;
+  integrations?: boolean;
+  daemons?: Daemon[];
+};
+export function AgentDetail({
+  agentId,
+  botId,
+  configuration,
+  integrations = false,
+  daemons,
+}: Props) {
   const agent = useResource(
     useCallback(async () => {
       try {
@@ -111,7 +124,13 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
           <DetailNavigation
             label="Agent details"
             links={[
-              { label: "Integrations", icon: Cable, href, current: !configuration },
+              { label: "Gateways", icon: Cable, href, current: !configuration && !integrations },
+              {
+                label: "Integrations",
+                icon: Plug,
+                href: integrationsLink(agentId),
+                current: integrations,
+              },
               {
                 label: "Configuration",
                 icon: Settings2,
@@ -121,85 +140,58 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
             ]}
           />
           {configuration ? (
-            <section aria-label="Basics" className="min-w-0 rounded-lg border">
-              <div className="flex items-center justify-between rounded-t-lg border-b bg-muted/50 px-3 py-2.5 @md:px-4">
-                <h2 className="font-semibold">Basics</h2>
-                <Button size="sm" variant="outline" onClick={() => show("edit")}>
-                  <Pencil />
-                  Edit
-                </Button>
-              </div>
-              <dl className="divide-y px-3 @md:px-4">
-                {[
-                  { label: "Name", icon: Bot, value: a.name },
-                  {
-                    label: "Daemon",
-                    icon: Server,
-                    value: host?.name ?? "—",
-                    warning: daemonDeleted ? "The daemon was deleted." : daemonWarning(host),
-                  },
-                  {
-                    label: "Runtime",
-                    icon: SquareTerminal,
-                    value: runtimeLabel(a.runtimeId),
-                    warning: a.available
-                      ? undefined
-                      : daemonDeleted
-                        ? "The runtime is unavailable because its daemon was deleted."
-                        : "The runtime was removed. Choose Edit and then Rebind to select another runtime.",
-                  },
-                  {
-                    label: "Workspace",
-                    icon: Folder,
-                    value: workspaceLabel(a.workspace),
-                  },
-                  ...(a.modelSelection
-                    ? [
-                        {
-                          label: "Model",
-                          icon: Box,
-                          value: <ModelSummary selection={a.modelSelection} />,
-                        },
-                      ]
-                    : []),
-                  {
-                    label: "Instructions",
-                    icon: FileText,
-                    value: a.instructions ? (
-                      <div className="min-w-0 whitespace-pre-wrap">
-                        <span className="mb-1 block font-medium">
-                          {a.instructions.mode === "append" ? "Append" : "Replace"}
-                        </span>
-                        {a.instructions.text}
-                      </div>
-                    ) : (
-                      "None"
-                    ),
-                  },
-                ].map(({ label, icon: Icon, value, warning }) => (
-                  <div
-                    key={label}
-                    className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1 py-2.5 @max-md:last:grid-cols-1 @md:grid-cols-[10rem_minmax(0,1fr)] @md:gap-x-6"
-                  >
-                    <dt className="flex items-center gap-2 text-label text-muted-foreground">
-                      <Icon size={15} aria-hidden />
-                      {label}
-                    </dt>
-                    <dd className="flex min-w-0 items-start gap-1 wrap-anywhere">
-                      {value}
-                      {warning && (
-                        <Tooltip content={warning}>
-                          <span className="-my-0.5 grid size-6 place-items-center text-amber-700">
-                            <TriangleAlert size={16} aria-hidden />
-                            <span className="sr-only">{label} warning</span>
-                          </span>
-                        </Tooltip>
-                      )}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
+            <DetailBasics
+              onEdit={() => show("edit")}
+              fields={[
+                { label: "Name", icon: Bot, value: a.name },
+                {
+                  label: "Daemon",
+                  icon: Server,
+                  value: host?.name ?? "—",
+                  warning: daemonDeleted ? "The daemon was deleted." : daemonWarning(host),
+                },
+                {
+                  label: "Runtime",
+                  icon: SquareTerminal,
+                  value: runtimeLabel(a.runtimeId),
+                  warning: a.available
+                    ? undefined
+                    : daemonDeleted
+                      ? "The runtime is unavailable because its daemon was deleted."
+                      : "The runtime was removed. Choose Edit and then Rebind to select another runtime.",
+                },
+                {
+                  label: "Workspace",
+                  icon: Folder,
+                  value: workspaceLabel(a.workspace),
+                },
+                ...(a.modelSelection
+                  ? [
+                      {
+                        label: "Model",
+                        icon: Box,
+                        value: <ModelSummary selection={a.modelSelection} />,
+                      },
+                    ]
+                  : []),
+                {
+                  label: "Instructions",
+                  icon: FileText,
+                  value: a.instructions ? (
+                    <div className="min-w-0 whitespace-pre-wrap">
+                      <span className="mb-1 block font-medium">
+                        {a.instructions.mode === "append" ? "Append" : "Replace"}
+                      </span>
+                      {a.instructions.text}
+                    </div>
+                  ) : (
+                    "None"
+                  ),
+                },
+              ]}
+            />
+          ) : integrations ? (
+            <AgentMcp key={agentId} agentId={agentId} />
           ) : (
             <AgentConnections agent={a} botId={botId} />
           )}
@@ -215,7 +207,7 @@ function AgentConnections({ agent, botId }: { agent: Agent; botId?: string }) {
     useCallback(() => client.listConnections(agentId), [agentId]),
   );
   return (
-    <AgentIntegrations
+    <AgentGateways
       key={botId ?? "list"}
       agent={agent}
       connections={data?.connections}

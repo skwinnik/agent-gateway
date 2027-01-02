@@ -135,7 +135,8 @@ The thread SHALL identify the agent and source, make the execution host, runtime
 
 - **WHEN** an operator checks the send warning or chat details for a Web conversation
 - **THEN** both built-in Pi and external runtimes warn about possible provider charges
-- **AND** Pi is described as having no file editing tools, while external programs retain the warning that they can change files on the host
+- **AND** Built-in has no native host file tools and external programs retain the warning that they can change files on the host
+- **AND** when MCP tools are enabled the operator can tell that the agent may act through connected services, including actions that change data
 
 #### Scenario: Resolve a provider authentication failure
 
@@ -167,7 +168,7 @@ The dashboard SHALL show the user message, real incremental assistant output, to
 
 ### Requirement: Review tool permissions and stop work
 
-For each pending permission the thread SHALL show the operation, available command and path details in full and the agent's choices with their scopes. Only explicit selection may grant access. Stop MUST be available during generation and decision waits. The thread MUST distinguish stopping, confirmed cancellation, refusal, limits, failure and normal completion.
+For each pending permission the thread SHALL show the operation, available command and path details in full and the offered choices with their scopes. Only explicit selection may grant access. Stop MUST be available during generation and decision waits. The thread MUST distinguish stopping, confirmed cancellation, refusal, limits, failure and normal completion.
 
 #### Scenario: Review an agent request
 
@@ -180,6 +181,13 @@ For each pending permission the thread SHALL show the operation, available comma
 - **WHEN** a second tab requests cancellation
 - **THEN** the initial tab stops accepting decisions as soon as the state changes and both views retain all saved partial text
 - **AND** cancellation is not presented as undoing earlier tool effects
+
+#### Scenario: Approve just one MCP action
+
+- **WHEN** an Ask invocation under `domain/mcp-integrations` is pending in a Web or Telegram thread
+- **THEN** the operator sees the server, exact tool, safe argument details and one-time approval and refusal with no default selection
+- **AND** a runtime permission remains a separate decision and neither choice changes the agent's saved policy
+- **AND** resolution, revocation or expiry removes the actions while safe tool progress remains visible without raw results
 
 ### Requirement: Keep the chat when agent context is lost
 

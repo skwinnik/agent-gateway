@@ -69,6 +69,31 @@ test("confirms the provider and the effect on its keys once", async () => {
   const dialog = screen.getByRole("dialog", { name: "Remove provider “Studio”?" });
   expect(dialog.textContent).toContain("This also removes all its keys.");
 });
+test.each(["Add provider", "Edit provider Studio"])(
+  "%s keeps Add header after the rows through the 16-header limit",
+  async (action) => {
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: action }));
+    const add = screen.getByRole<HTMLButtonElement>("button", { name: "Add header" });
+    const headers = () =>
+      screen
+        .getAllByRole("button", { name: /^(Remove header \d+|Add header)$/ })
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const count = action === "Add provider" ? 0 : studio.headers.length;
+    expect(headers()).toEqual([
+      ...studio.headers.slice(0, count).map((_, i) => "Remove header " + (i + 1)),
+      "Add header",
+    ]);
+    for (let i = count; i < 16; i++) fireEvent.click(add);
+    expect(add.disabled).toBe(true);
+    expect(headers().slice(-2)).toEqual(["Remove header 16", "Add header"]);
+    fireEvent.click(screen.getByLabelText("Remove header 3"));
+    expect(headers().slice(-2)).toEqual(["Remove header 15", "Add header"]);
+    expect(add.disabled).toBe(false);
+    if (count) expect(screen.getByLabelText<HTMLInputElement>("Header value 1").value).toBe("");
+  },
+);
+
 test("masked headers preserve omitted values and a changed URL requires reentry", async () => {
   const update = vi.spyOn(client, "updateProvider").mockResolvedValue(studio);
   open();

@@ -1,5 +1,5 @@
 import { ShieldQuestion, Wrench } from "lucide-react";
-import { runtimeFailures, type Permission } from "@agent-gateway/protocol";
+import { runtimeFailures } from "@agent-gateway/protocol";
 import type { Turn } from "../resources";
 import { Button } from "@agent-gateway/ui-kit";
 
@@ -20,11 +20,12 @@ export function Review({
   disabled,
   select,
 }: {
-  request: Permission;
+  request: Turn["permissions"][number];
   disabled: boolean;
   select: (option: string) => void;
 }) {
   const { tool } = request;
+  const mcp = "origin" in request && request.origin === "mcp" ? request : undefined;
   return (
     <fieldset
       disabled={disabled}
@@ -32,12 +33,27 @@ export function Review({
     >
       <legend className="flex items-center gap-2 px-1 font-semibold text-amber-950">
         <ShieldQuestion className="size-4" />
-        Permission requested
+        {mcp ? "MCP permission requested" : "Permission requested"}
       </legend>
-      <p className="wrap-anywhere">
-        <bdi>{visible(tool.title)}</bdi>{" "}
-        {tool.kind && <span className="block text-xs text-muted-foreground">{tool.kind}</span>}
-      </p>
+      {mcp ? (
+        <div className="grid min-w-0 gap-1">
+          <div className="wrap-anywhere">
+            <bdi>{visible(mcp.server)}</bdi> / <code dir="ltr">{visible(mcp.remoteTool)}</code>
+          </div>
+          <pre
+            dir="ltr"
+            aria-label="Arguments"
+            className="rounded-md border bg-background p-2 text-xs wrap-anywhere whitespace-pre-wrap"
+          >
+            {visible(mcp.arguments)}
+          </pre>
+        </div>
+      ) : (
+        <p className="wrap-anywhere">
+          <bdi>{visible(tool.title)}</bdi>{" "}
+          {tool.kind && <span className="block text-xs text-muted-foreground">{tool.kind}</span>}
+        </p>
+      )}
       {tool.command && (
         <div>
           Command
@@ -67,7 +83,9 @@ export function Review({
             onClick={() => select(o.optionId)}
           >
             <span className="font-semibold">{scopes[o.kind]}</span>
-            <bdi className="text-xs font-normal text-muted-foreground">{visible(o.name)}</bdi>
+            {!mcp && (
+              <bdi className="text-xs font-normal text-muted-foreground">{visible(o.name)}</bdi>
+            )}
           </Button>
         ))}
       </div>

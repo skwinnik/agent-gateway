@@ -1,3 +1,4 @@
+import type { NewServer, EditServer, Connect, Replace } from "./mcp/contract";
 import type { ModelLookup, NewProvider, EditProvider, NewKey, EditKey } from "./provider-contract";
 import { assignmentConflict } from "./telegram/policy";
 import { ManagementError, DaemonNotFound } from "./client-errors";
@@ -47,7 +48,11 @@ async function request<T>(
     const code = error?.code;
     if (response.status === 404 && code === failures[404].code)
       throw new DaemonNotFound(failures[404].message);
-    if (typeof code === "string" && Object.hasOwn(historyFailures, code))
+    if (
+      typeof code === "string" &&
+      Object.hasOwn(historyFailures, code) &&
+      (code !== "timeout" || path.includes("/mcp/"))
+    )
       throw new ManagementError(
         code,
         historyFailures[code as keyof typeof historyFailures][1],
@@ -120,6 +125,79 @@ function connectionPath(template: string, agentId: string, botId = "", discovery
     .replace("{discoveryId}", encodeURIComponent(discoveryId));
 }
 export const client = {
+  listMcpServers: () => request(resources.listMcpServers, resources.listMcpServers.path),
+  getMcpServer: (serverId: string) =>
+    request(
+      resources.getMcpServer,
+      resources.getMcpServer.path.replace("{serverId}", encodeURIComponent(serverId)),
+    ),
+  createMcpServer: (input: NewServer) =>
+    request(resources.createMcpServer, resources.createMcpServer.path, input),
+  editMcpServer: (serverId: string, input: EditServer) =>
+    request(
+      resources.editMcpServer,
+      resources.editMcpServer.path.replace("{serverId}", encodeURIComponent(serverId)),
+      input,
+    ),
+  deleteMcpServer: (serverId: string, revision: string) =>
+    request(
+      resources.deleteMcpServer,
+      resources.deleteMcpServer.path.replace("{serverId}", encodeURIComponent(serverId)) +
+        "?revision=" +
+        encodeURIComponent(revision),
+    ),
+  checkMcpServer: (serverId: string, revision: string) =>
+    request(
+      resources.checkMcpServer,
+      resources.checkMcpServer.path.replace("{serverId}", encodeURIComponent(serverId)),
+      { revision },
+    ),
+  refreshMcpTools: (serverId: string, revision: string) =>
+    request(
+      resources.refreshMcpTools,
+      resources.refreshMcpTools.path.replace("{serverId}", encodeURIComponent(serverId)),
+      { revision },
+    ),
+  getMcpTools: (serverId: string) =>
+    request(
+      resources.getMcpTools,
+      resources.getMcpTools.path.replace("{serverId}", encodeURIComponent(serverId)),
+    ),
+  listMcpConnections: (agentId: string) =>
+    request(
+      resources.listMcpConnections,
+      resources.listMcpConnections.path.replace("{agentId}", encodeURIComponent(agentId)),
+    ),
+  connectMcp: (agentId: string, input: Connect) =>
+    request(
+      resources.connectMcp,
+      resources.connectMcp.path.replace("{agentId}", encodeURIComponent(agentId)),
+      input,
+    ),
+  getMcpConnection: (agentId: string, serverId: string) =>
+    request(
+      resources.getMcpConnection,
+      resources.getMcpConnection.path
+        .replace("{agentId}", encodeURIComponent(agentId))
+        .replace("{serverId}", encodeURIComponent(serverId)),
+    ),
+  editMcpConnection: (agentId: string, serverId: string, input: Replace) =>
+    request(
+      resources.editMcpConnection,
+      resources.editMcpConnection.path
+        .replace("{agentId}", encodeURIComponent(agentId))
+        .replace("{serverId}", encodeURIComponent(serverId)),
+      input,
+    ),
+  disconnectMcp: (agentId: string, serverId: string, revision: string) =>
+    request(
+      resources.disconnectMcp,
+      resources.disconnectMcp.path
+        .replace("{agentId}", encodeURIComponent(agentId))
+        .replace("{serverId}", encodeURIComponent(serverId)) +
+        "?revision=" +
+        encodeURIComponent(revision),
+    ),
   listProviders: () => request(resources.listProviders, resources.listProviders.path),
   getProvider: (id: string) => request(resources.getProvider, path(resources.getProvider.path, id)),
   createProvider: (input: NewProvider) =>

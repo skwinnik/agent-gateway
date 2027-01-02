@@ -3,7 +3,9 @@ import { agentFixtures, daemonFixtures, fixtureId } from "../catalog/fixtures";
 import { chatFixture } from "../catalog/chat";
 import { page } from "../catalog/page";
 import type { Scenario } from "../catalog/session";
-import { agentLink } from "../navigation";
+import { mcpResponses } from "../catalog/mcp";
+import { telegramScenario } from "../catalog/telegram";
+import { agentLink, integrationsLink } from "../navigation";
 
 export default { title: "Pages/Agents" };
 
@@ -34,6 +36,7 @@ function data(state?: "empty" | "deleted-daemon"): Scenario {
     chat,
     runtimes: [{ runtimeId: "work", command: "agent --acp" }],
     responses: {
+      ...mcpResponses(),
       listAgents: () => ({ agents }),
       getAgent(id) {
         const match = agents.find((a) => a.agentId === id);
@@ -63,7 +66,11 @@ export const Create = page({
     await view.findByLabelText("Agent name");
   },
 });
-export const Details = page({ route: agentLink(agent.agentId), data });
+export const EmptyGateways = page({ route: agentLink(agent.agentId), data });
+export const Gateways = page({
+  route: agentLink(agent.agentId),
+  data: () => connectedAgent("connected"),
+});
 export const Configuration = page({ route: agentLink(agent.agentId) + "?tab=config", data });
 export const UnavailableBinding = page({ route: agentLink(other.agentId) + "?tab=config", data });
 export const DeletedDaemon = page({
@@ -245,3 +252,35 @@ export const ModelsUnsupported = create(true, "unsupported");
 export const ModelsWithoutKey = create(true, "no-key");
 export const ManualModel = create(true, "manual");
 export const CreateExternal = create(false);
+
+function connectedAgent(variant: "empty" | "connected" | "conflict") {
+  const scenario = telegramScenario();
+  return { ...scenario, responses: { ...scenario.responses, ...mcpResponses(variant) } };
+}
+function integrations(variant: "empty" | "connected" | "conflict", filtered = false) {
+  return page({
+    route: integrationsLink(agent.agentId),
+    data: () => connectedAgent(variant),
+    async prepare() {
+      const view = within(document.body);
+      await view.findByRole("button", { name: "Connect" });
+      if (variant === "empty") await view.findByText("No MCP servers connected");
+      else await view.findByText("Disabled", { selector: "dt" });
+      if (!filtered) return;
+      (await view.findByRole("button", { name: "Edit access" })).click();
+      fireEvent.change(await view.findByRole("searchbox"), { target: { value: "issue" } });
+      fireEvent.keyDown(await view.findByRole("button", { name: "Set access for 2 matching" }), {
+        key: "Enter",
+      });
+      fireEvent.keyDown(await view.findByRole("menuitem", { name: "Ask" }), { key: "Enter" });
+      if (variant === "conflict") {
+        (await view.findByRole("button", { name: "Save" })).click();
+        await view.findByRole("button", { name: "Reload" });
+      }
+    },
+  });
+}
+export const EmptyIntegrations = integrations("empty");
+export const Integrations = integrations("connected");
+export const FilteredTools = integrations("connected", true);
+export const AccessConflict = integrations("conflict", true);

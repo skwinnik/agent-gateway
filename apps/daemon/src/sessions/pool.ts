@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { RequestError, type NewSessionRequest } from "@agentclientprotocol/sdk";
 import {
   piId,
+  mcpLimits,
+  type McpDeclaration,
   type PiSettings,
   sessionLimits,
   type SessionBinding,
@@ -15,6 +17,38 @@ import { LiveError, resolveRuntime } from "../runtimes/process";
 import { client, type Client } from "./client";
 import { allocateScratch, recoverScratch, scratchRetirement } from "./workspace";
 import type { Launch } from "../runtimes/builtin";
+import { adapter, type Adapter } from "./adapter";
+import type { ToolRpc } from "./tool-channel";
+
+async function prepareTools(
+  { owner, catalogId, runtimeId }: StartTurn,
+  rpc: ToolRpc | undefined,
+  signal: AbortSignal,
+) {
+  if (!catalogId) return;
+  if (!rpc) throw new LiveError("protocol_error");
+  const tools: McpDeclaration[] = [],
+    names = new Set<string>();
+  let bytes = 0;
+  for (;;) {
+    const page = await rpc(
+      { method: "mcp.list", params: { owner, catalogId, offset: tools.length } },
+      signal,
+    );
+    if (page.kind !== "page" || !page.tools.length) throw new LiveError("protocol_error");
+    for (const tool of page.tools) {
+      bytes += Buffer.byteLength(JSON.stringify(tool)) + 1;
+      if (bytes > mcpLimits.catalog || tools.length >= mcpLimits.tools || names.has(tool.name))
+        throw new LiveError("protocol_error");
+      names.add(tool.name);
+      tools.push(tool);
+    }
+    if (page.next === null) break;
+    if (page.next !== tools.length) throw new LiveError("protocol_error");
+  }
+  signal.throwIfAborted();
+  return adapter(catalogId, tools, runtimeId === piId);
+}
 
 function evidence(host: Host, id: string, definition: Launch) {
   const path = join(host.dir, "binding-" + id + ".json");
@@ -73,6 +107,7 @@ function delivery(host: Host, start: StartTurn, newSession: boolean, modes: read
   return "native";
 }
 type Slot = {
+  adapter?: Adapter;
   scratchIdentity?: string;
   version?: string;
   live: Client;
@@ -106,7 +141,8 @@ export class Pool {
     this.closing.add(work);
     return work;
   }
-  private async closeSlot({ live, canClose, binding, idle }: Slot) {
+  private async closeSlot({ live, canClose, binding, idle, adapter }: Slot) {
+    adapter?.close();
     if (idle && canClose && binding && !live.connection.signal.aborted) {
       try {
         await live.setup(
@@ -122,6 +158,7 @@ export class Pool {
   release(id: string, discard = false) {
     const slot = this.slots.get(id);
     if (!slot) return;
+    slot.adapter?.clear();
     if (discard || slot.live.connection.signal.aborted) {
       void this.retire(id);
       return;
@@ -137,7 +174,13 @@ export class Pool {
     await Promise.all(this.closing);
   }
 
-  async prepare(start: StartTurn, signal: AbortSignal, fresh?: string, pi?: PiSettings) {
+  async prepare(
+    start: StartTurn,
+    signal: AbortSignal,
+    fresh?: string,
+    pi?: PiSettings,
+    rpc?: ToolRpc,
+  ) {
     const { owner, session, workspace, runtimeId } = start;
     const id = owner.conversationId;
     const prior = this.slots.get(id);
@@ -145,6 +188,7 @@ export class Pool {
       throw new LiveError("busy");
     this.reserved.add(id);
     let allocation: ReturnType<typeof allocateScratch> | undefined;
+    let provisional: Adapter | undefined;
     try {
       if ((runtimeId === piId) !== !!pi) {
         if (prior) await this.retire(id);
@@ -177,6 +221,7 @@ export class Pool {
           return {
             prefix: undefined,
             live: prior.live,
+            adapter: prior.adapter,
             binding: prior.binding,
             definition,
             evidence: prior.evidence!,
@@ -198,13 +243,17 @@ export class Pool {
         allocation = allocateScratch(this.host, start, bindingId);
       const directory = recovered ?? allocation;
       const cwd = directory?.cwd ?? workspace;
+      provisional = await prepareTools(start, rpc, signal);
+      signal.throwIfAborted();
+      if (this.stopped) throw new LiveError("busy");
       const live = client(
         this.host,
         definition,
         cwd,
-        pi ? { settings: pi, conversationId: id } : undefined,
+        pi ? { settings: pi, conversationId: id, channel: provisional?.channel } : undefined,
       );
       const slot: Slot = {
+        adapter: provisional,
         live,
         start,
         version: pi?.version,
@@ -213,6 +262,8 @@ export class Pool {
       pi = undefined;
       let prefix: string | undefined;
       this.slots.set(id, slot);
+      provisional = undefined;
+      live.connection.signal.addEventListener("abort", () => slot.adapter?.close(), { once: true });
       const abort = () => live.fail("timeout");
       signal.addEventListener("abort", abort, { once: true });
       try {
@@ -227,7 +278,10 @@ export class Pool {
             creating,
             slot.evidence.instructionModes,
           );
-          const args: NewSessionRequest = { cwd, mcpServers: [] };
+          const args: NewSessionRequest = {
+            cwd,
+            mcpServers: slot.adapter ? [slot.adapter.descriptor] : [],
+          };
           if (start.instructions && methodOfDelivery === "native")
             args.systemPrompt = {
               mode: start.instructions.mode === "append" ? "append" : "override",
@@ -272,7 +326,15 @@ export class Pool {
         allocation?.bind(binding.sessionId);
         allocation = undefined;
         slot.binding = binding;
-        return { prefix, live, binding, definition, evidence: slot.evidence!, retirePrevious };
+        return {
+          prefix,
+          live,
+          adapter: slot.adapter,
+          binding,
+          definition,
+          evidence: slot.evidence!,
+          retirePrevious,
+        };
       } catch (error) {
         await this.retire(id);
         throw error;
@@ -280,6 +342,7 @@ export class Pool {
         signal.removeEventListener("abort", abort);
       }
     } finally {
+      provisional?.close();
       allocation?.discard();
       this.reserved.delete(id);
     }

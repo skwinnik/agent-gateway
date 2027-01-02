@@ -3,14 +3,16 @@ import { isAbsolute } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
 import { providerBaseUrl, requestHeaders } from "../provider";
 import { piSettings, type PiSettings } from "@agent-gateway/protocol";
-import { normalizeContext, type Message, type Model } from "@earendil-works/pi-ai";
+import { normalizeContext, type Message, type Model, type Tool } from "@earendil-works/pi-ai";
 import { stream } from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
 
+import { channel } from "../../sessions/descriptor";
 const setup = z.strictObject({
   directory: z.string().refine(isAbsolute),
   workspace: z.string().refine(isAbsolute),
   settings: piSettings,
+  channel: channel.optional(),
 });
 
 export async function bootstrap() {
@@ -43,9 +45,11 @@ export function provider(settings: PiSettings) {
     messages: Message[],
     signal: AbortSignal,
     emit?: (delta: string) => Promise<void>,
+    tools?: Tool[],
   ) {
+    signal.throwIfAborted();
     let denied = false;
-    const events = stream(model, normalizeContext({ systemPrompt, messages }), {
+    const events = stream(model, normalizeContext({ systemPrompt, messages, tools }), {
       signal,
       maxRetries: 0,
       apiKey: "unused",
@@ -67,6 +71,7 @@ export function provider(settings: PiSettings) {
       },
     });
     for await (const event of events) {
+      signal.throwIfAborted();
       if (event.type === "text_delta" && event.delta) await emit?.(event.delta);
       if (event.type === "error") {
         if (denied) throw RequestError.authRequired();

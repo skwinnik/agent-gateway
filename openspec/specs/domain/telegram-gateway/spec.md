@@ -21,7 +21,7 @@ Let operators connect several Telegram bots to agents and control who can start,
 
 - **WHEN** an operator opens a bot serving Developer and DevOps
 - **THEN** the Agents tab lists both agents directly under the tabs, distinguishes duplicate names and links to their respective connections without displaying IDs
-- **AND** activating the DevOps row opens that bot on the DevOps **Integrations** tab without changing either connection
+- **AND** activating the DevOps row opens that bot on the DevOps **Gateways** tab without changing either connection
 - **AND** the bot page offers no controls for connecting, editing, toggling or disconnecting individual agents
 
 #### Scenario: Warn about delivery limitations
@@ -153,7 +153,7 @@ On **Gateways > Telegram**, a registered bot's Configure tab SHALL offer one **B
 
 ### Requirement: Review a new bot before registration
 
-Operators SHALL be able to start **Create managed bot** from **Gateways > Telegram > Add bot** or an available agent's **Integrations > Connect > Telegram bot**. Choose a manager and request a name and username. Offer a link to Telegram's creation form. After the user confirms in Telegram, the operator MUST review the observed bot and creator before registering it. Neither the creator nor the manager's audience acquires access.
+Operators SHALL be able to start **Create managed bot** from **Gateways > Telegram > Add bot** or an available agent's **Gateways > Connect > Telegram bot**. Choose a manager and request a name and username. Offer a link to Telegram's creation form. After the user confirms in Telegram, the operator MUST review the observed bot and creator before registering it. Neither the creator nor the manager's audience acquires access.
 
 #### Scenario: Create from a selected agent
 
@@ -183,7 +183,7 @@ The dashboard SHALL select credential actions by the bot's immediate manager rel
 
 - **WHEN** Studio manages Team and Team manages Ops
 - **THEN** Studio's **Configure** tab offers only **Change** under **Bot token** and selecting it opens the **Change token** dialog
-- **AND** Team and Ops offer only **Rotate token** on **Configure** and on the corresponding agent **Integrations** cards
+- **AND** Team and Ops offer only **Rotate token** on **Configure** and on the corresponding agent **Gateways** cards
 - **AND** neither linked account offers manual entry, **Recover token**, a recovery dialog or a link to manual replacement
 
 #### Scenario: Wait for an authoritative relationship
@@ -553,7 +553,7 @@ Connection settings SHALL use dropdowns for private users, selected group and to
 
 ### Requirement: Manage connections independently
 
-A bot SHALL support multiple agents and an agent multiple bots, with one connection per pair. Under **Integrations** in `domain/gateway-agents`, **Connect > Telegram bot** MUST keep the available agent fixed and offer registered bots without an existing connection to it. Each connection starts disabled with no grants. Each pair MUST offer inspection, editing, disconnection and a switch to review turning it on or off. Access and behavior settings inherit only within that connection.
+A bot SHALL support multiple agents and an agent multiple bots, with one connection per pair. Under **Gateways** in `domain/gateway-agents`, **Connect > Telegram bot** MUST keep the available agent fixed and offer registered bots without an existing connection to it. Each connection starts disabled with no grants. Each pair MUST offer inspection, editing, disconnection and a switch to review turning it on or off. Access and behavior settings inherit only within that connection.
 
 #### Scenario: Choose the first bot
 

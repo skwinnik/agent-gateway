@@ -6,6 +6,7 @@ import { Dashboard } from "./dashboard";
 import { RuntimeError } from "@agent-gateway/protocol";
 import { client, DaemonNotFound } from "./client";
 import { agentFixtures, daemonFixtures } from "./catalog/fixtures";
+import { mcpFixture } from "./catalog/mcp";
 
 beforeEach(() => {
   vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts: [] });
@@ -790,7 +791,7 @@ test("agent tabs and a specific missing bot survive direct links, reload and bro
   const view = render(createElement(Dashboard));
   expect(await screen.findByText(/no longer connected/)).toBeTruthy();
   const current = async (name: string) => screen.findByRole("link", { name, current: "page" });
-  expect((await current("Integrations")).getAttribute("href")).toBe(href);
+  expect((await current("Gateways")).getAttribute("href")).toBe(href);
   view.unmount();
   render(createElement(Dashboard));
   expect(await screen.findByText(/no longer connected/)).toBeTruthy();
@@ -1125,4 +1126,92 @@ test("mobile Providers navigation and separate Pi and external pi controls", asy
   fireEvent.click(navigation().getByRole("link", { name: "Providers" }));
   await screen.findByText("No providers yet");
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("MCP uses a direct rail link, preserves Telegram disclosure and reloads server details", async () => {
+  const id = crypto.randomUUID();
+  vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  vi.spyOn(client, "listMcpServers").mockResolvedValue({ servers: [] });
+  vi.spyOn(client, "getMcpServer").mockRejectedValue(Error());
+  const view = render(createElement(Dashboard));
+  const toggle = screen.getByLabelText("Toggle sidebar");
+  fireEvent.click(navigation().getByLabelText("Toggle Telegram submenu"));
+  fireEvent.click(toggle);
+  const link = navigation().getByRole("link", { name: "MCP" });
+  link.focus();
+  expect(link.getAttribute("href")).toBe("#/integrations/mcp");
+  fireEvent.click(link);
+  await screen.findByRole("heading", { name: "MCP" });
+  fireEvent.click(toggle);
+  expect(navigation().getByRole("link", { name: "MCP", current: "page" })).toBeTruthy();
+  expect(navigation().queryByText("Users & Groups")).toBeNull();
+  view.unmount();
+  history.replaceState(null, "", "/#/integrations/mcp/" + id);
+  render(createElement(Dashboard));
+  await screen.findByRole("heading", { name: "Server details" });
+  expect(
+    within(screen.getByLabelText("Breadcrumb"))
+      .getByRole("link", { name: "MCP" })
+      .getAttribute("href"),
+  ).toBe("#/integrations/mcp");
+  await waitFor(() => expect(client.getMcpServer).toHaveBeenCalledWith(id));
+});
+test("MCP server links preserve the selected tab across reload and history", async () => {
+  const { server, catalog } = mcpFixture();
+  const { agent } = agentFixtures();
+  const href = "#/integrations/mcp/" + server.serverId;
+  vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  vi.spyOn(client, "listMcpServers").mockResolvedValue({ servers: [server] });
+  vi.spyOn(client, "getMcpServer").mockResolvedValue(server);
+  const tools = vi.spyOn(client, "getMcpTools").mockResolvedValue(catalog);
+  const directory = vi.spyOn(client, "listAgents").mockResolvedValue({
+    agents: server.agents.map((entry) => ({ ...agent, ...entry })),
+  });
+  history.replaceState(null, "", "/" + href);
+  const view = render(createElement(Dashboard));
+  const tabs = within(await screen.findByRole("navigation", { name: "Server details" }));
+  expect(tabs.getByRole("link", { name: "Configure", current: "page" }).getAttribute("href")).toBe(
+    href,
+  );
+  await screen.findByText("create_task");
+  expect(screen.getByText(server.url)).toBeTruthy();
+  expect(directory).not.toHaveBeenCalled();
+  const agents = tabs.getByRole("link", { name: "Agents" });
+  expect(agents.getAttribute("href")).toBe(href + "?tab=agents");
+  fireEvent.click(agents);
+  await tabs.findByRole("link", { name: "Agents", current: "page" });
+  expect(screen.getByRole("button", { name: "Check" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Basics" })).toBeNull();
+  expect(screen.queryByText(server.url)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Refresh tools" })).toBeNull();
+  view.unmount();
+  render(createElement(Dashboard));
+  const connected = await screen.findByRole("link", { name: agent.name });
+  expect(connected.getAttribute("href")).toBe("#/agents/" + agent.agentId + "?tab=integrations");
+  expect(tools).toHaveBeenCalledOnce();
+  act(() => history.back());
+  expect(
+    within(await screen.findByRole("region", { name: "Basics" })).getByText(server.url),
+  ).toBeTruthy();
+  act(() => history.forward());
+  await screen.findByRole("link", { name: agent.name });
+  expect(screen.queryByText(server.url)).toBeNull();
+  const trail = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+  fireEvent.click(trail.getByRole("link", { name: "MCP" }));
+  await screen.findByRole("table", { name: "MCP servers" });
+  expect(location.hash).toBe("#/integrations/mcp");
+});
+test("agent Integrations loads only MCP assignments", async () => {
+  const { agent } = agentFixtures();
+  vi.spyOn(client, "watch").mockReturnValue(vi.fn());
+  vi.spyOn(client, "getAgent").mockResolvedValue(agent);
+  vi.spyOn(client, "listMcpServers").mockResolvedValue({ servers: [] });
+  vi.spyOn(client, "listMcpConnections").mockResolvedValue({ connections: [] });
+  const bots = vi.spyOn(client, "listConnections");
+  history.replaceState(null, "", "/#/agents/" + agent.agentId + "?tab=integrations");
+  render(createElement(Dashboard));
+  await screen.findByRole("region", { name: "Integrations" });
+  expect(screen.getByRole("link", { name: "Integrations", current: "page" })).toBeTruthy();
+  expect(bots).not.toHaveBeenCalled();
+  expect(client.listMcpConnections).toHaveBeenCalledWith(agent.agentId);
 });

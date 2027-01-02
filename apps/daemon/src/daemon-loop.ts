@@ -5,7 +5,9 @@ import {
   sessionLimits,
   supportsSessions,
   supportsAssistants,
-  modelsProtocol,
+  supportsModels,
+  mcpProtocol,
+  mcpCommand,
   assistantsCommand,
   supportsSteering,
   steeringCommand,
@@ -19,6 +21,7 @@ import {
   type Credentials,
 } from "@agent-gateway/protocol";
 import { Registry } from "./sessions/registry";
+import { ToolChannel, type ToolRpc } from "./sessions/tool-channel";
 import { dispatchModels } from "./models";
 import { dispatch } from "./runtimes/operations";
 import type { Host } from "./local";
@@ -71,6 +74,7 @@ export type SessionHandler = (
   command: SessionCommand,
   send: (message: SessionReply) => void,
   steering?: boolean,
+  tools?: ToolRpc,
 ) => void;
 export function listenForRuntimes(
   ws: WebSocket,
@@ -83,7 +87,14 @@ export function listenForRuntimes(
   const pending = new Set<Promise<void>>();
   const assistants = supportsAssistants(ws.protocol);
   const steering = supportsSteering(ws.protocol);
-  const commands = assistants ? assistantsCommand : steering ? steeringCommand : sessionCommand;
+  const tools = ws.protocol === mcpProtocol ? new ToolChannel(ws, active) : undefined;
+  const commands = tools
+    ? mcpCommand
+    : assistants
+      ? assistantsCommand
+      : steering
+        ? steeringCommand
+        : sessionCommand;
   ws.once("close", () => disconnected.abort());
   ws.on("message", (data, binary) => {
     if (active.aborted) return;
@@ -96,7 +107,11 @@ export function listenForRuntimes(
       try {
         const raw = data.toString();
         const frame = JSON.parse(raw);
-        if (ws.protocol === modelsProtocol && frame?.method === "providers.models") lookup = frame;
+        if (typeof frame?.id === "string" && frame.id.startsWith("m:")) {
+          if (!tools) return ws.terminate();
+          return tools.receive(raw);
+        }
+        if (supportsModels(ws.protocol) && frame?.method === "providers.models") lookup = frame;
         if (frame?.method?.startsWith("sessions.")) {
           sessions?.(
             sessionFrame<SessionCommand>(commands, raw),
@@ -106,6 +121,7 @@ export function listenForRuntimes(
               ws.send(JSON.stringify(message));
             },
             steering,
+            tools?.request,
           );
           return;
         }

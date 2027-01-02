@@ -99,7 +99,7 @@ test("keeps agent configuration, rename and New chat independent of Telegram fai
   expect(
     screen.getByRole("link", { name: "Configuration", current: "page" }).getAttribute("href"),
   ).toBe("#/agents/" + agentId + "?tab=config");
-  expect(screen.getByRole("link", { name: "Integrations" }).getAttribute("href")).toBe(
+  expect(screen.getByRole("link", { name: "Gateways" }).getAttribute("href")).toBe(
     "#/agents/" + agentId,
   );
   expect(client.listConnections).not.toHaveBeenCalled();
@@ -223,7 +223,7 @@ function integrations() {
 test("shows the agent status without repeating configuration or requesting recent chats", async () => {
   const list = integrations();
   render(createElement(AgentDetail, { agentId, configuration: false, daemons: [host] }));
-  await screen.findByText("No integrations connected");
+  await screen.findByText("No gateways connected");
   expect(screen.queryByText(agentId)).toBeNull();
   expect(screen.queryByText("Daemon")).toBeNull();
   expect(screen.queryByText("Runtime")).toBeNull();
@@ -231,9 +231,9 @@ test("shows the agent status without repeating configuration or requesting recen
     "Ready",
   );
   expect(screen.getByText("Ready")).toBeTruthy();
-  const panel = within(screen.getByRole("region", { name: "Integrations" }));
+  const panel = within(screen.getByRole("region", { name: "Gateways" }));
   expect(panel.getByRole("button", { name: "Connect" }).hasAttribute("disabled")).toBe(false);
-  expect(screen.getByRole("link", { name: "Integrations", current: "page" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Gateways", current: "page" })).toBeTruthy();
   expect(screen.queryByText(/Recent chats|Telegram|View all chats/i)).toBeNull();
   expect(list).not.toHaveBeenCalled();
   expect(screen.getByRole("link", { name: "3 chats" }).getAttribute("href")).toBe(
@@ -248,7 +248,7 @@ test("retries a failed bot list without losing the chat link", async () => {
   await screen.findByText(/Could not load Telegram bots/);
   expect(screen.getByRole("link", { name: "3 chats" })).toBeTruthy();
   click("Retry");
-  await screen.findByText("No integrations connected");
+  await screen.findByText("No gateways connected");
 });
 
 test("a failed agent read alone never offers cleanup", async () => {

@@ -24,22 +24,106 @@ async function request(path: string, body?: object | null) {
   return response.json();
 }
 let selected = "Work",
-  count = 0;
+  count = 0,
+  calls = 0,
+  useTools = false;
 const model = createServer(async (req, res) => {
   let raw = "";
   for await (const part of req) raw += part;
+  if (req.url === "/mcp") {
+    assert.equal(req.headers.authorization, "Bearer smoke-private-mcp");
+    const { id, method, params } = JSON.parse(raw);
+    if (id === undefined) {
+      res.writeHead(202).end();
+      return;
+    }
+    const result =
+      method === "initialize"
+        ? {
+            protocolVersion: "2025-11-25",
+            capabilities: { tools: {} },
+            serverInfo: { name: "fixture", version: "1" },
+          }
+        : method === "tools/list"
+          ? {
+              tools: [
+                {
+                  name: "lookup",
+                  description: "Read a task",
+                  inputSchema: {
+                    type: "object",
+                    properties: { id: { type: "string" } },
+                    required: ["id"],
+                  },
+                },
+              ],
+            }
+          : method === "tools/call"
+            ? { content: [{ type: "text", text: "Task found" }] }
+            : undefined;
+    if (method === "tools/call") {
+      assert.equal(params.name, "lookup");
+      assert.deepEqual(params.arguments, { id: "one" });
+      calls++;
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        result,
+        error: result ? undefined : { code: -32601, message: "Initialize first" },
+      }),
+    );
+    return;
+  }
+  assert(!raw.includes("smoke-private-mcp"));
   const { messages, model, stream, tools } = JSON.parse(raw);
   count++;
   assert(
-    req.url === "/v1/chat/completions" && stream === true && model === "smoke-model" && !tools,
+    req.url === "/v1/chat/completions" &&
+      stream === true &&
+      model === "smoke-model" &&
+      (useTools ? tools?.length === 1 : !tools),
   );
   assert(req.headers.authorization === "Bearer smoke-private-" + selected);
   assert(req.headers["x-proxy"] === "smoke-private-proxy");
   assert.equal(messages[0].content, "Policy " + selected);
-  assert.deepEqual(
-    messages.slice(1).map((m: { content: string }) => m.content),
-    previous ? ["first", "streamed response", "again"] : ["first"],
-  );
+  if (useTools) {
+    const name = tools[0].function.name;
+    assert.match(name, /^Tasks_lookup_/);
+    if (messages.at(-1).role === "user") {
+      const delta = {
+        role: "assistant",
+        tool_calls: [
+          {
+            index: 0,
+            id: "probe",
+            type: "function",
+            function: { name, arguments: '{"id":"one"}' },
+          },
+        ],
+      };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        "data: " +
+          JSON.stringify({
+            id: "test",
+            object: "chat.completion.chunk",
+            model,
+            choices: [{ index: 0, delta, finish_reason: "tool_calls" }],
+          }) +
+          "\n\ndata: [DONE]\n\n",
+      );
+      return;
+    }
+    assert.equal(messages.at(-1).tool_call_id, "probe");
+    assert.equal(messages.at(-1).content, "Task found");
+    assert.equal(calls, 1);
+  } else
+    assert.deepEqual(
+      messages.slice(1).map((m: { content: string }) => m.content),
+      previous ? ["first", "streamed response", "again"] : ["first"],
+    );
   res.writeHead(200, { "content-type": "text/event-stream" });
   const chunk = (content: string, reason: string | null) =>
     "data: " +
@@ -127,6 +211,30 @@ try {
       assert.equal(snapshot.workspace, workspace);
       await turn(conversationId);
       if (name === "Work") console.log(conversationId);
+      if (name === "Personal") {
+        const servers = "/integrations/mcp/servers";
+        const saved = await request(servers, {
+          name: "Tasks",
+          url: "http://127.0.0.1:" + address.port + "/mcp",
+          auth: "bearer",
+          token: "smoke-private-mcp",
+        });
+        const loaded = await request(servers + "/" + saved.serverId + "/refresh", {
+          revision: saved.revision,
+        });
+        assert.equal(loaded.toolCount, 1);
+        await request("/agents/" + agentId + "/mcp/connections", {
+          serverId: saved.serverId,
+          serverRevision: loaded.revision,
+          catalogRevision: loaded.catalogRevision,
+          access: [{ name: "lookup", level: "allow" }],
+        });
+        useTools = true;
+        const chat = await request("/conversations", { agentId });
+        await turn(chat.conversationId);
+        assert.equal(calls, 1);
+        console.error("Pi completed one MCP lookup");
+      }
       if (name === "Personal" && host === "gateway") {
         const denied = await request("/agents", {
           daemonId,
@@ -140,7 +248,7 @@ try {
       }
     }
   }
-  assert.equal(count, previous ? 1 : 2);
+  assert.equal(count, previous ? 1 : 4);
 } finally {
   model.closeAllConnections();
   model.close();

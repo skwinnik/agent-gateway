@@ -11,5 +11,5 @@ notice/compaction capability gating, approval policies, and the `pi acp`
 launcher integration.
 
 Agent Gateway modifies pi-acp v0.3.6 (https://github.com/wenzewoo/pi-acp)
-for the daemon's ACP SDK, private session storage, tool-free text streaming,
+for the daemon's ACP SDK, private session storage, Gateway tool calls, text streaming,
 cancellation and replay. No upstream CLI, login or discovery code is used.

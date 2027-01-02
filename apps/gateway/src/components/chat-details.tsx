@@ -8,9 +8,11 @@ import type { Conversation, Summary, Audit } from "../resources";
 import { Button, Sheet, SheetContent, SheetTitle, SheetTrigger } from "@agent-gateway/ui-kit";
 
 export function runtimeWarning(runtimeId: string) {
-  return runtimeId === piId
-    ? "The built-in runtime has no file editing tools. Messages may incur provider charges."
-    : "The agent can change files on this host and incur provider charges.";
+  const host =
+    runtimeId === piId
+      ? "Built-in has no native host file tools. Messages may incur provider charges."
+      : "The agent can change files on this host and incur provider charges.";
+  return host + " Enabled MCP tools can change data in connected services.";
 }
 
 const reasons = {

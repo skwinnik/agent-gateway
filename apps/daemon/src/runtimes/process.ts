@@ -30,7 +30,8 @@ export function resolveRuntime(host: Host, runtimeId: string, workspace: string)
   return runtimeId === piId ? piLaunch : runtimes[runtimeId];
 }
 
-export type Bootstrap = { conversationId: string; settings: PiSettings };
+import type { Channel } from "../sessions/descriptor";
+export type Bootstrap = { channel?: Channel; conversationId: string; settings: PiSettings };
 function sessionDirectory(host: Host, conversationId: string) {
   const sessions = join(host.dir, "pi-sessions");
   try {
@@ -77,7 +78,14 @@ export function launch(host: Host, definition: Launch, cwd: string, bootstrap?: 
         throw new LiveError("launch_failed");
       }
       pipe.once("error", () => child.kill());
-      pipe.end(JSON.stringify({ workspace: cwd, directory, settings: bootstrap.settings }));
+      pipe.end(
+        JSON.stringify({
+          workspace: cwd,
+          directory,
+          settings: bootstrap.settings,
+          channel: bootstrap.channel,
+        }),
+      );
     }
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
 

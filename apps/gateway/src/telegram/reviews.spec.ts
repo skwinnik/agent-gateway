@@ -62,13 +62,25 @@ it.each(["continue", "decline", "expiry", "revocation"])(
 import { TelegramApi } from "./api";
 import type { Reviewers } from "./policy";
 import { normalize } from "./normalize";
-async function reviewing(policy: Reviewers = { kind: "everyone" }) {
+async function reviewing(policy: Reviewers = { kind: "everyone" }, mcp = false) {
   const f = await setup();
   const b = f.update({ ...f.settings, whoCanApprove: policy });
   const id = f.start();
   f.ready(id);
   const p = permission();
-  f.progress(id, { kind: "permission", permission: p });
+  if (mcp)
+    f.store.turns.ask(f.store.routes.active(id)!.turnId, {
+      ...p,
+      origin: "mcp",
+      server: "Private Tasks",
+      remoteTool: "write",
+      arguments: '{"id":"argument-only"}',
+      options: [
+        { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject_once", name: "Reject once", kind: "reject_once" },
+      ],
+    });
+  else f.progress(id, { kind: "permission", permission: p });
   const signal = new AbortController().signal;
   const sent: {
     text: string;
@@ -325,3 +337,66 @@ it.each(["absent", "edited", "cleared"])(
     expect(JSON.stringify(review)).not.toContain("sentinel");
   },
 );
+
+it.each(["revoked", "management", "membership", "expired", "telegram"])(
+  "keeps MCP decisions private and single-use on %s",
+  async (mode) => {
+    const { f, id, p, sent, open, click, deny, drain } = await reviewing(
+      { kind: "selected", users: ["20"] },
+      true,
+    );
+    const row = f.store.routes.active(id)!;
+    expect(await click(0, 10)).toBe("");
+    await open(await click(0, 20), 20);
+    expect(sent[1]).toMatchObject({ chat_id: "20", protect_content: true });
+    expect(sent[1].text).toContain(
+      'MCP server "Private Tasks"\nTool "write"\nArguments\n{"id":"argument-only"}',
+    );
+    expect(sent[1].text).not.toContain("Always");
+    await click(1, 30);
+    expect(f.store.reviews.get(p.permissionId)?.state).toBe("pending");
+    if (mode === "membership") deny();
+    if (mode === "revoked") f.store.turns.revokeMcp(row.turnId, p.permissionId);
+    if (mode === "expired") {
+      f.store.bots.db.exec("UPDATE turnPermissions SET expiresAt=1");
+      f.store.turns.expire();
+    }
+    if (mode === "management") f.sessions.decide(id, row.turnId, p.permissionId, "reject_once");
+    await click(1, 20);
+    await click(1, 20);
+    const decision = f.store.reviews.get(p.permissionId)!;
+    expect(decision.source).toBe(
+      mode === "telegram" ? "telegram" : mode === "management" ? "management" : null,
+    );
+    expect(f.send.mock.calls.some(([cmd]) => cmd.method === "sessions.decide")).toBe(false);
+    if (mode === "membership") {
+      f.update({ ...f.settings, whoCanApprove: { kind: "nobody" } });
+      f.sessions.decide(id, row.turnId, p.permissionId, "reject_once");
+    }
+    f.progress(id, {
+      kind: "tool",
+      tool: {
+        toolCallId: "external",
+        kind: "execute",
+        status: "completed",
+        title: "raw result",
+        command: "argument-only",
+      },
+    });
+    await drain();
+    expect(JSON.stringify(sent.filter((m) => m.chat_id === "-5"))).not.toMatch(
+      /Private Tasks|argument-only|raw result/,
+    );
+    expect(
+      JSON.stringify(f.store.bots.db.prepare("SELECT body FROM telegramDelivery").all()),
+    ).not.toContain("argument-only");
+  },
+);
+it("withholds MCP review links from Nobody without disabling Chats", async () => {
+  const { f, id, p, sent } = await reviewing({ kind: "nobody" }, true);
+  expect(sent).toEqual([]);
+  expect(
+    f.sessions.decide(id, f.store.routes.active(id)!.turnId, p.permissionId, "reject_once")
+      .permissions,
+  ).toEqual([]);
+});

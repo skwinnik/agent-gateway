@@ -8,6 +8,7 @@ import {
   steeringProtocol,
   assistantsProtocol,
   modelsProtocol,
+  mcpProtocol,
   supportsSessions,
   supportsSteering,
   sessionsProtocol,
@@ -108,6 +109,7 @@ test.each([
   "filtered",
   "assistants",
   "models",
+  "mcp",
   "filteredModels",
 ])("real WSS %s peer, including requests adjacent to the acknowledgment", async (scenario) => {
   const host = testHost();
@@ -141,6 +143,7 @@ test.each([
         scenario === "enroll"
           ? [subprotocol]
           : [
+              mcpProtocol,
               modelsProtocol,
               assistantsProtocol,
               steeringProtocol,
@@ -150,6 +153,8 @@ test.each([
             ],
       );
       if (scenario === "assistants") return assistantsProtocol;
+      if (scenario === "mcp") return [...offers][0];
+      offers.delete(mcpProtocol);
       if (scenario === "filtered" || scenario === "filteredModels") offers.delete(modelsProtocol);
       if (scenario === "filtered") offers.delete(assistantsProtocol);
       if (scenario === "steering") return steeringProtocol;
@@ -211,17 +216,19 @@ test.each([
       return;
     }
     expect(ws.protocol).toBe(
-      scenario === "models"
-        ? modelsProtocol
-        : scenario === "assistants" || scenario === "filteredModels"
-          ? assistantsProtocol
-          : scenario === "steering" || scenario === "filtered"
-            ? steeringProtocol
-            : scenario === "sessions" || scenario === "earlySession"
-              ? sessionsProtocol
-              : scenario === "legacy"
-                ? subprotocol
-                : runtimeProtocol,
+      scenario === "mcp"
+        ? mcpProtocol
+        : scenario === "models"
+          ? modelsProtocol
+          : scenario === "assistants" || scenario === "filteredModels"
+            ? assistantsProtocol
+            : scenario === "steering" || scenario === "filtered"
+              ? steeringProtocol
+              : scenario === "sessions" || scenario === "earlySession"
+                ? sessionsProtocol
+                : scenario === "legacy"
+                  ? subprotocol
+                  : runtimeProtocol,
     );
     writeFileSync(host.runtimes, "invalid", { mode: 0o600 });
     const receive = vi.fn();
@@ -242,6 +249,7 @@ test.each([
         expect.objectContaining({ method: "sessions.hello" }),
         expect.any(Function),
         supportsSteering(ws.protocol),
+        scenario === "mcp" ? expect.any(Function) : undefined,
       );
     else expect(receive).not.toHaveBeenCalled();
   } finally {

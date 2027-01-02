@@ -11,9 +11,11 @@ export function useNavigation() {
   const [path, query] = hash.split("?");
   const [, section, item, botId] = path.split("/");
   const telegram = section === "gateways" && item === "telegram";
-  const id = telegram ? botId : item;
-  const page: keyof typeof links =
-    telegram && botId === "users-groups"
+  const mcp = section === "integrations" && item === "mcp";
+  const id = telegram || mcp ? botId : item;
+  const page: keyof typeof links = mcp
+    ? "mcp"
+    : telegram && botId === "users-groups"
       ? "telegram-directory"
       : telegram
         ? "telegram"
@@ -22,14 +24,16 @@ export function useNavigation() {
           : "daemons";
   const search = new URLSearchParams(query);
   const values = filters.safeParse(page === "chats" ? Object.fromEntries(search) : {});
+  const integrations = page === "agents" && search.get("tab") === "integrations";
   const configuration = page === "agents" && search.get("tab") === "config";
   const { archived, ...rest } = values.data ?? {};
   return {
     page,
     configuration,
-    botAgents: page === "telegram" && search.get("tab") === "agents",
+    integrations,
+    agentsTab: (page === "telegram" || page === "mcp") && search.get("tab") === "agents",
     connectionId:
-      page === "agents" && !configuration
+      page === "agents" && !configuration && !integrations
         ? resourceId.safeParse(search.get("bot")).data
         : undefined,
     returnAgentId: telegram ? resourceId.safeParse(search.get("agent")).data : undefined,
@@ -52,7 +56,14 @@ export function telegramBotLink(botId: string, tab: "configure" | "agents" = "co
   return links.telegram.href + "/" + botId + (tab === "agents" ? "?tab=agents" : "");
 }
 
+export function mcpLink(serverId: string, tab: "configure" | "agents" = "configure") {
+  return links.mcp.href + "/" + serverId + (tab === "agents" ? "?tab=agents" : "");
+}
+export function integrationsLink(agentId: string) {
+  return agentLink(agentId) + "?tab=integrations";
+}
 export const links = {
+  mcp: { label: "MCP", href: "#/integrations/mcp" },
   daemons: { label: "Daemons", href: "#/" },
   providers: { label: "Providers", href: "#/providers" },
   agents: { label: "Agents", href: "#/agents" },

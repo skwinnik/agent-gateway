@@ -145,7 +145,7 @@ export async function offline(home: string) {
       [join(import.meta.dirname, "pi-probe.ts"), api, daemonId, "127.0.0.1"],
       { ...options, stdio: ["ignore", "ignore", "inherit"], timeout: 90000 },
     );
-    console.log("Offline package pair streamed both Pi replies");
+    console.log("Offline package pair streamed both Pi replies and completed one MCP lookup");
   } finally {
     await stop(client);
     await stop(gateway);

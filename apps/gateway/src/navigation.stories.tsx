@@ -1,4 +1,6 @@
 import { fireEvent, within, waitFor } from "@testing-library/dom";
+import { mcpResponses } from "./catalog/mcp";
+import { links } from "./navigation";
 import { page } from "./catalog/page";
 import { telegramScenario } from "./catalog/telegram";
 import { daemonFixtures } from "./catalog/fixtures";
@@ -7,7 +9,12 @@ export default { title: "Pages/Navigation" };
 
 function data() {
   const { online, pending, offline } = daemonFixtures();
-  return { ...telegramScenario(), daemons: [online, pending, offline] };
+  const scenario = telegramScenario();
+  return {
+    ...scenario,
+    responses: { ...scenario.responses, ...mcpResponses() },
+    daemons: [online, pending, offline],
+  };
 }
 async function collapse() {
   const view = within(document.body);
@@ -17,6 +24,7 @@ async function collapse() {
   await view.findByRole("button", { name: "Telegram" });
 }
 
+export const McpRail = page({ route: links.mcp.href, data, prepare: collapse });
 export const ReconnectingRail = page({ data, backend: "Disconnected", prepare: collapse });
 export const CollapsedRail = page({ data, prepare: collapse });
 export const TelegramMenu = page({

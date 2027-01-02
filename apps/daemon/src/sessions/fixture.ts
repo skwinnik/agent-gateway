@@ -2,6 +2,32 @@ import { existsSync, readFileSync, appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+let adapterDefinition:
+  | { command: string; args: string[]; env: { name: string; value: string }[] }
+  | undefined;
+async function runTool(input: string) {
+  if (!adapterDefinition) return "No tools";
+  const { Client } = await import("@modelcontextprotocol/client");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/client/stdio");
+  const { command, args, env } = adapterDefinition;
+  const client = new Client({ name: "external-fixture", version: "1" }, { logger: {} });
+  try {
+    await client.connect(
+      new StdioClientTransport({
+        command,
+        args,
+        env: Object.fromEntries(env.map((h) => [h.name, h.value])),
+        stderr: "ignore",
+      }),
+    );
+    const { tools } = await client.listTools();
+    if (input === "mcp list") return tools.map((t) => t.name).join(" ");
+    const result = await client.callTool({ name: tools[0].name, arguments: { id: "value" } });
+    return result.isError ? "Denied" : "Succeeded";
+  } finally {
+    await client.close();
+  }
+}
 const { TRACE, MODE } = process.env;
 let sessionId = "",
   count = 0,
@@ -40,6 +66,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = rpc;
   const error = (code: number, data?: object) =>
     send({ id, error: { code, data, message: "SECRET-ERR" } });
+  if (["session/new", "session/resume", "session/load"].includes(method))
+    adapterDefinition = params.mcpServers?.[0];
   if (method === "initialize") {
     process.stderr.write("SECRET-STDERR");
     if (MODE === "hang") continue;
@@ -102,6 +130,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     await delay(2);
     process.stdout.write(bytes.subarray(split));
   } else if (method === "session/new") {
+    if (MODE === "reject-mcp" && params.mcpServers.length) {
+      error(-32602);
+      continue;
+    }
     if (MODE === "auth-new") {
       error(-32000);
       continue;
@@ -139,6 +171,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     promptId = id;
     count++;
     const input = params.prompt.at(-1).text;
+    if (input === "mcp" || input === "mcp list") {
+      text(await runTool(input));
+      stop("end_turn");
+      continue;
+    }
     if (input === "exit") {
       text("partial");
       process.exit(0);

@@ -43,7 +43,7 @@ node scripts/release/images.ts "$RUNNER_TEMP/packages" "$ARCH" "$GITHUB_SHA"
 DOCKER_NAMESPACE=skwinnik node scripts/release/smoke.ts "$ARCH" "$GITHUB_SHA"
 ```
 
-Packing checks the two public identities, installs both archives offline with an empty cache and disabled scripts, and measures installed daemon bytes and cold startup. An isolated account home and a local model fixture exercise Pi discovery, initialization, two named keys and streaming without remote model traffic.
+Packing checks the two public identities, installs both archives offline with an empty cache and disabled scripts, and measures installed daemon bytes and cold startup. An isolated account home and a local model fixture exercise Pi discovery, initialization, two named keys, streaming with no tools and a separate MCP lookup through the packaged adapter. The model and MCP fixtures run locally.
 
 Both image jobs use those same archives. They compare the CLI, runtime, metadata and notices with the archive, check non-root execution and time a cold Pi check. The smoke test reuses the saved volumes, verifies recovered context and checks logs and daemon storage for synthetic credentials. It also checks registration with the previous stable daemon when a stable tag exists. Investigate failures before promotion. These commands do not publish.
 

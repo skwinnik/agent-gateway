@@ -99,6 +99,24 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
   }
   let nextId = 100;
   const responses: Responses = {
+    decidePermission(_id, turnId, permissionId, optionId) {
+      const turn = chat?.turns.find((t) => t.turnId === turnId);
+      const option = turn?.permissions
+        .find((p) => p.permissionId === permissionId)
+        ?.options.find((o) => o.optionId === optionId);
+      if (!chat || !turn || !option) throw unsupported("decision");
+      turn.permissions = [];
+      turn.state = "stopped";
+      turn.stopReason = "end_turn";
+      turn.finishedAt = new Date().toISOString();
+      const allowed = option.kind.startsWith("allow");
+      for (const tool of turn.tools)
+        if (tool.status === "in_progress") tool.status = allowed ? "completed" : "failed";
+      chat.conversation.messages.at(-1)!.text = allowed ? "Action completed." : "Request declined.";
+      chat.cursor++;
+      publish();
+      return turn;
+    },
     continueTurn: (_id, turnId) => review(turnId, true),
     cancelTurn: (_id, turnId) => review(turnId, false),
     worktreeGateway: () => true,

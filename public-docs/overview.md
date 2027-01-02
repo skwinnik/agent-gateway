@@ -23,7 +23,7 @@ Each upgraded daemon includes a runtime called **Built-in**. After the daemon co
 2. Select the provider and a key if required. Choose a chat model from **Model**. If the list is unavailable, choose **Enter ID manually** and supply a known ID.
 3. Choose **Create agent**. In the agent’s row, choose **New chat** and send a short question.
 
-The daemon contacts the endpoint directly. The built-in runtime has no file editing tools.
+The daemon contacts the endpoint directly. The built-in runtime has no native file editing tools.
 
 ## Use an external runtime
 
@@ -42,10 +42,12 @@ program without opening a session or checking provider access.
 
 [Configure an agent](agents.md) to use the runtime on that host. Leave **Workspace** set to **None** or select **Host path** and enter an existing directory such as `/srv/app`. These choices also work with the built-in runtime.
 Open [Agents](http://127.0.0.1:8080/#/agents) and select an agent by name or click its row.
-Use **Configuration** to manage its environment and **Integrations** to
-manage its connections. Select the chat count to see the agent's history.
+Use **Gateways** to manage Telegram connections and **Configuration** to
+manage the environment. Register a server under **Integrations > MCP**, then
+use the agent’s **Integrations** tab to [choose its tools](mcp.md).
+Both built-in and external runtimes can change data through enabled tools. Select the chat count to see the agent's history.
 Choose **New chat** for an independent Web chat. **Sending now runs the configured program on the host.**
-External programs can change files. Both kinds of runtime can incur provider charges. Back up the stopped gateway's database and matching `providers.key` and `telegram.key` files if present before upgrading. Upgrade the dashboard and gateway together, then
+External programs can change files. Both kinds of runtime can incur provider charges. Back up the stopped gateway's database and matching `providers.key`, `mcp.key` and `telegram.key` files if present before upgrading. Upgrade the dashboard and gateway together, then
 upgrade daemons for live sends. Older daemons can still connect.
 
 [Delete a daemon from the gateway](daemon-setup.md#delete-a-daemon-from-the-gateway)
@@ -92,7 +94,7 @@ Before you create an agent, you can [save users, groups and topics](telegram.md#
 under **Gateways > Telegram > Users & Groups**. Each entry is available to
 every bot on this gateway. Saving an entry grants no access.
 
-Open the agent's **Integrations** tab, choose **Connect > Telegram bot**, select the bot and choose **Connect**. In **Settings**,
+Open the agent's **Gateways** tab, choose **Connect > Telegram bot**, select the bot and choose **Connect**. In **Settings**,
 pick saved entries from the lists or add a missing one from the same dropdown.
 Set access and approval rights for this connection and choose **Save settings**.
 Check readiness and turn on the switch beside the bot name. Review the

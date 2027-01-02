@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import WebSocket from "ws";
+import { readTool, fixture as mcpFixture } from "./mcp/fixture";
 import { once } from "node:events";
 import { createServer as modelServer } from "node:http";
 import { createServer } from "node:https";
@@ -529,6 +531,7 @@ async function localModel(list?: (auth?: string) => string[] | undefined) {
     auth?: string;
     proxy?: string | string[];
     model: string;
+    tools?: { function: { name: string } }[];
     messages: { role: string; content: string }[];
   }[] = [];
   const server = modelServer(async (req, res) => {
@@ -540,8 +543,9 @@ async function localModel(list?: (auth?: string) => string[] | undefined) {
     let raw = "";
     for await (const part of req) raw += part;
     const { model, messages, tools } = JSON.parse(raw);
-    expect(tools).toBeUndefined();
+    if (model !== "tools") expect(tools).toBeUndefined();
     requests.push({
+      tools,
       auth: req.headers.authorization,
       proxy: req.headers["x-proxy"],
       model,
@@ -557,6 +561,30 @@ async function localModel(list?: (auth?: string) => string[] | undefined) {
         choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: reason }],
       }) +
       "\n\n";
+    if (model === "tools" && messages.at(-1)?.content === "mcp" && tools?.length) {
+      const delta = {
+        role: "assistant",
+        tool_calls: [
+          {
+            index: 0,
+            id: "call_" + requests.length,
+            type: "function",
+            function: { name: tools[0].function.name, arguments: '{"id":"value"}' },
+          },
+        ],
+      };
+      res.end(
+        "data: " +
+          JSON.stringify({
+            id: "test",
+            object: "chat.completion.chunk",
+            model,
+            choices: [{ index: 0, delta, finish_reason: "tool_calls" }],
+          }) +
+          "\n\ndata: [DONE]\n\n",
+      );
+      return;
+    }
     res.write(chunk("Hello", null));
     if (messages.at(-1).content === "hold") return;
     res.end(chunk(" there", "stop") + "data: [DONE]\n\n");
@@ -823,3 +851,225 @@ test("external context blocks stay private across interrupted delivery, reuse an
       .map((m) => m.text),
   ).toEqual(["first", "exit", "pending"]);
 });
+
+test("enabled access fences older hosts before admission, promotion, credentials and prompt", async () => {
+  const store = new Store(":memory:"),
+    f = await mcpFixture(),
+    sessions = new Coordinator(store, () => true);
+  onTestFinished(() => {
+    sessions.close();
+    store.close();
+    f.close();
+  });
+  const { daemonId } = store.create("Studio");
+  const agent = store.history.createAgent({
+    daemonId,
+    runtimeId: "local",
+    workspace: "scratch",
+    name: "Test",
+  });
+  const id = store.history.createConversation(agent.agentId).conversationId;
+  const send = vi.fn<SessionPeer["send"]>(() => true);
+  const peer = {
+    identity: { daemonId, generation: 1, instanceId: crypto.randomUUID() },
+    assistants: true,
+    send,
+  };
+  sessions.connected(peer);
+  const saved = store.mcp.create(f.settings),
+    sid = saved.serverId;
+  const loaded = await store.mcp.check(sid, saved.revision, true);
+  let link = store.mcp.save(agent.agentId, sid, {
+    serverId: sid,
+    serverRevision: loaded.revision,
+    catalogRevision: loaded.catalogRevision,
+    access: [{ name: "read", level: "allow" }],
+  });
+  const set = (level: "disabled" | "ask") => {
+    const { revision, serverRevision, catalogRevision } = link;
+    link = store.mcp.save(agent.agentId, sid, {
+      revision,
+      serverRevision,
+      catalogRevision,
+      access: [{ name: "read", level }],
+    });
+  };
+  const requestId = crypto.randomUUID(),
+    submit = () => sessions.submit(id, requestId, "Hello");
+  expect(sessions.telegramFailure(agent)).toBe("unsupported_daemon");
+  expect(submit).toThrow(expect.objectContaining({ code: "unsupported_daemon" }));
+  expect(() => sessions.enqueue(id, { requestId, text: "Hello" })).toThrow();
+  expect(store.history.conversation(id).messages).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  set("disabled");
+  expect(sessions.telegramFailure(agent)).toBeUndefined();
+  const turn = submit().turn;
+  const next = { requestId: crypto.randomUUID(), text: "follow up" };
+  sessions.enqueue(id, next);
+  set("ask");
+  const owner = store.turns.identity(store.turns.row(turn.turnId)!);
+  sessions.receive(peer, {
+    jsonrpc: "2.0",
+    method: "sessions.progress",
+    params: {
+      owner,
+      sequence: 1,
+      event: { kind: "ready", session: { sessionId: "s", bindingId: crypto.randomUUID() } },
+    },
+  });
+  expect(() => sessions.resumeQueue(id, next.requestId)).toThrow();
+  expect(store.turns.queue(id)).toEqual([next]);
+  expect(send.mock.calls.map(([c]) => c.method)).toEqual(["sessions.start", "sessions.cancel"]);
+  expect(JSON.stringify(send.mock.calls)).not.toMatch(/private-token|catalogId/);
+});
+
+test("shares one MCP endpoint across real WSS, Pi and external Web and Telegram sessions", async () => {
+  const frames = vi.spyOn(WebSocket.prototype, "send");
+  onTestFinished(() => {
+    frames.mockRestore();
+  });
+  const p = await pair(),
+    f = await mcpFixture(),
+    { baseUrl, requests } = await localModel();
+  onTestFinished(() => f.close());
+  const { mcp, bots, providers, history, routes, turns } = p.store;
+  const { providerId } = providers.create({ name: "Test", baseUrl, auth: { mode: "bearer" } });
+  const { keyId } = providers.createKey(providerId, { name: "Work", secret: "model-only" });
+  const pi = history.createAgent({
+    daemonId: p.agent.daemonId,
+    name: "Built-in",
+    runtimeId: "builtin:pi",
+    workspace: p.host.home,
+    modelSelection: { providerId, keyId, model: "tools" },
+  });
+  const web = history.createConversation(pi.agentId).conversationId;
+  const write = { ...readTool, name: "write" },
+    newTool = { ...readTool, name: "new_tool" };
+  f.page = async () => ({ tools: [readTool, write] });
+  const saved = mcp.create(f.settings),
+    sid = saved.serverId;
+  await mcp.check(sid, saved.revision, true);
+  const assign = (agentId: string, name: string, level: "allow" | "ask") => {
+    const { revision: serverRevision, catalogRevision } = mcp.get(sid);
+    mcp.save(agentId, sid, {
+      serverId: sid,
+      serverRevision,
+      catalogRevision,
+      access: [{ name, level }],
+    });
+  };
+  assign(pi.agentId, "read", "allow");
+  assign(p.agent.agentId, "write", "ask");
+  const wait = async (id: string, state = "stopped") => {
+    await expect.poll(() => turns.list(id).at(-1)?.state, { timeout: 12000 }).toBe(state);
+    return turns.list(id).at(-1)!;
+  };
+  const run = async (id: string, text = "mcp") => {
+    p.sessions.submit(id, crypto.randomUUID(), text);
+    await wait(id);
+  };
+  const calls = () => f.requests.filter((r) => r.method === "tools/call").map((r) => r.params.name);
+  await run(web);
+  expect(calls()).toEqual(["read"]);
+  expect(turns.list(web).at(-1)?.tools).toMatchObject([{ title: "MCP", status: "completed" }]);
+  expect(requests[0].tools?.map((t) => t.function.name)).toEqual([
+    expect.stringMatching(/^Tasks_read_/),
+  ]);
+  expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: "Done" });
+  await run(p.id, "mcp list");
+  expect(p.messages().at(-1)!.text).toMatch(/^Tasks_write_\w+$/);
+  bots.api = new TelegramApi(async () =>
+    Response.json({ ok: true, result: { is_bot: true, id: 1, username: "test_bot" } }),
+  );
+  const { botId } = await bots.create("1:token");
+  for (const [agentId, user] of [
+    [pi.agentId, 10],
+    [p.agent.agentId, 11],
+  ] as const) {
+    bots.connect(agentId, botId, bots.get(botId).revision);
+    bots.update(agentId, botId, {
+      revision: bots.get(botId).revision,
+      enabled: true,
+      settings: { ...defaults(), private: { enabled: true, users: [String(user)] } },
+    });
+  }
+  function send(user: number, n: number) {
+    const message = normalize(
+      {
+        message_id: n,
+        from: { id: user, is_bot: false },
+        chat: { id: user, type: "private" },
+        date: Math.floor(Date.now() / 1000),
+        text: "mcp",
+      },
+      bots.get(botId).identity,
+    )!;
+    return routes.receive(botId, message, p.sessions)!.conversationId!;
+  }
+  await wait(send(10, 1));
+  const approvals = new Set<string>();
+  for (const [index, decision] of ["allow_once", "reject_once"].entries()) {
+    const chat = send(11, index + 2);
+    const turn = await wait(chat, "awaiting_permission");
+    const [review] = turn.permissions;
+    expect(review).toMatchObject({
+      origin: "mcp",
+      remoteTool: "write",
+      arguments: '{"id":"value"}',
+    });
+    approvals.add(review.permissionId);
+    p.sessions.decide(chat, turn.turnId, review.permissionId, decision);
+    await wait(chat);
+  }
+  expect(approvals.size).toBe(2);
+  expect(calls()).toEqual(["read", "read", "write"]);
+  const set = (name: string, level: "allow" | "disabled") => {
+    const { revision, serverRevision, catalogRevision } = mcp.connection(pi.agentId, sid);
+    mcp.save(pi.agentId, sid, {
+      revision,
+      serverRevision,
+      catalogRevision,
+      access: [{ name, level }],
+    });
+  };
+  set("read", "disabled");
+  await run(web);
+  expect(requests.at(-1)?.messages.at(-1)).toMatchObject({
+    role: "tool",
+    content: "Permission denied.",
+  });
+  expect(calls()).toHaveLength(3);
+  f.page = async () => ({ tools: [readTool, write, newTool] });
+  await mcp.check(sid, mcp.get(sid).revision, true);
+  expect(mcp.connection(pi.agentId, sid).access.find((a) => a.name === "new_tool")?.level).toBe(
+    "disabled",
+  );
+  set("new_tool", "allow");
+  // Rotate the model key to replace the warm process and resume the same private session.
+  providers.editKey(providerId, keyId, { secret: "updated-model-only" });
+  await run(web);
+  expect(requests.at(-1)?.tools?.map((t) => t.function.name)).toEqual([
+    expect.stringMatching(/^Tasks_new_tool_/),
+  ]);
+  expect(requests.at(-1)?.messages.filter((m) => m.role === "tool")).toHaveLength(3);
+  expect(calls()).toEqual(["read", "read", "write", "new_tool"]);
+  const traffic = JSON.stringify(frames.mock.calls.map(([value]) => value));
+  expect(traffic).toContain("mcp.call");
+  const root = join(p.host.dir, "pi-sessions", web);
+  const persisted = readdirSync(root).map((file) => readFileSync(join(root, file), "utf8"));
+  const dashboard = [
+    mcp.list(),
+    mcp.catalog(sid),
+    history.conversation(web),
+    turns.list(web),
+    mcp.connections(pi.agentId),
+  ];
+  expect(
+    JSON.stringify([traffic, p.trace(), persisted, dashboard, requests, p.events]),
+  ).not.toMatch(/private-token|\$KEY-literal/);
+  expect(
+    f.requests
+      .filter((r) => r.method === "tools/call")
+      .every((r) => r.headers.authorization === "Bearer private-token"),
+  ).toBe(true);
+}, 45000);

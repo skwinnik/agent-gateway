@@ -349,7 +349,7 @@ For active work defined in `domain/telegram-gateway`, the bot SHALL request `typ
 
 ### Requirement: Validate interactive decisions at the time of use
 
-For every pending permission and fresh-context choice the gateway SHALL offer eligible users a Telegram review and the operator a simultaneous Chats review. Each action MUST bind to the originating bot, location, user authority, active turn, specific pending decision, valid option and expiry. The gateway MUST verify the current actor, reject stale or unrelated actions and share the single winning decision with `system/turn-api`.
+For every pending permission (including Gateway MCP reviews) and fresh-context choice the gateway SHALL offer eligible users a Telegram review and the operator a simultaneous Chats review. Each action MUST bind to the originating bot, location, user authority, active turn, specific pending decision, valid option and expiry. The gateway MUST verify the current actor, reject stale or unrelated actions and share the single winning decision with `system/turn-api`.
 
 #### Scenario: Disable Telegram review during a pending decision
 
@@ -377,6 +377,13 @@ For every pending permission and fresh-context choice the gateway SHALL offer el
 - **WHEN** a Telegram participant and a management client answer the same request concurrently
 - **THEN** at most one valid choice takes effect and both surfaces show the resolution or that the choice is no longer available
 - **AND** an expired, copied, forged, revoked or repeated action cannot grant access, including after restart or Stop
+
+#### Scenario: Review an MCP call from a group
+
+- **WHEN** an Ask tool is requested for a group or topic
+- **THEN** only an eligible reviewer opening the protected private review can see the server, tool and safe arguments in Telegram and choose one of the one-time options from `system/turn-api`
+- **AND** ordinary tool progress in the source chat retains only action type and status, without arguments or results
+- **AND** loss of review rights prevents that participant from acting and revoking the tool invalidates pending buttons and links for everyone
 
 ### Requirement: Resolve one connection for each operation
 

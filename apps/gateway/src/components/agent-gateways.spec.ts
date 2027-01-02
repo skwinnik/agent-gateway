@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { client, ManagementError } from "../client";
 import type { Agent, BotAccount, ConnectionRecord } from "../resources";
 import { defaults } from "../telegram/policy";
-import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
+import { AgentGateways, ConnectionCard } from "./agent-gateways";
 import { Telegram } from "./telegram";
 
 afterEach(() => {
@@ -43,14 +43,14 @@ function mount(bots: BotAccount[], connections: ConnectionRecord[] = [], availab
   vi.spyOn(client, "listBots").mockResolvedValue({ bots });
   const refresh = vi.fn().mockResolvedValue(undefined);
   const view = (connections: ConnectionRecord[]) =>
-    createElement(AgentIntegrations, { agent: { ...agent, available }, connections, refresh });
+    createElement(AgentGateways, { agent: { ...agent, available }, connections, refresh });
   return { ...render(view(connections)), view, refresh };
 }
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 async function chooseTelegram() {
-  const panel = within(screen.getByRole("region", { name: "Integrations" }));
+  const panel = within(screen.getByRole("region", { name: "Gateways" }));
   const trigger = await panel.findByRole("button", { name: "Connect" });
-  expect(panel.queryByRole("heading", { name: "Integrations" })).toBeNull();
+  expect(panel.queryByRole("heading", { name: "Gateways" })).toBeNull();
   fireEvent.keyDown(trigger, { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Telegram bot" }));
   await screen.findByRole("dialog", { name: "Connect Telegram bot", description: agent.name });
@@ -247,7 +247,7 @@ function selectedCard() {
   vi.spyOn(client, "listBots").mockResolvedValue({ bots: [bot] });
   vi.spyOn(client, "getBotManagement").mockResolvedValue({ accounts: [] });
   render(
-    createElement(AgentIntegrations, {
+    createElement(AgentGateways, {
       agent,
       connections: [pair],
       selected: botId,
@@ -600,7 +600,7 @@ test("keeps an unconfirmed rotation visible when the connection refresh fails", 
   fireEvent.click(await screen.findByText("Rotate token"));
   click("Confirm");
   await screen.findByText(/Rotation unconfirmed/);
-  rerender(createElement(AgentIntegrations, { agent, refresh, failed: true }));
+  rerender(createElement(AgentGateways, { agent, refresh, failed: true }));
   expect(screen.getByText("Could not load connections.")).toBeTruthy();
   expect(screen.getByText(/Rotation unconfirmed for @test_bot/)).toBeTruthy();
 });

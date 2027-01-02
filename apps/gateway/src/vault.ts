@@ -15,6 +15,7 @@ export class Vault {
     private path: string | null,
     private failure:
       | "telegram_key_unavailable"
+      | "mcp_key_unavailable"
       | "provider_key_unavailable" = "telegram_key_unavailable",
   ) {}
   private key(create: boolean) {

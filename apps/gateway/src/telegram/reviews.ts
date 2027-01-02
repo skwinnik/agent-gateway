@@ -204,6 +204,11 @@ export class Reviews {
     }
     this.db.prepare("DELETE FROM telegramHandles WHERE decisionId=?").run(key);
     this.db
+      .prepare(`UPDATE telegramDelivery SET body=json_remove(body,'$.text')
+      WHERE decisionId=? AND kind='details' AND EXISTS(
+        SELECT 1 FROM turnPermissions WHERE permissionId=? AND origin='mcp')`)
+      .run(key, key);
+    this.db
       .prepare(
         "UPDATE telegramDelivery SET state='suppressed' WHERE decisionId=? AND state='pending'",
       )
@@ -238,6 +243,23 @@ export class Reviews {
     const m = this.routes.input(row.requestId)!;
     const header = `Request ${m.messageId}\nSender ${m.senderId}\nChat ${r.chatId}\nTopic ${r.topicId}\n`;
     const p = this.routes.turns.view(row).permissions.find((p) => p.permissionId === d.id);
+    if (p && "origin" in p && p.origin === "mcp") {
+      this.offer(
+        r,
+        d,
+        target,
+        header +
+          "MCP server " +
+          safe(p.server) +
+          "\nTool " +
+          safe(p.remoteTool) +
+          "\nArguments\n" +
+          p.arguments,
+        p.options.map((option) => ({ text: option.name, choice: option.optionId })),
+        actor,
+      );
+      return;
+    }
     if (p) {
       const options = p.options.map((o, i) => i + 1 + ". " + safe(o.name) + " (" + o.kind + ")");
       this.offer(

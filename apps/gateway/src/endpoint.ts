@@ -3,6 +3,15 @@ import type { IncomingMessage } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import {
   codes,
+  mcpProtocol,
+  mcpCommand,
+  mcpInbound,
+  mcpReply,
+  mcpLimits,
+  sameOwner,
+  type McpRequest,
+  type McpResult,
+  type Owner,
   sessionFrame,
   sessionReply,
   sessionLimits,
@@ -34,12 +43,14 @@ import { Remote } from "./remote";
 import { GatewayError, type Identity, type Store } from "./store";
 
 export type SessionPeer = {
+  mcp?: boolean;
   identity: Instance;
   assistants?: boolean;
   steering?: boolean;
   send: (command: SessionCommand) => boolean;
 };
 export type SessionListener = {
+  mcp?(peer: SessionPeer, request: McpRequest, signal: AbortSignal): Promise<McpResult>;
   invalidated?: (id: string) => void;
   connected(peer: SessionPeer): void;
   disconnected(peer: SessionPeer): void;
@@ -69,13 +80,20 @@ export function attach(
 ) {
   const active = new Map<
     string,
-    { ws: WebSocket; registration: Registration; remote: Remote; peer?: SessionPeer }
+    {
+      ws: WebSocket;
+      registration: Registration;
+      remote: Remote;
+      peer?: SessionPeer;
+      abortTools: () => void;
+    }
   >();
   const authenticated = new Map<WebSocket, Identity>();
   store.onInvalidate = (id, reason) => {
     sessions?.invalidated?.(id);
     const current = active.get(id);
     current?.remote.close();
+    current?.abortTools();
     if (current?.peer) sessions?.disconnected(current.peer);
     const wasActive = active.delete(id);
     for (const [ws, identity] of authenticated) {
@@ -107,6 +125,47 @@ export function attach(
   });
   wss.on("connection", (ws) => {
     const remote = new Remote(ws);
+    const tools = new Map<string, { owner: Owner; controller: AbortController }>();
+    function abortTools() {
+      for (const call of tools.values()) call.controller.abort();
+      tools.clear();
+    }
+    function handleTool(peer: SessionPeer, raw: string) {
+      const request = sessionFrame(mcpInbound, raw);
+      const { owner } = request.params;
+      if (!sameInstance(peer.identity, owner)) return;
+      if (request.method === "mcp.cancel") {
+        const call = tools.get(request.params.requestId);
+        if (call && sameOwner(call.owner, owner)) call.controller.abort();
+        return;
+      }
+      const { id } = request;
+      const reply = (value: McpResult) => {
+        if (active.get(owner.daemonId)?.peer !== peer || ws.readyState !== WebSocket.OPEN) return;
+        const message = { jsonrpc: "2.0", id, result: { owner, value } };
+        const data = JSON.stringify(message);
+        if (
+          !mcpReply.safeParse(message).success ||
+          Buffer.byteLength(data) > sessionLimits.frame ||
+          ws.bufferedAmount > sessionLimits.buffer / 2
+        )
+          return ws.terminate();
+        ws.send(data);
+      };
+      if (tools.has(id)) return;
+      if (!sessions?.mcp || tools.size >= mcpLimits.concurrent)
+        return reply({ kind: "failure", reason: "busy" });
+      const controller = new AbortController();
+      tools.set(id, { owner, controller });
+      const timeout = setTimeout(() => controller.abort(), sessionLimits.choice + 30000);
+      void sessions
+        .mcp(peer, request, controller.signal)
+        .then(reply, () => reply({ kind: "failure", reason: "unavailable" }))
+        .finally(() => {
+          clearTimeout(timeout);
+          tools.delete(id);
+        });
+    }
     const deadline = setTimeout(() => ws.terminate(), timeout);
     let identity: Identity | undefined;
     let registered = false;
@@ -118,6 +177,7 @@ export function attach(
     ws.on("error", () => ws.terminate());
     ws.on("pong", () => waiting.delete(ws));
     ws.on("close", () => {
+      abortTools();
       remote.close();
       waiting.delete(ws);
       authenticated.delete(ws);
@@ -138,6 +198,10 @@ export function attach(
         if (supportsSessions(ws.protocol)) {
           try {
             const value = JSON.parse(data.toString());
+            if (value?.method?.startsWith("mcp.")) {
+              if (ws.protocol !== mcpProtocol || !current.peer) return ws.terminate();
+              return handleTool(current.peer, data.toString());
+            }
             if (value?.method || String(value?.id).startsWith("s:")) {
               const message = supportsSteering(ws.protocol)
                 ? sessionFrame(steeringReply, data.toString())
@@ -152,12 +216,16 @@ export function attach(
                   return ws.terminate();
                 const assistants = supportsAssistants(ws.protocol);
                 const steering = supportsSteering(ws.protocol);
-                const commands = assistants
-                  ? assistantsCommand
-                  : steering
-                    ? steeringCommand
-                    : sessionCommand;
+                const commands =
+                  ws.protocol === mcpProtocol
+                    ? mcpCommand
+                    : assistants
+                      ? assistantsCommand
+                      : steering
+                        ? steeringCommand
+                        : sessionCommand;
                 current.peer = {
+                  mcp: ws.protocol === mcpProtocol,
                   identity: params,
                   steering,
                   assistants,
@@ -228,12 +296,14 @@ export function attach(
           clearTimeout(deadline);
           const previous = active.get(identity.daemonId);
           active.set(identity.daemonId, {
+            abortTools,
             ws,
             registration: supportsAssistants(ws.protocol)
               ? { ...rpc.params, assistants: true }
               : rpc.params,
             remote,
           });
+          previous?.abortTools();
           if (previous?.peer) sessions?.disconnected(previous.peer);
           previous?.remote.close();
           previous?.ws.terminate();
@@ -267,7 +337,10 @@ export function attach(
     close() {
       clearInterval(timer);
       store.onInvalidate = undefined;
-      for (const { remote } of active.values()) remote.close();
+      for (const { remote, abortTools } of active.values()) {
+        abortTools();
+        remote.close();
+      }
       active.clear();
       for (const ws of wss.clients) ws.terminate();
       wss.close();

@@ -335,6 +335,44 @@ its current settings before editing. Deleting the agent by ID with
 `DELETE` returns HTTP 204 and permanently closes its chats to messages.
 The gateway retains the agent's last name and all history.
 
+## Connect an MCP server
+
+Use the `api` and `agent` variables above. Review [destination trust, shared credentials
+and key backups](mcp.md#protect-the-connection) first. Replace the sample URL with
+your trusted Streamable HTTP endpoint. This example uses a server without credentials.
+
+```sh
+servers="$api/integrations/mcp/servers"
+saved=$(curl -fsS --json '{"name":"Tasks","url":"https://example.test/mcp","auth":"none"}' "$servers")
+server=$(printf '%s' "$saved" | jq -r .serverId)
+checked=$(printf '%s' "$saved" | jq '{revision}' | curl -fsS --json @- "$servers/$server/check")
+published=$(printf '%s' "$checked" | jq '{revision}' | curl -fsS --json @- "$servers/$server/refresh")
+curl -fsS "$servers/$server/tools" | jq '{freshness,catalogRevision,tools}'
+```
+
+Check updates `lastCheck`. Refresh also publishes the catalog. Review the tools
+before granting access. For a tool named `read`, require approval on every call
+and leave the others disabled.
+
+```sh
+connections="$api/agents/$agent/mcp/connections"
+printf '%s' "$published" | jq '{serverId,serverRevision:.revision,catalogRevision,access:[{name:"read",level:"ask"}]}' |
+  curl -fsS --json @- "$connections" | jq .
+curl -fsS "$connections/$server" | jq .
+```
+
+PATCH the connection with its current `revision`, `serverRevision`, `catalogRevision`
+and complete `access` list. An empty list disables every tool. DELETE either
+resource with its own current `revision` query parameter. After `mcp_conflict`
+reload and review the current record, including affected agents, before retrying.
+
+For authenticated endpoints use `auth` set to `bearer` with `token`, or `custom`
+with a `headers` array of name and value pairs. Keep secrets out of the command
+line and logs. A server read returns `hasToken` and header names with `hasValue`.
+PATCH the server with its current revision and omit unchanged secrets at the same URL.
+Supplying a header list replaces it. Back up the matching private `mcp.key` after
+adding the first credential.
+
 ## Start and inspect a Web chat
 
 Supply only the agent ID. Each request creates an independent conversation.
@@ -351,7 +389,7 @@ curl -fsS "$thread" | jq '{snapshot, source, canSend, readOnlyReason, messages}'
 
 ### Run a live turn
 
-**A live send can incur provider charges.** Check the original workspace and runtime. **Built-in** has no file editing tools and uses [Providers](providers.md). External programs can change files and use [provider access on the host](runtimes.md#prepare-a-runtime-for-live-chats).
+**A live send can incur provider charges.** Check the original workspace and runtime. **Built-in** has no native host file tools. It can use enabled [MCP tools](mcp.md) and uses [Providers](providers.md). External programs can change files and use [provider access on the host](runtimes.md#prepare-a-runtime-for-live-chats).
 Anyone with management access can read the thread, authorize tools or stop work.
 
 In another terminal with the same thread URL, follow committed changes.
@@ -415,7 +453,12 @@ the first waiting ID. A changed head or an active turn returns HTTP 409.
 
 ### Answer a pending choice or stop
 
-Inspect each permission's command, paths, expiry in Unix milliseconds
+For a permission with `origin` set to `mcp`, review `server`, `remoteTool`
+and `arguments` in the pending turn. These are visible to management users
+and authorized private Telegram reviewers. Choose `allow_once` or `reject_once`
+only for that call. Check the service before retrying an uncertain outcome.
+
+A runtime can request independent approval. Inspect each runtime permission's command, paths, expiry in Unix milliseconds
 and options. Choose one offered ID deliberately. Replace both example
 IDs with values from the same pending request. Never select by position.
 
@@ -690,6 +733,6 @@ Refresh this read on conversation events and reconnect. Telegram conversations h
 
 ### Resolve a shared decision
 
-Use the same scoped permission, continue and cancel operations as for Web chats. Send exactly one offered option ID, including for persistent grants and refusals. Continue keeps the chat’s original instructions and sends only the pending message. Cancel declines the replacement. Expiry and Stop invalidate pending actions.
+Use the same scoped permission, continue and cancel operations as for Web chats. Send exactly one offered option ID, including for persistent runtime grants and refusals. MCP choices always cover one call. Continue keeps the chat’s original instructions and sends only the pending message. Cancel declines the replacement. Expiry and Stop invalidate pending actions.
 
 A 202 response records acceptance. A competing client can receive 409 `permission_conflict` or `turn_conflict`. Refresh the conversation and Telegram audit before acting again. The decision source is `telegram` with an actor ID or `management` for both dashboard and API. **Nobody** restricts only Telegram. A lost acknowledgement does not authorize another submission.
