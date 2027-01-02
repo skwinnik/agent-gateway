@@ -13,14 +13,16 @@ import {
   piSettings,
   type PiSettings,
 } from "@agent-gateway/protocol";
-import { normalizeContext, type Message, type Model } from "@earendil-works/pi-ai";
+import { normalizeContext, type Message, type Model, type Tool } from "@earendil-works/pi-ai";
 import { stream } from "@earendil-works/pi-ai/api/openai-completions";
 import { z } from "zod";
 
+import { channel } from "../../sessions/descriptor";
 const setup = z.strictObject({
   directory: z.string().refine(isAbsolute),
   workspace: z.string().refine(isAbsolute),
   settings: piSettings,
+  channel: channel.optional(),
   diagnostics: diagnostics.optional(),
 });
 
@@ -33,15 +35,15 @@ export async function bootstrap() {
     chunks.push(chunk);
   }
   const config = setup.parse(JSON.parse(Buffer.concat(chunks).toString()));
-  let channel: Channel | undefined;
+  let debug: Channel | undefined;
   if (config.diagnostics) {
     try {
-      channel = childChannel(config.diagnostics);
+      debug = childChannel(config.diagnostics);
     } catch {
       /* Optional pipe unavailable. */
     }
   }
-  return { ...config, channel };
+  return { ...config, debug };
 }
 
 export function provider(settings: PiSettings, channel?: Channel) {
@@ -64,7 +66,9 @@ export function provider(settings: PiSettings, channel?: Channel) {
     signal: AbortSignal,
     identity: { rpcId: string; call: number; purpose: "assistant" | "compaction" },
     emit?: (delta: string) => Promise<void>,
+    tools?: Tool[],
   ) {
+    signal.throwIfAborted();
     let denied = false;
     let start = performance.now();
     let generation: string | null | undefined;
@@ -128,7 +132,7 @@ export function provider(settings: PiSettings, channel?: Channel) {
       }
     }
     try {
-      const events = stream(model, normalizeContext({ systemPrompt, messages }), {
+      const events = stream(model, normalizeContext({ systemPrompt, messages, tools }), {
         signal,
         maxRetries: 0,
         apiKey: "unused",
@@ -168,6 +172,7 @@ export function provider(settings: PiSettings, channel?: Channel) {
         },
       });
       for await (const event of events) {
+        signal.throwIfAborted();
         if (event.type === "text_delta" && event.delta) await emit?.(event.delta);
         if (event.type === "error") {
           if (denied) throw RequestError.authRequired();

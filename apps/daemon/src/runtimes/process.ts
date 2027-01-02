@@ -30,7 +30,9 @@ export function resolveRuntime(host: Host, runtimeId: string, workspace: string)
   return runtimeId === piId ? piLaunch : runtimes[runtimeId];
 }
 
+import type { Channel } from "../sessions/descriptor";
 export type Bootstrap = {
+  channel?: Channel;
   conversationId: string;
   settings: PiSettings;
   diagnostics?: { processId: string; generation: string | null };
@@ -91,6 +93,7 @@ export function launch(host: Host, definition: Launch, cwd: string, bootstrap?: 
           workspace: cwd,
           directory,
           settings: bootstrap.settings,
+          channel: bootstrap.channel,
           diagnostics: bootstrap.diagnostics,
         }),
       );

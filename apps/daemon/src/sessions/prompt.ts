@@ -82,6 +82,7 @@ export class Prompt {
     const definition =
       "builtin" in prepared.definition ? { env: undefined, args: undefined } : prepared.definition;
     this.secrets = [
+      ...(prepared.adapter?.descriptor.env.map((field) => field.value) ?? []),
       ...Object.values(definition.env ?? {}),
       ...(definition.args ?? []),
       ...Object.entries(process.env)

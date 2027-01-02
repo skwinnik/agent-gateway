@@ -23,6 +23,8 @@ export function piCheckKey() {
         entry,
         join(import.meta.dirname, "pi/session.ts"),
         join(import.meta.dirname, "pi/provider.ts"),
+        join(import.meta.dirname, "pi/tools.ts"),
+        join(import.meta.dirname, "../sessions/descriptor.ts"),
         join(import.meta.dirname, "pi/channel.ts"),
       ]
     : [entry])

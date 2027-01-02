@@ -14,6 +14,7 @@ import { useNavigation } from "./navigation";
 const TelegramDirectory = lazy(async () => ({
   default: (await import("./components/telegram-directory")).TelegramDirectory,
 }));
+const Mcp = lazy(async () => ({ default: (await import("./components/mcp")).Mcp }));
 const Telegram = lazy(async () => ({ default: (await import("./components/telegram")).Telegram }));
 const AgentDetail = lazy(async () => ({
   default: (await import("./components/agent-detail")).AgentDetail,
@@ -91,7 +92,17 @@ export function Dashboard() {
           live={live}
         />
         <main ref={main} className="@container min-h-0 flex-1 overflow-y-auto">
-          {route.page === "providers" ? (
+          {route.page === "mcp" ? (
+            <Suspense fallback={<TableSkeleton label="MCP servers" />}>
+              <Mcp
+                key={route.id}
+                id={route.id}
+                live={live}
+                agentsTab={route.agentsTab}
+                daemons={daemons}
+              />
+            </Suspense>
+          ) : route.page === "providers" ? (
             <Suspense fallback={<TableSkeleton label="providers" />}>
               <Providers live={live} />
             </Suspense>
@@ -104,7 +115,7 @@ export function Dashboard() {
               <Telegram
                 key={[route.id, route.returnAgentId].join("/")}
                 id={route.id}
-                agentsTab={route.botAgents}
+                agentsTab={route.agentsTab}
                 daemons={daemons}
                 returnAgentId={route.returnAgentId}
               />
@@ -117,6 +128,7 @@ export function Dashboard() {
                   agentId={route.id}
                   botId={route.connectionId}
                   configuration={route.configuration}
+                  integrations={route.integrations}
                   daemons={daemons}
                 />
               ) : (

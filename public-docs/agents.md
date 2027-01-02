@@ -1,6 +1,6 @@
 # Configure a gateway agent
 
-An agent pairs a daemon and runtime with a workspace. Several agents can share a runtime. Creating an agent or opening a chat sends no prompt. Each chat has its own context. Live messages may incur provider charges. The built-in runtime has no file editing tools. External programs can change files with the daemon account’s permissions.
+An agent pairs a daemon and runtime with a workspace. Several agents can share a runtime. Creating an agent or opening a chat sends no prompt. Each chat has its own context. Live messages may incur provider charges. The built-in runtime has no native file editing tools. External programs can change files with the daemon account’s permissions.
 
 ## Choose instructions
 
@@ -69,8 +69,8 @@ space in its row. The chat count opens the agent's history. **New chat**,
 
 If several agents share a name and
 environment, search by agent ID or check the ID in the agent page URL.
-**Integrations** opens first and lists the agent's connections. Choose **Connect**
-to add an integration. Select the chat count in the header
+**Gateways** opens first. Choose **Connect** there to add a Telegram bot.
+Use **Integrations** for [MCP tools](mcp.md). Select the chat count in the header
 to open Chats filtered to this agent. Opening the agent doesn't start a
 chat or change access.
 
@@ -78,7 +78,7 @@ Select **Agents** in the header to return to the list.
 
 Under **Configuration**, **Basics** shows the name, daemon, runtime and
 workspace. A saved host directory appears as its full path. **None** means the
-agent uses a temporary directory. You can bookmark either tab or a particular
+agent uses a temporary directory. You can bookmark any tab or a particular
 bot's settings.
 
 A warning triangle marks a problem with the daemon or runtime. Hover over
@@ -135,10 +135,25 @@ Open **Chats** and select **Read-only** or **Archived** to review the retained h
 See [Run and review chats](chats.md) for message permissions, original
 environment details and restoring an archived conversation.
 
+## Connect tools
+
+Open the agent's **Integrations** tab and choose **Connect**. If no server is
+available, follow **Add an MCP server** to [register a server and load its tools](mcp.md#register-and-check-a-server).
+Return to the agent and choose **Integrations > Connect**.
+
+Select a saved server and review each tool. Tools start **Disabled**. Choose
+**Ask** to review each call or **Allow** to permit calls without Gateway review.
+Choose **Save**.
+
+The counts under each server name show how many tools have each access level.
+Choose **Edit access** to change them. Select the server name to open
+**Configure**. **Disconnect** removes this agent’s access without locking chats
+or changing another agent’s choices.
+
 ## Route Telegram requests
 
 [Register the first bot](telegram.md#connect-a-bot) with its token.
-Open the agent's **Integrations** tab and choose **Connect > Telegram bot**.
+Open the agent's **Gateways** tab and choose **Connect > Telegram bot**.
 Select an existing bot or choose [Create managed bot](telegram.md#create-a-managed-bot).
 You can use a ready manager even if it already serves this agent. Check the
 bot and creator IDs before choosing **Register bot**. If the agent becomes

@@ -55,7 +55,8 @@ export function sameOwner(a: Owner, b: Owner) {
     a.environmentRevision === b.environmentRevision
   );
 }
-const binding = z.strictObject({ bindingId: uuid, sessionId: opaque });
+export const sessionBinding = z.strictObject({ bindingId: uuid, sessionId: opaque });
+const binding = sessionBinding;
 export type SessionBinding = z.infer<typeof binding>;
 export const hostPath = z
   .string()
@@ -72,7 +73,7 @@ export const startTurn = z.strictObject({
   deadline: positive,
 });
 const instructedTurn = startTurn.extend({ workspace, instructions: instructions.optional() });
-export type StartTurn = z.infer<typeof instructedTurn>;
+export type StartTurn = z.infer<typeof instructedTurn> & { catalogId?: string };
 const assistantTurn = z.union([
   instructedTurn,
   instructedTurn.extend({ runtimeId: z.literal(piId), pi: piSettings }),
@@ -231,7 +232,27 @@ export const assistantsCommand = z.union([
     params: scoped.extend({ bindingId: uuid, runtimeId: z.literal(piId), pi: piSettings }),
   }),
 ]);
-export type SessionCommand = z.infer<typeof assistantsCommand>;
+const catalog = { catalogId: uuid };
+export const mcpCommand = z.union([
+  assistantsCommand,
+  z.strictObject({
+    ...request,
+    method: z.literal("sessions.start"),
+    params: z.union([
+      instructedTurn.extend(catalog),
+      instructedTurn.extend({ ...catalog, runtimeId: z.literal(piId), pi: piSettings }),
+    ]),
+  }),
+  z.strictObject({
+    ...request,
+    method: z.literal("sessions.continue"),
+    params: z.union([
+      scoped.extend({ bindingId: uuid, ...catalog }),
+      scoped.extend({ bindingId: uuid, ...catalog, runtimeId: z.literal(piId), pi: piSettings }),
+    ]),
+  }),
+]);
+export type SessionCommand = z.infer<typeof mcpCommand>;
 export type SessionReply = z.infer<typeof steeringReply>;
 export type TurnEvent = z.infer<typeof extendedParams>;
 export function sessionFrame<T>(schema: z.ZodType<T>, raw: string): T {

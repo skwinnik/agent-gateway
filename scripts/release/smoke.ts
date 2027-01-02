@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomUUID, X509Certificate } from "node:crypto";
 import { readFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -125,6 +125,15 @@ try {
   for (const file of ["key.pem", "cert.pem"]) chmodSync(join(tls, file), 0o644);
   run("network", "create", network);
   await serve();
+  // A local container VM can lag the host that generated the test certificate.
+  // Wait for its validity window without relaxing TLS verification.
+  const certificate = new X509Certificate(readFileSync(join(tls, "cert.pem")));
+  const wait =
+    Date.parse(certificate.validFrom) - Number(run("exec", server, "date", "+%s")) * 1000;
+  if (wait > 0) {
+    assert(wait <= 60000, "Synchronize the container VM clock before running the smoke test");
+    await sleep(wait + 1000);
+  }
   const [record, command] = admin("create", "Test host", "run").split("\n");
   const { daemonId, state } = JSON.parse(record);
   assert.equal(state, "pending");
@@ -186,6 +195,8 @@ try {
     assert(timing);
     console.log(platform + " " + timing[0]);
     if (!conversation) {
+      assert(result.stderr.includes("Pi completed one MCP lookup"));
+      console.log(platform + " completed one MCP lookup");
       conversation = result.stdout.trim();
       assert.match(conversation, /^[0-9a-f-]{36}$/);
     }

@@ -17,7 +17,7 @@
     "dev": "vp dev",
     "storybook": "storybook dev --host 127.0.0.1 --port 6006 --no-version-updates --disable-telemetry",
     "prepack": "pnpm run build",
-    "build": "vp pack src/index.ts --deps.always-bundle @agent-gateway/protocol --deps.always-bundle ws --deps.always-bundle zod && vp build"
+    "build": "vp pack src/index.ts src/validate-mcp.ts --deps.always-bundle @agent-gateway/protocol --deps.always-bundle @modelcontextprotocol/client --deps.always-bundle ajv --deps.always-bundle undici --deps.always-bundle ws --deps.always-bundle zod && vp build"
   },
   "devDependencies": {
     "@agent-gateway/development": "workspace:*",
@@ -25,6 +25,7 @@
     "@agent-gateway/ui-kit": "workspace:*",
     "@assistant-ui/react": "^0.16.1",
     "@fontsource-variable/geist": "^6.0.1",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@storybook/react-vite": "^11.1.0",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
@@ -33,6 +34,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^6.4.0",
+    "ajv": "8.21.0",
     "cn": "^0.5.2",
     "happy-dom": "^21.0.4",
     "lucide-react": "^1.96.0",
@@ -46,6 +48,7 @@
     "swagger-ui-dist": "^5.36.0",
     "tailwindcss": "^4.3.5",
     "tw-animate-css": "^1.5.0",
+    "undici": "8.12.4",
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "ws": "8.23.4",

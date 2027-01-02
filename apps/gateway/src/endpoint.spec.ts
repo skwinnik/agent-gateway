@@ -4,6 +4,8 @@ import {
   steeringProtocol,
   assistantsProtocol,
   modelsProtocol,
+  mcpProtocol,
+  supportsAssistants,
   debugProtocol,
   sessionsProtocol,
   subprotocol,
@@ -19,7 +21,9 @@ import { Daemons } from "./daemons";
 import { Store } from "./store";
 
 test("registration selects the highest common protocol", () => {
+  expect(negotiate(new Set([modelsProtocol, mcpProtocol]))).toBe(mcpProtocol);
   expect(negotiate(new Set([modelsProtocol, debugProtocol]))).toBe(debugProtocol);
+  expect(negotiate(new Set([debugProtocol, mcpProtocol]))).toBe(mcpProtocol);
   expect(negotiate(new Set([assistantsProtocol, modelsProtocol]))).toBe(modelsProtocol);
   expect(negotiate(new Set([subprotocol, steeringProtocol, assistantsProtocol]))).toBe(
     assistantsProtocol,
@@ -302,75 +306,73 @@ test("execution is fenced by acknowledgement and current registration alongside 
   expect(sessions.disconnected).toHaveBeenCalledOnce();
 });
 
-test.each([sessionsProtocol, steeringProtocol, assistantsProtocol, modelsProtocol, debugProtocol])(
-  "negotiated frames on %s",
-  (protocol) => {
-    endpoint.close();
-    const sessions = { connected: vi.fn(), receive: vi.fn(), disconnected: vi.fn() };
-    endpoint = attach({} as Server, "/ws", store as unknown as Store, { sessions });
-    const params = { ...identity, instanceId: crypto.randomUUID() };
-    const ws = openPeer(protocol, auth, register);
-    ws.emit(
-      "message",
-      Buffer.from(JSON.stringify({ jsonrpc: "2.0", method: "sessions.instance", params })),
-      false,
-    );
-    const peer = sessions.connected.mock.calls[0][0];
-    const owner = {
-      ...params,
-      conversationId: crypto.randomUUID(),
-      environmentRevision: 1,
-      turnId: crypto.randomUUID(),
-    };
-    const session = { bindingId: crypto.randomUUID(), sessionId: "live" };
-    const start = {
-      jsonrpc: "2.0",
-      id: "s:1",
-      method: "sessions.start",
-      params: { owner, session, runtimeId: "local", workspace: "/app", text: "hi", deadline: 123 },
-    };
-    expect(peer.send(start)).toBe(true);
-    expect(
-      peer.send({
-        ...start,
-        params: {
-          ...start.params,
-          workspace: "scratch",
-          runtimeId: "builtin:pi",
-          pi: {
-            version: "a".repeat(64),
-            model: "test",
-            baseUrl: "https://example.test/v1",
-            auth: { mode: "none" },
-            key: null,
-            headers: [],
-          },
+test.each([
+  sessionsProtocol,
+  steeringProtocol,
+  assistantsProtocol,
+  modelsProtocol,
+  debugProtocol,
+  mcpProtocol,
+])("negotiated frames on %s", (protocol) => {
+  endpoint.close();
+  const sessions = { connected: vi.fn(), receive: vi.fn(), disconnected: vi.fn() };
+  endpoint = attach({} as Server, "/ws", store as unknown as Store, { sessions });
+  const params = { ...identity, instanceId: crypto.randomUUID() };
+  const ws = openPeer(protocol, auth, register);
+  ws.emit(
+    "message",
+    Buffer.from(JSON.stringify({ jsonrpc: "2.0", method: "sessions.instance", params })),
+    false,
+  );
+  const peer = sessions.connected.mock.calls[0][0];
+  const owner = {
+    ...params,
+    conversationId: crypto.randomUUID(),
+    environmentRevision: 1,
+    turnId: crypto.randomUUID(),
+  };
+  const session = { bindingId: crypto.randomUUID(), sessionId: "live" };
+  const start = {
+    jsonrpc: "2.0",
+    id: "s:1",
+    method: "sessions.start",
+    params: { owner, session, runtimeId: "local", workspace: "/app", text: "hi", deadline: 123 },
+  };
+  expect(peer.send(start)).toBe(true);
+  expect(
+    peer.send({
+      ...start,
+      params: {
+        ...start.params,
+        workspace: "scratch",
+        runtimeId: "builtin:pi",
+        pi: {
+          version: "a".repeat(64),
+          model: "test",
+          baseUrl: "https://example.test/v1",
+          auth: { mode: "none" },
+          key: null,
+          headers: [],
         },
-      }),
-    ).toBe(
-      protocol === assistantsProtocol || protocol === modelsProtocol || protocol === debugProtocol,
-    );
-    expect(
-      peer.send({
-        ...start,
-        params: { ...start.params, instructions: { mode: "append", text: "private" } },
-      }),
-    ).toBe(
-      protocol === assistantsProtocol || protocol === modelsProtocol || protocol === debugProtocol,
-    );
-    expect(
-      peer.send({
-        ...start,
-        method: "sessions.steer",
-        params: { owner, session, inputId: crypto.randomUUID(), text: "stop", deadline: 123 },
-      }),
-    ).toBe(protocol !== sessionsProtocol);
-    expect(peer.assistants).toBe(
-      protocol === assistantsProtocol || protocol === modelsProtocol || protocol === debugProtocol,
-    );
-    expect(peer.steering).toBe(protocol !== sessionsProtocol);
-  },
-);
+      },
+    }),
+  ).toBe(supportsAssistants(protocol));
+  expect(
+    peer.send({
+      ...start,
+      params: { ...start.params, instructions: { mode: "append", text: "private" } },
+    }),
+  ).toBe(supportsAssistants(protocol));
+  expect(
+    peer.send({
+      ...start,
+      method: "sessions.steer",
+      params: { owner, session, inputId: crypto.randomUUID(), text: "stop", deadline: 123 },
+    }),
+  ).toBe(protocol !== sessionsProtocol);
+  expect(peer.assistants).toBe(supportsAssistants(protocol));
+  expect(peer.steering).toBe(protocol !== sessionsProtocol);
+});
 
 test.each([subprotocol, runtimeProtocol, sessionsProtocol, steeringProtocol, assistantsProtocol])(
   "never resolves or sends lookup credentials on %s",
@@ -386,7 +388,7 @@ test.each([subprotocol, runtimeProtocol, sessionsProtocol, steeringProtocol, ass
   },
 );
 
-test.each([debugProtocol, modelsProtocol])(
+test.each([mcpProtocol, debugProtocol, modelsProtocol])(
   "model replies stay on the requesting registration %s",
   async (protocol) => {
     const resolve = () => ({
@@ -450,5 +452,55 @@ test("Debug only reaches the acknowledged current peer on a separate route", () 
   expect(peer.debug({ ...frame, method: "debug.subscribe" })).toBe(false);
   emit(frame);
   expect(sessions.debugFrame).toHaveBeenCalledOnce();
+  expect(sessions.receive).not.toHaveBeenCalled();
+});
+
+test("keeps live MCP exchanges independent of heartbeats, management and progress on replacement", async () => {
+  endpoint.close();
+  const sessions = {
+    connected: vi.fn(),
+    receive: vi.fn(),
+    disconnected: vi.fn(),
+    mcp: vi.fn(
+      (_peer: unknown, _request: unknown, signal: AbortSignal) =>
+        new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(Error()))),
+    ),
+  };
+  endpoint = attach({} as Server, "/ws", store as unknown as Store, { sessions });
+  const first = openPeer(mcpProtocol, auth, register);
+  const instance = { ...identity, instanceId: crypto.randomUUID() };
+  const owner = {
+    ...instance,
+    conversationId: crypto.randomUUID(),
+    environmentRevision: 1,
+    turnId: crypto.randomUUID(),
+  };
+  const rpc = (msg: object) =>
+    first.emit("message", Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...msg })), false);
+  rpc({ method: "sessions.instance", params: instance });
+  const list = () =>
+    rpc({
+      id: "m:" + crypto.randomUUID(),
+      method: "mcp.list",
+      params: { owner, catalogId: crypto.randomUUID(), offset: 0 },
+    });
+  list();
+  list();
+  expect(sessions.mcp).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(20000);
+  expect(first.ping).toHaveBeenCalledOnce();
+  first.emit("pong");
+  const pending = endpoint.listModels(daemonId, () => ({
+    baseUrl: "https://example.test",
+    auth: { mode: "none" },
+    key: null,
+    headers: [],
+  }));
+  rpc({ id: JSON.parse(first.send.mock.lastCall![0]).id, result: { models: ["A"] } });
+  await expect(pending).resolves.toMatchObject({ result: { models: ["A"] } });
+  openPeer(modelsProtocol, auth, register);
+  list();
+  expect(sessions.mcp.mock.calls.every(([, , signal]) => signal.aborted)).toBe(true);
+  expect(sessions.mcp).toHaveBeenCalledTimes(2);
   expect(sessions.receive).not.toHaveBeenCalled();
 });

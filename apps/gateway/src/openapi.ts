@@ -1,3 +1,4 @@
+import { mcpFailures } from "./mcp/contract";
 import { modelFailures, providerFailures } from "./provider-contract";
 import { assignmentConflict } from "./telegram/policy";
 import {
@@ -285,6 +286,13 @@ for (const [operationId, route] of Object.entries(resources)) {
   const key = path.match(/\{(\w+)\}/)?.[1];
   for (const [, name] of path.matchAll(/\{(\w+)\}/g))
     parameters.push({ name, in: "path", required: true, schema: z.toJSONSchema(resourceId) });
+  if (route === resources.deleteMcpServer || route === resources.disconnectMcp)
+    parameters.push({
+      name: "revision",
+      in: "query",
+      required: true,
+      schema: z.toJSONSchema(resourceId),
+    });
   if (route === resources.deleteConnection)
     parameters.push({
       name: "revision",
@@ -302,6 +310,7 @@ for (const [operationId, route] of Object.entries(resources)) {
         schema: z.toJSONSchema(schema.unwrap()),
       });
   const codes: Record<string, readonly [number, string]> = {
+    ...(path.includes("/mcp/") && mcpFailures),
     ...(route === resources.listProviderModels
       ? {
           ...modelFailures,
@@ -534,13 +543,15 @@ for (const [operationId, route] of Object.entries(resources)) {
     summary,
     parameters,
     tags: [
-      path.startsWith(resources.listProviders.path)
-        ? "Providers"
-        : path.includes("/telegram")
-          ? "Telegram"
-          : path.startsWith(resources.listAgents.path)
-            ? "Agents"
-            : "Conversations",
+      path.includes("/mcp/")
+        ? "MCP"
+        : path.startsWith(resources.listProviders.path)
+          ? "Providers"
+          : path.includes("/telegram")
+            ? "Telegram"
+            : path.startsWith(resources.listAgents.path)
+              ? "Agents"
+              : "Conversations",
     ],
     responses,
     ...("input" in route && {

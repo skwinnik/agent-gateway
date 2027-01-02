@@ -43,12 +43,16 @@ function thread(
   state: Parameters<typeof chatFixture>[0],
   source: ChatSource = "web",
   {
+    disconnected = false,
+    review,
     debug,
     queued = false,
     runtimeId = "work",
     workspace = runtimeId === "builtin:pi" ? "scratch" : "/app",
     delivery = "sent",
   }: {
+    disconnected?: boolean;
+    review?: "pending" | "resolved" | "expired" | "refused";
     debug?: DebugScenario | "menu";
     queued?: boolean;
     runtimeId?: string;
@@ -58,12 +62,52 @@ function thread(
 ) {
   const telegram = source === "telegram";
   return page({
+    backend: disconnected ? "Disconnected" : "Connected",
     route: chatLink(conversationId, telegram ? { status: "read-only" } : {}),
     data() {
       const { host, agent } = agentFixtures();
       const chat = chatFixture(state, source);
       chat.conversation.snapshot.runtimeId = runtimeId;
       chat.conversation.snapshot.workspace = workspace;
+      if (review) {
+        const turn = chat.turns[0],
+          pending = review === "pending";
+        turn.tools = [
+          {
+            toolCallId: "gateway-mcp:issue",
+            position: 1,
+            title: pending || review === "resolved" ? "MCP" : "MCP request declined or expired",
+            status: pending ? "in_progress" : review === "resolved" ? "completed" : "failed",
+            kind: "other",
+          },
+        ];
+        chat.conversation.messages.at(-1)!.text = {
+          pending: "I can open a follow-up issue for the deployment checks.",
+          refused: "The issue was not created because the request was declined.",
+          expired: "The review expired before I could open the issue.",
+          resolved: "I opened issue #384 for the deployment checks.",
+        }[review];
+        if (pending)
+          turn.permissions = [
+            {
+              origin: "mcp",
+              server: "Team Tasks",
+              remoteTool: "create_issue",
+              arguments: JSON.stringify({
+                project: "Operations",
+                title: "Verify staging rollback before deployment",
+                labels: ["release", "testing"],
+              }),
+              permissionId: fixtureId(25),
+              expiresAt: Date.now() + 900000,
+              tool: { toolCallId: "gateway-mcp:issue", title: "Team Tasks / create_issue" },
+              options: [
+                { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
+                { optionId: "reject_once", kind: "reject_once", name: "Reject once" },
+              ],
+            },
+          ];
+      }
       if (queued)
         chat.queue = [
           {
@@ -169,6 +213,21 @@ export const TelegramPendingEdit = thread("stopped", "telegram", { delivery: "pe
 export const TelegramInterruptedEdit = thread("stopped", "telegram", { delivery: "unknown" });
 export const StreamingReply = thread("running");
 export const PermissionRequested = thread("awaiting_permission");
+export const McpPending = thread("awaiting_permission", "web", {
+  runtimeId: "builtin:pi",
+  review: "pending",
+});
+export const McpDisconnected = thread("awaiting_permission", "web", {
+  review: "pending",
+  disconnected: true,
+});
+export const McpTelegram = thread("awaiting_permission", "telegram", { review: "pending" });
+export const McpRefused = thread("stopped", "web", { review: "refused" });
+export const McpExpired = thread("stopped", "web", { review: "expired" });
+export const McpResolved = thread("stopped", "web", {
+  review: "resolved",
+  runtimeId: "builtin:pi",
+});
 export const Queued = thread("running", "web", { queued: true });
 export const FailedTurn = thread("failed");
 

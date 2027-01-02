@@ -58,6 +58,8 @@ export function TableSkeleton({
     | "agents"
     | "runtimes"
     | "bots"
+    | "MCP servers"
+    | "MCP connections"
     | "users and groups"
     | "agent"
     | "bot details";

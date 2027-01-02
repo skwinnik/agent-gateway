@@ -233,8 +233,7 @@ export function Telegram({ id, returnAgentId, agentsTab = false, daemons }: Prop
               title="No Telegram bots yet"
               icon={<Send className="size-6 text-primary" />}
             >
-              Add a bot with a token from BotFather, then connect it from an agent’s Integrations
-              tab.
+              Add a bot with a token from BotFather, then connect it from an agent’s Gateways tab.
             </EmptyState>
           ) : (
             <TelegramBotTable

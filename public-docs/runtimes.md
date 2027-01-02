@@ -1,8 +1,30 @@
 # Configure runtimes on a host
 
-A new daemon lists **Built-in** as `builtin:pi` before enrollment. You can check it without installing software or configuring a provider. The built-in runtime has no file editing tools. For a live chat, configure a provider in Gateway and select a model on the agent.
+A new daemon lists **Built-in** as `builtin:pi` before enrollment. You can check it without installing software or configuring a provider. The built-in runtime has no native file editing tools. For a live chat, configure a provider in Gateway and select a model on the agent.
 
 Add an external runtime for each other ACP program you want to launch. Only external runtimes offer **Edit** and **Remove**. An external program named `pi` remains separate from `builtin:pi`.
+
+## Use connected services
+
+For [MCP tools](mcp.md), upgrade Gateway and the daemon and allow the
+[MCP registration offer](daemon-setup.md) through your proxy. External programs
+must accept a stdio MCP server during ACP session setup. The daemon supplies its
+own adapter over a private session socket. Remote credentials stay on Gateway.
+No separate MCP installation is required.
+
+For **Built-in**, choose a model that supports streamed tool calls through
+the [provider](providers.md). The model sees enabled names, descriptions,
+input schemas and results. Calls can change external data. Built-in still
+ignores local extensions and provides no native shell or file operations.
+
+A successful runtime check verifies initialization only. Try a read-only tool
+in a new chat. A program may ignore the supplied server or ask for its own
+approval. If setup fails, check runtime support before retrying.
+
+A restored session receives the current tool list. An already running program
+may need a new chat to see additional tools. Revocation applies immediately,
+even when the program remembers an older list. A fresh context starts without
+the earlier conversation.
 
 ## Manage runtimes in a worktree
 
@@ -106,7 +128,7 @@ Every runtime on every daemon offers the same two choices.
 - **None** is the default. Each new session starts in its own empty temporary directory on the daemon. Reconnecting or recovering the session reuses its path. The OS or a container replacement can clear the files. A confirmed fresh start gets a new directory.
 - **Host path** uses an existing absolute directory such as `/srv/app`. Give the daemon account read and traversal access. Grant write access only where needed. Sessions using the same path share its files, even after a fresh start. The daemon never creates or removes this directory.
 
-A workspace sets the working directory. External programs retain the daemon account's other permissions. The built-in runtime has no file tools in either mode. A missing host directory or unsafe temporary location fails with `workspace_unavailable`. Check the path and permissions on the daemon.
+A workspace sets the working directory. External programs retain the daemon account's other permissions. The built-in runtime has no native file tools in either mode. A missing host directory or unsafe temporary location fails with `workspace_unavailable`. Check the path and permissions on the daemon.
 
 ## Prepare a runtime for live chats
 

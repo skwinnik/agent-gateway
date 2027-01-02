@@ -1,5 +1,6 @@
 import { defineConfig } from "vite-plus";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 export default defineConfig({
   pack: [
@@ -10,6 +11,7 @@ export default defineConfig({
           "@agent-gateway/protocol",
           "@agentclientprotocol/sdk",
           "@inquirer/prompts",
+          /^@modelcontextprotocol\//,
           "awilix",
           "commander",
           "tar-stream",
@@ -29,6 +31,7 @@ export default defineConfig({
           "@agent-gateway/protocol",
           "@agentclientprotocol/sdk",
           /^@earendil-works\//,
+          /^@modelcontextprotocol\//,
           "zod",
         ],
       },
@@ -58,7 +61,12 @@ export default defineConfig({
                 if (!match) continue;
                 const [, root, name] = match;
                 if (name.startsWith("@earendil-works/") || licenses.has(name)) continue;
-                licenses.set(name, readFileSync(root + name + "/LICENSE", "utf8"));
+                const directory = join(root, name);
+                const license = readdirSync(directory).find(
+                  (file) => file.toLowerCase() === "license",
+                );
+                if (!license) throw new Error(`Missing license file for ${name}`);
+                licenses.set(name, readFileSync(join(directory, license), "utf8"));
               }
             }
             this.emitFile({

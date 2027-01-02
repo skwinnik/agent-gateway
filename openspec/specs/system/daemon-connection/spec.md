@@ -211,13 +211,24 @@ For registration, an assistant-capable daemon SHALL offer `agent-gateway.v1.sess
 
 - **WHEN** a daemon supports Debug
 - **THEN** it offers `agent-gateway.v1.sessions.assistants.models.debug` before `agent-gateway.v1.sessions.assistants.models` and the previous offer in its existing order
-- **AND** a supporting Gateway selects Debug and retains all model listing, assistants, steering, session and runtime operations
+- **AND** a supporting Gateway selects Debug when MCP is unavailable and retains all model listing, assistants, steering, session and runtime operations
 
 #### Scenario: Fall back across a version boundary
 
 - **WHEN** Debug is unavailable or filtered but both peers support the model listing variant
 - **THEN** the connection uses `agent-gateway.v1.sessions.assistants.models` with its existing frames and supports model lookup and ordinary turns
 - **AND** neither peer sends diagnostic messages on that registration
+
+#### Scenario: Negotiate MCP tools
+
+- **WHEN** a daemon supports Gateway MCP tools
+- **THEN** it prepends `agent-gateway.v1.sessions.assistants.models.mcp` to the full Debug offer
+- **AND** a supporting Gateway selects it and retains Debug, model listing, assistants, steering, execution and runtime management
+
+#### Scenario: Preserve model listing without MCP
+
+- **WHEN** the highest common option is the Debug or model listing variant
+- **THEN** model listing and existing turns without enabled MCP tools continue unchanged and no MCP fields or requests cross the connection
 
 ### Requirement: Bind execution traffic to its owner
 
@@ -323,7 +334,7 @@ Only assistants variants SHALL exchange extended runtime summaries, instruction 
 
 ### Requirement: List provider models on the selected daemon
 
-Only `agent-gateway.v1.sessions.assistants.models` and `agent-gateway.v1.sessions.assistants.models.debug` SHALL permit the `providers.models` management request on a current acknowledged registration. Gateway MUST send only the selected endpoint, auth settings, required key and additional headers. The daemon MUST use them in memory for one `GET` to the base URL with `/models` appended. It MUST NOT follow redirects, launch a program, check a runtime, access a workspace or start a session.
+Only current, acknowledged registrations using the model listing, Debug or MCP variant SHALL permit `providers.models`. Gateway MUST send only the selected endpoint, auth settings, required key and additional headers. The daemon MUST use them in memory for one `GET` to the base URL with `/models` appended. It MUST NOT follow redirects, launch a program, check a runtime, access a workspace or start a session.
 
 #### Scenario: Query an endpoint reachable only from the daemon
 
@@ -371,7 +382,7 @@ Gateway SHALL send only the selected Pi model, endpoint, auth settings, selected
 
 ### Requirement: Attach transient observers to a registered conversation
 
-Only the negotiated Debug variant SHALL carry observation controls and events for `system/runtime-debug-api`. Each subscription MUST be bound to the current authenticated registration, daemon generation and instance, conversation and environment revision. Each turn observation MUST also identify its execution owner and the live subscription. A stale or mismatched observer MUST receive no data.
+Only the Debug and MCP variants SHALL carry observation controls and events for `system/runtime-debug-api`. Each subscription MUST be bound to the current authenticated registration, daemon generation and instance, conversation and environment revision. Each turn observation MUST also identify its execution owner and the live subscription. A stale or mismatched observer MUST receive no data.
 
 #### Scenario: Observe setup before a session ID exists
 
@@ -400,3 +411,28 @@ Debug delivery SHALL be bounded and independent of durable progress, its sequenc
 - **WHEN** a registered peer reconnects during an active turn
 - **THEN** normal reconciliation recovers missing committed progress with its original sequence
 - **AND** no debug data appears in replay and reattaching cannot repeat the prompt or provider call
+
+### Requirement: Admit tool use only on compatible registrations
+
+Only a current acknowledged MCP registration SHALL carry MCP catalogs, requests and results. Gateway MUST require this capability before admitting or dispatching a Web or Telegram turn with enabled MCP tools, including queued and fresh-context work. Other turns MUST retain their existing compatibility rules.
+
+#### Scenario: Connect an older daemon
+
+- **WHEN** the selected peer lacks the extension and the agent has an Ask or Allow tool
+- **THEN** a new live submission fails before admission with `unsupported_daemon`, without saving a message, starting a prompt or sending credentials
+- **AND** an all-disabled assignment does not require the extension and reconnecting a capable daemon requires no new enrollment
+
+### Requirement: Exchange MCP traffic independently of replayable progress
+
+Tool messages SHALL be correlated by request ID and bound to the current authenticated registration, daemon generation, instance, conversation, environment and turn. Invocation MUST also match the active session binding under `system/mcp-tool-execution`. Peers MUST bound work and frame size and keep calls, raw arguments and results out of turn replay buffers.
+
+#### Scenario: Interleave independent operations
+
+- **WHEN** several calls complete in reverse order while one awaits review
+- **THEN** each result reaches only the original caller and heartbeat, cancellation, progress and unrelated management traffic remain responsive
+
+#### Scenario: Lose the owning connection
+
+- **WHEN** a registration is replaced or lost while a call is pending
+- **THEN** the outstanding exchange ends, stale replies are discarded and the successor cannot replay the invocation or inherit its approval
+- **AND** normal reconciliation of committed progress remains available to the original owner

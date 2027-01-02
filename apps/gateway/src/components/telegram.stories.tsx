@@ -1,3 +1,4 @@
+import { mcpResponses } from "../catalog/mcp";
 import { ManagementError } from "../client-errors";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { agentFixtures, fixtureId } from "../catalog/fixtures";
@@ -71,13 +72,19 @@ export const AddBot = page({
     await view.findByLabelText("Bot token");
   },
 });
-export const AgentIntegrations = page({
+export const AgentGateways = page({
   route: agentLink(agentFixtures().agent.agentId),
-  data: tree,
+  data: () => {
+    const scenario = tree();
+    return { ...scenario, responses: { ...scenario.responses, ...mcpResponses() } };
+  },
 });
 export const ConnectionSettings = page({
   route: agentLink(agentFixtures().agent.agentId, botId),
-  data,
+  data: () => {
+    const scenario = data();
+    return { ...scenario, responses: { ...scenario.responses, ...mcpResponses() } };
+  },
 });
 function assignmentReview(example: AssignmentExample) {
   return page({

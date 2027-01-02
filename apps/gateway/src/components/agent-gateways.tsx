@@ -39,7 +39,7 @@ type Props = {
   selected?: string;
   refresh: () => Promise<void>;
 };
-export function AgentIntegrations({ agent, connections, selected, refresh, failed }: Props) {
+export function AgentGateways({ agent, connections, selected, refresh, failed }: Props) {
   const { warnings, report } = useRotationWarnings();
   const bots = useResource(client.listBots);
   const management = useResource(client.getBotManagement);
@@ -75,7 +75,7 @@ export function AgentIntegrations({ agent, connections, selected, refresh, faile
     );
   const missing = selected && !connections.some((c) => c.botId === selected);
   return (
-    <section aria-label="Integrations" className="grid min-w-0 grid-cols-1 gap-2">
+    <section aria-label="Gateways" className="grid min-w-0 grid-cols-1 gap-2">
       <div className="flex min-h-9 flex-wrap items-center justify-end gap-2">
         {bots.data && (
           <ConnectBot
@@ -98,11 +98,8 @@ export function AgentIntegrations({ agent, connections, selected, refresh, faile
       ) : !accounts ? (
         <p role="status">Loading Telegram bots…</p>
       ) : !connections.length ? (
-        <EmptyState
-          title="No integrations connected"
-          icon={<Cable className="size-7 text-primary" />}
-        >
-          Connect an integration to give people access to this agent.
+        <EmptyState title="No gateways connected" icon={<Cable className="size-7 text-primary" />}>
+          Connect a gateway to give people access to this agent.
         </EmptyState>
       ) : (
         connections.map((c) => {

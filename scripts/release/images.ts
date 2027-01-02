@@ -45,6 +45,7 @@ try {
         maxBuffer: 16 * 1024 * 1024,
       });
     const files = ["package.json", "dist/index.mjs"];
+    if (app === "gateway") files.push("dist/validate-mcp.mjs");
     if (app === "daemon")
       files.push(
         ...["index.mjs", "LICENSE", "LICENSE.pi", "NOTICE", "THIRD-PARTY", "package.json"].map(

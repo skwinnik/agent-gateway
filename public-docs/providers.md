@@ -15,7 +15,16 @@ Choose the authentication scheme your endpoint expects.
 | Custom header  | The literal prefix, if any, followed by the selected key in the header you name |
 | No key         | No generated key header                                                         |
 
-Use **Add header** for a reverse proxy. For example, use a custom `X-Model-Key` with prefix `Token ` for the model and a separate `Authorization` value for the proxy. Include any required space at the end of the prefix. Header names must be distinct even when capitalization differs. Routing and message framing headers such as `Host` and `Content-Length` are reserved. Select **Save**. Check the authentication scheme and the additional header names separately on the provider card.
+When adding or editing a provider, choose **Add header** below the authentication
+fields. Each new row appears above the button. For a reverse proxy, for example,
+use a custom `X-Model-Key` with prefix `Token ` for the model and a separate
+`Authorization` value for the proxy. Include any required space at the end of
+the prefix.
+
+Header names must be distinct even when capitalization differs. Routing and
+message framing headers such as `Host` and `Content-Length` are reserved.
+Select **Save**. Check the authentication scheme and the additional header
+names separately on the provider card.
 
 ## Choose a model
 

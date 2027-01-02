@@ -71,7 +71,7 @@ You can also choose **Add user** or **Add group** from their dropdowns, even whe
 
 1. Create a Telegram bot with BotFather. Keep the token private. Anyone with management access can change where your bot sends requests.
 2. Open **Gateways > Telegram**, choose **Add bot > Add by token**, paste the token and choose **Verify and add**. Verify the username and numeric ID. You can add the bot before creating any agents.
-3. Open **Agents**, select the agent by name and check its daemon and runtime under **Configuration**. Under **Integrations**, choose **Connect > Telegram bot**. Select the bot by username, then choose **Connect**. If no bot is available, follow **Add bot**. After registration, choose **Connect > Telegram bot** again. Registration alone grants no access.
+3. Open **Agents**, select the agent by name and check its daemon and runtime under **Configuration**. Under **Gateways**, choose **Connect > Telegram bot**. Select the bot by username, then choose **Connect**. If no bot is available, follow **Add bot**. After registration, choose **Connect > Telegram bot** again. Registration alone grants no access.
 4. Open **Settings** on the bot card. Select saved users under **Private users** or select a group under **Choose group**. For one topic, use **Selected topics** and **Choose topic**. You can [add missing entries](#add-a-missing-entry-while-editing-a-rule) in place. A user saved through a different bot is available immediately.
 5. Set the audience and choose **Save settings**. Changes to an already enabled connection apply immediately. Choose **Check readiness** on this connection. Review group delivery, reviewer verification, reactions and steering. Check the revision and time. Resolve blocked checks and inspect warnings and unknowns for the affected location. A new group starts with no selected topics or users.
 6. Turn on the switch beside the bot name. Review the agent, audience and reserved topic exceptions, then choose **Confirm**. The first enabled connection starts polling automatically.
@@ -80,7 +80,7 @@ The switch shows the saved value during review. **Cancel** leaves it unchanged. 
 
 Follow the bot's username to **Gateways > Telegram** to see its polling status. On the **Configure** tab, choose **Check readiness** to check identity, polling and private topics.
 
-On **Agents**, hover over **Error** or **Not ready**, focus the status with Tab or tap it to see the cause and next step. Select the agent's name or the rest of the row to open that bot's settings under **Integrations**. If the list is empty, choose an agent to connect.
+On **Agents**, hover over **Error** or **Not ready**, focus the status with Tab or tap it to see the cause and next step. Select the agent's name or the rest of the row to open that bot's settings under **Gateways**. If the list is empty, choose an agent to connect.
 
 The status beside an agent name describes its [runtime binding and daemon](agents.md#add-an-agent). For example, a **Ready** agent can have its connection switched off while the bot polls for another agent. Follow **Deleted agent** to review and release a retained connection.
 
@@ -106,14 +106,14 @@ Use a manager to register another bot without copying its token. **The manager c
 Without a ready manager, **Create managed bot** is disabled in **Add bot**. You can still use **Add by token** if management is unavailable.
 
 1. Under **Gateways > Telegram**, open a registered bot. On **Configure**, turn on **Bot Management Mode**, review the token permissions and choose **Confirm**. The switch shows the saved setting. Wait for management to show **Ready** before creating a bot.
-2. Choose **Add bot > Create managed bot** on the Telegram list or **Create managed bot** under **Integrations > Connect > Telegram bot** on an available agent. Choose a manager, enter the bot name and username and choose **Get creation link**.
+2. Choose **Add bot > Create managed bot** on the Telegram list or **Create managed bot** under **Gateways > Connect > Telegram bot** on an available agent. Choose a manager, enter the bot name and username and choose **Get creation link**.
 3. Have the intended creator open the form in Telegram and confirm creation. Keep the requested username. Capitalization can differ. If they use another username, choose **Cancel request** and use **Add bot > Add by token** with the resulting bot's token. Cancellation and expiry cannot undo creation in Telegram.
 4. Within five minutes, check the observed bot name, username and numeric ID and the creator's name and numeric ID. If either identity is wrong, cancel. A matching username alone cannot identify who opened the link. Choose **Register bot** only after checking both IDs.
 5. On the Telegram page, verify the saved account and its **Managed by** link. If you started from an agent, verify the bot selected on return and choose **Connect**. Follow the [connection steps](#connect-a-bot) to grant access and enable the connection.
 
 Management can be on while its health shows **Connecting** or **Error**. Check the diagnostic, token, network and competing pollers, then choose **Retry management** and confirm. A ready manager can listen for creation events while ordinary polling is **Idle**.
 
-To resume on **Gateways > Telegram**, expand the manager and select the requested username in its **Request** row. **Waiting for Telegram** means the gateway is still waiting for a match. **Review registration** means you can check both identities. If the row shows **Unavailable**, choose **Retry**. From an agent's **Integrations** tab, use **Connect > Telegram bot** and choose **Review request** for the manager.
+To resume on **Gateways > Telegram**, expand the manager and select the requested username in its **Request** row. **Waiting for Telegram** means the gateway is still waiting for a match. **Review registration** means you can check both identities. If the row shows **Unavailable**, choose **Retry**. From an agent's **Gateways** tab, use **Connect > Telegram bot** and choose **Review request** for the manager.
 
 After registration, the saved bot replaces the request in the table. If you lose the response, check for that bot before starting over. Cancelled, expired and invalidated requests disappear. Editing the manager invalidates open requests. Start a new request after expiry or invalidation.
 
@@ -123,8 +123,8 @@ Creating a bot grants its creator and the manager's audience no agent permission
 
 Open the bot's **Configure** tab under **Gateways > Telegram**. The **Managed by** link identifies its direct manager. A bot can have a manager and manage other bots itself.
 
-- **Without a manager**, choose **Bot token > Change**. In **Change token**, enter a token from BotFather for the same bot and choose **Verify and change**. To switch accounts, add another bot. From an agent's **Integrations** tab, follow the bot's username to reach **Configure**.
-- **With a manager**, use **Rotate token** on **Configure** or on the agent's **Integrations** card. **Other clients using the current token lose access immediately.** Check the username and choose **Confirm** to revoke the token or **Cancel** to leave it alone. The gateway verifies and stores the replacement without showing it.
+- **Without a manager**, choose **Bot token > Change**. In **Change token**, enter a token from BotFather for the same bot and choose **Verify and change**. To switch accounts, add another bot. From an agent's **Gateways** tab, follow the bot's username to reach **Configure**.
+- **With a manager**, use **Rotate token** on **Configure** or on the agent's **Gateways** card. **Other clients using the current token lose access immediately.** Check the username and choose **Confirm** to revoke the token or **Cancel** to leave it alone. The gateway verifies and stores the replacement without showing it.
 
 If the gateway cannot verify the relationship, choose **Retry**. If **Rotate token** is disabled, open the direct manager and check **Bot Management Mode**. Turn on the switch if it is off, wait if it is connecting or correct the reported problem and retry management. An unavailable manager does not stop a child with a working token.
 
@@ -257,7 +257,14 @@ Chat -5
 Topic general
 ```
 
-Read the full operation, paths, command and option scopes. Select one offered option. An always choice may affect later requests. Typing a reply cannot grant permission. If recovery fails because the session is lost, check the request number and pending text in the private review. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Choose **Start fresh** to confirm. This starts with an empty directory for **None** and reuses the configured directory for **Host path**. A successful recovery keeps the existing session. To use the agent’s current instructions, use `/new` when idle and send a new request. Declining, stopping or allowing the choice to expire cannot start a replacement.
+For an [MCP tool](mcp.md), the group sees a review link and status.
+The private review includes the server, tool and arguments. Check all three
+before choosing **Allow once** or **Reject once**. Use **Chats** if the full
+request does not fit in Telegram. Management users can review it there too.
+The agent may include results in its public reply. If the outcome is unknown,
+check the service before sending another request.
+
+Runtime approvals are separate. Read the full operation, paths, command and option scopes. Select one offered option. An always choice may affect later requests. Typing a reply cannot grant permission. If recovery fails because the session is lost, check the request number and pending text in the private review. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Choose **Start fresh** to confirm. This starts with an empty directory for **None** and reuses the configured directory for **Host path**. A successful recovery keeps the existing session. To use the agent’s current instructions, use `/new` when idle and send a new request. Declining, stopping or allowing the choice to expire cannot start a replacement.
 
 The first valid response wins. A resolution notice appears in the original conversation. If a button expires, membership cannot be verified or delivery fails, check [Chats](chats.md). **Nobody** disables Telegram decisions, including old buttons, while retaining operator review.
 

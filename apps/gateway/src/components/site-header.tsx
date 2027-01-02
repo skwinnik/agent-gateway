@@ -22,9 +22,11 @@ function Breadcrumbs({ route, host, total, home }: Trail) {
           ? "Agent details"
           : id && page === "chats"
             ? "Conversation"
-            : id && page === "telegram"
-              ? "Bot details"
-              : undefined;
+            : id && page === "mcp"
+              ? "Server details"
+              : id && page === "telegram"
+                ? "Bot details"
+                : undefined;
   return (
     <nav className="flex min-w-0 items-center gap-2" aria-label="Breadcrumb">
       <div className="hidden shrink-0 items-center gap-2 text-muted-foreground sm:flex">

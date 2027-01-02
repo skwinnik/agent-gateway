@@ -50,7 +50,7 @@ export function useManagedRegistration(props: Props) {
   };
 }
 
-// Agent Integrations keeps its request actions alongside the manager picker.
+// Agent Gateways keeps its request actions alongside the manager picker.
 export function ManagedRegistration(props: Props) {
   const { name, canCreate, start, resume, dialog } = useManagedRegistration(props);
   return (

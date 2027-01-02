@@ -3,6 +3,7 @@ import type { Incoming } from "./telegram/normalize";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  piId,
   sessionLimits,
   RuntimeError,
   owner,
@@ -17,7 +18,7 @@ import {
   type ExecutionError,
 } from "@agent-gateway/protocol";
 import { HistoryError, type History } from "./history";
-import type { QueuedMessage, Turn } from "./resources";
+import type { QueuedMessage, Turn, McpPermission } from "./resources";
 
 type Row = Owner &
   Pick<
@@ -464,6 +465,42 @@ export class Turns {
       ? "awaiting_permission"
       : "running";
   }
+  ask(turnId: string, p: McpPermission) {
+    this.history.transaction(() => {
+      const row = this.row(turnId);
+      if (
+        !row ||
+        !["running", "awaiting_permission"].includes(row.state) ||
+        row.recoverBy ||
+        row.finishedAt ||
+        p.expiresAt <= this.now()
+      )
+        throw new HistoryError("turn_conflict");
+      this.db
+        .prepare(
+          "INSERT INTO turnPermissions(permissionId,turnId,data,expiresAt,origin) VALUES(?,?,?,?,'mcp')",
+        )
+        .run(p.permissionId, turnId, JSON.stringify(p), p.expiresAt);
+      this.permissionPhase(row);
+      this.update(row);
+    });
+  }
+  revokeMcp(turnId: string, permissionId: string) {
+    this.history.transaction(() => {
+      const row = this.row(turnId);
+      if (
+        !row ||
+        !this.db
+          .prepare(
+            "UPDATE turnPermissions SET resolution='cancelled' WHERE origin='mcp' AND permissionId=? AND turnId=? AND resolution IS NULL",
+          )
+          .run(permissionId, turnId).changes
+      )
+        return;
+      if (!row.finishedAt) this.permissionPhase(row);
+      this.update(row);
+    });
+  }
   apply({ owner: scope, sequence, event }: TurnEvent) {
     return this.history.transaction(() => {
       const row = this.row(scope.turnId);
@@ -499,6 +536,20 @@ export class Turns {
           break;
         }
         case "tool": {
+          const prefix = "gateway-mcp:";
+          if (event.tool.toolCallId.startsWith(prefix)) {
+            // Pi sends progress before and after the private RPC. Once Gateway
+            // owns that call, a delayed update must not overwrite its outcome.
+            if (
+              !this.db
+                .prepare("SELECT 1 FROM conversations WHERE conversationId=? AND runtimeId=?")
+                .get(row.conversationId, piId) ||
+              this.db
+                .prepare("SELECT 1 FROM mcpCalls WHERE turnId=? AND requestId=?")
+                .get(row.turnId, event.tool.toolCallId.slice(prefix.length))
+            )
+              break;
+          }
           const prior = this.db
             .prepare("SELECT data FROM turnTools WHERE turnId=? AND toolCallId=?")
             .get(row.turnId, event.tool.toolCallId);
@@ -517,7 +568,9 @@ export class Turns {
           const p = event.permission;
           if (row.state !== "cancelling" && p.expiresAt > this.now()) {
             this.db
-              .prepare("INSERT INTO turnPermissions VALUES(?,?,?,?,NULL)")
+              .prepare(
+                "INSERT OR IGNORE INTO turnPermissions(permissionId,turnId,data,expiresAt) VALUES(?,?,?,?)",
+              )
               .run(p.permissionId, row.turnId, JSON.stringify(p), p.expiresAt);
             this.permissionPhase(row);
           }
@@ -526,7 +579,7 @@ export class Turns {
         case "resolved":
           this.db
             .prepare(
-              "UPDATE turnPermissions SET resolution=coalesce(resolution,'closed') WHERE turnId=? AND permissionId=?",
+              "UPDATE turnPermissions SET resolution=coalesce(resolution,'closed') WHERE turnId=? AND permissionId=? AND origin='runtime'",
             )
             .run(row.turnId, event.permissionId);
           this.permissionPhase(row);
@@ -600,7 +653,7 @@ export class Turns {
         .run(permissionId);
       this.permissionPhase(row);
       this.update(row);
-      return row;
+      return { row, mcp: choice.origin === "mcp" };
     });
   }
   private cancelRow(row: Row) {

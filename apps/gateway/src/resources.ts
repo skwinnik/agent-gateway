@@ -1,3 +1,4 @@
+import { mcpFailures, mcpResources } from "./mcp/contract";
 import {
   modelSelection,
   modelFailures,
@@ -49,6 +50,7 @@ export const telegramFailures = {
   telegram_discovery_invalid: [409, "Detection expired or changed. Start detection again."],
 } as const;
 export const historyFailures = {
+  ...mcpFailures,
   ...providerFailures,
   ...modelFailures,
   ...telegramFailures,
@@ -144,6 +146,25 @@ export const conversation = summary.extend({
 });
 export const turnInput = z.strictObject({ requestId: resourceId, text: promptText });
 export type QueuedMessage = z.infer<typeof turnInput>;
+export const mcpPermission = permission.extend({
+  origin: z.literal("mcp"),
+  server: name,
+  remoteTool: z.string().min(1),
+  arguments: z.string().max(2048),
+  options: z.tuple([
+    z.strictObject({
+      optionId: z.literal("allow_once"),
+      kind: z.literal("allow_once"),
+      name: z.literal("Allow once"),
+    }),
+    z.strictObject({
+      optionId: z.literal("reject_once"),
+      kind: z.literal("reject_once"),
+      name: z.literal("Reject once"),
+    }),
+  ]),
+});
+export type McpPermission = z.infer<typeof mcpPermission>;
 export const turn = z.strictObject({
   conversationId: resourceId,
   turnId: resourceId,
@@ -165,7 +186,7 @@ export const turn = z.strictObject({
   finishedAt: z.iso.datetime().nullable(),
   messageIds: z.array(resourceId),
   tools: z.array(tool.extend({ position: z.int().nonnegative() })),
-  permissions: z.array(permission),
+  permissions: z.array(z.union([permission, mcpPermission])),
   freshContext: z.boolean(),
   promptAuthorized: z.boolean(),
   reconnecting: z.boolean(),
@@ -389,6 +410,7 @@ const tokenAction = z.strictObject({
 export const freshContextQuestion =
   "Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.";
 export const resources = {
+  ...mcpResources,
   ...providerResources,
   rotateManagedToken: {
     path: byBot + "/rotate-token",

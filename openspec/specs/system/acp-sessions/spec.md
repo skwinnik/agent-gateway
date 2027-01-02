@@ -41,7 +41,7 @@ The daemon SHALL resolve the bound runtime on the host using `system/runtime-dis
 
 ### Requirement: Isolate session context by conversation
 
-Each conversation SHALL have at most one current session. For an initial live prompt the daemon MUST call `session/new` with the bound absolute `cwd` and `mcpServers: []`. It MUST use the returned opaque session ID for subsequent turns in that context. Session identity MUST be scoped to the owning conversation, daemon, runtime definition and environment revision.
+Each conversation SHALL have at most one current session. For an initial live prompt the daemon MUST call `session/new` with the bound absolute `cwd` and the session-specific `mcpServers` list defined below. It MUST use the returned opaque session ID for subsequent turns in that context. Session identity MUST be scoped to the owning conversation, daemon, runtime definition and environment revision.
 
 #### Scenario: Two chats share a runtime
 
@@ -57,7 +57,7 @@ Each conversation SHALL have at most one current session. For an initial live pr
 
 ### Requirement: Restore the agent's own session
 
-After process loss the daemon SHALL negotiate capabilities again. With a matching binding and saved session ID it MUST prefer `session/resume` when `agentCapabilities.sessionCapabilities.resume` is present and non-null, otherwise use `session/load` only if `agentCapabilities.loadSession` is true. Both requests MUST carry the saved ID, original `cwd` and empty MCP server list. Only a successful setup permits prompting.
+After process loss the daemon SHALL negotiate capabilities again. With a matching binding and saved session ID it MUST prefer `session/resume` when `agentCapabilities.sessionCapabilities.resume` is present and non-null, otherwise use `session/load` only if `agentCapabilities.loadSession` is true. Both requests MUST carry the saved ID, original `cwd` and a newly scoped MCP list for current access. Only a successful setup permits prompting.
 
 #### Scenario: Resume without replay
 
@@ -79,6 +79,12 @@ After process loss the daemon SHALL negotiate capabilities again. With a matchin
 
 - **WHEN** recovery times out, the connection drops or a missing resource cannot be identified as the saved session
 - **THEN** the saved binding remains eligible for a later recovery attempt and no fresh session is started
+
+#### Scenario: Recover after access changes
+
+- **WHEN** a process resumes or loads an existing chat after its agent's tool choices changed
+- **THEN** the program receives the current session catalog, the original workspace and existing instruction delivery
+- **AND** recovery cannot replay any previous invocation, reopen a prior approval or use the retired connection
 
 ### Requirement: Start fresh only for a confirmed pending turn
 
@@ -295,3 +301,24 @@ While subscribed, the daemon SHALL expose ordered, sanitized requests, notificat
 - **WHEN** the runtime emits an unrelated session update, invalid frame or unsafe error and then disconnects
 - **THEN** the inspected turn receives no content from a different session and no raw failure output
 - **AND** the actual failure or unknown outcome remains distinct from confirmed cancellation
+
+### Requirement: Supply only the daemon's session MCP server
+
+For both Built-in and external ACP programs the daemon SHALL send `mcpServers: []` on setup without enabled tools. Otherwise it MUST supply one daemon-controlled local MCP server scoped to the session catalog in `system/mcp-tool-execution`. No external endpoint settings, credentials or operator-supplied launch commands may cross ACP setup. Tool configuration changes MUST NOT force a fresh conversation or invalidate a saved session binding.
+
+#### Scenario: Start or explicitly replace a context
+
+- **WHEN** a program opens a new or confirmed fresh session with enabled tools
+- **THEN** it receives only the current local server, can list tools during setup and cannot execute them until the corresponding prompt is authorized
+- **AND** external programs supporting only stdio MCP can use that server
+
+#### Scenario: Keep warm sessions isolated
+
+- **WHEN** the same process serves another authorized turn in the same conversation
+- **THEN** the local server associates calls with that active turn only and enforces current access even if the program retained an older catalog
+- **AND** cancellation ends that turn's invocation rights and closing or evicting the process releases its local connection
+
+#### Scenario: Fail to establish the required server
+
+- **WHEN** the daemon cannot prepare the server or the program rejects MCP during setup
+- **THEN** the daemon reports a safe setup error before prompting, preserves any recoverable binding and never silently retries with tools removed

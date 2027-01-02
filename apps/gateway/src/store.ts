@@ -9,6 +9,7 @@ import { Bots } from "./telegram/bots";
 import { migrateTelegram } from "./telegram/migration";
 import { telegramSchema } from "./telegram/schema";
 import { Providers, migrateProviders } from "./providers";
+import { McpStore, migrateMcp } from "./mcp/store";
 import { Turns } from "./turns";
 import { History } from "./history";
 
@@ -34,6 +35,7 @@ export class Store {
   readonly history: History;
   readonly turns: Turns;
   readonly providers: Providers;
+  readonly mcp: McpStore;
   onInvalidate?: (id: string, reason: "credentials" | "deleted") => void;
 
   constructor(
@@ -47,6 +49,13 @@ export class Store {
       path === ":memory:" ? null : join(dirname(path), "providers.key"),
     );
     this.providers = this.history.providers;
+    this.mcp = new McpStore(
+      this.db,
+      this.history,
+      now,
+      path === ":memory:" ? null : join(dirname(path), "mcp.key"),
+    );
+    this.history.onDeleteAgent = (id) => this.mcp.retire(id);
     this.bots = new Bots(this.db, this.history, now, join(dirname(path), "telegram.key"));
     this.turns = new Turns(this.db, this.history, now);
     this.routes = new Routes(this.bots, this.turns);
@@ -136,6 +145,7 @@ export class Store {
       ${telegramSchema}
     `);
       migrateProviders(this.db);
+      migrateMcp(this.db);
       migrateTelegram(this.db);
       this.bots.reconcileRotations();
       this.bots.requests.expire();

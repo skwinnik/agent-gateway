@@ -386,7 +386,7 @@ The daemon checks read and traversal access to Host paths at launch. For Scratch
 
 Web and Telegram creation copy the current instructions, including absence, in the same transaction as the conversation. Older chats retain an absent snapshot. Both assistants variants can carry a snapshot or Pi settings. Gateway checks compatibility and the encoded 256 KiB frame before committing admission. It resolves the selected credentials at dispatch and again on confirmed continuation. Steering and reconciliation use only the existing session and owner.
 
-The daemon launches the bundled entry with Node and sends its initial settings through inherited descriptor 3. ACP uses stdin and stdout. Pi sends streaming Chat Completions requests directly to the configured endpoint with tools and host discovery disabled. An idle process with an outdated settings version retires before native recovery. The binding fingerprint covers the logical runtime and storage generation, so key rotation and compatible builds preserve history.
+The daemon launches the bundled entry with Node and sends its initial settings through inherited descriptor 3. ACP uses stdin and stdout. Pi sends streaming Chat Completions requests directly to the configured endpoint with only session tools and no host discovery. An idle process with an outdated settings version retires before native recovery. The binding fingerprint covers the logical runtime and storage generation, so key rotation and compatible builds preserve history.
 
 Live ACP support determines how the daemon sends instructions. Native sessions receive a single system block on new, resume and load. A session without support receives a separate first text block on its first prompt. The daemon records the delivery method alongside binding evidence. Recovery respects the original method, suppresses replay and fails before prompting if native instructions can no longer be applied. A confirmed fresh session repeats the original setup with the pending input. A new conversation takes a new snapshot.
 
@@ -397,7 +397,7 @@ turn. One unfinished turn and one current session are allowed per conversation.
 
 | Event                   | Conversation and session behavior                                                                                                                                                                      |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| First live send         | Commit the user message and turn before dispatch. Create a session in the original workspace with no MCP servers.                                                                                      |
+| First live send         | Commit the user message and turn before dispatch. Create a session in the original workspace with its scoped MCP server list.                                                                          |
 | Next send               | Recheck the local runtime and reuse the conversation's process. After eviction, prefer native resume, then load if resume is unavailable. Ignore replay during setup.                                  |
 | Definitive context loss | Wait up to five minutes for a decision. A confirmed replacement retires the old session and records a boundary before the pending message in one commit. The chat’s original instructions still apply. |
 | Temporary setup failure | Preserve the saved binding. Record the failure without sending the prompt.                                                                                                                             |
@@ -413,39 +413,32 @@ per setup or turn, including ignored notifications, and stderr at 1 MiB.
 Stop allows five seconds
 for a final response before the daemon reaps the process group.
 
-## Planned tools provided by the gateway
+## Tools provided by the gateway
 
-The gateway connects to external servers using the
-[Model Context Protocol (MCP)](https://modelcontextprotocol.io/specification/latest/server/tools).
-It stores the credentials for each connection.
-A **ToolGrant** gives an agent access to all tools on one connection or an explicit
-subset. An agent can have grants for several servers.
+Gateway connects to saved Streamable HTTP endpoints and seals their credentials
+with a separate `mcp.key`. A server can have several agent assignments. Only
+explicit Ask and Allow choices grant access. Refresh compares definitions and
+retires grants on removed or changed tools. Test connection leaves the catalog
+untouched.
 
-The daemon exposes one local MCP server with a separate tool catalog for each
-agent session. Connection aliases distinguish tools with the same name. For
-example, an agent with full access to GitHub and read access to Jira could use
-`github__get_issue`, `jira__get_issue`, and `github__create_issue`. Its catalog
-would omit `jira__create_issue`.
+1. Gateway checks registration capabilities before admitting a turn. A start
+   or confirmed continuation carries an opaque catalog ID for enabled tools.
+2. The daemon fetches bounded pages over the authenticated WebSocket. The
+   catalog maps model-safe aliases to opaque handles. The Gateway keeps the
+   exact remote name and destination. Each new, resumed or loaded session
+   gets one bundled stdio adapter or an empty list when no tools are enabled.
+3. A private Unix socket and per-session capability isolate the adapter.
+   Listing works during setup. Calls require an authorized prompt on the
+   matching execution and session. A warm process can retain its original list.
+4. Gateway checks the original route, current assignment and input schema.
+   Ask requires one decision per invocation. Native runtime approvals remain
+   independent. Gateway rechecks authorization before sending the request
+   with the current credentials.
+5. The response returns only to the requesting execution. Calls and results
+   stay outside progress replay. Losing a reply after dispatch leaves the
+   outcome uncertain. Recovery never repeats a call.
 
-1. The gateway sends the daemon the allowed tool names, descriptions, and
-   schemas for the session. External server credentials stay on the gateway.
-2. The daemon aggregates the tools and supplies its local server through
-   [ACP's `mcpServers` configuration](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
-   when creating or restoring the session. Each ACP connection can list and
-   call only the tools assigned to that session.
-3. When the ACP program calls a tool, the daemon forwards the call over the existing
-   WSS connection. The gateway verifies the session's binding to the calling
-   daemon and checks the agent's current grant on every call.
-4. The gateway resolves the original server and tool, invokes it with the
-   stored credentials, and returns the result through the daemon to the ACP program.
-
-Revoking a grant blocks subsequent calls even if an ACP program still has an old
-catalog. These grants govern tools supplied by the gateway. The host controls
-the ACP program's native tools and operating system permissions.
-
-The local server can use a stdio adapter or a loopback HTTP endpoint when
-the ACP program advertises HTTP support. In either case, the daemon binds the local
-connection to the specific agent session.
+External programs retain their own tools and operating system permissions.
 
 ## Protocol and recovery
 
@@ -509,6 +502,7 @@ protocols in order. The gateway chooses the first one both peers support.
 
 | Protocol                                            | Available after registration                                                                          |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `agent-gateway.v1.sessions.assistants.models.mcp`   | Live conversation Debug, model listing and scoped MCP exchanges                                       |
 | `agent-gateway.v1.sessions.assistants.models.debug` | Model listing and live conversation Debug                                                             |
 | `agent-gateway.v1.sessions.assistants.models`       | All assistants features and model listing on the selected daemon                                      |
 | `agent-gateway.v1.sessions.assistants`              | Steering, built-in Pi, instruction support in checks, chat instructions and Pi-only provider settings |
@@ -519,14 +513,15 @@ protocols in order. The gateway chooses the first one both peers support.
 
 The daemon installs its dispatcher synchronously on the registration reply.
 An older gateway, an older daemon or a proxy filtering the first offer limits
-both peers to their shared features. All five session variants can run
-external turns without Gateway instructions. The three assistants variants
-carry instruction snapshots and provider settings. Filtering Debug retains model listing. Filtering both model listing
+both peers to their shared features. All six session variants can run
+external turns without Gateway instructions. The four assistants variants
+carry instruction snapshots and provider settings. Filtering MCP retains Debug.
+Filtering both Debug-capable protocols retains model listing. Filtering all model listing
 offers leaves Pi turns available with saved or manually entered IDs. Earlier variants keep
 their strict frames and report only editable runtimes. Their lists cannot
 establish that a built-in binding has disappeared.
 
-On the original sessions variant, Telegram corrections queue. All four steering
+On the original sessions variant, Telegram corrections queue. All five steering
 variants also need live ACP v1 support to inject a correction. The daemon checks the adapter name and version against the [Codex steering contract](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/steering.md) in `@agentclientprotocol/codex-acp` 2.18.0 and the [Claude example](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/examples/steering.ts) in `@agentclientprotocol/claude-agent-acp` 0.120.1. Explicit advertisement of the same idle behavior also qualifies.
 
 Each steering input reserves a FIFO position and targets one owner, turn and session. The daemon serializes corrections with terminal accounting. An injected result splits assistant output at the new attributed user message. A definite refusal or unused input restores the queue position. Ambiguity pauses dispatch. Recovery replays sequenced events without resending corrections.
@@ -544,7 +539,7 @@ alone never authorizes a prompt. Permission claims are single-use, even when
 the reply is lost. No decision or runtime management RPC is replayed.
 
 A management viewer opens `GET /api/v1/conversations/{conversationId}/debug`.
-On the Debug variant, Gateway shares a leased `debug.subscribe` for the
+On the Debug and MCP variants, Gateway shares a leased `debug.subscribe` for the
 original binding and waits for `debug.ready`. Each viewer starts at its own
 boundary. Gateway samples agent and chat instructions separately from dispatch.
 The daemon observes ACP before transcript batching. Bundled Pi uses a private

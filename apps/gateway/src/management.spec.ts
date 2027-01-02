@@ -1,3 +1,4 @@
+import { fixture as mcpFixture, readTool } from "./mcp/fixture";
 import { Coordinator } from "./coordinator";
 import { resources, snapshot, turnChange } from "./resources";
 import { client } from "./client";
@@ -2609,6 +2610,112 @@ test("rejects foreign origins, invalid references, overrides and unavailable reg
     expect(responses[response.status].description).toContain(code);
     expect(await response.clone().text()).not.toContain("sentinel");
     await failure(response, code === "timeout" ? 504 : 502, code);
+  }
+});
+
+test("manages MCP servers, discovery and independent grants with the published HTTP contract", async () => {
+  const f = await mcpFixture();
+  try {
+    const network = connectClient();
+    await verifyPublished([
+      "listMcpServers",
+      "getMcpServer",
+      "createMcpServer",
+      "editMcpServer",
+      "deleteMcpServer",
+      "checkMcpServer",
+      "refreshMcpTools",
+      "getMcpTools",
+      "listMcpConnections",
+      "connectMcp",
+      "getMcpConnection",
+      "editMcpConnection",
+      "disconnectMcp",
+    ]);
+    const { agentId } = store.history.createAgent(binding());
+    const path = resources.listMcpServers.path;
+    await failure(
+      await fetch(path, { headers: { origin: "https://other.example" } }),
+      403,
+      "forbidden",
+    );
+    expect(
+      await new Promise((resolve, reject) =>
+        request(base + path, { headers: { host: "other.example" } }, (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        })
+          .on("error", reject)
+          .end(),
+      ),
+    ).toBe(403);
+    await failure(
+      await write("integrations/mcp/servers", { ...f.settings, auth: "oauth" }),
+      400,
+      "invalid_request",
+    );
+    const saved = await client.createMcpServer(f.settings),
+      id = saved.serverId;
+    expect(await client.getMcpServer(id)).toEqual(saved);
+    expect(await client.listMcpServers()).toEqual({ servers: [saved] });
+    const renamed = await client.editMcpServer(id, { revision: saved.revision, name: "Tasks 2" });
+    await expect(client.deleteMcpServer(id, saved.revision)).rejects.toMatchObject({
+      code: "mcp_conflict",
+    });
+    const checked = await client.checkMcpServer(id, renamed.revision);
+    expect((await client.getMcpTools(id)).freshness).toBe("unloaded");
+    const published = await client.refreshMcpTools(id, checked.revision);
+    expect(await client.getMcpTools(id)).toMatchObject({ tools: [readTool], freshness: "current" });
+    const create = {
+      serverId: id,
+      serverRevision: published.revision,
+      catalogRevision: published.catalogRevision,
+      access: [],
+    };
+    const link = await client.connectMcp(agentId, create);
+    await expect(client.connectMcp(agentId, create)).rejects.toMatchObject({
+      code: "mcp_conflict",
+    });
+    expect(await client.getMcpConnection(agentId, id)).toEqual(link);
+    const { serverRevision, catalogRevision, revision } = link;
+    const updated = await client.editMcpConnection(agentId, id, {
+      revision,
+      serverRevision,
+      catalogRevision,
+      access: [{ name: "read", level: "ask" }],
+    });
+    expect(await client.listMcpConnections(agentId)).toEqual({ connections: [updated] });
+    await expect(client.disconnectMcp(agentId, id, revision)).rejects.toMatchObject({
+      code: "mcp_conflict",
+    });
+    await client.disconnectMcp(agentId, id, updated.revision);
+    await expect(client.getMcpConnection(agentId, id)).rejects.toMatchObject({
+      code: "mcp_connection_not_found",
+    });
+    const current = () => store.mcp.get(id).revision;
+    f.status = 403;
+    await expect(client.refreshMcpTools(id, current())).rejects.toMatchObject({
+      code: "mcp_auth_failed",
+    });
+    expect((await client.getMcpTools(id)).freshness).toBe("stale");
+    unlinkSync(join(dir, "mcp.key"));
+    const count = f.requests.length;
+    await expect(client.checkMcpServer(id, current())).rejects.toMatchObject({
+      code: "mcp_key_unavailable",
+    });
+    expect(f.requests).toHaveLength(count);
+    await failure(await fetch(path + "/" + id, { method: "DELETE" }), 400, "invalid_request");
+    await client.deleteMcpServer(id, current());
+    await expect(client.getMcpServer(id)).rejects.toMatchObject({ code: "mcp_server_not_found" });
+    for (const result of network.mock.results) {
+      const response = (await result.value) as Response;
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+    expect(JSON.stringify([saved, renamed, checked, published, link, updated])).not.toMatch(
+      /private-|KEY-literal/,
+    );
+  } finally {
+    f.close();
   }
 });
 

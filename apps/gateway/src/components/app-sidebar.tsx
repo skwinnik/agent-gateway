@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import {
+  Plug,
   KeyRound,
   Send,
   UsersRound,
@@ -26,6 +27,7 @@ import {
 } from "@agent-gateway/ui-kit";
 
 const icons = {
+  mcp: Plug,
   daemons: Server,
   agents: Bot,
   providers: KeyRound,
@@ -138,6 +140,10 @@ function Navigation({ rail, close, home }: NavigationProps) {
           {telegram && <div className="ml-4 border-l pl-2">{link("telegram-directory")}</div>}
         </div>
       )}
+      {!rail && (
+        <h2 className="mt-4 px-2 py-1 text-xs font-medium text-muted-foreground">Integrations</h2>
+      )}
+      {link("mcp")}
       <div className="mt-auto pt-6">
         <a
           href="/docs"

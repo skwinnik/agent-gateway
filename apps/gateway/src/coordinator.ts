@@ -4,7 +4,9 @@ import { randomUUID } from "node:crypto";
 import {
   RuntimeError,
   piId,
-  assistantsCommand,
+  mcpCommand,
+  type McpRequest,
+  type McpResult,
   type Instructions,
   sameInstance,
   sameOwner,
@@ -19,11 +21,15 @@ import type { Store } from "./store";
 import type { Turns } from "./turns";
 import type { Agent, QueuedMessage } from "./resources";
 import { HistoryError } from "./history";
+import { Catalogs } from "./mcp/catalogs";
+import { Invocations } from "./mcp/invocations";
 type Row = ReturnType<Turns["scoped"]>;
 const rpc = { jsonrpc: "2.0" } as const;
 const request = () => ({ ...rpc, id: "s:" + randomUUID() });
 
 export class Coordinator implements SessionListener {
+  private catalogs: Catalogs;
+  private invocations: Invocations;
   private peers = new Map<string, SessionPeer>();
   private calls = new Map<
     string,
@@ -49,6 +55,12 @@ export class Coordinator implements SessionListener {
     private now = Date.now,
   ) {
     this.turns = store.turns;
+    this.catalogs = new Catalogs(store);
+    this.invocations = new Invocations(
+      store,
+      now,
+      (peer) => this.peers.get(peer.identity.daemonId) === peer,
+    );
     this.debug = new DebugStreams(store, this.peers, registered);
     store.history.onCancel = (id) => {
       const row = this.turns.row(id);
@@ -63,6 +75,8 @@ export class Coordinator implements SessionListener {
   tick() {
     this.debug.tick();
     this.turns.expire();
+    this.catalogs.prune();
+    this.invocations.prune();
     for (const [id, call] of this.calls)
       if (call.expires <= this.now()) {
         this.calls.delete(id);
@@ -151,6 +165,8 @@ export class Coordinator implements SessionListener {
     });
   }
   private settings(agent: Agent, instructions?: Instructions) {
+    if (!this.peers.get(agent.daemonId)?.mcp && this.store.mcp.enabled(agent.agentId))
+      throw new RuntimeError("unsupported_daemon");
     if (
       (agent.runtimeId === piId || agent.workspace === "scratch" || instructions) &&
       !this.peers.get(agent.daemonId)?.assistants
@@ -219,7 +235,7 @@ export class Coordinator implements SessionListener {
       return admitted;
     });
   }
-  private command(row: Row, continuing: boolean) {
+  private command(row: Row, continuing: boolean, dispatch = false) {
     this.check(row);
     const id = row.conversationId;
     const { agentId, environmentRevision } = this.store.history.control(id, row.requestId);
@@ -227,7 +243,8 @@ export class Coordinator implements SessionListener {
       throw new HistoryError("conversation_read_only");
     const instructions = this.store.history.instructions(id);
     const pi = this.settings(this.store.history.agent(agentId), instructions);
-    const launch = pi ? { runtimeId: piId, pi } : {};
+    const catalogId = this.catalogs.prepare(row, agentId, dispatch);
+    const launch = { ...(pi ? { runtimeId: piId, pi } : {}), ...(catalogId && { catalogId }) };
     const command = continuing
       ? {
           ...request(),
@@ -239,7 +256,7 @@ export class Coordinator implements SessionListener {
           method: "sessions.start",
           params: { ...this.turns.start(row), ...(instructions && { instructions }), ...launch },
         };
-    const parsed = assistantsCommand.safeParse(command);
+    const parsed = mcpCommand.safeParse(command);
     if (!parsed.success || Buffer.byteLength(JSON.stringify(command)) > sessionLimits.frame)
       throw new HistoryError("invalid_request");
     return parsed.data;
@@ -248,7 +265,7 @@ export class Coordinator implements SessionListener {
     if (row.state !== "preparing" || row.finishedAt) return;
     let command: SessionCommand;
     try {
-      command = this.command(row, continuing);
+      command = this.command(row, continuing, true);
     } catch (error) {
       this.turns.abandon(
         row.turnId,
@@ -270,7 +287,13 @@ export class Coordinator implements SessionListener {
     });
   }
   decide(id: string, turnId: string, permissionId: string, optionId: string, actor?: string) {
-    const row = this.turns.decide(id, turnId, permissionId, optionId, this.check, actor);
+    const { row, mcp } = this.turns.decide(id, turnId, permissionId, optionId, this.check, actor);
+    if (mcp) {
+      this.store.history.afterCommit(() =>
+        this.invocations.decide(permissionId, optionId === "allow_once"),
+      );
+      return this.turns.view(row);
+    }
     this.store.history.afterCommit(() =>
       this.deliver(row, {
         ...request(),
@@ -310,6 +333,7 @@ export class Coordinator implements SessionListener {
     if (this.peers.get(daemonId) !== peer) return;
     this.debug.disconnect(peer);
     this.peers.delete(daemonId);
+    this.invocations.prune();
     // A reply deadline belongs to the socket that sent the request. A new
     // registration reconciles from storage and has its own deadlines.
     for (const [id, call] of this.calls) if (call.peer === peer) this.calls.delete(id);
@@ -330,7 +354,18 @@ export class Coordinator implements SessionListener {
     }
     const { session, owner } = this.turns.start(row);
     if (
-      session &&
+      !this.peers.get(row.daemonId)?.mcp &&
+      this.store.mcp.enabled(this.store.history.conversation(row.conversationId).agentId)
+    ) {
+      this.turns.abandon(row.turnId, "invalid_config");
+      return;
+    }
+    if (!this.catalogs.bind(row)) {
+      this.turns.abandon(row.turnId, "invalid_config");
+      return;
+    }
+    if (
+      !session ||
       !this.deliver(row, {
         ...rpc,
         method: "sessions.prompt",
@@ -338,6 +373,18 @@ export class Coordinator implements SessionListener {
       })
     )
       this.turns.abandon(row.turnId);
+    else this.invocations.authorize(row.turnId, this.peers.get(row.daemonId)!);
+  }
+  async mcp(peer: SessionPeer, request: McpRequest, signal: AbortSignal): Promise<McpResult> {
+    if (
+      signal.aborted ||
+      !peer.mcp ||
+      this.peers.get(peer.identity.daemonId) !== peer ||
+      !sameInstance(peer.identity, request.params.owner)
+    )
+      return { kind: "failure", reason: "denied" };
+    if (request.method === "mcp.list") return this.catalogs.page(request.params, this.now());
+    return this.invocations.call(peer, request, signal);
   }
   receive(peer: SessionPeer, message: SessionReply) {
     if (this.peers.get(peer.identity.daemonId) !== peer) return;
@@ -414,6 +461,7 @@ export class Coordinator implements SessionListener {
     clearInterval(this.timer);
     this.store.history.onCancel = undefined;
     for (const peer of this.peers.values()) this.disconnected(peer);
+    this.invocations.close();
     this.calls.clear();
   }
 }

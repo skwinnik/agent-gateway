@@ -19,7 +19,11 @@ type Block = { id: string; kind: string; tail: number; whitespace: string };
 type Target = { row: Turn; botId: string; input: Incoming };
 
 // Only protocol enums belong in a public progress line. A title can be a command.
-function lineFor({ kind, status }: Tool) {
+function lineFor({ kind, status, toolCallId, title }: Tool) {
+  if (toolCallId.startsWith("gateway-mcp:"))
+    return title === "MCP outcome unknown"
+      ? "MCP outcome unknown"
+      : "MCP " + (status ?? "pending").replace("_", " ");
   const label = kind ? kind[0].toUpperCase() + kind.slice(1).replace("_", " ") : "Tool";
   if (!status) return kind ? label + " state unknown" : "Tool status unknown";
   return label + " " + status.replace("_", " ");
@@ -70,8 +74,8 @@ export class LiveProgress {
     return this.db.prepare("SELECT * FROM telegramBlocks WHERE id=?").get(id) as Block;
   }
 
-  private start(row: Turn, kind: string, messageId?: string) {
-    const id = row.turnId + "/" + row.sequence;
+  private start(row: Turn, kind: string, messageId?: string, suffix = "") {
+    const id = row.turnId + "/" + row.sequence + suffix;
     this.db
       .prepare("INSERT INTO telegramBlocks(id,turnId,kind,messageId) VALUES(?,?,?,?)")
       .run(id, row.turnId, kind, messageId ?? null);
@@ -122,7 +126,12 @@ export class LiveProgress {
       ? this.block(String(known.block))
       : current?.kind === "tools"
         ? current
-        : this.start(target.row, "tools");
+        : this.start(
+            target.row,
+            "tools",
+            undefined,
+            tool.toolCallId.startsWith("gateway-mcp:") ? "/" + tool.toolCallId : "",
+          );
     const line = known
       ? Number(known.line)
       : Number(

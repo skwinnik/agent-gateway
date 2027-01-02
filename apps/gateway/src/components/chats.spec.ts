@@ -899,7 +899,7 @@ test.each(["builtin:pi", "pi"])(
     const builtin = runtimeId === "builtin:pi";
     publish(original, [failed]);
     const warning = builtin
-      ? /no file editing tools.*provider charges/
+      ? /no native host file tools.*provider charges.*connected services/
       : /change files.*provider charges/;
     expect(await screen.findByText(builtin ? "Built-in" : "pi")).toBeTruthy();
     if (builtin) expect(screen.queryByText(/provider charges/)).toBeNull();
@@ -916,6 +916,100 @@ test.each(["builtin:pi", "pi"])(
     expect(within(await screen.findByRole("dialog")).getByText(warning)).toBeTruthy();
   },
 );
+
+test.each(["web", "telegram"])(
+  "shows inert one-time MCP choices and revokes them on %s",
+  async (source) => {
+    const thread = {
+      ...saved,
+      source,
+      canSend: source === "web",
+      status: source === "web" ? ("active" as const) : ("read-only" as const),
+    };
+    vi.mocked(client.getConversation).mockResolvedValue(thread);
+    if (source === "telegram")
+      vi.spyOn(client, "telegramAudit").mockResolvedValue({
+        conversationId: thread.conversationId,
+        agentId: agent.agentId,
+        active: true,
+        paused: false,
+        revision: 1,
+        retired: null,
+        botId: crypto.randomUUID(),
+        username: "example_bot",
+        chatId: "-5",
+        topicId: "8",
+        decisions: [],
+        deliveries: [],
+        inputs: [],
+      });
+    const decide = vi.spyOn(client, "decidePermission").mockResolvedValue(turn);
+    const cancel = vi.spyOn(client, "cancelTurn").mockResolvedValue(turn);
+    open(thread.conversationId);
+    await screen.findByText(source === "web" ? "Studio" : "@example_bot");
+    const permissionId = crypto.randomUUID();
+    const waiting: Turn = {
+      ...turn,
+      state: "awaiting_permission",
+      permissions: [
+        {
+          origin: "mcp",
+          server: "Team Tasks",
+          remoteTool: "create",
+          arguments: '{"name":"<img src=x>"}',
+          permissionId,
+          expiresAt: Date.now() + 60000,
+          tool: { toolCallId: permissionId, title: "Team Tasks / create" },
+          options: [
+            { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
+            { optionId: "reject_once", kind: "reject_once", name: "Reject once" },
+          ],
+        },
+      ],
+    };
+    publish(thread, [{ ...waiting, reconnecting: true }]);
+    expect(
+      (screen.getByRole("group", { name: "MCP permission requested" }) as HTMLFieldSetElement)
+        .disabled,
+    ).toBe(true);
+    publish(thread, [waiting]);
+    expect(screen.getByLabelText("Arguments").textContent).toBe('{"name":"<img src=x>"}');
+    expect(document.querySelector("fieldset img")).toBeNull();
+    expect(screen.getByText("Team Tasks")).toBeTruthy();
+    expect(screen.getByText("create")).toBeTruthy();
+    expect(decide).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reject once" }));
+    await waitFor(() =>
+      expect(decide).toHaveBeenCalledExactlyOnceWith(
+        thread.conversationId,
+        turn.turnId,
+        permissionId,
+        "reject_once",
+      ),
+    );
+    publish(thread, [
+      {
+        ...turn,
+        tools: [
+          {
+            position: 1,
+            toolCallId: "tool",
+            title: "MCP request declined or expired",
+            status: "failed",
+          },
+        ],
+      },
+    ]);
+    expect(screen.queryByText("Allow once")).toBeNull();
+    await screen.findByText("MCP request declined or expired");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Stop" }).hasAttribute("disabled")).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(cancel).toHaveBeenCalledWith(thread.conversationId, turn.turnId);
+  },
+);
+
 test("Debug is opt-in and keeps the composer and subscription mounted across keyboard switches", async () => {
   const detach = vi.fn(),
     watch = vi.spyOn(client, "watchDebug").mockReturnValue(detach);

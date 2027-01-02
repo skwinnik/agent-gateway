@@ -18,6 +18,7 @@ import { Observers } from "./debug";
 import { Pool, LostContext, type Prepared } from "./pool";
 import { Prompt } from "./prompt";
 import { failure } from "./client";
+import type { ToolRpc } from "./tool-channel";
 
 type Sender = (reply: SessionReply) => void;
 type Status = Extract<SessionReply, { result: unknown }>["result"]["status"];
@@ -43,6 +44,7 @@ export class Registry {
   private instanceId = randomUUID();
   private instance?: Instance;
   private send?: Sender;
+  private rpc?: ToolRpc;
   private steering = false;
   private inputs = new Map<string, number>();
   private work = new Map<string, Work>();
@@ -54,7 +56,7 @@ export class Registry {
   ) {
     this.pool = new Pool(host, limits, this.observers);
   }
-  receive = (command: SessionCommand, send: Sender, steering = false) => {
+  receive = (command: SessionCommand, send: Sender, steering = false, channel?: ToolRpc) => {
     if (command.method === "sessions.hello") {
       if (command.params.daemonId !== this.daemonId || this.send) return;
       if (this.instance && this.instance.generation !== command.params.generation) {
@@ -63,6 +65,7 @@ export class Registry {
       }
       this.instance = { ...command.params, instanceId: this.instanceId };
       this.steering = steering;
+      this.rpc = channel;
       this.send = send;
       send({ ...rpc, method: "sessions.instance", params: this.instance });
       return;
@@ -126,6 +129,7 @@ export class Registry {
         return;
       case "sessions.cancel":
         if (!work.done) {
+          work.ready?.adapter?.clear();
           if (work.prompt) work.prompt.cancel();
           else this.drop(work);
         }
@@ -167,6 +171,7 @@ export class Registry {
           return respond("rejected");
         clearTimeout(work.choice);
         work.lost = undefined;
+        work.start.catalogId = "catalogId" in command.params ? command.params.catalogId : undefined;
         respond("accepted");
         void this.prepare(
           work,
@@ -187,6 +192,7 @@ export class Registry {
           return;
         this.ack(work, sequence);
         ready.retirePrevious?.();
+        if (this.rpc && work.start.catalogId) ready.adapter?.activate(owner, session, this.rpc);
         const prompt = new Prompt(ready, (event) => this.publish(work, event), this.limits);
         work.prompt = prompt;
         void prompt.run(work.start.text).then((result) => {
@@ -200,7 +206,7 @@ export class Registry {
   };
   private async prepare(work: Work, fresh?: string, pi?: PiSettings) {
     try {
-      const ready = await this.pool.prepare(work.start, work.abort.signal, fresh, pi);
+      const ready = await this.pool.prepare(work.start, work.abort.signal, fresh, pi, this.rpc);
       if (work.done) {
         this.pool.release(work.start.owner.conversationId, true);
         return;
@@ -283,7 +289,9 @@ export class Registry {
   disconnect() {
     this.observers.clear();
     this.send = undefined;
+    this.rpc = undefined;
     for (const work of this.work.values()) {
+      work.ready?.adapter?.clear();
       work.lease ??= setTimeout(() => this.drop(work), this.limits.recovery);
     }
   }

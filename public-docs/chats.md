@@ -1,7 +1,7 @@
 # Run and review chats
 
 Open [Chats](http://127.0.0.1:8080/#/chats) to work with a [gateway agent](agents.md).
-**Sending a message can incur provider charges.** The built-in runtime has no file editing tools. External programs, including an external runtime named `pi`, can change files with the daemon account’s permissions.
+**Sending a message can incur provider charges.** Built-in has no native host file tools. Enabled [MCP tools](mcp.md) can change data in connected services. External programs, including an external runtime named `pi`, can change files with the daemon account’s permissions.
 Anyone with management access can read messages, paths and tool requests
 and make decisions. Keep secrets out of the conversation.
 
@@ -66,6 +66,13 @@ gateway discards its waiting messages.
 
 ## Review a tool or stop work
 
+For an MCP request in a Web or Telegram thread, check the server, tool and
+full arguments. Treat them as untrusted text. Anyone with management access
+can see the pending request. **Allow once** authorizes just this call.
+**Reject once** declines it. Another call needs its own review under **Ask**.
+If the outcome is unknown, check the connected service before trying again.
+
+A runtime can also ask for its own approval independently of MCP access.
 Read each permission request separately. Check the operation, full command
 and paths. Invisible control characters appear as Unicode escapes. Check
 the scope before choosing. **Allow once** and **Reject once** apply to this

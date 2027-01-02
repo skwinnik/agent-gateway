@@ -14,6 +14,9 @@ import {
 } from "@agentclientprotocol/sdk";
 import { type PiSettings } from "@agent-gateway/protocol";
 import { expect, onTestFinished, test } from "vite-plus/test";
+import { adapter, type Adapter } from "../../sessions/adapter";
+import type { ToolRpc } from "../../sessions/tool-channel";
+import { vi } from "vite-plus/test";
 import { testHost } from "../test-host";
 
 async function fixture() {
@@ -82,7 +85,36 @@ async function fixture() {
       });
       return;
     }
-    if (last === "shell")
+    const task = body.messages.findLast((m: { role: string }) => m.role === "user")?.content;
+    if (
+      body.tools?.length &&
+      (["multi", "broken", "empty", "wait", "repeat", "loop"].includes(last) ||
+        task === "loop" ||
+        task === "repeat")
+    ) {
+      const name = "Tasks_read",
+        id = task === "loop" ? "id" + requests.length : task === "empty" ? "" : "one";
+      send({
+        tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: '{"id":' } }],
+      });
+      send({
+        tool_calls: [
+          { index: 0, function: { arguments: task === "broken" ? "invalid" : '"item"}' } },
+        ],
+      });
+      if (task === "multi" || task === "wait")
+        send({
+          tool_calls: [
+            {
+              index: 1,
+              id: "two",
+              type: "function",
+              function: { name: "Tasks_write", arguments: "{}" },
+            },
+          ],
+        });
+      send({}, "tool_calls");
+    } else if (last === "shell")
       send(
         {
           tool_calls: [
@@ -121,6 +153,7 @@ async function fixture() {
   async function start(
     options: Partial<PiSettings> = {},
     systemPrompt?: SystemPrompt,
+    local?: Adapter,
     observe?: boolean,
   ) {
     const initial =
@@ -172,13 +205,16 @@ async function fixture() {
       JSON.stringify({
         workspace: home,
         directory: dir,
+        channel: local?.channel,
         settings: { ...defaults, ...options },
         diagnostics: initial,
       }),
     );
     const app = new ClientApp();
-    const updates: string[] = [];
+    const updates: string[] = [],
+      notifications: unknown[] = [];
     app.onNotification("session/update", ({ params: { update } }) => {
+      notifications.push(update);
       if (
         (update.sessionUpdate === "agent_message_chunk" ||
           update.sessionUpdate === "user_message_chunk") &&
@@ -206,14 +242,20 @@ async function fixture() {
       loadSession: true,
       sessionCapabilities: { resume: {}, systemPrompt: { mode: { override: {} } } },
     });
-    const params: NewSessionRequest = { cwd: home, mcpServers: [], systemPrompt };
+    const params: NewSessionRequest = {
+      cwd: home,
+      mcpServers: local ? [local.descriptor] : [],
+      systemPrompt,
+    };
     return {
       close,
       enable,
       channel,
       events,
       updates,
-      create: async () => (await agent.request("session/new", params)).sessionId,
+      notifications,
+      create: async (mcpServers = params.mcpServers) =>
+        (await agent.request("session/new", { ...params, mcpServers })).sessionId,
       recover: (id: string, method: "session/resume" | "session/load") =>
         agent.request(method, { ...params, sessionId: id }),
       prompt: (sessionId: string, text: string) =>
@@ -312,7 +354,7 @@ test.each(["append", "override", undefined])(
       mode === "override"
         ? "exact\ntext"
         : "You are a helpful assistant." + (mode ? "\n\nexact\ntext" : "");
-    const child = await start({}, prompt, true);
+    const child = await start({}, prompt, undefined, true);
     const id = await child.create();
     await child.prompt(id, "/status");
     expect(requests).toHaveLength(1);
@@ -321,7 +363,7 @@ test.each(["append", "override", undefined])(
     const captured = child.events.filter((e) => e.phase === "request");
     child.close();
     for (const method of ["session/resume", "session/load"] as const) {
-      const fresh = await start({}, prompt, true);
+      const fresh = await start({}, prompt, undefined, true);
       await fresh.recover(id, method);
       await fresh.prompt(id, method === "session/load" ? "shell" : "after");
       captured.push(...fresh.events.filter((e) => e.phase === "request"));
@@ -351,9 +393,192 @@ test.each(["append", "override", undefined])(
   20000,
 );
 
+async function localAdapter() {
+  const local = await adapter(
+    crypto.randomUUID(),
+    ["Tasks_read", "Tasks_write"].map((name) => ({
+      name,
+      handle: crypto.randomUUID(),
+      description: "Task operation",
+      inputSchema: { type: "object", properties: { id: { type: "string" } } },
+    })),
+  );
+  if (process.env.TEST_PACKAGED_PI)
+    local.descriptor.args = [
+      join(process.env.TEST_PACKAGED_PI, "../../../index.mjs"),
+      "--internal-mcp",
+    ];
+  onTestFinished(() => local.close());
+  const rpc = vi.fn<ToolRpc>().mockResolvedValue({
+    kind: "result",
+    content: [{ type: "text", text: "success" }],
+    structuredContent: { count: 2 },
+  });
+  local.activate(
+    {
+      daemonId: crypto.randomUUID(),
+      instanceId: crypto.randomUUID(),
+      generation: 1,
+      turnId: crypto.randomUUID(),
+      conversationId: crypto.randomUUID(),
+      environmentRevision: 1,
+    },
+    { bindingId: crypto.randomUUID(), sessionId: "test" },
+    rpc,
+  );
+  return { local, rpc };
+}
+test("checks only initialize and accepts only the exact adapter bound over the private pipe", async () => {
+  const { start, requests } = await fixture(),
+    { local, rpc } = await localAdapter(),
+    spec = local.descriptor;
+  expect(spec.env.map((e) => e.name)).toEqual(["GATEWAY_MCP_SOCKET", "GATEWAY_MCP_KEY"]);
+  expect(JSON.stringify(spec)).not.toMatch(/private-key|proxy-value|ambient/);
+  for (const servers of [
+    [spec],
+    [],
+    [spec, spec],
+    [{ ...spec, command: "/bin/false" }],
+    [{ ...spec, args: ["--version"] }],
+    [{ ...spec, env: [...spec.env, { name: "TOKEN", value: "secret" }] }],
+  ]) {
+    const child = await start(
+      {},
+      undefined,
+      servers[0] === spec && servers.length === 1 ? undefined : local,
+    );
+    await expect(child.create(servers)).rejects.toMatchObject({ code: -32602 });
+    child.close();
+  }
+  const child = await start({}, undefined, local);
+  await child.create();
+  expect(requests).toEqual([]);
+  expect(rpc).not.toHaveBeenCalled();
+  child.close();
+}, 20000);
+
+test("streams ordered text, assembles split calls, and matches refusal and structured data", async () => {
+  const { start, requests } = await fixture(),
+    { local, rpc } = await localAdapter(),
+    child = await start({}, undefined, local, true);
+  rpc.mockResolvedValueOnce({ kind: "failure", reason: "denied" });
+  const id = await child.create();
+  expect(await child.prompt(id, "multi")).toMatchObject({ stopReason: "end_turn" });
+  expect(requests).toHaveLength(2);
+  expect(requests[0].body.tools).toMatchObject([
+    {
+      function: {
+        name: "Tasks_read",
+        description: "Task operation",
+        parameters: { properties: { id: { type: "string" } } },
+      },
+    },
+    { function: { name: "Tasks_write" } },
+  ]);
+  expect(rpc.mock.calls.map(([r]) => r.params)).toMatchObject([
+    { arguments: { id: "item" } },
+    { arguments: {} },
+  ]);
+  expect(requests[1].body.messages.slice(-2)).toMatchObject([
+    { role: "tool", tool_call_id: "one", content: "Permission denied." },
+    { role: "tool", tool_call_id: "two", content: 'success\n{"count":2}' },
+  ]);
+  expect(child.notifications).toMatchObject([
+    { sessionUpdate: "agent_message_chunk" },
+    { sessionUpdate: "tool_call" },
+    { status: "failed" },
+    { sessionUpdate: "tool_call" },
+    { status: "completed" },
+    { sessionUpdate: "agent_message_chunk" },
+    { sessionUpdate: "agent_message_chunk" },
+  ]);
+  expect(JSON.stringify(child.notifications)).not.toMatch(/item|success|count|Tasks_read/);
+  await expect
+    .poll(() => child.events.filter((e) => e.phase === "request").map((e) => e.call))
+    .toEqual([1, 2]);
+  expect(JSON.stringify(child.events)).not.toContain(local.channel.key);
+  expect(JSON.stringify(child.events)).not.toMatch(
+    /Tasks_read|Tasks_write|Permission denied|private-key/,
+  );
+  expect(JSON.stringify(requests.map((r) => r.body))).not.toContain(local.channel.key);
+}, 15000);
+test("rejects malformed, unadvertised and duplicate work and limits model rounds", async () => {
+  const { start, requests } = await fixture(),
+    { local, rpc } = await localAdapter(),
+    child = await start({}, undefined, local);
+  const id = await child.create();
+  await child.prompt(id, "broken");
+  await child.prompt(id, "shell");
+  await expect(child.prompt(id, "empty")).rejects.toThrow();
+  expect(rpc).not.toHaveBeenCalled();
+  await expect(child.prompt(id, "repeat")).rejects.toThrow();
+  expect(rpc).toHaveBeenCalledTimes(1);
+  const count = requests.length;
+  expect(await child.prompt(id, "loop")).toMatchObject({ stopReason: "max_turn_requests" });
+  expect(requests).toHaveLength(count + 8);
+  expect(rpc).toHaveBeenCalledTimes(9);
+}, 15000);
+test("cancellation during review prevents the next call and completion", async () => {
+  const { start, requests } = await fixture(),
+    { local, rpc } = await localAdapter(),
+    child = await start({}, undefined, local);
+  rpc.mockImplementation(
+    (_r, signal) =>
+      new Promise((resolve) =>
+        signal.addEventListener("abort", () => resolve({ kind: "failure", reason: "cancelled" })),
+      ),
+  );
+  const id = await child.create(),
+    turn = child.prompt(id, "wait");
+  await expect.poll(() => rpc.mock.calls.length).toBe(1);
+  await child.cancel(id);
+  expect(await turn).toMatchObject({ stopReason: "cancelled" });
+  await expect.poll(() => rpc.mock.calls[0][1].aborted).toBe(true);
+  expect(rpc).toHaveBeenCalledTimes(1);
+  expect(requests).toHaveLength(1);
+}, 15000);
+
+test("loads coherent exchanges as visible text only and compacts complete pairs without tools", async () => {
+  const { start, requests, dir } = await fixture(),
+    { local, rpc } = await localAdapter(),
+    child = await start({}, undefined, local);
+  const id = await child.create();
+  await child.prompt(id, "multi");
+  child.close();
+  const file = join(dir, id + ".json"),
+    raw = readFileSync(file, "utf8");
+  expect(raw).not.toContain(local.channel.key);
+  expect(raw).not.toMatch(/private-key|proxy-value/);
+  const load = await start({}, undefined, local);
+  await load.recover(id, "session/load");
+  expect(load.updates).toEqual(["multi", "hello", "hello there"]);
+  expect(load.notifications).toHaveLength(3);
+  expect(requests).toHaveLength(2);
+  await load.prompt(id, "compact");
+  expect(requests.at(-1)!.body.messages.filter((m) => m.role === "tool")).toHaveLength(2);
+  load.close();
+  const resume = await start({}, undefined, local);
+  await resume.recover(id, "session/resume");
+  expect(resume.notifications).toEqual([]);
+  await resume.prompt(id, "after");
+  expect(requests[3].body.tools).toBeUndefined();
+  expect(requests[3].body.messages.filter((m) => m.role === "tool")).toHaveLength(2);
+  expect(requests[4].body.tools).toHaveLength(2);
+  expect(requests[4].body.messages.filter((m) => m.role === "tool")).toHaveLength(0);
+  resume.close();
+  const entries = JSON.parse(raw);
+  const cut = entries.findIndex(
+    (e: { message?: { role: string } }) => e.message?.role === "toolResult",
+  );
+  writeFileSync(file, JSON.stringify(entries.slice(0, cut + 1)));
+  const broken = await start({}, undefined, local);
+  await expect(broken.recover(id, "session/load")).rejects.toThrow();
+  expect(rpc).toHaveBeenCalledTimes(2);
+}, 20000);
+
 test("optional observation can change generations or lose its channel on a warm Pi session", async () => {
   const { start, requests } = await fixture();
-  const child = await start({}, undefined, false);
+  const child = await start({}, undefined, undefined, false);
   const id = await child.create();
   await child.prompt(id, "cold");
   expect(child.events).toEqual([]);
@@ -375,7 +600,7 @@ test("optional observation can change generations or lose its channel on a warm 
 }, 15000);
 test("a failed summary never attempts the assistant request", async () => {
   const { start, requests } = await fixture();
-  const child = await start({}, undefined, true);
+  const child = await start({}, undefined, undefined, true);
   const id = await child.create();
   await child.prompt(id, "fail summary");
   await expect(child.prompt(id, "next")).rejects.toMatchObject({ code: -32603 });
@@ -387,7 +612,7 @@ test("a failed summary never attempts the assistant request", async () => {
 });
 test("streamed UTF-8, usage, safe failures, cancellation and mid-stream enabling", async () => {
   const { start, requests, resume, dir } = await fixture();
-  const child = await start({}, undefined, true);
+  const child = await start({}, undefined, undefined, true);
   const id = await child.create();
   await child.prompt(id, "split");
   const chunks = child.events.filter((e) => e.phase === "chunk");
@@ -429,7 +654,7 @@ test("streamed UTF-8, usage, safe failures, cancellation and mid-stream enabling
       .map((e: { message: { content: unknown } }) => e.message.content);
   expect(entries(id).slice(0, 2)).toEqual(entries(plainId));
   expect(requests).toHaveLength(5);
-  const failed = await start({ baseUrl: "http://127.0.0.1:1" }, undefined, true);
+  const failed = await start({ baseUrl: "http://127.0.0.1:1" }, undefined, undefined, true);
   await expect(failed.prompt(await failed.create(), "error")).rejects.toMatchObject({
     code: -32603,
   });
