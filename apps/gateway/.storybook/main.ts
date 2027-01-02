@@ -17,7 +17,35 @@ export default {
   core: { disableWhatsNewNotifications: true },
   previewHead: (head) => head + '<link rel="icon" href="data:," />',
   storySorts: [
-    { order: ["Pages", ["Daemons", "Runtimes", "Agents", "Chats", "Telegram"], "UI Kit"] },
+    {
+      order: [
+        "Pages",
+        [
+          "Daemons",
+          ["List", "Runtimes"],
+          "Providers",
+          ["List", "Keys"],
+          "Agents",
+          ["List", "Add agent", "Gateways", "Integrations", "Configuration", "Edit agent"],
+          "Chats",
+          ["List", "Conversation", "MCP review", "Runtime debug"],
+          "Telegram",
+          [
+            "Bots",
+            "Add bot",
+            "Bot registration",
+            "Configure",
+            "Agents",
+            "Token rotation",
+            "Users & Groups",
+          ],
+          "MCP",
+          ["Servers", "Add server", "Configure", "Agents"],
+          "Navigation",
+        ],
+        "UI Kit",
+      ],
+    },
   ],
   viteFinal(config) {
     return mergeConfig(config, {

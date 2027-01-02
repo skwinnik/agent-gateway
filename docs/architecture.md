@@ -60,21 +60,25 @@ and serves no management API. Each visit creates fresh data from typed
 tests. An unsupported action fails locally. Switching stories discards edits.
 
 Choose **Backend (story default)** in the toolbar to use each story's starting
-connection. In **Pages / Daemons / Loading**, select **Disconnected** to
-see a failure before any records arrive. Switch to **Connected**, filter
+connection. Open [Pages / Daemons / List / Loading](http://127.0.0.1:6006/?path=/story/pages-daemons-list--loading)
+on the default port. Select **Disconnected** to see an initial failure
+before any records arrive. Switch to **Connected**, filter
 to online hosts and disconnect again. The last rows stay visible with a
 stale data warning. Reconnect to restore updates without clearing the filter.
 Backend overrides and the viewport persist when you switch stories.
 
-Add a `*.stories.tsx` beside the page and use the [page helper](../apps/gateway/src/catalog/page.tsx)
-to mount the real dashboard. The [Daemons stories](../apps/gateway/src/dashboard.stories.tsx)
-reuse one data builder for several starting states.
+Give each screen, tab or dialog its own `*.stories.tsx` beside the feature.
+Choose the screen visible on opening, even if another feature supplies the
+data. Use the [page helper](../apps/gateway/src/catalog/page.tsx) to mount
+the dashboard. The [Daemons list](../apps/gateway/src/daemons-list.stories.tsx)
+and [Runtimes](../apps/gateway/src/components/runtimes.stories.tsx) have
+separate titles. The list reuses one data builder across states.
 
 ```tsx
 import { page } from "./catalog/page";
 import { daemonFixtures } from "./catalog/fixtures";
 
-export default { title: "Pages/Daemons" };
+export default { title: "Pages/Daemons/List" };
 
 function data() {
   const { online, pending, offline } = daemonFixtures();
@@ -90,6 +94,14 @@ For another screen, supply its hash in `route`. Return typed client
 Use `prepare` to open a dialog or wait for a loaded conversation before
 applying a connection override. Change shared records in `src/catalog`
 under the gateway workspace and keep one-off examples in their story file.
+
+Declare the usual state first, then variations, loading and failures. For
+example, when [model search](https://github.com/skwinnik/agent-gateway/issues/40)
+lands, add **Filtered models** and **No matching models** to the existing
+[Add agent stories](../apps/gateway/src/components/agents-add.stories.tsx)
+under `Pages/Agents/Add agent`. Keep **Untouched** first. Place both search
+variants after **Manual model ID** and before **Model list loading** and
+**Model list failed**. Set `name` explicitly for sentence case and acronyms.
 
 ### Daemon CLI
 
