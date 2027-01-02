@@ -500,26 +500,28 @@ require no runtimes or workspaces.
 Enrollment offers only `agent-gateway.v1`. Registration offers the following
 protocols in order. The gateway chooses the first one both peers support.
 
-| Protocol                                          | Available after registration                                                                          |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `agent-gateway.v1.sessions.assistants.models.mcp` | Model listing, assistants, and scoped MCP exchanges                                                   |
-| `agent-gateway.v1.sessions.assistants.models`     | All assistants features and model listing on the selected daemon                                      |
-| `agent-gateway.v1.sessions.assistants`            | Steering, built-in Pi, instruction support in checks, chat instructions and Pi-only provider settings |
-| `agent-gateway.v1.sessions.steering`              | Live execution with steering readiness, scoped input and sequenced outcomes                           |
-| `agent-gateway.v1.sessions`                       | Runtime management and live execution                                                                 |
-| `agent-gateway.v1.runtimes`                       | Runtime management when either peer lacks sessions                                                    |
-| `agent-gateway.v1`                                | Registration and heartbeats, including peers with only the retired agents extension                   |
+| Protocol                                            | Available after registration                                                                          |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `agent-gateway.v1.sessions.assistants.models.mcp`   | Live conversation Debug, model listing and scoped MCP exchanges                                       |
+| `agent-gateway.v1.sessions.assistants.models.debug` | Model listing and live conversation Debug                                                             |
+| `agent-gateway.v1.sessions.assistants.models`       | All assistants features and model listing on the selected daemon                                      |
+| `agent-gateway.v1.sessions.assistants`              | Steering, built-in Pi, instruction support in checks, chat instructions and Pi-only provider settings |
+| `agent-gateway.v1.sessions.steering`                | Live execution with steering readiness, scoped input and sequenced outcomes                           |
+| `agent-gateway.v1.sessions`                         | Runtime management and live execution                                                                 |
+| `agent-gateway.v1.runtimes`                         | Runtime management when either peer lacks sessions                                                    |
+| `agent-gateway.v1`                                  | Registration and heartbeats, including peers with only the retired agents extension                   |
 
 The daemon installs its dispatcher synchronously on the registration reply.
 An older gateway, an older daemon or a proxy filtering the first offer limits
-both peers to their shared features. All five session variants can run
-external turns without Gateway instructions. The three assistants variants
-carry instruction snapshots and provider settings. Filtering both model listing
+both peers to their shared features. All six session variants can run
+external turns without Gateway instructions. The four assistants variants
+carry instruction snapshots and provider settings. Filtering MCP retains Debug.
+Filtering both Debug-capable protocols retains model listing. Filtering all model listing
 offers leaves Pi turns available with saved or manually entered IDs. Earlier variants keep
 their strict frames and report only editable runtimes. Their lists cannot
 establish that a built-in binding has disappeared.
 
-On the original sessions variant, Telegram corrections queue. All four steering
+On the original sessions variant, Telegram corrections queue. All five steering
 variants also need live ACP v1 support to inject a correction. The daemon checks the adapter name and version against the [Codex steering contract](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/steering.md) in `@agentclientprotocol/codex-acp` 2.18.0 and the [Claude example](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/examples/steering.ts) in `@agentclientprotocol/claude-agent-acp` 0.120.1. Explicit advertisement of the same idle behavior also qualifies.
 
 Each steering input reserves a FIFO position and targets one owner, turn and session. The daemon serializes corrections with terminal accounting. An injected result splits assistant output at the new attributed user message. A definite refusal or unused input restores the queue position. Ambiguity pauses dispatch. Recovery replays sequenced events without resending corrections.
@@ -535,6 +537,19 @@ conversation, environment revision and turn ID. The gateway commits readiness
 before authorizing that exact session to prompt. A progress acknowledgement
 alone never authorizes a prompt. Permission claims are single-use, even when
 the reply is lost. No decision or runtime management RPC is replayed.
+
+A management viewer opens `GET /api/v1/conversations/{conversationId}/debug`.
+On the Debug and MCP variants, Gateway shares a leased `debug.subscribe` for the
+original binding and waits for `debug.ready`. Each viewer starts at its own
+boundary. Gateway samples agent and chat instructions separately from dispatch.
+The daemon observes ACP before transcript batching. Bundled Pi uses a private
+pipe on descriptor 4 for projected HTTP requests and streaming responses.
+External programs expose ACP only.
+
+Bounded `debug.event` fragments carry the subscription and turn identity.
+Loss produces a gap or ends observation. The last viewer leaving sends
+`debug.unsubscribe`. Diagnostics never enter committed progress, acknowledgements,
+storage or reconciliation. Reconnecting starts a fresh observation.
 
 The daemon retains up to 4 MiB of unacknowledged progress per turn. On
 reconnection within 60 seconds the same owner reconciles from the last

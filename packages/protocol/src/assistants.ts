@@ -3,8 +3,11 @@ import { z } from "zod";
 export const assistantsProtocol = "agent-gateway.v1.sessions.assistants";
 export const modelsProtocol = "agent-gateway.v1.sessions.assistants.models";
 export const mcpProtocol = "agent-gateway.v1.sessions.assistants.models.mcp";
+export const debugProtocol = "agent-gateway.v1.sessions.assistants.models.debug";
+export const supportsDebug = (protocol: string) =>
+  protocol === debugProtocol || protocol === mcpProtocol;
 export const supportsModels = (protocol: string) =>
-  protocol === modelsProtocol || protocol === mcpProtocol;
+  protocol === modelsProtocol || supportsDebug(protocol);
 export const supportsAssistants = (protocol: string) =>
   protocol === assistantsProtocol || supportsModels(protocol);
 export const piId = "builtin:pi";

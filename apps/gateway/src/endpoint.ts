@@ -23,6 +23,12 @@ import {
   maxRuntimeMessage,
   registrationProtocols,
   supportsAssistants,
+  supportsDebug,
+  debugReply,
+  debugControl,
+  debugLimits,
+  type DebugControl,
+  type DebugReply,
   assistantsCommand,
   sessionCommand,
   steeringCommand,
@@ -45,12 +51,14 @@ import { GatewayError, type Identity, type Store } from "./store";
 export type SessionPeer = {
   mcp?: boolean;
   identity: Instance;
+  debug?: (message: DebugControl) => boolean;
   assistants?: boolean;
   steering?: boolean;
   send: (command: SessionCommand) => boolean;
 };
 export type SessionListener = {
   mcp?(peer: SessionPeer, request: McpRequest, signal: AbortSignal): Promise<McpResult>;
+  debugFrame?: (peer: SessionPeer, message: DebugReply) => void;
   invalidated?: (id: string) => void;
   connected(peer: SessionPeer): void;
   disconnected(peer: SessionPeer): void;
@@ -202,6 +210,20 @@ export function attach(
               if (ws.protocol !== mcpProtocol || !current.peer) return ws.terminate();
               return handleTool(current.peer, data.toString());
             }
+            if (supportsDebug(ws.protocol) && value?.method?.startsWith("debug.")) {
+              const frame = debugReply.safeParse(value);
+              if (
+                frame.success &&
+                current.peer &&
+                sameInstance(current.peer.identity, frame.data.params)
+              )
+                try {
+                  sessions?.debugFrame?.(current.peer, frame.data);
+                } catch {
+                  // An observer failure must not disconnect the execution peer.
+                }
+              return;
+            }
             if (value?.method || String(value?.id).startsWith("s:")) {
               const message = supportsSteering(ws.protocol)
                 ? sessionFrame(steeringReply, data.toString())
@@ -229,6 +251,20 @@ export function attach(
                   identity: params,
                   steering,
                   assistants,
+                  debug: supportsDebug(ws.protocol)
+                    ? (message) => {
+                        if (
+                          active.get(params.daemonId) !== current ||
+                          ws.readyState !== WebSocket.OPEN ||
+                          ws.bufferedAmount > debugLimits.buffer ||
+                          !sameInstance(params, message.params) ||
+                          !debugControl.safeParse(message).success
+                        )
+                          return false;
+                        ws.send(JSON.stringify(message));
+                        return true;
+                      }
+                    : undefined,
                   send(command) {
                     if (active.get(params.daemonId) !== current || ws.readyState !== WebSocket.OPEN)
                       return false;
@@ -337,9 +373,10 @@ export function attach(
     close() {
       clearInterval(timer);
       store.onInvalidate = undefined;
-      for (const { remote, abortTools } of active.values()) {
+      for (const { remote, peer, abortTools } of active.values()) {
         abortTools();
         remote.close();
+        if (peer) sessions?.disconnected(peer);
       }
       active.clear();
       for (const ws of wss.clients) ws.terminate();

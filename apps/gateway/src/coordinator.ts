@@ -1,3 +1,4 @@
+import { DebugStreams } from "./debug";
 import { attributed } from "./telegram/routes";
 import { randomUUID } from "node:crypto";
 import {
@@ -11,6 +12,7 @@ import {
   sameOwner,
   sessionLimits,
   type SessionReply,
+  type DebugReply,
   type SessionCommand,
   type Instance,
 } from "@agent-gateway/protocol";
@@ -31,10 +33,21 @@ export class Coordinator implements SessionListener {
   private peers = new Map<string, SessionPeer>();
   private calls = new Map<
     string,
-    { peer: SessionPeer; method: string; turnId: string; expires: number; inputId?: string }
+    {
+      peer: SessionPeer;
+      method: SessionCommand["method"];
+      started: number;
+      turnId: string;
+      expires: number;
+      inputId?: string;
+    }
   >();
   private timer: NodeJS.Timeout;
   private turns: Turns;
+  readonly debug: DebugStreams;
+  debugFrame(peer: SessionPeer, frame: DebugReply) {
+    this.debug.receive(peer, frame);
+  }
   changed?: (daemonId: string) => void;
   constructor(
     private store: Store,
@@ -48,6 +61,7 @@ export class Coordinator implements SessionListener {
       now,
       (peer) => this.peers.get(peer.identity.daemonId) === peer,
     );
+    this.debug = new DebugStreams(store, this.peers, registered);
     store.history.onCancel = (id) => {
       const row = this.turns.row(id);
       if (row) this.control(row, "sessions.cancel");
@@ -59,6 +73,7 @@ export class Coordinator implements SessionListener {
     this.turns.expire();
   }
   tick() {
+    this.debug.tick();
     this.turns.expire();
     this.catalogs.prune();
     this.invocations.prune();
@@ -94,12 +109,20 @@ export class Coordinator implements SessionListener {
       this.calls.set(command.id, {
         peer,
         method: command.method,
+        started: performance.now(),
         inputId: command.method === "sessions.steer" ? command.params.inputId : undefined,
         turnId: row.turnId,
         expires: this.now() + 10_000,
       });
     try {
-      if (peer.send(command)) return true;
+      if (peer.send(command)) {
+        try {
+          this.debug.sent(row, command);
+        } catch {
+          /* A diagnostic failure cannot undo an actual send. */
+        }
+        return true;
+      }
     } catch {
       if (command.method === "sessions.steer") return true;
       // The socket may close after admission. Never replay a command.
@@ -308,6 +331,7 @@ export class Coordinator implements SessionListener {
   disconnected(peer: SessionPeer) {
     const { daemonId } = peer.identity;
     if (this.peers.get(daemonId) !== peer) return;
+    this.debug.disconnect(peer);
     this.peers.delete(daemonId);
     this.invocations.prune();
     // A reply deadline belongs to the socket that sent the request. A new
@@ -371,6 +395,17 @@ export class Coordinator implements SessionListener {
       if (!row || !sameOwner(row, owner) || call?.peer !== peer || call.turnId !== row.turnId)
         return;
       this.calls.delete(message.id);
+      if (call.method !== "sessions.hello" && call.method !== "sessions.reconcile")
+        this.debug.exchange(owner, {
+          source: "gateway",
+          operation: call.method,
+          phase: "response",
+          direction: "in",
+          at: Date.now(),
+          rpcId: message.id,
+          elapsedMs: performance.now() - call.started,
+          data: { status },
+        });
       if (row.finishedAt) return;
       if (call.inputId) {
         if (status === "rejected" || status === "missing")
@@ -393,6 +428,7 @@ export class Coordinator implements SessionListener {
     const result = this.turns.apply(message.params);
     if (!result) return;
     const { row, accepted, gap } = result;
+    if (accepted) this.debug.progress(message.params.owner, message.params.event);
     if (gap) {
       if (
         ![...this.calls.values()].some(
@@ -421,6 +457,7 @@ export class Coordinator implements SessionListener {
     if (result.advanceQueue) this.advanceQueue(row.conversationId);
   }
   close() {
+    this.debug.close();
     clearInterval(this.timer);
     this.store.history.onCancel = undefined;
     for (const peer of this.peers.values()) this.disconnected(peer);

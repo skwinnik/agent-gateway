@@ -2,6 +2,8 @@ import { test, expect } from "vite-plus/test";
 import { randomUUID as uuid } from "node:crypto";
 import {
   mcpProtocol,
+  debugProtocol,
+  supportsDebug,
   registrationProtocols,
   modelsProtocol,
   supportsModels,
@@ -30,9 +32,10 @@ const catalogId = uuid(),
   bindingId = uuid(),
   session = { bindingId, sessionId: "session" },
   rpc = { jsonrpc: "2.0", id: "m:" + uuid() };
-test("negotiates MCP above models and keeps earlier session commands strict", () => {
-  expect(registrationProtocols.slice(0, 2)).toEqual([mcpProtocol, modelsProtocol]);
+test("negotiates MCP above Debug and keeps earlier session commands strict", () => {
+  expect(registrationProtocols.slice(0, 3)).toEqual([mcpProtocol, debugProtocol, modelsProtocol]);
   for (const supports of [
+    supportsDebug,
     supportsModels,
     supportsAssistants,
     supportsSteering,

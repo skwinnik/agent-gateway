@@ -54,22 +54,24 @@ the path and the WebSocket subprotocol offers and response. Enrollment uses
 offers in the daemon's order of preference.
 
 1. `agent-gateway.v1.sessions.assistants.models.mcp`
-2. `agent-gateway.v1.sessions.assistants.models`
-3. `agent-gateway.v1.sessions.assistants`
-4. `agent-gateway.v1.sessions.steering`
-5. `agent-gateway.v1.sessions`
-6. `agent-gateway.v1.runtimes`
-7. `agent-gateway.v1`
+2. `agent-gateway.v1.sessions.assistants.models.debug`
+3. `agent-gateway.v1.sessions.assistants.models`
+4. `agent-gateway.v1.sessions.assistants`
+5. `agent-gateway.v1.sessions.steering`
+6. `agent-gateway.v1.sessions`
+7. `agent-gateway.v1.runtimes`
+8. `agent-gateway.v1`
 
 Update the proxy first. Upgrade Gateway and the daemon in either order.
 They select the first shared offer on each connection. Keep the existing enrollment.
 
 Upgrade both peers before enabling [MCP tools](mcp.md). Only the first offer
 supports Ask or Allow. An all-disabled connection works with earlier peers.
-The first two support [listing models](providers.md). With the third, enter
-the model ID manually. All three support **Built-in**, **None** workspaces and
-chat instructions. The first five support external chats with a host path
-and no Gateway instructions. The sixth supports remote runtime management only.
+The first two offers support [live Debug](chats.md). The first three support
+[listing models](providers.md). With the fourth, enter the model ID manually.
+All four support **Built-in**, **None** workspaces and chat instructions.
+The first six support external chats with a host path and no Gateway
+instructions. The seventh supports remote runtime management only.
 The last lets the host register and stay online.
 
 If an online host reports `unsupported_daemon`, check both versions and the

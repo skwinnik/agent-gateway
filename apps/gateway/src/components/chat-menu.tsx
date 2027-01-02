@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Archive, ArchiveRestore, Ellipsis, Pencil } from "lucide-react";
+import { useState, type Ref } from "react";
+import { Archive, ArchiveRestore, Bug, Ellipsis, Pencil } from "lucide-react";
 import { client } from "../client";
 import { name } from "../contract";
 import type { Metadata, Summary } from "../resources";
@@ -17,12 +17,23 @@ import {
   Input,
 } from "@agent-gateway/ui-kit";
 
-export function ChatMenu({ chat, changed }: { chat: Summary; changed: (id: string) => void }) {
+export function ChatMenu({
+  chat,
+  changed,
+  debug,
+  ref,
+}: {
+  chat: Summary;
+  changed: (id: string) => void;
+  debug?: { open: boolean; toggle: () => void };
+  ref?: Ref<HTMLButtonElement>;
+}) {
   const [rename, setRename] = useState(false);
   const [title, setTitle] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
-  if (chat.source !== "web") return null;
+  const web = chat.source === "web";
+  if (!web && !(chat.source === "telegram" && debug)) return null;
   async function save(edit: Metadata) {
     if (pending) return;
     setPending(true);
@@ -42,6 +53,7 @@ export function ChatMenu({ chat, changed }: { chat: Summary; changed: (id: strin
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
+            ref={ref}
             disabled={pending}
             size="icon-sm"
             variant="ghost"
@@ -52,28 +64,32 @@ export function ChatMenu({ chat, changed }: { chat: Summary; changed: (id: strin
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem
-            onSelect={() => {
-              setTitle(chat.title ?? "");
-              setRename(true);
-            }}
-          >
-            <Pencil />
-            Rename
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => void save({ archived: !chat.archivedAt })}>
-            {chat.archivedAt ? (
-              <>
-                <ArchiveRestore />
-                Unarchive
-              </>
-            ) : (
-              <>
-                <Archive />
-                Archive
-              </>
-            )}
-          </DropdownMenuItem>
+          {web && (
+            <>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setTitle(chat.title ?? "");
+                  setRename(true);
+                }}
+              >
+                <Pencil />
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void save({ archived: !chat.archivedAt })}>
+                {chat.archivedAt ? <ArchiveRestore /> : <Archive />}
+                {chat.archivedAt ? "Unarchive" : "Archive"}
+              </DropdownMenuItem>
+            </>
+          )}
+          {debug && (
+            <DropdownMenuItem
+              aria-controls={debug.open ? "runtime-debug" : undefined}
+              onSelect={debug.toggle}
+            >
+              <Bug />
+              {debug.open ? "Close Debug" : "Debug"}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <Dialog

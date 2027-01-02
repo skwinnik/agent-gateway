@@ -10,7 +10,7 @@ import {
   useExternalStoreRuntime,
 } from "@assistant-ui/react";
 import { ArrowUp, Bot, LoaderCircle, Square, Server } from "lucide-react";
-import { RuntimeError } from "@agent-gateway/protocol";
+import { piId, RuntimeError } from "@agent-gateway/protocol";
 import { client, ManagementError } from "../client";
 import { freshContextQuestion } from "../resources";
 import type { Audit, Conversation, Message, Snapshot, Turn } from "../resources";
@@ -258,7 +258,7 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
             {workspaceDetails(visible(workspace))}
           </code>
         </div>
-        {writable && (
+        {writable && runtimeId !== piId && (
           <p className="border-b px-4 py-1 text-xs text-muted-foreground sm:px-5">
             {runtimeWarning(runtimeId)}
           </p>

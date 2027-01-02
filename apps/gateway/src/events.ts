@@ -120,3 +120,50 @@ export function conversationStreams(store: Store, sessions: Coordinator) {
     },
   };
 }
+
+export function debugStream(sessions: Coordinator, id: string, res: ServerResponse) {
+  let keepalive: NodeJS.Timeout | undefined;
+  let blocked: NodeJS.Timeout | undefined;
+  function write(frame: string) {
+    if (res.destroyed || res.writableEnded) return;
+    if (res.writableLength + Buffer.byteLength(frame) > 1024 * 1024) {
+      res.destroy();
+      return;
+    }
+    let drained: boolean;
+    try {
+      drained = res.write(frame);
+    } catch {
+      res.destroy();
+      return;
+    }
+    if (!drained && !blocked) {
+      blocked = setTimeout(() => res.destroy(), 5000);
+      blocked.unref();
+      res.once("drain", () => {
+        clearTimeout(blocked);
+        blocked = undefined;
+      });
+    }
+  }
+  const detach = sessions.debug.subscribe(
+    id,
+    (event) => {
+      if (!res.headersSent)
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
+        });
+      write("event: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n");
+    },
+    () => res.end(),
+  );
+  keepalive = setInterval(() => write(": keepalive\n\n"), 15000);
+  keepalive.unref();
+  res.once("close", () => {
+    clearInterval(keepalive);
+    clearTimeout(blocked);
+    detach();
+  });
+}

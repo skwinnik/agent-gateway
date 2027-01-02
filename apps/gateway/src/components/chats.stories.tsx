@@ -1,4 +1,5 @@
-import { within } from "@testing-library/dom";
+import { debugFixture, type DebugScenario } from "../catalog/debug";
+import { fireEvent, within } from "@testing-library/dom";
 import {
   chatFixture,
   conversationId,
@@ -44,6 +45,7 @@ function thread(
   {
     disconnected = false,
     review,
+    debug,
     queued = false,
     runtimeId = "work",
     workspace = runtimeId === "builtin:pi" ? "scratch" : "/app",
@@ -51,6 +53,7 @@ function thread(
   }: {
     disconnected?: boolean;
     review?: "pending" | "resolved" | "expired" | "refused";
+    debug?: DebugScenario | "menu";
     queued?: boolean;
     runtimeId?: string;
     workspace?: string;
@@ -116,6 +119,7 @@ function thread(
       return {
         daemons: [host],
         chat,
+        debug: debug && debug !== "menu" ? debugFixture(debug) : undefined,
         replyChunks:
           state === "running"
             ? [
@@ -143,6 +147,16 @@ function thread(
     async prepare() {
       const view = within(document.body);
       await view.findByText(reviewRequest, { selector: "p" }, { timeout: 5000 });
+      if (debug) {
+        const conversation = within(view.getByLabelText("Conversation"));
+        fireEvent.keyDown(conversation.getByRole("button", { name: "Chat actions" }), {
+          key: "Enter",
+        });
+        const action = await view.findByRole("menuitem", { name: "Debug" });
+        if (debug === "menu") return;
+        action.click();
+        await view.findByLabelText("Runtime debug");
+      }
       if (telegram && state !== "awaiting_context") await view.findByText(delivery);
     },
   });
@@ -224,3 +238,24 @@ export const PiAuthentication = {
 export const ExternalPiAuthentication = thread("failed", "web", { runtimeId: "pi" });
 export const WebFreshSession = thread("awaiting_context", "web", { runtimeId: "builtin:pi" });
 export const TelegramFreshSession = thread("awaiting_context", "telegram", { runtimeId: "pi" });
+
+export const DebugClosed = thread("stopped", "web", { runtimeId: "builtin:pi" });
+export const DebugMenu = thread("stopped", "web", { runtimeId: "builtin:pi", debug: "menu" });
+export const DebugWaiting = thread("stopped", "web", { runtimeId: "builtin:pi", debug: "waiting" });
+export const DebugPi = thread("stopped", "web", { runtimeId: "builtin:pi", debug: "pi" });
+export const DebugOverride = thread("stopped", "web", {
+  runtimeId: "builtin:pi",
+  debug: "override",
+});
+export const DebugExternal = thread("awaiting_permission", "web", { debug: "external" });
+export const DebugTelegram = thread("awaiting_permission", "telegram", { debug: "telegram" });
+export const DebugPartial = thread("running", "web", { runtimeId: "builtin:pi", debug: "partial" });
+export const DebugInterrupted = thread("running", "web", {
+  runtimeId: "builtin:pi",
+  debug: "interrupted",
+});
+export const DebugUnavailable = thread("stopped", "web", { debug: "unavailable" });
+export const DebugReconnected = thread("running", "web", {
+  runtimeId: "builtin:pi",
+  debug: "reconnected",
+});

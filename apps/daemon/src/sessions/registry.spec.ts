@@ -205,3 +205,39 @@ test("steering cannot answer permission waits or overtake another correction", a
   ).toMatchObject([{ outcome: "promptRequired" }, { outcome: "promptRequired" }]);
   expect(p.trace().filter((r) => r.method === "_session/steering")).toHaveLength(0);
 });
+
+test("diagnostic pressure never enters the sequence or reconciliation backlog", async () => {
+  const p = await setup("hi");
+  const { turnId: _turnId, ...binding } = p.owner;
+  const scope = { ...binding, subscriptionId: crypto.randomUUID(), boundary: crypto.randomUUID() };
+  const debug: string[] = [];
+  p.registry.observers.receive(
+    { jsonrpc: "2.0", method: "debug.subscribe", params: scope },
+    (frame) => {
+      debug.push(frame.method);
+      return false;
+    },
+  );
+  p.registry.observers.emit(p.owner, {
+    source: "acp",
+    processId: crypto.randomUUID(),
+    direction: "in",
+    phase: "notification",
+    operation: "session/update",
+    at: 1,
+    data: { text: "transient" },
+  });
+  p.registry.disconnect();
+  p.hello();
+  const offset = p.replies.length;
+  p.request({ ...p.rpc, method: "sessions.reconcile", params: { owner: p.owner, sequence: 0 } });
+  expect(p.replies.slice(offset)).toMatchObject([
+    { result: { status: "known" } },
+    { method: "sessions.progress", params: { sequence: 1 } },
+  ]);
+  expect(JSON.stringify(p.replies)).not.toContain("transient");
+  expect(debug).toEqual(["debug.ready", "debug.event"]);
+  p.prompt();
+  await expect.poll(() => p.events().at(-1)?.event.kind).toBe("stopped");
+  expect(p.events().at(-1)?.sequence).toBe(3);
+});

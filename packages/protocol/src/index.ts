@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { assistantsProtocol, modelsProtocol, mcpProtocol } from "./assistants";
+import { assistantsProtocol, modelsProtocol, debugProtocol, mcpProtocol } from "./assistants";
 import { steeringProtocol, sessionsProtocol } from "./sessions";
 import { runtimeProtocol } from "./runtimes";
 
 export const subprotocol = "agent-gateway.v1";
 export const registrationProtocols = [
   mcpProtocol,
+  debugProtocol,
   modelsProtocol,
   assistantsProtocol,
   steeringProtocol,
@@ -80,3 +81,5 @@ export * from "./sessions";
 export * from "./assistants";
 export * from "./models";
 export * from "./mcp";
+export * from "./debug";
+export * from "./projection";

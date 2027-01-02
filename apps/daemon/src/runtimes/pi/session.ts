@@ -114,7 +114,7 @@ export async function openSession(
   notify: Notify,
 ) {
   const system = systemText(systemPrompt);
-  const { directory, workspace, settings, channel } = await bootstrap();
+  const { directory, workspace, settings, channel, debug } = await bootstrap();
   const id = previous ?? randomUUID();
   if (cwd !== workspace || !z.uuidv4().safeParse(id).success || !privateEntry(directory, true))
     throw RequestError.invalidParams();
@@ -123,7 +123,7 @@ export async function openSession(
   // extension registry, tool loop, slash parser or title generator is created.
   const manager =
     previous !== undefined ? restore(path, cwd, id) : SessionManager.inMemory(cwd, { id });
-  const model = provider(settings);
+  const model = provider(settings, debug);
   function save() {
     const temp = join(directory, "." + randomUUID());
     writeFileSync(temp, JSON.stringify([manager.getHeader(), ...manager.getEntries()]), {
@@ -153,7 +153,7 @@ export async function openSession(
           if (block.type === "text" && block.text) await chunk(block.text, role === "user");
     }
   }
-  async function compact(signal: AbortSignal) {
+  async function compact(signal: AbortSignal, rpcId: string) {
     const messages = manager.buildSessionContext().messages;
     const usage = getLastAssistantUsage(manager.getBranch());
     const tokens = Math.max(
@@ -165,18 +165,20 @@ export async function openSession(
       "Summarize this conversation for continuation. Preserve user requests, decisions and outstanding work.",
       convertToLlm(messages),
       signal,
+      { rpcId, call: 1, purpose: "compaction" },
     );
     const text = summary.content.map((b) => (b.type === "text" ? b.text : "")).join("");
     if (!text.trim() || summary.content.some((b) => b.type === "toolCall"))
       throw RequestError.internalError();
     manager.appendCompaction(text, null, tokens);
+    return true;
   }
-  async function prompt(text: string): Promise<StopReason> {
+  async function prompt(text: string, rpcId: string): Promise<StopReason> {
     if (active) throw RequestError.invalidRequest();
     active = new AbortController();
     const signal = AbortSignal.any([active.signal, AbortSignal.timeout(sessionLimits.turn)]);
     try {
-      await compact(signal);
+      const compacted = await compact(signal, rpcId);
       const input: Message = { role: "user", content: text, timestamp: Date.now() };
       const context = convertToLlm(manager.buildSessionContext().messages);
       const pending: Message[] = [input];
@@ -197,6 +199,7 @@ export async function openSession(
           system,
           [...context, ...pending],
           signal,
+          { rpcId, call: round + (compacted ? 2 : 1), purpose: "assistant" },
           (text) =>
             notify(id, {
               sessionUpdate: "agent_message_chunk",

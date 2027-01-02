@@ -801,3 +801,30 @@ it.each(["during", "after"])(
     expect([...messages.values()]).toEqual(["Read completed"]);
   },
 );
+
+it("delivers only the ordinary Telegram response while Debug is open", async () => {
+  const f = await setup();
+  const id = f.start();
+  Object.assign(f.peer, {
+    debug: (command: import("@agent-gateway/protocol").DebugControl) => {
+      if (command.method === "debug.subscribe")
+        f.sessions.debugFrame(f.peer, { ...command, method: "debug.ready" });
+      return true;
+    },
+  });
+  const listener = vi.fn();
+  const close = f.sessions.debug.subscribe(id, listener, () => {});
+  f.ready(id);
+  f.progress(id, { kind: "text", text: "ordinary" });
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  const sent: string[] = [];
+  f.store.bots.api = new TelegramApi(async (_, init) => {
+    sent.push(init?.body as string);
+    return Response.json({ ok: true, result: { message_id: 1 } });
+  });
+  await f.store.outbox.drain(f.b, new AbortController().signal);
+  expect(JSON.stringify(listener.mock.calls)).toContain("sessions.prompt");
+  expect(sent.map((body) => JSON.parse(body).text)).toEqual(["ordinary"]);
+  expect(sent.join("")).not.toMatch(/sessions\.|debug|exchange|sequence/);
+  close();
+});

@@ -1,4 +1,5 @@
 import type { NewServer, EditServer, Connect, Replace } from "./mcp/contract";
+import type { DebugEvent } from "./debug-contract";
 import type { ModelLookup, NewProvider, EditProvider, NewKey, EditKey } from "./provider-contract";
 import { assignmentConflict } from "./telegram/policy";
 import { ManagementError, DaemonNotFound } from "./client-errors";
@@ -367,6 +368,50 @@ export const client = {
       path(resources.decidePermission.path, id, turnId, permissionId),
       { optionId },
     ),
+  watchDebug(id: string, receive: (event: DebugEvent) => void, interrupted: () => void) {
+    let source: EventSource | undefined,
+      retry: ReturnType<typeof setTimeout> | undefined,
+      closed = false;
+    function connect() {
+      if (closed) return;
+      const current = new EventSource(path(resources.conversationDebug.path, id));
+      source = current;
+      let sequence = 0;
+      function reset() {
+        if (source !== current) return;
+        current.close();
+        source = undefined;
+        interrupted();
+        if (!closed) retry = setTimeout(connect, 1500);
+      }
+      for (const type of ["status", "context", "exchange", "gap"]) {
+        current.addEventListener(type, (event: MessageEvent<string>) => {
+          if (source !== current) return;
+          try {
+            const data = resources.conversationDebug.result.parse(JSON.parse(event.data));
+            if (data.conversationId !== id || data.type !== type || data.sequence !== sequence + 1)
+              return reset();
+            sequence = data.sequence;
+            if (data.type === "status" && data.status === "unavailable") {
+              current.close();
+              source = undefined;
+            }
+            receive(data);
+          } catch {
+            reset();
+          }
+        });
+      }
+      current.onerror = reset;
+    }
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      source?.close();
+      source = undefined;
+    };
+  },
   watchConversation(id: string, receive: (data: Snapshot) => void, failed: () => void) {
     let source: EventSource,
       retry: ReturnType<typeof setTimeout>,

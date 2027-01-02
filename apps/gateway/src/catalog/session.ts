@@ -2,11 +2,12 @@ import { RuntimeError, type RuntimeResult } from "@agent-gateway/protocol";
 import type { client as management } from "../client";
 import { DaemonNotFound, ManagementError } from "../client-errors";
 import type { Daemon } from "../contract";
+import type { DebugPayload } from "../debug-contract";
 import type { Snapshot } from "../resources";
 import { fixtureId } from "./fixtures";
 
 type Client = typeof management;
-type Operation = Exclude<keyof Client, "watch" | "watchConversation">;
+type Operation = Exclude<keyof Client, "watch" | "watchConversation" | "watchDebug">;
 type Responses = {
   [K in Operation]?: (...args: Parameters<Client[K]>) => Awaited<ReturnType<Client[K]>>;
 };
@@ -21,6 +22,7 @@ export type Scenario = {
   pending?: Operation | "runtimes.check";
   chat?: Snapshot;
   replyChunks?: string[];
+  debug?: (DebugPayload | "interrupt")[];
   responses?: Responses;
 };
 
@@ -56,9 +58,25 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
   function publish() {
     streams.forEach((notify) => notify());
   }
-  const streamsClient: Pick<Client, "watch" | "watchConversation"> = {
+  let attempts = 0;
+  const streamsClient: Pick<Client, "watch" | "watchConversation" | "watchDebug"> = {
     watch(receive, failed) {
       return subscribe(() => receive(structuredClone(daemons)), failed);
+    },
+    watchDebug(id, receive, failed) {
+      let fresh = true;
+      const attempt = attempts++;
+      return subscribe(() => {
+        let sequence = 0;
+        const events = fresh && !attempt ? scenario.debug : undefined;
+        fresh = false;
+        for (const payload of events ?? [{ type: "status", status: "live" } as const]) {
+          if (payload === "interrupt") {
+            failed();
+            sequence = 0;
+          } else receive({ ...structuredClone(payload), conversationId: id, sequence: ++sequence });
+        }
+      }, failed);
     },
     watchConversation(id, receive, failed) {
       if (!chat || id !== chat.conversationId) return subscribe(failed, failed);
@@ -216,7 +234,8 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
   const calls = new Map<string, (...args: unknown[]) => Promise<unknown>>();
   const client = new Proxy(streamsClient as Client, {
     get(target, key: keyof Client) {
-      if (key === "watch" || key === "watchConversation") return target[key];
+      if (key === "watch" || key === "watchConversation" || key === "watchDebug")
+        return target[key];
       if (!calls.has(key)) calls.set(key, (...args) => request(key, args));
       return calls.get(key);
     },

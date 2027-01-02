@@ -10,6 +10,28 @@ For an unchecked external program, **Check** starts it to determine support. Whe
 
 The chat keeps the instructions it had when created, even if you edit them before the first send. Start a new conversation to use an edit. Changing the built-in runtime’s model or selected key takes effect on the next turn. These changes leave the environment revision and chat access intact.
 
+## Verify instruction delivery
+
+[Open Debug in Chats](chats.md#watch-a-turn-with-debug) before sending.
+Choose **Instructions** to compare **Current agent** with **Original chat**.
+The gateway samples both when you connect and when it dispatches a turn.
+An edit made between samples appears at the next sample.
+
+For example, change **Append** to **Replace** and edit the text after
+creating a chat. In that chat, check the original Append text under
+**ACP delivery**. For built-in Pi, the assistant request shows the default
+prefix, two line breaks and the original instructions. Check whitespace
+as well as wording. A separate compaction request summarizes history and
+uses its own instructions.
+
+Start a new chat with the same agent to check the edit. Replace appears as
+`override` in ACP. **Exact override** means the observed Pi system message
+matches the chat text. An external program may instead receive instructions
+as the first user context block. Debug cannot show its provider request.
+
+A warm session can reuse earlier setup. If you joined after setup or the
+text was omitted, check a later complete request before drawing conclusions.
+
 ## Add an agent
 
 1. [Connect a daemon](daemon-setup.md#add-a-daemon-in-the-dashboard) and [add a provider](providers.md) for **Built-in**. For an external program, [configure a runtime](runtimes.md#use-the-dashboard) and [set up provider access](runtimes.md#prepare-a-runtime-for-live-chats) on that host.
