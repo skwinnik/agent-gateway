@@ -32,19 +32,28 @@ export const Badges = {
     return (
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="dot">Offline</Badge>
-        <Badge tone="info">Checking</Badge>
+        <Badge variant="dot" tone="info">
+          Checking
+        </Badge>
         <Badge variant="dot" tone="success">
           Online
         </Badge>
-        <Badge tone="warning">Pending</Badge>
+        <Badge variant="dot" tone="warning">
+          Pending
+        </Badge>
         <Tooltip content="The check failed. Review the settings and try again.">
-          <Badge tone="danger">Error</Badge>
+          <Badge variant="dot" tone="danger">
+            Error
+          </Badge>
         </Tooltip>
         <Tooltip asChild content="Run another check">
           <Button size="sm" variant="outline" onClick={() => setChecks((n) => n + 1)}>
-            Check again
+            <Badge variant="inline" tone="success">
+              Ready
+            </Badge>
           </Button>
         </Tooltip>
+        <Badge>Default pill</Badge>
         <span role="status" className="text-xs">
           Checks run {checks}
         </span>

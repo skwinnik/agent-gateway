@@ -7,6 +7,8 @@ import { agentLink, links, telegramBotLink } from "../navigation";
 import {
   botId,
   botManagement,
+  assignmentScenario,
+  type AssignmentExample,
   connectedAgentsScenario,
   telegramScenario as data,
 } from "../catalog/telegram";
@@ -77,6 +79,47 @@ export const ConnectionSettings = page({
   route: agentLink(agentFixtures().agent.agentId, botId),
   data,
 });
+function assignmentReview(example: AssignmentExample) {
+  return page({
+    route: agentLink(agentFixtures().agent.agentId, botId),
+    data: () => assignmentScenario(example),
+    async prepare() {
+      const view = within(document.body);
+      async function choose(label: string, option: string) {
+        const picker = await view.findByRole("combobox", { name: label });
+        await waitFor(() => {
+          if (picker.hasAttribute("disabled")) throw Error("Loading choices");
+        });
+        fireEvent.keyDown(picker, { key: "ArrowDown" });
+        const list = within(await view.findByRole("listbox"));
+        fireEvent.click(await list.findByRole("option", { name: option }));
+      }
+      if (example === "mixed" || example === "release") {
+        (await view.findByRole("button", { name: "Remove topic" })).click();
+      }
+      if (example === "group" || example === "topic") {
+        await choose("Choose group", "Engineering");
+        if (example === "group") {
+          await choose("Topic scope", "All topics");
+          await choose("Allowed users", "Everyone");
+        } else await choose("Choose topic", "Deployments");
+      } else if (example !== "release") await choose("Private users", "Pavel");
+      (
+        await view.findByRole("button", {
+          name: example === "release" ? "Review release" : "Review move",
+        })
+      ).click();
+      await view.findByRole("dialog");
+    },
+  });
+}
+export const PrivateMove = assignmentReview("private");
+export const GroupMove = assignmentReview("group");
+export const TopicMove = assignmentReview("topic");
+export const InactiveOwner = assignmentReview("inactive");
+export const MixedRelease = assignmentReview("mixed");
+export const NoSuccessor = assignmentReview("release");
+
 export const UsersAndGroups = { ...page({ route: directory, data }), name: "Users & Groups" };
 export const FailedRead = page({ route: directory, data: () => data(true) });
 

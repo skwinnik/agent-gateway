@@ -64,7 +64,7 @@ Update the proxy first. Upgrade Gateway and the daemon in either order.
 They select the first shared offer on each connection. Keep the existing enrollment.
 
 The first offer supports [listing models](providers.md). With the second,
-enter the model ID manually. Both support Pi, **None** workspaces and chat
+enter the model ID manually. Both support **Built-in**, **None** workspaces and chat
 instructions. The first four support external chats with a host path and
 no Gateway instructions. The fifth supports remote runtime management only.
 The last lets the host register and stay online.
@@ -391,7 +391,7 @@ npx -y @skwinnik/agent-gateway-daemon@0.1.0 setup
 ```
 
 On macOS, setup writes `~/Library/LaunchAgents/com.agent-gateway.daemon.plist`.
-Both platforms install the daemon and Pi together under
+Both platforms install the daemon and its built-in runtime together under
 `~/.agent-gateway/bin/releases/`. To upgrade, repeat setup with the new
 package version from the same account. Setup checks the installed files
 before deciding whether to restart a healthy service. It keeps your
@@ -537,9 +537,9 @@ An acknowledged connection is `online`. A previously registered daemon is
 
 The [runtime commands](runtimes.md#use-the-daemon-cli) report the account, home and execution mode. With the daemon stopped, **direct** uses your current environment. A running foreground daemon reports **run** and a staged service reports **service**. Both accept local requests through the account's private `runtimes.sock` socket even when disconnected. If an older daemon holds the daemon process lock, stop it or upgrade it first.
 
-Built-in Pi needs no host login. Keep the entire private
+**Built-in** needs no host login. Keep the entire private
 `/home/node/.agent-gateway` volume across daemon container replacements.
-It holds the daemon identity, saved Pi sessions and workspace records. Only enroll
+It holds the daemon identity, saved sessions and workspace records. Only enroll
 hosts you trust with the selected provider key and additional headers.
 
 For [Workspace](runtimes.md#choose-a-workspace) set to **None**, keep the OS temporary directory writable by the daemon. A replacement container can recover a saved session with an empty working directory. Temporary files can disappear even when the state volume survives. For **Host path**, mount the directory at the same absolute path in each container and check read and traversal permissions as the daemon user.

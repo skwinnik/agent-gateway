@@ -50,7 +50,7 @@ export function Select<T extends string>({
             !showTitle
               ? undefined
               : selected?.detail
-                ? `${selected.label} · ${selected.detail}`
+                ? `${selected.label}\n${selected.detail}`
                 : selected?.label
           }
         >
@@ -84,7 +84,7 @@ export function Select<T extends string>({
                 <SelectPrimitive.ItemText>
                   {item.label}
                   {item.detail && (
-                    <code className="mt-0.5 block text-xs text-muted-foreground">
+                    <code className="mt-0.5 block text-xs whitespace-pre-line text-muted-foreground">
                       {item.detail}
                     </code>
                   )}

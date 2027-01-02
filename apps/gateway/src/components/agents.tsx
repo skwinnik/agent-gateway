@@ -1,3 +1,4 @@
+import { runtimeLabel } from "./runtime-label";
 import { workspaceLabel } from "./workspace";
 import { useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, MessageSquarePlus, Plus, Pencil, Trash2 } from "lucide-react";
@@ -62,6 +63,7 @@ export function Agents({
           a.agentId,
           a.daemonId,
           workspaceLabel(a.workspace),
+          runtimeLabel(a.runtimeId),
           a.runtimeId,
           host?.name,
         ]
@@ -158,10 +160,12 @@ export function Agents({
                 </TableCell>
                 <TableCell className="col-span-2 @max-3xl:h-auto @max-3xl:p-0 @max-3xl:text-label">
                   <div>{host?.name ?? "Daemon"}</div>
-                  <div className="font-mono text-xs text-muted-foreground">{a.runtimeId}</div>
+                  <div className="font-mono text-xs text-muted-foreground">
+                    {runtimeLabel(a.runtimeId)}
+                  </div>
                 </TableCell>
                 <TableCell className="@max-3xl:col-start-2 @max-3xl:row-start-1 @max-3xl:h-auto @max-3xl:p-0 @max-3xl:text-right">
-                  <AgentStatus status={readiness} />
+                  <AgentStatus status={readiness} inTable />
                 </TableCell>
                 <TableCell className="@max-3xl:h-auto @max-3xl:p-0">
                   <a

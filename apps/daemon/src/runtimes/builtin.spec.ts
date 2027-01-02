@@ -26,6 +26,8 @@ test("clean worktrees list Pi without files or processes and keep independent ch
   expect(JSON.parse((await dispatch(host, raw, signal))!).result.runtimes).toEqual([]);
   const print = vi.fn();
   const call = localCall(host, signal, print);
+  await commands(call, ["list"], print);
+  expect(print).toHaveBeenCalledWith("builtin:pi Built-in");
   await commands(call, ["check", piId], print);
   expect(print).toHaveBeenCalledWith(expect.stringContaining("append, replace"));
   const checked = await call("runtimes.list", {});

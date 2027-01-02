@@ -2,7 +2,7 @@ import { ManagementError } from "../client-errors";
 import { agentFixtures, daemonFixtures, fixtureId } from "./fixtures";
 import type { Scenario } from "./session";
 import type { BotAccount, BotManagement, ConnectionRecord } from "../resources";
-import { claims, defaults } from "../telegram/policy";
+import { claims, defaults, type Group } from "../telegram/policy";
 
 export const botId = fixtureId(30);
 
@@ -106,6 +106,16 @@ export function telegramScenario(failFirstRead = false): Scenario {
         const pair = getConnection(agentId, id);
         const current = getBot(id);
         if (change.revision !== current.revision) throw new Error("Connection changed");
+        for (const move of change.moves ?? []) {
+          const saved = getConnection(move.fromAgentId, id).settings;
+          if (move.kind === "private")
+            saved.private.users = saved.private.users.filter((user) => user !== move.userId);
+          else {
+            const group = saved.groups.find((g) => g.chatId === move.chatId)!;
+            if (move.kind === "all") group.topicScope = "selected";
+            else group.topics = group.topics.filter((t) => t.topicId !== move.topicId);
+          }
+        }
         if (change.settings) pair.settings = change.settings;
         if (change.enabled !== undefined) pair.enabled = change.enabled;
         advanceRevision(id);
@@ -173,6 +183,58 @@ export function connectedAgentsScenario(): Scenario {
         if (!current) throw new ManagementError("agent_not_found", "Deleted agent");
         return current;
       },
+      listConnections: (id) => ({ connections: pairs.filter((c) => c.agentId === id) }),
+    },
+  };
+}
+
+export type AssignmentExample = "private" | "group" | "topic" | "inactive" | "mixed" | "release";
+
+export function assignmentScenario(example: AssignmentExample): Scenario {
+  const scenario = telegramScenario();
+  const api = scenario.responses!;
+  const target = api.getAgent!(fixtureId(10));
+  target.name = "Gateway Coder";
+  const owner = { ...target, agentId: fixtureId(11), name: "Agent" };
+  const bot = api.getBot!(botId);
+  bot.status = "polling";
+  bot.connectedAgentIds.push(owner.agentId);
+  const pairs = api.listConnections!(target.agentId).connections;
+  const destination = pairs[0];
+  destination.enabled = true;
+  const source: ConnectionRecord = {
+    ...destination,
+    agentId: owner.agentId,
+    enabled: example !== "inactive",
+    settings: { ...defaults(), private: { enabled: example !== "inactive", users: ["17"] } },
+  };
+  const group: Group = {
+    chatId: "-10",
+    topicScope: "all",
+    response: "addressed",
+    audience: { kind: "selected", users: ["12", "16"] },
+    topics: [
+      { topicId: "general" },
+      { topicId: "8", audience: { kind: "selected", users: ["16"] } },
+    ],
+  };
+  if (example === "mixed" || example === "release") {
+    destination.settings.groups = [
+      { ...group, topicScope: "selected", topics: [{ topicId: "general" }] },
+    ];
+    if (example === "mixed") source.settings.groups = [{ ...group, topics: [] }];
+  } else source.settings.groups = [group];
+  pairs.push(source);
+  const directory = api.getDirectory!();
+  directory.users.push({ userId: "17", name: "Pavel" });
+  const agents = example === "inactive" ? [target] : [target, owner];
+  return {
+    ...scenario,
+    responses: {
+      ...api,
+      listAgents: () => ({ agents }),
+      getAgent: (id) => agents.find((a) => a.agentId === id)!,
+      getDirectory: () => directory,
       listConnections: (id) => ({ connections: pairs.filter((c) => c.agentId === id) }),
     },
   };

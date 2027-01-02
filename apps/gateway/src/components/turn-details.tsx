@@ -36,7 +36,7 @@ export function Review({
       </legend>
       <p className="wrap-anywhere">
         <bdi>{visible(tool.title)}</bdi>{" "}
-        {tool.kind && <span className="text-muted-foreground"> · {tool.kind}</span>}
+        {tool.kind && <span className="block text-xs text-muted-foreground">{tool.kind}</span>}
       </p>
       {tool.command && (
         <div>
@@ -110,7 +110,7 @@ export function outcome(turn: Turn, runtimeId?: string) {
     case "cancelling":
       return "Stopping…";
     case "cancelled_before_send":
-      return "Cancelled · Message was not sent to the agent.";
+      return "The cancelled message was not sent to the agent.";
     case "outcome_unknown":
       return "Outcome unknown. The agent may have made changes or used provider resources. Check before sending again.";
     case "failed": {

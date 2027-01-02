@@ -71,7 +71,7 @@ test.each([
   render(view());
   expect(screen.getByText(/Privacy mode/)).toBeTruthy();
   await choose("Who can approve in Telegram", label);
-  expect(screen.getAllByText(/Decisions can always/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/Decisions can always/)).toBeNull();
   await choose("Private users", "Anna (1)");
   await choose("Private users", "Anna (2)");
   click("Enable private chats");
@@ -84,7 +84,12 @@ test.each([
   await choose("While agent is busy", "Steer", 3);
   await choose("Who can steer", "Everyone with access", 1);
   await choose("Steer on", "Any accepted message", 1);
-  expect(screen.getByText(/Default audience for selected topics · Everyone/)).toBeTruthy();
+  expect(
+    screen.getByText("Default audience for selected topics").parentElement?.textContent,
+  ).toContain("Everyone");
+  expect(screen.getAllByRole("combobox", { name: "Who can approve in Telegram" })).toHaveLength(4);
+  expect(screen.queryAllByText(/persistent choices/)).toHaveLength(kind === "everyone" ? 4 : 0);
+  expect(screen.queryByText(/management API/)).toBeNull();
   click("Save settings");
   await waitFor(() => expect(edit).toHaveBeenCalledOnce());
   const [agentId, botId, editBody] = edit.mock.calls[0];
@@ -110,7 +115,8 @@ test("keeps unavailable agents visible and restores inheritance after explicit o
       reload: vi.fn(),
     }),
   );
-  expect(screen.getByText("Deleted agent · Unavailable")).toBeTruthy();
+  expect(screen.getByText("Deleted agent")).toBeTruthy();
+  expect(screen.getByText("Unavailable")).toBeTruthy();
   expect(screen.queryByText(new RegExp(pair.agentId))).toBeNull();
   expect(picker("Who can approve in Telegram", 1).textContent).toBe(
     "Inherit: Everyone with access",
@@ -201,13 +207,21 @@ test("previews a disabled unavailable owner and submits one confirmed move", asy
   const { source, target, view } = shared();
   const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
   render(view(target));
-  expect(screen.getByText(/Reserved exception/).textContent).toContain("Deleted agent");
-  expect(screen.getByText(/Reserved exception/).textContent).not.toContain(source.agentId);
+  expect(screen.getByText("Reserved exception").closest("section")?.textContent).toContain(
+    "Deleted agent",
+  );
+  expect(screen.getByText("Reserved exception").closest("section")?.textContent).not.toContain(
+    source.agentId,
+  );
   await choose("Choose topic", "General");
   click("Review move");
   const dialog = within(screen.getByRole("dialog"));
-  expect(dialog.getByText(/is reserved by/).textContent).toContain("Developer");
-  expect(dialog.getByText(/is reserved by/).textContent).toContain("Everyone");
+  const before = dialog.getByRole("region", { name: "Before" });
+  expect(before.textContent).toMatch(
+    /Deleted agent.*Unavailable.*Disabled.*Unknown user.*Reserved/,
+  );
+  const after = dialog.getByRole("region", { name: "After" });
+  expect(after.textContent).toMatch(/Developer.*Enabled.*Everyone/);
   click("Cancel");
   expect(edit).not.toHaveBeenCalled();
   click("Review move");
@@ -252,7 +266,7 @@ test("requires reload after a server conflict and never resubmits the draft", as
   await choose("Private users", "Anna (3)");
   click("Save settings");
   const warning = await screen.findByRole("alert");
-  expect(warning.textContent).toContain("Anna (3) is reserved by Deleted agent");
+  expect(warning.textContent).toMatch(/Anna \(3\).*Reserved by Deleted agent/);
   expect(warning.textContent).not.toContain(ownerId);
   click("Save settings");
   click("Discard edits");
@@ -454,4 +468,76 @@ test("a new bot revision cancels an outstanding command and ignores its late res
   await waitFor(() => expect(cancel).toHaveBeenCalledWith(bot.botId, d.id));
   expect(screen.queryByText(d.command)).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test.each([false, true])("reviews Pavel once per scope, with mixed releases %s", async (mixed) => {
+  vi.mocked(client.getDirectory).mockResolvedValue({
+    ...savedDirectory,
+    users: [{ name: "Pavel", userId: "1" }],
+  });
+  const ownerId = crypto.randomUUID();
+  const saved = { ...defaults(), private: { enabled: true, users: ["1"] } };
+  const target = {
+    ...pair,
+    enabled: true,
+    settings: {
+      ...defaults(),
+      private: { enabled: true, users: [] },
+      groups: mixed
+        ? [
+            {
+              chatId: "-5",
+              topicScope: "all" as const,
+              topics: [{ topicId: "general" }, { topicId: "8" }],
+              response: "addressed" as const,
+              audience: { kind: "selected" as const, users: [] },
+            },
+          ]
+        : [],
+    },
+  };
+  const owner = { agentId: ownerId, enabled: true, settings: saved };
+  const agents = [
+    { agentId: ownerId, name: "Agent", available: true },
+    { agentId: pair.agentId, name: mixed ? "Agent" : "Gateway Coder", available: true },
+  ] as Agent[];
+  const edit = vi.spyOn(client, "editConnection").mockResolvedValue(pair);
+  render(
+    createElement(SettingsEditor, {
+      connection: target,
+      bot: { ...account, connectedAgentIds: [ownerId, pair.agentId] },
+      summary: { ...summary, assignments: [...claims(owner), ...claims(target)] },
+      agents,
+      reload: vi.fn(),
+    }),
+  );
+  await choose("Private users", "Pavel");
+  if (mixed) click("Remove group");
+  const preview = screen.getByRole("heading", { name: "Private user Pavel" }).closest("section")!;
+  click("Review move");
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("@test_bot")).toBeTruthy();
+  expect(
+    dialog.getByRole("heading", { name: "Private user Pavel" }).closest("section")!.textContent,
+  ).toBe(preview.textContent);
+  const before = dialog.getAllByRole("region", { name: "Before" })[0];
+  const after = dialog.getAllByRole("region", { name: "After" })[0];
+  expect(before.textContent).toContain(mixed ? "Agent (1)" : "Agent");
+  expect(after.textContent).toContain(mixed ? "Agent (2)" : "Gateway Coder");
+  expect(after.textContent).toMatch(/ConnectionEnabledPrivate chatsEnabled/);
+  expect(after.textContent).not.toContain("Pavel");
+  expect(dialog.queryAllByText("No access")).toHaveLength(mixed ? 2 : 0);
+  expect(dialog.getByRole("alert").textContent).toContain("new conversation");
+  click("Cancel");
+  expect(edit).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Remove user Pavel" })).toBeTruthy();
+  click("Review move");
+  click("Confirm move");
+  await waitFor(() =>
+    expect(edit).toHaveBeenCalledExactlyOnceWith(pair.agentId, bot.botId, {
+      revision: 1,
+      settings: saved,
+      moves: [{ kind: "private", userId: "1", fromAgentId: ownerId }],
+    }),
+  );
 });

@@ -66,7 +66,7 @@ export function ManagedRegistration(props: Props) {
             className="h-auto min-h-8 max-w-full wrap-anywhere whitespace-normal"
             onClick={() => resume({ botId, requestId })}
           >
-            Review request {i + 1} · {name(botId)}
+            <span>Review request {i + 1}</span> <span>{name(botId)}</span>
           </Button>
         )),
       )}
@@ -237,7 +237,8 @@ function RegistrationDialog({
         ) : request ? (
           <div className="grid gap-2 wrap-anywhere">
             <p className="font-medium">
-              Requested @{request.username} · {request.state}
+              Requested @{request.username}
+              <span className="block text-label text-muted-foreground">{request.state}</span>
             </p>
             {live && (
               <>
@@ -275,16 +276,19 @@ function RegistrationDialog({
             {candidate && (
               <div className="grid gap-2 rounded-md bg-muted p-2.5">
                 <strong className="font-medium">Verify both identities before registering</strong>
-                <p>
-                  Bot · {candidate.name} @{candidate.username}
-                  <br />
-                  Bot ID · {candidate.telegramBotId}
-                </p>
-                <p>
-                  Creator · {candidate.creatorName ?? "Name unavailable"}
-                  <br />
-                  Creator ID · {candidate.creatorUserId}
-                </p>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                  <dt>Bot</dt>
+                  <dd>
+                    {candidate.name}
+                    <span className="block">@{candidate.username}</span>
+                  </dd>
+                  <dt>Bot ID</dt>
+                  <dd>{candidate.telegramBotId}</dd>
+                  <dt>Creator</dt>
+                  <dd>{candidate.creatorName ?? "Name unavailable"}</dd>
+                  <dt>Creator ID</dt>
+                  <dd>{candidate.creatorUserId}</dd>
+                </dl>
               </div>
             )}
             {request.state === "confirmed" && (

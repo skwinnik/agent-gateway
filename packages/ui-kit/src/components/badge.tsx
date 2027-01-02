@@ -14,15 +14,16 @@ export function Badge({
   tone = "neutral",
   className,
   ...props
-}: ComponentProps<"span"> & { tone?: keyof typeof tones; variant?: "pill" | "dot" }) {
+}: ComponentProps<"span"> & { tone?: keyof typeof tones; variant?: "pill" | "dot" | "inline" }) {
   return (
     <span
       className={cn(
         "inline-flex items-center gap-1.5 font-medium before:size-1.5 before:shrink-0 before:rounded-full",
         tones[tone],
-        variant === "dot"
-          ? "bg-transparent text-label"
-          : "rounded-full px-2 py-0.5 text-xs ring-1 ring-inset",
+        variant === "pill"
+          ? "rounded-full px-2 py-0.5 text-xs ring-1 ring-inset"
+          : "min-w-0 max-w-full bg-transparent text-label wrap-anywhere",
+        variant === "dot" && "badge-frame",
         className,
       )}
       {...props}

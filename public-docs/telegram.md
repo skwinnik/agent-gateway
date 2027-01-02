@@ -42,7 +42,7 @@ With **Steer**, any accepted private follow-up can correct a running request. In
 
 The exception ends with the request. When Boris's queued request starts, he owns it. Selecting **Any accepted message** changes which admitted messages steer without expanding access. Choose **Queue** to give each accepted message its own turn.
 
-**Who can approve in Telegram** defaults to **Everyone with access**, including Boris during Anna's request. This covers fresh context and all offered tool choices, including persistent grants and refusals. Persistent choices can affect later requests. Choose **Request author only**, **Selected users** or **Nobody** to restrict review. Selected reviewers still need access. Decisions can always be made through the gateway dashboard or management API.
+**Who can approve in Telegram** defaults to **Everyone with access**, including Boris during Anna's request. This covers fresh context and all offered tool choices, including persistent grants and refusals. Persistent choices can affect later requests. Choose **Request author only**, **Selected users** or **Nobody** to restrict review. Selected reviewers still need access. These restrictions apply only in Telegram. You can still decide in **Chats** or through the management API.
 
 ## Save users, groups and topics
 
@@ -71,7 +71,7 @@ You can also choose **Add user** or **Add group** from their dropdowns, even whe
 
 1. Create a Telegram bot with BotFather. Keep the token private. Anyone with management access can change where your bot sends requests.
 2. Open **Gateways > Telegram**, choose **Add bot > Add by token**, paste the token and choose **Verify and add**. Verify the username and numeric ID. You can add the bot before creating any agents.
-3. Open **Agents**, select the agent by name and check its daemon and runtime. Under **Integrations**, choose **Connect > Telegram bot**. Select the bot by username, then choose **Connect**. If no bot is available, follow **Add bot**. After registration, choose **Connect > Telegram bot** again. Registration alone grants no access.
+3. Open **Agents**, select the agent by name and check its daemon and runtime under **Configuration**. Under **Integrations**, choose **Connect > Telegram bot**. Select the bot by username, then choose **Connect**. If no bot is available, follow **Add bot**. After registration, choose **Connect > Telegram bot** again. Registration alone grants no access.
 4. Open **Settings** on the bot card. Select saved users under **Private users** or select a group under **Choose group**. For one topic, use **Selected topics** and **Choose topic**. You can [add missing entries](#add-a-missing-entry-while-editing-a-rule) in place. A user saved through a different bot is available immediately.
 5. Set the audience and choose **Save settings**. Changes to an already enabled connection apply immediately. Choose **Check readiness** on this connection. Review group delivery, reviewer verification, reactions and steering. Check the revision and time. Resolve blocked checks and inspect warnings and unknowns for the affected location. A new group starts with no selected topics or users.
 6. Turn on the switch beside the bot name. Review the agent, audience and reserved topic exceptions, then choose **Confirm**. The first enabled connection starts polling automatically.
@@ -95,7 +95,7 @@ Open **Gateways > Telegram** to see standalone bots and managers at the top leve
 | **Management** | **Ready** means the bot can manage other bots even while its own polling is **Idle**. A manager error can leave its children polling normally. |
 | **Agents**     | These agents have saved connections. Open the bot's **Agents** tab to check each connection and its audience.                                  |
 
-Hover over a diagnostic badge, focus it with Tab or tap it to read the details. Press Escape to dismiss the hint. For a management conflict, inspect **Error** in **Management**.
+Hover over a diagnostic label, focus it with Tab or tap it to read the details. Press Escape to dismiss the hint. For a management conflict, inspect **Error** in **Management**.
 
 When you collapse a branch, **Status** shows the manager's own state and counts hidden rows that need attention. If `@ops_bot` has a polling failure and shows **Review connections**, it counts once. A request awaiting review under `@studio_bot` brings the total to **2 need attention**. A request still waiting for Telegram adds nothing.
 
@@ -138,8 +138,24 @@ When turning off **Bot Management Mode** or choosing **Remove bot**, review the 
 
 ### Move, pause or remove access
 
-- To move a user, **All topics** or a specific topic, add the same assignment in the destination connection's settings. Set the intended audience there. Choose **Review move**, check both agents and the resulting access, then **Confirm move**. Both assignments change together.
-- Before removing a topic or its group, choose **Review release**. Check the successor and audience. Removing Production in the example above gives everyone access through Developer. Choose **Cancel** to keep the saved reservation or **Confirm release** to save.
+To move Pavel from Agent to Gateway Coder, open the same bot on Gateway Coder.
+Enable private chats and select Pavel under **Private users**. Choose **Review move**.
+Check the bot username and Pavel's name. **Before** shows Agent and **After**
+shows Gateway Coder. Check that the connection and private chats are enabled.
+A disabled connection or unavailable agent keeps the reservation but cannot receive requests.
+
+Choose **Confirm move** to save both sides together. Changing agents stops affected work.
+The next eligible request starts a new conversation. Earlier history stays in **Chats**.
+Choose **Cancel** to keep editing without saving.
+
+For a group, check **Audience** for each affected scope. Moving **All topics** leaves
+explicit reservations such as **General** in place unless you move them too.
+To release Production in the [Engineering example](#split-one-bot-between-agents),
+remove its topic rule on DevOps and choose **Review release**. **After** shows
+Developer and **Everyone** through **All topics**. Without a group default, it
+shows **No access**. Choose **Confirm release** to save. If the draft also moves
+an assignment, review both changes under **Review move** and choose **Confirm move**.
+
 - Turning off a connection stops active work and discards queued requests. Use the switch on its card and choose **Confirm**. It keeps its assignments and eligible chat history. Other connections continue working. When you disable or disconnect the last enabled connection, the bot returns to **Idle**.
 - **Disconnect** removes a connection and releases its assignments. Review any successor before confirming. Reconnecting starts with empty settings. When a location changes agents, the next request starts fresh. Previous history stays in Chats.
 
@@ -175,6 +191,16 @@ Anyone with access can use these commands in the current bot, chat and topic. Th
 
 The bot marks a queued message with ✍️ and replaces it with 👀 when the request starts. ⚡ means the agent confirmed a correction. If the chat disallows reactions, use the status and queue commands.
 
+For example, `/queue` shows each sender's Telegram ID and the original message number in waiting order.
+
+```text
+Waiting (paused)
+1. Anna (10)
+   Message 41
+2. Pavel (20)
+   Message 43
+```
+
 ### Follow a reply as it arrives
 
 Telegram shows **typing** while the agent prepares a reply, writes or runs tools. The bot refreshes this indicator every four seconds and after posting a message. Queued requests wait their turn. The indicator pauses while the agent waits for approval, a fresh context decision or reconnection. Once work stops, Telegram can take up to five seconds to clear the indicator.
@@ -190,8 +216,8 @@ The bot updates each reply in place. If the agent writes a note, runs two tools 
 2. Both tools share a message. Each line updates as its status changes.
 
    ```text
-   Execute · completed
-   Read · completed
+   Execute completed
+   Read completed
    ```
 
 3. The final reply arrives separately.
@@ -200,7 +226,7 @@ The bot updates each reply in place. If the agent writes a note, runs two tools 
    No tests found.
    ```
 
-In private chats and groups, tool lines show only the action type and status. Missing details appear as `Tool` or `unknown`. Use the separate [review prompt](#review-a-decision-privately) to inspect a permission request. The agent's own replies can still contain commands or paths.
+In private chats and groups, tool lines show only the action type and status. An active command appears as `Execute in progress`. If both fields are missing, the line reads `Tool status unknown`. Use the separate [review prompt](#review-a-decision-privately) to inspect a permission request. The agent's own replies can still contain commands or paths.
 
 Long replies and long lists of tools continue in additional messages. If the request stops or fails, the text already delivered stays visible. Check the outcome before relying on a partial reply.
 
@@ -221,6 +247,15 @@ An offline or incompatible agent cannot start a request. Restore the connection 
 ## Review a decision privately
 
 In a group, choose **Review** on the bot's message. Open the private link with the same Telegram account. It expires within two minutes and works once. The bot checks current access and group membership. The link gives you no private chat access. In an allowed private conversation, the bot can show choices directly.
+
+Check the original request, sender ID, chat and topic at the top of the private review.
+
+```text
+Request 1
+Sender 10
+Chat -5
+Topic general
+```
 
 Read the full operation, paths, command and option scopes. Select one offered option. An always choice may affect later requests. Typing a reply cannot grant permission. If recovery fails because the session is lost, check the request number and pending text in the private review. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Choose **Start fresh** to confirm. This starts with an empty directory for **None** and reuses the configured directory for **Host path**. A successful recovery keeps the existing session. To use the agent’s current instructions, use `/new` when idle and send a new request. Declining, stopping or allowing the choice to expire cannot start a replacement.
 

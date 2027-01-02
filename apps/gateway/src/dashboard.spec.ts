@@ -61,8 +61,9 @@ test("renders loading, failure, empty, live, stale and restored snapshots by ID"
   expect(table.textContent).not.toContain(pending.daemonId);
   expect(table.textContent).not.toContain(online.daemonId);
   expect(daemonRow("pending").getByText("Build Mac")).toBeTruthy();
-  expect(daemonRow("online").getByText("linux")).toBeTruthy();
-  expect(daemonRow("online").getByText("0.2.3")).toBeTruthy();
+  expect(daemonRow("pending").getByText("pending").classList.contains("badge-frame")).toBe(false);
+  expect(daemonRow("online").getByText("linux", { selector: "td" })).toBeTruthy();
+  expect(daemonRow("online").getByText("0.2.3", { selector: "td" })).toBeTruthy();
   act(fail);
   expect(screen.getByRole("alert").textContent).toContain("stale");
   expect(daemonRow("online").getByText("Build Mac")).toBeTruthy();
@@ -116,6 +117,7 @@ test("creating a daemon reveals the new row even when a filter was active", asyn
   act(() => snapshot([online, pending]));
   fireEvent.click(screen.getByText("Close"));
   expect(daemonRow("pending").getByText("Build Mac")).toBeTruthy();
+  expect(daemonRow("pending").getByText("pending").classList.contains("badge-frame")).toBe(false);
 });
 const revision = "a".repeat(64);
 const runtimes = { revision, runtimes: [{ runtimeId: "worker", command: "/bin/agent" }] };
@@ -146,10 +148,16 @@ test("switch between identically named hosts during loading, refresh on reconnec
   expect(loading.querySelector('[data-slot="skeleton"]')).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Daemon details", level: 1 })).toBeTruthy();
   expect(screen.queryByText(online.daemonId)).toBeNull();
-  expect(screen.getByText("online")).toBeTruthy();
+  expect(screen.queryByText("online")).toBeNull();
+  expect(screen.queryByText("Build Mac")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Daemons" })).toBeNull();
   expect(screen.queryByText(/Each runtime saves/)).toBeNull();
   expect(api).toHaveBeenCalledWith(online.daemonId, "runtimes.list", {});
-  fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", {
+      name: "Daemons",
+    }),
+  );
   openRuntime("pending");
   expect(document.body.contains(loading)).toBe(false);
   expect(screen.getByText(/Waiting for this host/)).toBeTruthy();
@@ -172,8 +180,8 @@ test("a passive cell selects the correct stale daemon and reconnect only reads i
   act(() => snapshot([pending, online]));
   expect(screen.queryByRole("button", { name: "Runtimes" })).toBeNull();
   act(fail);
-  fireEvent.click(daemonRow("online").getByText("linux"));
-  expect(screen.getByText("Build Mac")).toBeTruthy();
+  fireEvent.click(daemonRow("online").getByText("linux", { selector: "td" }));
+  expect(screen.queryByText("Build Mac")).toBeNull();
   expect(screen.getByText(/Waiting for live updates/)).toBeTruthy();
   for (const name of ["Refresh", "Add runtime"]) {
     expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(true);
@@ -222,14 +230,18 @@ test("refresh and reopening show the daemon's last checks without launching any 
   expect(screen.queryByText(/protocol_error/)).toBeNull();
   fireEvent.focus(screen.getByText("Error").closest("button")!);
   expect((await screen.findByRole("tooltip")).textContent).toContain(
-    "protocol_error · Invalid ACP response",
+    "Invalid ACP response. Check the adapter and its arguments. Error code protocol_error",
   );
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.getByText("Unknown")).toBeTruthy();
   fireEvent.click(screen.getByText("Refresh"));
   await screen.findByText("Ready");
   expect(screen.getByText("Error")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Daemons" }));
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", {
+      name: "Daemons",
+    }),
+  );
   openRuntime("online");
   await screen.findByText("Unknown");
   expect(screen.queryByText("Ready")).toBeNull();
@@ -277,9 +289,9 @@ test("check all keeps per-ID failures and clears old results after a revision ch
   expect(screen.getByRole("status", { name: "ACP v1 check for worker" }).textContent).toBe("Error");
   expect(screen.queryByText(/Example adapter|loadSession|Checks run software/)).toBeNull();
   expect(screen.queryByText(/auth_required/)).toBeNull();
-  fireEvent.focus(screen.getByRole("button", { name: "Check worker · Error" }));
+  fireEvent.focus(screen.getByRole("button", { name: "Check worker. Error" }));
   expect((await screen.findByRole("tooltip")).textContent).toContain("auth_required");
-  fireEvent.click(screen.getByRole("button", { name: "Check worker · Error" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check worker. Error" }));
   await screen.findByText(/stale_revision/);
   expect(screen.queryByText("Ready")).toBeNull();
   expect(api).toHaveBeenCalledTimes(4);
@@ -310,13 +322,13 @@ test.each(["Ready", "Error", "Unknown"])(
       .mockReturnValueOnce(reply.promise);
     showRuntimes();
     openRuntime("online");
-    const button = await screen.findByRole("button", { name: "Check worker · " + status });
+    const button = await screen.findByRole("button", { name: "Check worker. " + status });
     fireEvent.focus(button);
     expect((await screen.findByRole("tooltip")).textContent).toContain(
       status === "Ready"
         ? "ACP v1 compatibility"
         : status === "Error"
-          ? "protocol_error · Invalid ACP response"
+          ? "Invalid ACP response. Check the adapter and its arguments. Error code protocol_error"
           : "No current check result",
     );
     expect(api).toHaveBeenCalledTimes(1);
@@ -326,8 +338,8 @@ test.each(["Ready", "Error", "Unknown"])(
       runtimeId: "worker",
     });
     for (const name of [
-      "Check worker · Checking",
-      "Check other · Unknown",
+      "Check worker. Checking",
+      "Check other. Unknown",
       "Refresh",
       "Check all",
       "Edit runtime worker",
@@ -342,8 +354,8 @@ test.each(["Ready", "Error", "Unknown"])(
         check: { protocolVersion: 1, capabilities: [] },
       }),
     );
-    expect(screen.getByRole("button", { name: "Check worker · Ready" })).toBe(button);
-    expect(screen.getByRole("button", { name: "Check other · Unknown" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Check worker. Ready" })).toBe(button);
+    expect(screen.getByRole("button", { name: "Check other. Unknown" })).toBeTruthy();
     expect(api).toHaveBeenCalledTimes(2);
   },
 );
@@ -461,7 +473,7 @@ test("detected CLIs without ACP appear as unavailable items and link to their ad
   expect(screen.getByText("Review").hasAttribute("disabled")).toBe(true);
   expect(api).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole("button", { name: "View claude-acp in ACP Registry" }));
-  await screen.findByText("claude · 1.0.0 · npx");
+  await screen.findByRole("radio", { name: /claude\s*1.0.0\s*npx/ });
   expect(screen.queryByText(/claude-acp@1.0.0/)).toBeNull();
   expect(screen.getByRole("link", { name: /View on npm/ }).getAttribute("href")).toBe(
     "https://www.npmjs.com/package/claude-acp/v/1.0.0",
@@ -534,9 +546,10 @@ test("registry binaries link to the release and keep archive details for review"
   expect(link.getAttribute("target")).toBe("_blank");
   expect(screen.queryByText(/darwin-aarch64|tool\.zip|SHA-256/)).toBeNull();
   expect(screen.getByText("Review").hasAttribute("disabled")).toBe(true);
-  fireEvent.click(screen.getByRole("radio", { name: "Tool · 1.0.0 · binary" }));
+  fireEvent.click(screen.getByRole("radio", { name: /Tool\s*1.0.0\s*binary/ }));
   fireEvent.click(screen.getByText("Review"));
-  expect(screen.getByText(/SHA-256/).textContent).toContain(`${reference} · SHA-256 ${sha256}`);
+  expect(screen.getByText(reference)).toBeTruthy();
+  expect(screen.getByText(sha256)).toBeTruthy();
 });
 test("rescan, unavailable tools and digest review do not execute software on cancel", async () => {
   const base = { registryId: "tool", name: "Tool", version: "1", fingerprint: revision };
@@ -587,6 +600,8 @@ test("custom replacement masks environment values and submits only the reviewed 
   expect(screen.getByRole("dialog", { name: "Edit runtime" })).toBeTruthy();
   fireEvent.click(screen.getByText("Custom"));
   fireEvent.change(screen.getByLabelText("Executable"), { target: { value: "tool" } });
+  fireEvent.click(screen.getByText("Argument"));
+  fireEvent.change(screen.getByLabelText("Argument 1"), { target: { value: "two words" } });
   fireEvent.click(screen.getByText("Environment variable"));
   fireEvent.change(screen.getByLabelText("Environment name 1"), { target: { value: "PROFILE" } });
   const field = screen.getByLabelText("Environment value 1");
@@ -602,7 +617,12 @@ test("custom replacement masks environment values and submits only the reviewed 
   expect(api).toHaveBeenLastCalledWith(online.daemonId, "runtimes.replace", {
     revision,
     runtimeId: "worker",
-    selection: { kind: "custom", command: "tool", args: [], env: { PROFILE: "hidden-value" } },
+    selection: {
+      kind: "custom",
+      command: "tool",
+      args: ["two words"],
+      env: { PROFILE: "hidden-value" },
+    },
   });
   await act(async () => reply.reject(new RuntimeError("selection_changed")));
   await screen.findByText(/selection_changed/);
@@ -670,7 +690,7 @@ test("a failed deletion reports the problem and keeps the row while refreshing",
   expect((await dialog.findByRole("alert")).textContent).toContain("Could not confirm deletion");
   expect(watch).toHaveBeenCalledTimes(2);
   act(() => watch.mock.calls[1][0]([pending, online]));
-  expect(within(view.container).getByText("linux")).toBeTruthy();
+  expect(within(view.container).getByText("linux", { selector: "td" })).toBeTruthy();
 });
 
 test("an already deleted ID closes the dialog and reconciles stale data", async () => {
@@ -781,7 +801,7 @@ test("agent tabs and a specific missing bot survive direct links, reload and bro
     window.dispatchEvent(new Event("hashchange"));
   });
   await current("Configuration");
-  expect(screen.getByText("Host path · " + agent.workspace)).toBeTruthy();
+  expect(screen.getByText(agent.workspace)).toBeTruthy();
   expect(screen.queryByText(/no longer connected/)).toBeNull();
   act(() => history.back());
   expect(await screen.findByText(/no longer connected/)).toBeTruthy();
@@ -867,7 +887,7 @@ test("switching agents or bots clears drafts, late checks and detection commands
   expect(draft.checked).toBe(enabled);
   expect(screen.getByText("Save settings")).toBeTruthy();
   go(a, y);
-  await screen.findByText("Settings · @test_bot1");
+  await screen.findByText("Settings for @test_bot1");
   expect(screen.queryByText("Save settings")).toBeNull();
   await act(async () =>
     finish({
@@ -940,9 +960,11 @@ test("the rail preserves filters and the gateway subscription", () => {
   expect(screen.getByRole("searchbox")).toBe(search);
   expect(daemonRow("online")).toBeTruthy();
   expect(screen.queryByRole("row", { name: /pending/ })).toBeNull();
-  expect(screen.getByRole("status", { name: "Gateway connection" }).textContent).toBe(
-    "Reconnecting",
-  );
+  const connection = screen.getByRole("status", { name: "Gateway connection" });
+  expect(connection.textContent).toBe("Reconnecting");
+  expect(connection.classList.contains("badge-frame")).toBe(true);
+  act(() => load([pending, online]));
+  expect(connection.textContent).toBe("Online");
   expect(watch).toHaveBeenCalledOnce();
 });
 test("mobile navigation restores focus on dismissal and closes after selection", async () => {
@@ -1060,11 +1082,43 @@ test("mobile Providers navigation and separate Pi and external pi controls", asy
   });
   showRuntimes();
   openRuntime("online");
-  await screen.findByRole("heading", { name: "Built-in Pi" });
-  expect(screen.getByRole("status", { name: "ACP v1 check for builtin:pi" })).toBeTruthy();
+  const table = within(await screen.findByRole("table", { name: "Configured runtimes" }));
+  expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+    "Runtime",
+    "Command",
+    "Status",
+    "Actions",
+  ]);
+  const [, builtin, external] = table.getAllByRole("row");
+  expect(
+    within(builtin)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["Built-in", "—", "Unknown", ""]);
+  const cells = within(external).getAllByRole("cell");
+  expect(cells[0].textContent).toBe("pi");
+  expect(cells[1].textContent).toBe("external");
+  expect(within(cells[2]).getByRole("button", { name: "Check pi. Unknown" })).toBeTruthy();
+  expect(within(cells[3]).getAllByRole("button")).toHaveLength(2);
+  expect(screen.getByRole("status", { name: "ACP v1 check for Built-in" })).toBeTruthy();
   expect(screen.queryByText("builtin:pi")).toBeNull();
+  const checks = screen.getAllByRole("button", {
+    name: /^(Check (Built-in|pi)\.|(Edit|Remove) runtime)/,
+  });
+  expect(checks.map((b) => b.getAttribute("aria-label"))).toEqual([
+    "Check Built-in. Unknown",
+    "Check pi. Unknown",
+    "Edit runtime pi",
+    "Remove runtime pi",
+  ]);
+  fireEvent.click(screen.getByText("Check all"));
+  await waitFor(() => expect(screen.getAllByText("Ready")).toHaveLength(2));
+  expect(vi.mocked(client.runtimes).mock.calls.slice(-2)).toEqual([
+    [online.daemonId, "runtimes.check", { runtimeId: "builtin:pi" }],
+    [online.daemonId, "runtimes.check", { runtimeId: "pi" }],
+  ]);
   for (const action of ["Edit", "Remove"]) {
-    expect(screen.queryByLabelText(action + " runtime builtin:pi")).toBeNull();
+    expect(screen.queryByLabelText(action + " runtime Built-in")).toBeNull();
     expect(screen.getByLabelText(action + " runtime pi")).toBeTruthy();
   }
   fireEvent.click(screen.getByLabelText("Toggle sidebar"));

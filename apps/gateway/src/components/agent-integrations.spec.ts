@@ -157,9 +157,10 @@ test("reviews the audience and reserved exceptions before enabling only the pair
   mount([bot], [pair]);
   await screen.findByText(/Bot idle/);
   fireEvent.click(screen.getByRole("switch", { checked: false }));
-  await screen.findByText(/Exception.*General.*Disabled.*Robin/);
-  expect(screen.getByText(/All topics.*Everyone/)).toBeTruthy();
-  expect(screen.getByText(/Developer/)).toBeTruthy();
+  const exception = (await screen.findByText("Reserved exception")).closest("section")!;
+  expect(exception.textContent).toMatch(/General.*Unavailable.*Disabled.*Robin/);
+  const grant = within(screen.getByRole("dialog")).getByText("All topics").closest("section")!;
+  expect(grant.textContent).toMatch(/Developer.*Enabled.*Everyone/);
   expect(screen.queryByText(/enabled bot/i)).toBeNull();
   expect(edit).not.toHaveBeenCalled();
   await confirm();

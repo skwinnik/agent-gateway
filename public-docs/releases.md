@@ -66,9 +66,9 @@ docker run --rm 'skwinnik/gateway:sha-<full-commit>' --help
 docker run --rm 'skwinnik/daemon:sha-<full-commit>' --help
 ```
 
-## Check built-in Pi
+## Check the built-in runtime
 
-Releases with Pi include the runtime, dependencies and notices inside the daemon package and image. They use the existing two public packages. You can list and check Pi before configuring [Providers](providers.md). With the daemon CLI installed, run both commands from the daemon account.
+Releases include the built-in runtime, dependencies and notices inside the daemon package and image. They use the existing two public packages. You can list and check **Built-in** before configuring [Providers](providers.md). With the daemon CLI installed, run both commands from the daemon account.
 
 ```sh
 agent-gateway-daemon runtimes list
@@ -91,12 +91,12 @@ chosen image. Keep the saved configuration and state volume. Existing
 daemons can reconnect across product versions that support the same
 `agent-gateway.v1` protocol.
 
-Keep the daemon’s entire data directory, including its private Pi session files. A replacement container needs the same volume at `/home/node/.agent-gateway`. No additional Pi mount is needed. Release checks exercise offline installation, streaming and session recovery after container replacement on both supported architectures.
+Keep the daemon’s entire data directory, including its private session files. A replacement container needs the same volume at `/home/node/.agent-gateway`. No additional runtime mount is needed. Release checks exercise offline installation, streaming and session recovery after container replacement on both supported architectures.
 
 ## Upgrade and roll back
 
 Back up the stopped gateway’s data directory with its matching `providers.key` and `telegram.key` files if present. Preserve the daemon’s state separately. Upgrade Gateway and daemons in either order. Forward [all registration offers](daemon-setup.md#start-the-gateway) through the proxy before upgrading.
 
-To choose a Pi model from a list, upgrade both peers and allow `agent-gateway.v1.sessions.assistants.models`. If they negotiate `agent-gateway.v1.sessions.assistants`, Pi and chat instructions still work. Keep the saved model or enter an ID manually. Older peers can still run external chats with a host path and no Gateway instructions.
+To choose a model for **Built-in** from a list, upgrade both peers and allow `agent-gateway.v1.sessions.assistants.models`. If they negotiate `agent-gateway.v1.sessions.assistants`, **Built-in** and chat instructions still work. Keep the saved model or enter an ID manually. Older peers can still run external chats with a host path and no Gateway instructions.
 
-For rollback, stop new Pi work, let active turns settle and preserve the current gateway and daemon data. Roll back daemons first. If you also need an earlier gateway backup, reconcile later messages and Telegram receipts before restoring it with its original keys. Restoring an old database can lose new messages or repeat Telegram deliveries.
+For rollback, stop new work on **Built-in**, let active turns settle and preserve the current gateway and daemon data. Roll back daemons first. If you also need an earlier gateway backup, reconcile later messages and Telegram receipts before restoring it with its original keys. Restoring an old database can lose new messages or repeat Telegram deliveries.

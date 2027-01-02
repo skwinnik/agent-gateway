@@ -1,3 +1,4 @@
+import { runtimeLabel } from "./runtime-label";
 import { workspaceLabel } from "./workspace";
 import { useCallback, useState } from "react";
 import {
@@ -10,17 +11,18 @@ import {
   Server,
   SquareTerminal,
   Trash2,
+  TriangleAlert,
   Pencil,
   MessageSquarePlus,
   MessagesSquare,
 } from "lucide-react";
-import { Alert, Badge, Button, Tooltip } from "@agent-gateway/ui-kit";
+import { Alert, Button, Tooltip } from "@agent-gateway/ui-kit";
 import { client, ManagementError } from "../client";
 import { LoadFailure, TableSkeleton } from "./loading";
 import { useResource } from "../hooks/use-resource";
 import { useStartChat } from "../hooks/use-start-chat";
 import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
-import { AgentStatus, agentStatus } from "./agent-status";
+import { AgentStatus, agentStatus, daemonWarning } from "./agent-status";
 import type { Agent } from "../resources";
 import { ModelSummary } from "./model-fields";
 import { AgentDialog } from "./agent-dialog";
@@ -46,7 +48,6 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
   const { start, starting, error } = useStartChat(agent.reload);
   const daemonDeleted = a?.unavailableReason === "daemon_deleted";
   const host = daemonDeleted ? undefined : daemons?.find((d) => d.daemonId === a?.daemonId);
-  const hostName = host?.name ?? (daemonDeleted ? "Deleted daemon" : "Unknown daemon");
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3 px-4 py-3 text-sm sm:px-5">
       {agent.failed ? (
@@ -66,21 +67,9 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
               <span className="hidden size-9 shrink-0 place-items-center rounded-md border text-muted-foreground @xl:grid">
                 <Bot size={18} />
               </span>
-              <div className="grid min-w-0 gap-0.5 wrap-anywhere">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h2 className="text-base font-medium">{a.name}</h2>
-                  <AgentStatus status={agentStatus(a, host)} />
-                </div>
-                <dl className="flex flex-wrap gap-x-4 gap-y-1 text-label">
-                  <div className="flex min-w-0 gap-1.5">
-                    <dt className="text-muted-foreground">Daemon</dt>
-                    <dd className="font-medium">{hostName}</dd>
-                  </div>
-                  <div className="flex min-w-0 gap-1.5">
-                    <dt className="text-muted-foreground">Runtime</dt>
-                    <dd className="font-medium">{a.runtimeId}</dd>
-                  </div>
-                </dl>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 wrap-anywhere">
+                <h2 className="text-base font-medium">{a.name}</h2>
+                <AgentStatus status={agentStatus(a, host)} />
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -147,16 +136,17 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
                     label: "Daemon",
                     icon: Server,
                     value: host?.name ?? "—",
-                    status: bindingStatuses[host?.state ?? (daemonDeleted ? "deleted" : "unknown")],
+                    warning: daemonDeleted ? "The daemon was deleted." : daemonWarning(host),
                   },
                   {
                     label: "Runtime",
                     icon: SquareTerminal,
-                    value: a.runtimeId,
-                    status:
-                      bindingStatuses[
-                        a.available ? "bound" : daemonDeleted ? "unavailable" : "removed"
-                      ],
+                    value: runtimeLabel(a.runtimeId),
+                    warning: a.available
+                      ? undefined
+                      : daemonDeleted
+                        ? "The runtime is unavailable because its daemon was deleted."
+                        : "The runtime was removed. Choose Edit and then Rebind to select another runtime.",
                   },
                   {
                     label: "Workspace",
@@ -186,7 +176,7 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
                       "None"
                     ),
                   },
-                ].map(({ label, icon: Icon, value, status }) => (
+                ].map(({ label, icon: Icon, value, warning }) => (
                   <div
                     key={label}
                     className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1 py-2.5 @max-md:last:grid-cols-1 @md:grid-cols-[10rem_minmax(0,1fr)] @md:gap-x-6"
@@ -195,9 +185,16 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
                       <Icon size={15} aria-hidden />
                       {label}
                     </dt>
-                    <dd className="flex items-start wrap-anywhere">
-                      {status && <BindingStatus label={label} status={status} />}
+                    <dd className="flex min-w-0 items-start gap-1 wrap-anywhere">
                       {value}
+                      {warning && (
+                        <Tooltip content={warning}>
+                          <span className="-my-0.5 grid size-6 place-items-center text-amber-700">
+                            <TriangleAlert size={16} aria-hidden />
+                            <span className="sr-only">{label} warning</span>
+                          </span>
+                        </Tooltip>
+                      )}
                     </dd>
                   </div>
                 ))}
@@ -209,36 +206,6 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
         </>
       )}
     </div>
-  );
-}
-
-const bindingStatuses = {
-  online: ["Online", "success"],
-  offline: ["Offline", "neutral"],
-  pending: ["Pending", "warning"],
-  deleted: ["Deleted", "danger"],
-  unknown: ["Unknown", "neutral"],
-  bound: ["Bound", "success"],
-  removed: ["Removed", "danger"],
-  unavailable: ["Unavailable", "neutral"],
-} as const;
-
-function BindingStatus({
-  label,
-  status,
-}: {
-  label: string;
-  status: (typeof bindingStatuses)[keyof typeof bindingStatuses];
-}) {
-  const [text, tone] = status;
-  return (
-    <span className="-my-0.5 -ml-6 flex shrink-0">
-      <Tooltip content={text}>
-        <Badge variant="dot" tone={tone} className="size-6 justify-center">
-          <span className="sr-only">{label} status</span>
-        </Badge>
-      </Tooltip>
-    </span>
   );
 }
 
@@ -283,8 +250,8 @@ function RetainedConnection({ agentId, botId }: { agentId: string; botId: string
     <>
       <h2 className="text-base font-medium">Deleted agent</h2>
       <p className="wrap-anywhere">
-        {agentId} · Assignments remain reserved. Review the effect on other agents before
-        disconnecting.
+        <code className="block text-xs text-muted-foreground">{agentId}</code>
+        Assignments remain reserved. Review the effect on other agents before disconnecting.
       </p>
       <ConnectionCard {...data} open={false} reload={reload} />
     </>

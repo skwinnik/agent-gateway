@@ -261,16 +261,7 @@ export class Routes {
                 queue
                   .map(({ requestId }, i) => {
                     const user = this.input(requestId)!;
-                    return (
-                      i +
-                      1 +
-                      ". " +
-                      user.sender +
-                      " (" +
-                      user.senderId +
-                      ") · message " +
-                      user.messageId
-                    );
+                    return `${i + 1}. ${user.sender} (${user.senderId})\n   Message ${user.messageId}`;
                   })
                   .join("\n")
             : "Queue empty.";

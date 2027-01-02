@@ -76,7 +76,8 @@ Creation and editing SHALL use modal dialogs with name, daemon, a runtime listed
 
 - **WHEN** the operator selects Host path for either runtime kind
 - **THEN** a required path field appears and a blank or relative path prevents saving
-- **AND** Configuration and Edit agent show Host path and the saved absolute path after reload
+- **AND** after reload the **Workspace** row in Configuration shows only the full saved absolute path, wrapping as needed
+- **AND** Edit agent retains the **Host path** choice and the saved path field
 
 #### Scenario: Switch back to None
 
@@ -152,6 +153,12 @@ The dashboard SHALL ask for confirmation with the selected agent, affected chat 
 
 An agent's page SHALL open **Integrations** by default and offer **Configuration** alongside it. Each tab MUST have a link that restores the selected agent and tab on reload. Both panels MUST use the full available content width. **Integrations** MUST show that agent's connections as defined in `domain/telegram-gateway` without repeating the tab title. **Configuration** MUST show the agent’s name, daemon, runtime and workspace together under **Basics** with an **Edit** action.
 
+#### Scenario: Read the compact agent header
+
+- **WHEN** an operator opens either agent tab
+- **THEN** the status badge sits beside the agent name when space permits
+- **AND** the header omits the daemon and runtime details shown in **Basics**
+
 #### Scenario: Review an agent's integrations and chats
 
 - **WHEN** an operator opens an agent that shares a Telegram bot with another agent
@@ -184,17 +191,17 @@ An agent's page SHALL open **Integrations** by default and offer **Configuration
 - **THEN** its configuration, binding repair action, existing connections and chat history remain accessible
 - **AND** hovering over, focusing or tapping **Error** in the agent header on either tab explains the loss and how to repair it through **Configuration**, **Edit** and **Rebind**
 - **AND** **Configuration** omits the separate binding warning above **Basics**
-- **AND** **Basics** shows a dot beside each daemon and runtime value, with status text in tooltips accessible by hover, keyboard focus and tap
-- **AND** a removed runtime reports **Removed** while the daemon retains its own status
-- **AND** a deleted daemon reports **Deleted** and the runtime reports **Unavailable**
+- **AND** a warning triangle appears only beside an affected **Basics** value. Hovering over, focusing or tapping the triangle reveals the issue. The value itself stays plain text.
+- **AND** a removed runtime has its own warning while an online daemon has none
+- **AND** a deleted daemon has a deletion warning and the runtime warning explains why the binding is unavailable
 - **AND** starting a chat and connecting a new bot remain unavailable until the binding is repaired
 
 #### Scenario: Distinguish an offline daemon from a lost binding
 
 - **WHEN** an operator opens **Configuration** with a valid binding
-- **THEN** the daemon tooltip in **Basics** shows its reported state or **Unknown** if no matching snapshot is available
-- **AND** the runtime tooltip shows **Bound** even while the daemon is offline
-- **AND** the runtime status describes the saved binding without implying that the program passed a compatibility check
+- **THEN** an offline, pending or unknown daemon has a warning triangle with guidance for that state
+- **AND** the runtime remains plain text while its binding is valid
+- **AND** inspecting the warning does not run a compatibility check
 
 #### Scenario: Align both tab panels
 
@@ -203,6 +210,12 @@ An agent's page SHALL open **Integrations** by default and offer **Configuration
 - **AND** Connect aligns with the right edge when displayed and the empty integration message is centered across the panel
 - **AND** populated connections and the Basics section use the same available width
 - **AND** narrowing the page keeps the controls reachable and long workspace paths readable
+
+#### Scenario: Inspect a healthy binding in Basics
+
+- **WHEN** an operator views the Configuration of an agent on an online daemon
+- **THEN** the daemon and runtime names appear as plain text with no frames, status dots, warning icons, tooltips or additional focus stops
+- **AND** long names remain readable and the two values remain aligned with their field labels
 
 ### Requirement: Select one model and credential per Pi agent
 

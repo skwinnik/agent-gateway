@@ -52,14 +52,14 @@ it.each(["ok", "lost", "forbidden", "limit", "revoked", "restart", "interrupted"
           .map((b) => b.text)
           .join(""),
       ).toBe(mode === "ok" ? text : "😉 text");
-      expect(bodies.at(-1)?.text).toBe("Tool · unknown");
+      expect(bodies.at(-1)?.text).toBe("Tool status unknown");
     } else if (mode === "interrupted") {
-      expect(bodies.map((b) => b.text)).toEqual(["Tool · unknown"]);
+      expect(bodies.map((b) => b.text)).toEqual(["Tool status unknown"]);
       expect(states).toEqual(["unknown", "suppressed", "sent"]);
     } else if (mode === "revoked") expect(send).not.toHaveBeenCalled();
     else {
       expect(send).toHaveBeenCalledTimes(mode === "limit" ? 1 : 2);
-      if (mode !== "limit") expect(bodies[1].text).toBe("Tool · unknown");
+      if (mode !== "limit") expect(bodies[1].text).toBe("Tool status unknown");
       expect(states[0]).toBe(mode === "lost" ? "unknown" : mode === "limit" ? "pending" : "failed");
     }
     for (const body of bodies)
@@ -262,7 +262,7 @@ it("keeps identified replies separate and splits anonymous text at new calls", a
     "  one!",
     "two",
     "left side",
-    "Tool · completed",
+    "Tool completed",
     "right side",
   ]);
 });
@@ -275,13 +275,13 @@ it("starts a new segment on steering and binds a promoted turn to its own reques
   f.start({ senderId: "20", text: "queued" });
   const inputId = f.receive({ mention: true, text: "adjust" })!.requestId!;
   f.progress(id, { kind: "steered", inputId, outcome: "injected" });
-  f.progress(id, { kind: "text", text: "second", messageId: "same" });
+  f.progress(id, { kind: "text", text: "second\u00b7part", messageId: "same" });
   f.progress(id, { kind: "stopped", reason: "end_turn" });
   f.ready(id);
   f.progress(id, { kind: "text", text: "third", messageId: "same" });
   expect(queued(f).map((p) => [p.text, p.reply_parameters.message_id])).toEqual([
     ["first", 1],
-    ["second", 1],
+    ["second\u00b7part", 1],
     ["third", 2],
   ]);
 });
@@ -301,16 +301,16 @@ it.each([
       tool: { ...call, toolCallId, kind: "execute", status: "in_progress" },
     });
   f.progress(id, { kind: "tool", tool: { toolCallId: "private-b", status: "failed" } });
-  expect(queued(f).map((p) => p.text)).toEqual(["Execute · in progress\nExecute · failed"]);
+  expect(queued(f).map((p) => p.text)).toEqual(["Execute in progress\nExecute failed"]);
   f.progress(id, { kind: "text", text: "more" });
   f.progress(id, { kind: "tool", tool: { toolCallId: "private-c", ...call } });
-  expect(queued(f)[2].text).toBe("Tool · unknown");
+  expect(queued(f)[2].text).toBe("Tool status unknown");
   f.progress(id, { kind: "tool", tool: { toolCallId: "private-c", kind: "read" } });
   f.progress(id, { kind: "tool", tool: { toolCallId: "private-a", status: "completed" } });
   expect(queued(f).map((p) => p.text)).toEqual([
-    "Execute · completed\nExecute · failed",
+    "Execute completed\nExecute failed",
     "more",
-    "Read · unknown",
+    "Read state unknown",
   ]);
   expect(JSON.stringify(queued(f))).not.toContain("private");
 });
@@ -356,7 +356,7 @@ it("sends a note, one updating series and an independent final answer in the ori
   expect([...messages.values()]).toEqual(["Checking"]);
   await step({ kind: "text", text: " tests.", messageId: "first" });
   await step({ kind: "tool", tool: { toolCallId: "a", kind: "execute", status: "in_progress" } });
-  expect(messages.get(2)).toBe("Execute · in progress");
+  expect(messages.get(2)).toBe("Execute in progress");
   await step({ kind: "tool", tool: { toolCallId: "b", kind: "read", status: "pending" } });
   await step({ kind: "tool", tool: { toolCallId: "a", status: "completed" } });
   await step({ kind: "tool", tool: { toolCallId: "b", status: "completed" } });
@@ -364,7 +364,7 @@ it("sends a note, one updating series and an independent final answer in the ori
   await step({ kind: "stopped", reason: "end_turn" });
   expect([...messages.values()]).toEqual([
     "Checking tests.",
-    "Execute · completed\nRead · completed",
+    "Execute completed\nRead completed",
     "No tests found.",
   ]);
   expect(calls.map((c) => c.method)).toEqual([
@@ -486,13 +486,31 @@ it("grows text across a surrogate boundary and keeps late updates on their origi
     lastPage = messages.get(5)!;
   for (const page of [firstPage, lastPage]) {
     expect(page.length).toBeLessThanOrEqual(4096);
-    expect(page.split("\n").every((s) => s === "Switch mode · in progress")).toBe(true);
+    expect(page.split("\n").every((s) => s === "Switch mode in progress")).toBe(true);
   }
-  expect((firstPage + "\n" + lastPage).split("\n")).toHaveLength(200);
+  expect(firstPage.split("\n")).toHaveLength(157);
+  expect(lastPage.split("\n")).toHaveLength(43);
   f.progress(id, { kind: "tool", tool: { toolCallId: "0", status: "failed" } });
   await drain();
   expect(messages.get(4)).toBe(firstPage.replace("in progress", "failed"));
   expect(messages.get(5)).toBe(lastPage);
+  vi.spyOn(f.store.bots, "now").mockReturnValue(Date.now() + 1000);
+  f.progress(id, { kind: "tool", tool: { toolCallId: "157", status: "completed" } });
+  await drain();
+  expect(messages.get(5)).toBe(lastPage.replace("in progress", "completed"));
+  expect(messages.get(4)).toBe(firstPage.replace("in progress", "failed"));
+});
+
+it("fits the longest missing-status lines in their existing message part", async () => {
+  const f = await setup(),
+    id = f.start();
+  f.ready(id);
+  for (let i = 0; i < 158; i++)
+    f.progress(id, { kind: "tool", tool: { toolCallId: String(i), kind: "switch_mode" } });
+  const line = "Switch mode state unknown";
+  const pages = queued(f).map((p) => p.text);
+  expect(pages).toEqual([Array(157).fill(line).join("\n"), line]);
+  expect(pages[0].length).toBeLessThanOrEqual(4096);
 });
 
 it.each([
@@ -543,7 +561,7 @@ it.each([true, false])("retains the empty result notice when tools ran: %s", asy
   f.progress(id, { kind: "text", text: " \n" });
   f.progress(id, { kind: "stopped", reason: "end_turn" });
   expect(queued(f).map((p) => p.text)).toEqual([
-    ...(tools ? ["Tool · unknown"] : []),
+    ...(tools ? ["Tool status unknown"] : []),
     "The agent finished without a text reply.",
   ]);
 });
@@ -702,7 +720,7 @@ it("resumes a quiet tool after gateway restart with one series between two live 
     tool: { toolCallId: "a", title: "pnpm test", kind: "execute", status: "in_progress" },
   });
   await drain();
-  expect(messages.get(2)).toBe("Execute · in progress");
+  expect(messages.get(2)).toBe("Execute in progress");
   const count = actions.mock.calls.length;
   expect(count).toBeGreaterThan(0);
   await vi.advanceTimersByTimeAsync(4000);
@@ -729,7 +747,7 @@ it("resumes a quiet tool after gateway restart with one series between two live 
     tool: { toolCallId: "b", title: "List files", kind: "read", status: "in_progress" },
   });
   await drain();
-  expect(messages.get(2)).toBe("Execute · completed\nRead · in progress");
+  expect(messages.get(2)).toBe("Execute completed\nRead in progress");
   f.progress(id, { kind: "tool", tool: { toolCallId: "b", status: "completed" } });
   f.progress(id, { kind: "text", text: "No tests found." });
   f.progress(id, { kind: "stopped", reason: "end_turn" });
@@ -738,7 +756,7 @@ it("resumes a quiet tool after gateway restart with one series between two live 
   expect(actions).toHaveBeenCalledTimes(count + 2);
   expect([...messages.values()]).toEqual([
     "Checking tests.",
-    "Execute · completed\nRead · completed",
+    "Execute completed\nRead completed",
     "No tests found.",
   ]);
   expect(calls.map((c) => c.body.message_id ?? "new")).toEqual(["new", "new", 2, 2, "new"]);
@@ -780,6 +798,6 @@ it.each(["during", "after"])(
     now += 6000;
     await drain();
     expect(send).toHaveBeenCalledTimes(3);
-    expect([...messages.values()]).toEqual(["Read · completed"]);
+    expect([...messages.values()]).toEqual(["Read completed"]);
   },
 );

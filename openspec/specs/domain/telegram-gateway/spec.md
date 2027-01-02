@@ -460,8 +460,10 @@ Every user with access to the current private chat, group or topic SHALL be able
 
 #### Scenario: Explain the scope of the setting
 
-- **WHEN** an operator edits **Who can approve in Telegram**
-- **THEN** the dashboard shows the guidance “Decisions can always be made through the gateway dashboard or management API.”
+- **WHEN** an operator edits **Who can approve in Telegram** for the connection, private chats, a group or a topic
+- **THEN** the control omits the repeated reminder about dashboard and management API decisions
+- **AND** when **Everyone with access** applies directly or through inheritance, a warning explains that participants can make persistent choices affecting others
+- **AND** restricting Telegram decisions leaves dashboard and management API choices available
 
 #### Scenario: Approve another participant's request
 
@@ -643,8 +645,14 @@ In private chats, groups and topics each progress line MUST show only the action
 #### Scenario: Receive incomplete tool information
 
 - **WHEN** an agent supplies a title but omits the action type and status
-- **THEN** the line reads `Tool · unknown`
+- **THEN** the line reads `Tool status unknown`
 - **AND** a later update can supply either field without clearing the other or inferring success from the end of the turn
+
+#### Scenario: Scan several updates
+
+- **WHEN** a read finishes while another tool is running
+- **THEN** each call has one short line such as `Read completed` or `Execute in progress`
+- **AND** later updates stay on the corresponding line under `system/telegram-delivery`
 
 ### Requirement: Indicate active work in Telegram
 
@@ -660,3 +668,64 @@ The bot SHALL request Telegram's typing indicator while preparing or running a r
 - **WHEN** a request pauses for review or loses its live connection
 - **THEN** the bot stops refreshing the indicator and resumes only when active work continues
 - **AND** cancellation, completion, failure or an unknown outcome ends refreshes for that request even with waiting messages in the queue
+
+### Requirement: Compare Telegram assignments before saving
+
+The dashboard SHALL identify the bot and show one **Before** and **After** comparison per moved assignment or released topic. Each comparison MUST identify the affected private user or group and topic scope, the current and resulting agents, connection states and audience. It MUST make changed values apparent without relying on color and distinguish reservation from effective access. The draft preview and confirmation MUST agree.
+
+#### Scenario: Move a private user between enabled connections
+
+- **WHEN** the operator selects Pavel on Gateway Coder while Agent holds Pavel's private assignment on the same bot and chooses **Review move**
+- **THEN** one section identifies Pavel as the private user and shows **Agent** under **Before** and **Gateway Coder** under **After**
+- **AND** the changed agent stands out while the enabled connections and unchanged private access remain clear without repeating Pavel as a list on each side
+- **AND** a separate warning explains that changing agents stops affected work and the next eligible request starts a fresh conversation
+- **AND** other assignments on this bot are not presented as moving
+
+#### Scenario: Compare a group default and a restricted topic
+
+- **WHEN** an edit moves **All topics** in Engineering to a new agent and another edit in the same draft moves a specific topic
+- **THEN** the group default and explicit topic have distinct comparisons, each naming its own scope
+- **AND** a change from selected users to **Everyone** or **Nobody** is explicit, including the names of selected users
+- **AND** the review identifies exceptions that stay reserved and distinguishes **General** from **All topics**
+
+#### Scenario: Review an inactive assignment
+
+- **WHEN** a previous owner was deleted or unavailable, a connection is disabled or private chats are disabled
+- **THEN** the relevant side identifies that condition separately from the configured audience and makes any resulting lack of access clear
+- **AND** an inactive reservation never appears free or routed to another agent
+- **AND** names that repeat or are missing use the same distinguishing labels as the directory and agent lists
+
+#### Scenario: Review a release and a move together
+
+- **WHEN** a draft moves a private user and releases two explicit topics
+- **THEN** the review distinguishes each release from the move and shows the previous owner alongside the resulting group default and audience or **No access** if no rule remains
+- **AND** a release that keeps the same owner does not claim that a change of agent occurred
+- **AND** a release-only review shows the same comparison and retains its own confirmation action
+
+#### Scenario: Read a comparison at different widths
+
+- **WHEN** an operator reviews long agent names or several affected scopes
+- **THEN** wide layouts pair the two labelled columns for each scope and narrow layouts stack **Before** above **After** within that scope
+- **AND** the labels, consequences, cancel and confirm actions remain reachable without horizontal scrolling
+
+#### Scenario: Confirm only the reviewed change
+
+- **WHEN** the operator opens the review and cancels
+- **THEN** no write occurs, saved assignments stay intact and the draft remains editable
+- **AND** explicit confirmation of a current draft applies the reviewed settings and moves once under `system/telegram-management-api`
+- **AND** stale or conflicting assignments require a fresh review and cannot be silently retried
+
+### Requirement: Read bot-generated details in Telegram
+
+The bot SHALL use short status phrases or grouped lines for generated messages without middle-dot separators or substitute punctuation chains. It MUST preserve supplied content, message order, review choices and the existing limits on disclosure.
+
+#### Scenario: Identify a waiting request
+
+- **WHEN** an eligible participant sends `/queue` with several waiting requests
+- **THEN** the ordered entries keep each sender and ID associated with a separately labelled message number, with any paused state still visible
+
+#### Scenario: Inspect a protected decision
+
+- **WHEN** an eligible reviewer opens a tool request or a fresh-context decision privately
+- **THEN** separate lines identify the request, sender, chat and topic before the protected details and choices
+- **AND** no additional details appear in the shared conversation

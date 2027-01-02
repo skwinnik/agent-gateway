@@ -8,22 +8,13 @@ import {
 import { Diagnostic } from "../connection";
 import type { Host } from "../local";
 import { localCall } from "./socket";
-import { configureRuntime } from "./wizard";
+import { configureRuntime, checkRows, contextRows, registryDetails, row } from "./wizard";
 
 const runtimesHelp = "See runtimes --help.";
 type Print = (message: string) => void;
 
 function success(id: string, check: Check) {
-  return [
-    id,
-    "ACP v1 compatible",
-    check.name,
-    check.version,
-    ...check.capabilities,
-    "Instructions: " + ((check.instructionModes?.join(", ") ?? "unknown") || "context"),
-  ]
-    .filter(Boolean)
-    .join(" ");
+  return [id + " ACP v1 compatible", checkRows(check, id === piId).trimEnd()].join("\n");
 }
 
 export async function commands(call: RuntimeCall, args: string[], print: Print) {
@@ -33,25 +24,16 @@ export async function commands(call: RuntimeCall, args: string[], print: Print) 
   if (action === "list" && !id) {
     const { runtimes } = await call("runtimes.list", {});
     if (!runtimes.length) print("No runtimes configured.");
-    for (const a of runtimes)
+    for (const a of runtimes) {
+      const details = "builtin" in a ? "" : row("Command", a.command) + registryDetails(a);
+      const status = a.lastCheck ? row("Last check", a.lastCheck.status) : "";
+      const failure = a.lastCheck?.status === "failed" ? row("Error", a.lastCheck.code) : "";
       print(
-        [
-          a.runtimeId,
-          ...("builtin" in a
-            ? ["built-in Pi"]
-            : [
-                "configured",
-                a.command,
-                a.source?.registryId,
-                a.source?.version,
-                a.source?.distribution,
-              ]),
-          a.lastCheck?.status,
-          a.lastCheck?.status === "failed" && a.lastCheck.code,
-        ]
-          .filter(Boolean)
-          .join(" "),
+        a.runtimeId +
+          ("builtin" in a ? " Built-in" : " configured") +
+          ("\n" + details + status + failure).trimEnd(),
       );
+    }
     return;
   }
   if (action === "remove" && id) {
@@ -71,7 +53,7 @@ export async function commands(call: RuntimeCall, args: string[], print: Print) 
     } catch (error) {
       if (!(error instanceof RuntimeError) || error.code === "cancelled") throw error;
       failed = true;
-      print(runtimeId + " " + error.code + " " + error.message);
+      print(runtimeId + " " + error.code + "\n" + row("Reason", error.message).trimEnd());
     }
   }
   if (failed) throw new Diagnostic("One or more checks failed.");
@@ -82,11 +64,12 @@ export async function runtimesCLI(host: Host, args: string[], signal: AbortSigna
   if (interactive && (!process.stdin.isTTY || !process.stdout.isTTY))
     throw new Diagnostic("runtimes configure requires a terminal.");
   let previous = "";
+  const context = () => ({ account: host.name, home: host.home, mode: previous });
   const call = localCall(host, signal, (mode) => {
-    if (!interactive && mode !== previous)
-      console.log("Execution context: " + host.name + " • " + host.home + " • " + mode);
+    if (mode === previous) return;
     previous = mode;
+    if (!interactive) console.log(contextRows(context()).trimEnd());
   });
   if (!interactive) return commands(call, args, console.log);
-  await configureRuntime(call, () => [host.name, host.home, previous].join("  ·  "), signal);
+  await configureRuntime(call, context, signal);
 }

@@ -1,4 +1,5 @@
-import { workspaceLabel } from "./workspace";
+import { runtimeLabel } from "./runtime-label";
+import { workspaceDetails } from "./workspace";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, LockKeyhole, Plus } from "lucide-react";
 import { client } from "../client";
@@ -128,9 +129,13 @@ function NewChat({
                 options={choices.map((a) => ({
                   value: a.agentId,
                   label: labels.get(a.agentId)!,
-                  detail: [hosts.get(a.daemonId), a.runtimeId, workspaceLabel(a.workspace)]
+                  detail: [
+                    hosts.get(a.daemonId),
+                    runtimeLabel(a.runtimeId),
+                    workspaceDetails(a.workspace),
+                  ]
                     .filter(Boolean)
-                    .join(" · "),
+                    .join("\n"),
                 }))}
                 onChange={setId}
               />
@@ -138,9 +143,8 @@ function NewChat({
             {agent && (
               <div className="grid gap-1 rounded-md border bg-muted/50 p-3 text-xs wrap-anywhere">
                 {hosts.has(agent.daemonId) && <span>{hosts.get(agent.daemonId)}</span>}
-                <code>
-                  {agent.runtimeId} · {workspaceLabel(agent.workspace)}
-                </code>
+                <code>{runtimeLabel(agent.runtimeId)}</code>
+                <code className="whitespace-pre-line">{workspaceDetails(agent.workspace)}</code>
               </div>
             )}
           </>
@@ -190,7 +194,8 @@ function ChatRow({
           </time>
         </div>
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="truncate">{agentName}</span> · {sourceLabel(chat.source)}
+          <span className="truncate">{agentName}</span>
+          <span className="shrink-0">{sourceLabel(chat.source)}</span>
           {!isWritable(chat) && (
             <span className="inline-flex shrink-0 items-center gap-1 text-amber-800">
               <LockKeyhole className="size-3" />
@@ -284,9 +289,10 @@ function Thread({
         {chat && (
           <div className="min-w-0 flex-1">
             <h2 className="truncate font-medium">{chat.title ?? "New chat"}</h2>
-            <p className="truncate text-xs text-muted-foreground">
-              {chat.agentName} · {sourceLabel(chat.source)}
-              {chat.archivedAt && " · Archived"}
+            <p className="flex flex-wrap gap-x-2 text-xs wrap-anywhere text-muted-foreground">
+              <span>{chat.agentName}</span>
+              <span>{sourceLabel(chat.source)}</span>
+              {chat.archivedAt && <span>Archived</span>}
             </p>
           </div>
         )}

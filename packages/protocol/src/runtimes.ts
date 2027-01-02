@@ -32,7 +32,7 @@ export const runtimeFailures = {
   too_large: [400, "Runtime request or response exceeds the size limit."],
   runtime_not_found: [404, "No runtime has that ID. Refresh the list."],
   duplicate_id: [409, "That ID exists. Select Replace or choose another ID."],
-  runtime_read_only: [409, "Built-in Pi is read-only. Choose an editable runtime ID."],
+  runtime_read_only: [409, "The built-in runtime is read-only. Choose an editable runtime ID."],
   stale_revision: [409, "Runtime settings changed. Refresh and review again."],
   selection_changed: [409, "The selected source changed. Refresh and review again."],
   invalid_config: [

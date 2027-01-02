@@ -161,9 +161,11 @@ it.each([0, 1])(
     await open(link, 20);
     expect(sent).toHaveLength(2);
     expect(sent[1].chat_id).toBe("20");
+    expect(sent[1]).toMatchObject({ protect_content: true });
+    expect(sent[1].text).toMatch(/^Request 1\nSender 10\nChat -5\nTopic general\nTool request\n/);
     expect(sent[1].text).toContain("echo hello");
     expect(sent[1].text).toContain("/tmp/file");
-    expect(sent[1].text).toContain("allow_always");
+    expect(sent[1].text).toContain('1. "Always" (allow_always)\n2. "No" (reject_once)');
     expect(sent[1].reply_markup?.inline_keyboard).toHaveLength(2);
     expect(f.store.history.conversations()).toHaveLength(1);
     await click(1, 30);

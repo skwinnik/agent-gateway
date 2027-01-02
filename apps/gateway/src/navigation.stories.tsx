@@ -17,6 +17,7 @@ async function collapse() {
   await view.findByRole("button", { name: "Telegram" });
 }
 
+export const ReconnectingRail = page({ data, backend: "Disconnected", prepare: collapse });
 export const CollapsedRail = page({ data, prepare: collapse });
 export const TelegramMenu = page({
   data,

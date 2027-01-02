@@ -135,8 +135,9 @@ export function DataTable({
                         {name}
                       </Button>
                       {(os || version) && (
-                        <div className="mt-1 text-xs wrap-anywhere text-muted-foreground @2xl:hidden">
-                          {[os, version].filter(Boolean).join(" · ")}
+                        <div className="mt-1 flex flex-wrap gap-x-2 text-xs wrap-anywhere text-muted-foreground @2xl:hidden">
+                          {os && <span>{os}</span>}
+                          {version && <span className="font-mono">{version}</span>}
                         </div>
                       )}
                     </TableCell>

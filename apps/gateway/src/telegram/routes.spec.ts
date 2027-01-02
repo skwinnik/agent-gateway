@@ -118,14 +118,18 @@ it("scopes commands to the observed route and turn without creating history", as
   const id = f.start();
   f.ready(id);
   const row = f.store.routes.active(id)!;
-  f.start({ text: "secret body" });
+  f.start({ text: "secret body", messageId: "41", sender: "Anna\u00b7B" });
+  f.start({ text: "next", messageId: "43", senderId: "20", sender: "Pavel" });
   expect(command("new")).toContain("Cannot");
   expect(command("stop", "8")).toContain("Idle");
   expect(command("stop")).toContain("pending");
-  expect(command("queue")).toContain("paused");
+  expect(command("queue")).toBe(
+    "Waiting (paused)\n1. Anna\u00b7B (10)\n   Message 41\n2. Pavel (20)\n   Message 43",
+  );
   expect(command("queue")).not.toContain("secret body");
   f.progress(id, { kind: "stopped", reason: "cancelled" });
   expect(command("new")).toContain("Cannot");
+  f.store.turns.removeQueued(id, f.store.turns.head(id)!.requestId);
   f.store.turns.removeQueued(id, f.store.turns.head(id)!.requestId);
   expect(command("new")).toContain("next");
   const next = f.start();

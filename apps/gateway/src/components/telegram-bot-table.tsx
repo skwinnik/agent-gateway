@@ -53,12 +53,16 @@ function OperatingStatus({ bot, management, hidden }: BotBranch & { hidden: numb
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <Diagnostic reason={reason}>
-        <Badge variant="dot" className="whitespace-nowrap" tone={pollingTones[bot.status]}>
+        <Badge
+          variant="inline"
+          className="whitespace-nowrap @max-3xl:badge-frame"
+          tone={pollingTones[bot.status]}
+        >
           {operatingStatus[bot.status]}
         </Badge>
       </Diagnostic>
       {management?.managedBy?.userChanged && (
-        <Badge variant="dot" tone="warning">
+        <Badge variant="inline" className="@max-3xl:badge-frame" tone="warning">
           Review connections
         </Badge>
       )}
@@ -120,7 +124,7 @@ function RequestRow({
           <span role="status">Loading request…</span>
         ) : row.state === "unavailable" ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="dot" tone="danger">
+            <Badge variant="inline" className="@max-3xl:badge-frame" tone="danger">
               Unavailable
             </Badge>
             <Button size="sm" variant="outline" onClick={retry}>
@@ -128,7 +132,11 @@ function RequestRow({
             </Button>
           </div>
         ) : (
-          <Badge variant="dot" tone={review ? "warning" : "info"}>
+          <Badge
+            variant="inline"
+            className="@max-3xl:badge-frame"
+            tone={review ? "warning" : "info"}
+          >
             {review ? "Review registration" : "Waiting for Telegram"}
           </Badge>
         )}
@@ -218,9 +226,9 @@ export function TelegramBotTable({ bots, accounts, names, refresh, resume, hasSu
             ) : management.managerMode || children.length || management.diagnostic ? (
               <Diagnostic reason={management.diagnostic}>
                 <Badge
-                  variant="dot"
+                  variant="inline"
                   tone={managementTones[management.status]}
-                  className="whitespace-nowrap capitalize"
+                  className="whitespace-nowrap capitalize @max-3xl:badge-frame"
                 >
                   {management.status}
                 </Badge>

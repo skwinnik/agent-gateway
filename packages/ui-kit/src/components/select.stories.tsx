@@ -21,7 +21,7 @@ const options = [
   {
     value: "long",
     label: "Integration and release verification for all application workspaces",
-    detail: "Production",
+    detail: "Production\n/srv/workspaces/development/gateway/integration-tests",
   },
 ];
 

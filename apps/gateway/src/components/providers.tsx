@@ -99,11 +99,16 @@ export function Providers({ live = true }: { live?: boolean }) {
                     {provider.auth.mode === "none"
                       ? "No key required"
                       : schemes[provider.auth.mode]}
-                    {provider.auth.mode === "custom" && " · " + provider.auth.name}
+                    {provider.auth.mode === "custom" && (
+                      <code className="ml-2 inline-block">{provider.auth.name}</code>
+                    )}
                   </p>
                   {!!provider.headers.length && (
-                    <p className="text-muted-foreground">
-                      Headers · {provider.headers.map((h) => h.name).join(", ")}
+                    <p className="flex flex-wrap gap-x-2 text-muted-foreground">
+                      <span>Headers</span>
+                      {provider.headers.map((h) => (
+                        <code key={h.name}>{h.name}</code>
+                      ))}
                     </p>
                   )}
                 </div>

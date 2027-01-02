@@ -168,7 +168,7 @@ test("runtime commands select the requested profile even offline", async () => {
     JSON.stringify({ runtimes: { onlymanual: { command: "/bin/echo" } } }),
   );
   await run(["runtimes", "list"]);
-  expect(log).toHaveBeenCalledWith(expect.stringContaining("builtin:pi built-in Pi"));
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("builtin:pi Built-in"));
   expect(log).not.toHaveBeenCalledWith(expect.stringContaining("onlymanual"));
   await run(["--id", id, "runtimes", "list"]);
   expect(log).toHaveBeenCalledWith(expect.stringContaining("onlymanual"));

@@ -1,4 +1,5 @@
-import { workspaceLabel } from "./workspace";
+import { runtimeLabel } from "./runtime-label";
+import { workspaceDetails } from "./workspace";
 import { piId } from "@agent-gateway/protocol";
 import { listLabels } from "./list-labels";
 import { useState } from "react";
@@ -8,7 +9,7 @@ import { Button, Sheet, SheetContent, SheetTitle, SheetTrigger } from "@agent-ga
 
 export function runtimeWarning(runtimeId: string) {
   return runtimeId === piId
-    ? "Pi has no file editing tools. Messages may incur provider charges."
+    ? "The built-in runtime has no file editing tools. Messages may incur provider charges."
     : "The agent can change files on this host and incur provider charges.";
 }
 
@@ -114,11 +115,20 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
         {audit && (
           <section className="grid gap-2 border-t pt-3 text-sm wrap-anywhere">
             <h3 className="font-semibold">Telegram activity</h3>
-            <p>
-              @{audit.username} · {audit.chatId} · {audit.topicId} ·{" "}
-              {audit.retired ?? (audit.active ? "Active" : "Disabled")}
-            </p>
-            <code className="text-xs">{audit.botId}</code>
+            <dl className="grid gap-1">
+              {[
+                ["Bot", "@" + audit.username],
+                ["Bot ID", audit.botId],
+                ["Chat", audit.chatId],
+                ["Topic", audit.topicId],
+                ["Route", audit.retired ?? (audit.active ? "Active" : "Disabled")],
+              ].map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-3">
+                  <dt className="shrink-0 text-muted-foreground">{label}</dt>
+                  <dd className="text-right">{value}</dd>
+                </div>
+              ))}
+            </dl>
             {audit.inputs.map((i) => (
               <div key={i.requestId} className="rounded-md bg-muted p-3">
                 <strong>{senders.get(i.senderId)}</strong>
@@ -127,16 +137,26 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
                 {audit.deliveries
                   .filter((d) => d.requestId === i.requestId && d.kind !== "clear")
                   .map((d, j) => (
-                    <p className="mt-1 text-xs" key={j}>
-                      {d.kind} · {d.state} {d.diagnostic}
+                    <p className="mt-1 flex flex-wrap gap-x-2 text-xs" key={j}>
+                      <span>{d.kind}</span>
+                      <span>{d.state}</span>
+                      {d.diagnostic && <span className="basis-full">{d.diagnostic}</span>}
                     </p>
                   ))}
               </div>
             ))}
             {audit.decisions.map((d) => (
-              <p key={d.id}>
-                Decision · {d.state} {d.source} {d.actor && senders.get(d.actor)} {d.choice}
-              </p>
+              <div key={d.id} className="grid gap-1 border-t pt-2">
+                <p className="flex flex-wrap gap-x-2">
+                  <strong>Decision</strong>
+                  <span>{d.state}</span>
+                </p>
+                <p className="flex flex-wrap gap-x-2 text-label text-muted-foreground">
+                  <span>{d.source}</span>
+                  {d.actor && <span>{senders.get(d.actor)}</span>}
+                </p>
+                {d.choice && <p>{d.choice}</p>}
+              </div>
             ))}
           </section>
         )}
@@ -145,13 +165,13 @@ export function Details({ chat, audit }: { chat: Conversation; audit?: Audit }) 
           {[
             ["Daemon", env.daemonName],
             ["Daemon ID", env.daemonId],
-            ["Runtime", env.runtimeId],
-            ["Workspace", workspaceLabel(env.workspace)],
+            ["Runtime", runtimeLabel(env.runtimeId)],
+            ["Workspace", workspaceDetails(env.workspace)],
             ["Revision", env.environmentRevision],
           ].map(([label, value]) => (
             <div key={label}>
               <dt className="mb-1 text-xs text-muted-foreground">{label}</dt>
-              <dd className="font-mono text-label wrap-anywhere">{value}</dd>
+              <dd className="font-mono text-label wrap-anywhere whitespace-pre-line">{value}</dd>
             </div>
           ))}
         </dl>

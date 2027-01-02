@@ -132,7 +132,6 @@ export function Dashboard() {
               key={[host.daemonId, host.state, live, host.version].join("-")}
               host={host}
               live={!!live}
-              back={() => setSelected(undefined)}
             />
           ) : (
             <DataTable daemons={daemons} open={setSelected} live={live} refresh={refresh} />
