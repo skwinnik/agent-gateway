@@ -142,14 +142,13 @@ test("the Agents table disambiguates names and keeps readiness help separate fro
   server.agents = [agent, other];
   vi.spyOn(client, "getMcpServer").mockResolvedValue(server);
   let finish!: () => void;
-  vi.spyOn(client, "listAgents").mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = () =>
-          resolve({
-            agents: [agent, other, { ...agent, agentId: crypto.randomUUID(), name: "Unrelated" }],
-          });
-      }),
+  vi.spyOn(client, "listAgents").mockReturnValue(
+    new Promise((resolve) => {
+      finish = () =>
+        resolve({
+          agents: [agent, other, { ...agent, agentId: crypto.randomUUID(), name: "Unrelated" }],
+        });
+    }),
   );
   render(createElement(Mcp, { id: server.serverId, agentsTab: true, daemons: [host] }));
   await screen.findByText("Loading agents…");
