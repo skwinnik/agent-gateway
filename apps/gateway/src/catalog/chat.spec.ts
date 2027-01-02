@@ -3,7 +3,13 @@ import { resources, snapshot } from "../resources";
 import { chatFixture, telegramAuditFixture } from "./chat";
 
 test("chat scenarios use valid management snapshots", () => {
-  for (const state of ["stopped", "running", "awaiting_permission", "failed"] as const) {
+  for (const state of [
+    "stopped",
+    "running",
+    "awaiting_permission",
+    "failed",
+    "outcome_unknown",
+  ] as const) {
     expect(snapshot.parse(chatFixture(state)).turns[0].state).toBe(state);
   }
 });

@@ -89,7 +89,13 @@ async function setup(level: Level = "allow") {
   const ready = () => progress({ kind: "ready", session });
   const calls = () => f.requests.filter((r) => r.method === "tools/call");
   const view = () => store.turns.view(store.turns.row(turnId)!);
+  const activity = () =>
+    store.bots.db
+      .prepare("SELECT data,position FROM turnTools WHERE turnId=? ORDER BY rowid")
+      .all(turnId)
+      .map(({ data, position }) => ({ ...JSON.parse(String(data)), position }));
   return {
+    activity,
     ready,
     request,
     call,
@@ -112,6 +118,73 @@ async function setup(level: Level = "allow") {
     },
   };
 }
+
+test.each(["ask", "allow"] as const)(
+  "publishes only the two safe names on accepting %s",
+  async (level) => {
+    const p = await setup(level);
+    p.ready();
+    const request = p.request();
+    const base = {
+      toolCallId: "gateway-mcp:" + request.id,
+      title: "MCP",
+      kind: "other",
+      position: 1,
+    };
+    const mcp = { server: "Tasks", remoteTool: "read" };
+    const progress = vi.fn();
+    p.store.turns.onProgress = progress;
+    const cursor = p.store.history.cursor(p.id);
+    const result = p.call(request);
+    expect(p.store.history.cursor(p.id)).toBe(cursor + 1);
+    expect(p.activity()).toEqual([{ ...base, status: "pending", mcp }]);
+    expect(p.view().tools).toEqual([{ ...base, status: "pending" }]);
+    expect(progress).not.toHaveBeenCalled();
+    expect(p.calls()).toHaveLength(0);
+    if (level === "ask") {
+      await expect.poll(() => p.view().permissions.length).toBe(1);
+      p.sessions.decide(p.id, p.turnId, p.view().permissions[0].permissionId, "allow_once");
+    }
+    expect((await result).kind).toBe("result");
+    expect(p.view().tools).toEqual([{ ...base, status: "completed" }]);
+    expect(p.activity()).toEqual([{ ...base, status: "completed", mcp }]);
+    expect(progress.mock.calls.map(([, event]) => event.tool.status)).toEqual([
+      "in_progress",
+      "completed",
+    ]);
+    expect(JSON.stringify(p.activity())).not.toMatch(
+      /value|Done|private-token|KEY-literal|127\.0\.0\.1/,
+    );
+  },
+);
+
+test("a failed activity write rolls back admission without publishing or dispatching", async () => {
+  const p = await setup();
+  p.ready();
+  const { db } = p.store.bots;
+  const cursor = p.store.history.cursor(p.id);
+  db.exec(
+    "CREATE TRIGGER reject_activity BEFORE INSERT ON turnTools BEGIN SELECT RAISE(ABORT,'rollback'); END",
+  );
+  expect(await p.call()).toEqual({ kind: "failure", reason: "denied" });
+  expect(db.prepare("SELECT * FROM mcpCalls").all()).toEqual([]);
+  expect(p.activity()).toEqual([]);
+  expect(p.store.history.cursor(p.id)).toBe(cursor);
+  expect(p.calls()).toEqual([]);
+});
+
+test("keeps activity generic when a display name contains a configured credential", async () => {
+  const p = await setup();
+  p.ready();
+  p.store.mcp.edit(p.sid, {
+    revision: p.store.mcp.get(p.sid).revision,
+    name: "Tasks private-token",
+  });
+  const result = p.call();
+  expect(p.activity()).toEqual(p.view().tools);
+  expect((await result).kind).toBe("result");
+  expect(p.activity()).toEqual(p.view().tools);
+});
 
 test("requires live registration, authorized binding, issued handle, valid schema and current access", async () => {
   const p = await setup();
@@ -166,7 +239,78 @@ test("rejects tool errors, unsupported content, oversize results and echoed secr
     expect((await p.call()).kind).toBe("failure");
   }
   expect(p.calls()).toHaveLength(4);
+  expect(p.activity()).toEqual(
+    Array(4).fill(
+      expect.objectContaining({
+        status: "failed",
+        mcp: { server: "Tasks", remoteTool: "read" },
+      }),
+    ),
+  );
   expect(JSON.stringify(p.view())).not.toContain("private-");
+});
+
+test("replaces a Pi placeholder in place and ignores late progress after a refusal", async () => {
+  const p = await setup("ask");
+  p.ready();
+  p.store.bots.db
+    .prepare("UPDATE conversations SET runtimeId='builtin:pi' WHERE conversationId=?")
+    .run(p.id);
+  const request = p.request();
+  const toolCallId = "gateway-mcp:" + request.id;
+  const placeholder = { toolCallId, title: "MCP", command: "placeholder" };
+  p.progress({ kind: "tool", tool: placeholder });
+  p.progress({ kind: "text", text: "Working" });
+  expect(p.activity()).toEqual([{ ...placeholder, position: 1 }]);
+  const result = p.call(request);
+  const base = {
+    toolCallId,
+    kind: "other",
+    position: 1,
+    mcp: { server: "Tasks", remoteTool: "read" },
+  };
+  expect(p.activity()).toEqual([{ ...base, title: "MCP", status: "pending" }]);
+  await expect.poll(() => p.view().permissions.length).toBe(1);
+  p.sessions.decide(p.id, p.turnId, p.view().permissions[0].permissionId, "reject_once");
+  await result;
+  p.progress({ kind: "tool", tool: { ...placeholder, status: "completed" } });
+  expect(p.activity()).toEqual([
+    { ...base, title: "MCP request declined or expired", status: "failed" },
+  ]);
+});
+
+test("identical calls keep their order and original names when the second finishes first", async () => {
+  const p = await setup("ask");
+  p.ready();
+  const a = p.request(),
+    b = p.request();
+  const first = p.call(a);
+  await expect.poll(() => p.view().permissions.length).toBe(1);
+  const second = p.call(b);
+  await expect.poll(() => p.view().permissions.length).toBe(2);
+  const [one, two] = p.view().permissions;
+  const rows = [a, b].map(({ id }) => ({
+    toolCallId: "gateway-mcp:" + id,
+    position: 1,
+    mcp: { server: "Tasks", remoteTool: "read" },
+  }));
+  p.progress({ kind: "text", text: "Working" });
+  p.sessions.decide(p.id, p.turnId, two.permissionId, "allow_once");
+  expect((await second).kind).toBe("result");
+  expect(p.activity()).toMatchObject([
+    { ...rows[0], status: "pending" },
+    { ...rows[1], status: "completed" },
+  ]);
+  p.sessions.decide(p.id, p.turnId, one.permissionId, "reject_once");
+  await first;
+  const { mcp } = p.store;
+  mcp.edit(p.sid, { revision: mcp.get(p.sid).revision, name: "Renamed" });
+  p.f.page = async () => ({ tools: [] });
+  await mcp.check(p.sid, mcp.get(p.sid).revision, true);
+  expect(p.store.turns.list(p.id, "mcp")[0].tools).toMatchObject([
+    { ...rows[0], title: "MCP request declined or expired" },
+    { ...rows[1], status: "completed" },
+  ]);
 });
 
 test("binds concurrent identical calls to separate one-time choices and excludes native approvals", async () => {
@@ -290,6 +434,9 @@ test.each([
   expect((await pending).kind).toBe("failure");
   expect((await p.call(request)).kind).toBe("failure");
   expect(p.calls()).toHaveLength(0);
+  expect(p.activity()).toMatchObject([
+    { title: "MCP request declined or expired", mcp: { server: "Tasks", remoteTool: "read" } },
+  ]);
 });
 test("reports uncertainty after dispatch without repeating a call or persisting arguments", async () => {
   const p = await setup();
@@ -298,9 +445,15 @@ test("reports uncertainty after dispatch without repeating a call or persisting 
   p.f.call = () => new Promise(() => {});
   const pending = p.call(r);
   await expect.poll(() => p.calls().length).toBe(1);
+  expect(p.activity()).toMatchObject([
+    { status: "in_progress", mcp: { server: "Tasks", remoteTool: "read" } },
+  ]);
   p.set("disabled");
   expect(await pending).toEqual({ kind: "failure", reason: "uncertain" });
   expect(p.view().tools[0].title).toBe("MCP outcome unknown");
+  expect(p.activity()).toMatchObject([
+    { status: "failed", mcp: { server: "Tasks", remoteTool: "read" } },
+  ]);
   p.set("allow");
   expect((await p.call(r)).kind).toBe("failure");
   expect(p.calls()).toHaveLength(1);

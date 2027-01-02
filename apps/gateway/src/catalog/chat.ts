@@ -6,7 +6,13 @@ export const reviewRequest = "Review the changes to the deployment script and ch
 export type ChatSource = "web" | "telegram";
 
 export function chatFixture(
-  state: "stopped" | "running" | "awaiting_context" | "awaiting_permission" | "failed",
+  state:
+    | "stopped"
+    | "running"
+    | "awaiting_context"
+    | "awaiting_permission"
+    | "failed"
+    | "outcome_unknown",
   source: ChatSource = "web",
 ): Snapshot {
   const { host, agent } = agentFixtures();
@@ -21,7 +27,7 @@ export function chatFixture(
       createdAt,
     },
   ];
-  if (state !== "failed" && state !== "awaiting_context") {
+  if (state !== "failed" && state !== "awaiting_context" && state !== "outcome_unknown") {
     if (source === "telegram" && state === "stopped")
       messages.push({
         messageId: fixtureId(26),
@@ -53,7 +59,8 @@ export function chatFixture(
     state,
     createdAt,
     updatedAt,
-    finishedAt: state === "failed" || state === "stopped" ? updatedAt : null,
+    finishedAt:
+      state === "failed" || state === "stopped" || state === "outcome_unknown" ? updatedAt : null,
     stopReason: state === "stopped" ? "end_turn" : null,
     failure: state === "failed" ? "auth_required" : null,
     permissions:

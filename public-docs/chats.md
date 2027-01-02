@@ -66,11 +66,18 @@ gateway discards its waiting messages.
 
 ## Review a tool or stop work
 
-For an MCP request in a Web or Telegram thread, check the server, tool and
-full arguments. Treat them as untrusted text. Anyone with management access
-can see the pending request. **Allow once** authorizes just this call.
-**Reject once** declines it. Another call needs its own review under **Ask**.
-If the outcome is unknown, check the connected service before trying again.
+In Web and Telegram threads, each [MCP call](mcp.md) appears on the left
+with the agent, even before the first reply. Its row shows the server,
+exact tool name and current status. Calls without saved names show **MCP**.
+Repeated calls have separate rows that update in place. These rows are
+read-only and show no arguments or results.
+
+Under **Ask**, check the server, tool and full arguments in the separate
+**MCP permission requested** panel. Treat them as untrusted text. Anyone
+with management access can see the pending request. **Allow once** authorizes
+just this call. **Reject once** declines it. When the request closes, the
+panel disappears. Check the call's status in the thread. If it says
+**Outcome unknown**, check the connected service before trying again.
 
 A runtime can also ask for its own approval independently of MCP access.
 Read each permission request separately. Check the operation, full command

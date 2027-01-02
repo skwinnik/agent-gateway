@@ -20,6 +20,10 @@ import {
 import { HistoryError, type History } from "./history";
 import type { QueuedMessage, Turn, McpPermission } from "./resources";
 
+export function defaultTurn(turn: Turn): Turn {
+  return { ...turn, tools: turn.tools.map(({ mcp: _mcp, ...tool }) => tool) };
+}
+
 type Row = Owner &
   Pick<
     Turn,
@@ -82,12 +86,12 @@ export class Turns {
     if (!row || row.conversationId !== id) throw new HistoryError("turn_not_found");
     return row;
   }
-  list(id: string) {
+  list(id: string, include?: "mcp") {
     return (
       this.db.prepare("SELECT * FROM turns WHERE conversationId=? ORDER BY rowid").all(id) as Row[]
-    ).map((r) => this.view(r));
+    ).map((r) => this.view(r, include));
   }
-  view(row: Row): Turn {
+  view(row: Row, include?: "mcp"): Turn {
     const {
       conversationId,
       turnId,
@@ -115,7 +119,7 @@ export class Turns {
       )
       .all(turnId, this.now())
       .map((p) => JSON.parse(String(p.data)));
-    return {
+    const turn = {
       conversationId,
       turnId,
       requestId,
@@ -134,6 +138,7 @@ export class Turns {
       promptAuthorized: row.readySequence !== null,
       reconnecting: row.recoverBy !== null,
     };
+    return include === "mcp" ? turn : defaultTurn(turn);
   }
   private session(id: string) {
     return this.db

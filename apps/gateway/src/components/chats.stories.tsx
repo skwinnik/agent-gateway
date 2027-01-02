@@ -45,6 +45,7 @@ function thread(
   {
     disconnected = false,
     review,
+    repeated = false,
     debug,
     queued = false,
     runtimeId = "work",
@@ -53,6 +54,7 @@ function thread(
   }: {
     disconnected?: boolean;
     review?: "pending" | "resolved" | "expired" | "refused";
+    repeated?: boolean;
     debug?: DebugScenario | "menu";
     queued?: boolean;
     runtimeId?: string;
@@ -69,16 +71,21 @@ function thread(
       const chat = chatFixture(state, source);
       chat.conversation.snapshot.runtimeId = runtimeId;
       chat.conversation.snapshot.workspace = workspace;
+      const turn = chat.turns[0];
+      const issue = {
+        toolCallId: "gateway-mcp:issue",
+        position: 1,
+        title: "MCP",
+        kind: "other",
+        mcp: { server: "Team Tasks", remoteTool: "create_issue" },
+      } as const;
       if (review) {
-        const turn = chat.turns[0],
-          pending = review === "pending";
+        const pending = review === "pending";
         turn.tools = [
           {
-            toolCallId: "gateway-mcp:issue",
-            position: 1,
+            ...issue,
             title: pending || review === "resolved" ? "MCP" : "MCP request declined or expired",
-            status: pending ? "in_progress" : review === "resolved" ? "completed" : "failed",
-            kind: "other",
+            status: pending ? "pending" : review === "resolved" ? "completed" : "failed",
           },
         ];
         chat.conversation.messages.at(-1)!.text = {
@@ -91,8 +98,7 @@ function thread(
           turn.permissions = [
             {
               origin: "mcp",
-              server: "Team Tasks",
-              remoteTool: "create_issue",
+              ...issue.mcp,
               arguments: JSON.stringify({
                 project: "Operations",
                 title: "Verify staging rollback before deployment",
@@ -100,7 +106,7 @@ function thread(
               }),
               permissionId: fixtureId(25),
               expiresAt: Date.now() + 900000,
-              tool: { toolCallId: "gateway-mcp:issue", title: "Team Tasks / create_issue" },
+              tool: { toolCallId: fixtureId(25), title: "Team Tasks / create_issue" },
               options: [
                 { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
                 { optionId: "reject_once", kind: "reject_once", name: "Reject once" },
@@ -108,6 +114,21 @@ function thread(
             },
           ];
       }
+      if (repeated) {
+        const mcp = {
+          server: "Engineering · Production-Deployment-Verification-and-Release-Automation",
+          remoteTool:
+            "deployment_checks.lookup_latest_integration_test_results_for_release_candidate",
+        };
+        turn.tools = [
+          { ...issue, toolCallId: "gateway-mcp:check-one", mcp, status: "completed" },
+          { ...issue, toolCallId: "gateway-mcp:check-two", mcp, status: "failed" },
+        ];
+        chat.conversation.messages.at(-1)!.text =
+          "The staging tests passed. I couldn't retrieve the production results.";
+      }
+      if (state === "outcome_unknown")
+        turn.tools = [{ ...issue, title: "MCP outcome unknown", status: "failed" }];
       if (queued)
         chat.queue = [
           {
@@ -228,6 +249,8 @@ export const McpResolved = thread("stopped", "web", {
   review: "resolved",
   runtimeId: "builtin:pi",
 });
+export const McpTwoCalls = thread("stopped", "web", { repeated: true });
+export const McpUnknown = thread("outcome_unknown");
 export const Queued = thread("running", "web", { queued: true });
 export const FailedTurn = thread("failed");
 

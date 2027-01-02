@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, expect, onTestFinished, vi } from "vite-plus/test";
 import { type Progress, sessionLimits } from "@agent-gateway/protocol";
 import { Store } from "./store";
+import { Coordinator } from "./coordinator";
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "turns-")),
@@ -141,6 +142,36 @@ test("checkpoint and partial progress persist together across gaps and rollback"
     "def",
   ]);
 });
+test("recovery keeps the original MCP rows and late Pi progress cannot change their outcomes", () => {
+  const { f, apply, owner, session, view } = active();
+  apply(1, { kind: "ready", session });
+  f.db.prepare("UPDATE conversations SET runtimeId='builtin:pi' WHERE conversationId=?").run(f.id);
+  const mcp = { server: "Original", remoteTool: "read" };
+  const tools = ["sent", "pending"].map((state) => {
+    const requestId = "m:" + crypto.randomUUID();
+    const tool = { toolCallId: "gateway-mcp:" + requestId, title: "MCP", mcp };
+    f.db.prepare("INSERT INTO mcpCalls VALUES(?,?,?)").run(owner.turnId, requestId, state);
+    f.db
+      .prepare("INSERT INTO turnTools VALUES(?,?,?,1)")
+      .run(owner.turnId, tool.toolCallId, JSON.stringify(tool));
+    return tool;
+  });
+  apply(2, { kind: "text", text: "After" });
+  f.reopen();
+  const sessions = new Coordinator(f.store, () => true);
+  try {
+    for (const [index, { toolCallId }] of tools.entries())
+      apply(3 + index, { kind: "tool", tool: { toolCallId, title: "MCP", status: "completed" } });
+    expect(f.store.turns.list(f.id, "mcp")[0].tools).toMatchObject([
+      { ...tools[0], position: 1, title: "MCP outcome unknown", status: "failed" },
+      { ...tools[1], position: 1, title: "MCP request declined or expired", status: "failed" },
+    ]);
+    expect(view().tools.every((tool) => !("mcp" in tool))).toBe(true);
+  } finally {
+    sessions.close();
+  }
+});
+
 test("an empty turn has no synthetic message", () => {
   const { apply, view, session } = active();
   apply(1, { kind: "ready", session });

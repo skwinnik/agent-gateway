@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, vi, test } from "vite-plus/test";
 import { client } from "./client";
+import { chatFixture } from "./catalog/chat";
 import { openapi, worktreeOpenapi } from "./openapi";
 
 test("the proxied gateway schema selects the foreground-only dashboard", async () => {
@@ -21,47 +22,25 @@ test("the proxied gateway schema selects the foreground-only dashboard", async (
 });
 
 test("the thread stream recovers gaps and focus changes, fencing obsolete callbacks", () => {
-  const sources: EventTarget[] = [];
+  const sources: Source[] = [];
   class Source extends EventTarget {
-    constructor() {
+    constructor(public url: string) {
       super();
       sources.push(this);
     }
     close() {}
   }
   vi.stubGlobal("EventSource", Source);
-  const id = crypto.randomUUID(),
-    timestamp = new Date().toISOString();
-  const data = {
-    conversationId: id,
-    turns: [],
-    availability: "available",
-    conversation: {
-      conversationId: id,
-      agentId: crypto.randomUUID(),
-      agentName: "A",
-      source: "web",
-      title: null,
-      status: "active",
-      archivedAt: null,
-      createdAt: timestamp,
-      lastActivityAt: timestamp,
-      preview: null,
-      canSend: true,
-      agentDeleted: false,
-      agentAvailable: true,
-      snapshot: {
-        daemonId: crypto.randomUUID(),
-        daemonName: "Host",
-        runtimeId: "work",
-        workspace: "/app",
-        environmentRevision: 1,
-      },
-      messageCount: 0,
-      messages: [],
-      readOnlyReason: null,
-    },
-  };
+  vi.useFakeTimers();
+  const data = chatFixture("running");
+  const id = data.conversationId;
+  const url = "/api/v1/conversations/" + id + "/events?include=mcp";
+  const turn = data.turns[0];
+  const mcp = { server: "Team Tasks", remoteTool: "read.item" };
+  turn.tools = [
+    { toolCallId: "gateway-mcp:one", title: "MCP", position: 1, status: "pending", mcp },
+    { toolCallId: "gateway-mcp:two", title: "MCP", position: 1, status: "completed" },
+  ];
   const receive = vi.fn(),
     failed = vi.fn();
   const close = client.watchConversation(id, receive, failed);
@@ -71,27 +50,35 @@ test("the thread stream recovers gaps and focus changes, fencing obsolete callba
         data: JSON.stringify({
           ...data,
           cursor,
-          ...(kind === "turn" && { turnId: crypto.randomUUID() }),
+          ...(kind === "turn" && { turnId: turn.turnId }),
         }),
       }),
     );
   }
   try {
     event(0, 0);
+    expect(receive.mock.calls[0][0].turns[0].tools).toEqual(turn.tools);
+    turn.tools[0].status = "completed";
     event(0, 1, "turn");
+    expect(receive.mock.calls[1][0].turns[0].tools).toEqual(turn.tools);
     event(0, 1, "turn");
     event(0, 3, "turn");
     expect(failed).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1000);
+    event(1, 4);
+    expect(receive.mock.calls[2][0].turns[0].tools).toEqual(turn.tools);
     window.dispatchEvent(new Event("focus"));
-    event(0, 4);
     event(1, 5);
-    expect(receive.mock.calls.map(([v]) => v.cursor)).toEqual([0, 1, 5]);
+    event(2, 6);
+    expect(sources.map((source) => source.url)).toEqual([url, url, url]);
+    expect(receive.mock.calls.map(([v]) => v.cursor)).toEqual([0, 1, 4, 6]);
   } finally {
     close();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
-  event(1, 6);
-  expect(receive).toHaveBeenCalledTimes(3);
+  event(2, 7);
+  expect(receive).toHaveBeenCalledTimes(4);
 });
 test("Debug reconnects fresh on loss and ignores late messages without retrying an unavailable chat", () => {
   const sources: Source[] = [];
