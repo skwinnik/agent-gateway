@@ -45,6 +45,11 @@ if (MODE === "helper") {
         authMethods: [{ id: "login", name: "Login" }],
         authStatus: { account: "hidden" },
       }),
+      ...(process.env.SYSTEM_PROMPT && {
+        agentCapabilities: {
+          sessionCapabilities: { systemPrompt: JSON.parse(process.env.SYSTEM_PROMPT) },
+        },
+      }),
       ...(MODE === "echo" && { agentInfo: { name: PROFILE, version: process.argv[2] } }),
     };
     const reply =

@@ -4,7 +4,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   sessionLimits,
   supportsSessions,
-  steeringProtocol,
+  supportsAssistants,
+  modelsProtocol,
+  assistantsCommand,
+  supportsSteering,
   steeringCommand,
   supportsRuntimes,
   sessionCommand,
@@ -16,6 +19,7 @@ import {
   type Credentials,
 } from "@agent-gateway/protocol";
 import { Registry } from "./sessions/registry";
+import { dispatchModels } from "./models";
 import { dispatch } from "./runtimes/operations";
 import type { Host } from "./local";
 import type WebSocket from "ws";
@@ -77,6 +81,9 @@ export function listenForRuntimes(
   const disconnected = new AbortController();
   const active = AbortSignal.any([signal, disconnected.signal]);
   const pending = new Set<Promise<void>>();
+  const assistants = supportsAssistants(ws.protocol);
+  const steering = supportsSteering(ws.protocol);
+  const commands = assistants ? assistantsCommand : steering ? steeringCommand : sessionCommand;
   ws.once("close", () => disconnected.abort());
   ws.on("message", (data, binary) => {
     if (active.aborted) return;
@@ -84,20 +91,21 @@ export function listenForRuntimes(
       ws.terminate();
       return;
     }
+    let lookup: unknown;
     if (supportsSessions(ws.protocol)) {
       try {
         const raw = data.toString();
-        if (JSON.parse(raw)?.method?.startsWith("sessions.")) {
+        const frame = JSON.parse(raw);
+        if (ws.protocol === modelsProtocol && frame?.method === "providers.models") lookup = frame;
+        if (frame?.method?.startsWith("sessions.")) {
           sessions?.(
-            ws.protocol === steeringProtocol
-              ? sessionFrame(steeringCommand, raw)
-              : sessionFrame(sessionCommand, raw),
+            sessionFrame<SessionCommand>(commands, raw),
             (message) => {
               if (active.aborted || ws.readyState !== ws.OPEN) return;
               if (ws.bufferedAmount > sessionLimits.buffer) return ws.terminate();
               ws.send(JSON.stringify(message));
             },
-            ws.protocol === steeringProtocol,
+            steering,
           );
           return;
         }
@@ -105,7 +113,11 @@ export function listenForRuntimes(
         return ws.terminate();
       }
     }
-    const work = dispatch(host, data.toString(), active, pending.size >= maxRuntimeCalls)
+    const busy = pending.size >= maxRuntimeCalls;
+    const operation = lookup
+      ? dispatchModels(lookup, active, busy)
+      : dispatch(host, data.toString(), active, busy, assistants);
+    const work = operation
       .then((reply) => {
         if (reply && !active.aborted && ws.readyState === ws.OPEN) ws.send(reply);
       })

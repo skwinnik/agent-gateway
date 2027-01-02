@@ -6,6 +6,10 @@ import { join } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 import {
   steeringProtocol,
+  assistantsProtocol,
+  modelsProtocol,
+  supportsSessions,
+  supportsSteering,
   sessionsProtocol,
   supportsRuntimes,
   runtimeProtocol,
@@ -93,122 +97,156 @@ test("diagnostics use only local messages for gateway and unexpected errors", as
   await expect(reply({ error })).rejects.toEqual(new Rejection("invalidToken"));
   expect(diagnostic(new Error("private token"))).not.toContain("private");
 });
-test.each(["early", "legacy", "extended", "sessions", "earlySession", "enroll"])(
-  "real WSS %s peer, including requests adjacent to the acknowledgment",
-  async (scenario) => {
-    const host = testHost();
-    const cert = join(host.home, "cert"),
-      key = join(host.home, "key");
-    execFileSync(
-      "openssl",
-      [
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-nodes",
-        "-keyout",
-        key,
-        "-out",
-        cert,
-        "-subj",
-        "/CN=localhost",
-        "-days",
-        "1",
-      ],
-      { stdio: "ignore" },
-    );
-    const ca = readFileSync(cert);
-    const server = createServer({ cert: ca, key: readFileSync(key) });
-    const wss = new WebSocketServer({
-      server,
-      handleProtocols: (offers) => {
-        expect([...offers]).toEqual(
-          scenario === "enroll"
-            ? [subprotocol]
-            : [steeringProtocol, sessionsProtocol, runtimeProtocol, subprotocol],
-        );
-        if (scenario.includes("Session") || scenario === "sessions") return sessionsProtocol;
-        const supported = scenario === "legacy" ? "agent-gateway.v1.agents" : runtimeProtocol;
-        return offers.has(supported) ? supported : subprotocol;
-      },
-    });
-    const credentials = { daemonId: crypto.randomUUID(), key: "dk_" + "x".repeat(43) };
-    const runtime = {
-      jsonrpc: "2.0",
-      id: crypto.randomUUID(),
-      method: "runtimes.list",
-      params: {},
-    };
-    const observed: unknown[] = [];
-    wss.on("connection", (ws) =>
-      ws.on("message", (data) => {
-        if (!Buffer.isBuffer(data)) throw Error();
-        const rpc = JSON.parse(data.toString());
-        if (!rpc.method) {
-          observed.push(rpc);
-          return;
-        }
-        const ack = JSON.stringify({
-          jsonrpc: "2.0",
-          id: rpc.id,
-          result: { daemonId: credentials.daemonId },
-        });
-        if (rpc.method === "daemon.auth") return ws.send(ack);
-        if (scenario !== "early" && scenario !== "earlySession") ws.send(ack);
-        if (ws.protocol === sessionsProtocol)
-          ws.send(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              method: "sessions.hello",
-              params: { daemonId: credentials.daemonId, generation: 1 },
-            }),
-          );
-        if (scenario !== "legacy") ws.send(JSON.stringify(runtime));
-      }),
-    );
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    if (!address || typeof address === "string") throw Error();
-    const signal = AbortSignal.timeout(3500);
-    const ws = await connect(
-      { url: "wss://localhost:" + address.port, headers: [] },
-      signal,
-      ca,
-      scenario !== "enroll",
-    );
-    try {
-      if (scenario === "enroll") {
-        expect(ws.protocol).toBe(subprotocol);
+test.each([
+  "early",
+  "legacy",
+  "extended",
+  "sessions",
+  "earlySession",
+  "enroll",
+  "steering",
+  "filtered",
+  "assistants",
+  "models",
+  "filteredModels",
+])("real WSS %s peer, including requests adjacent to the acknowledgment", async (scenario) => {
+  const host = testHost();
+  const cert = join(host.home, "cert"),
+    key = join(host.home, "key");
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-subj",
+      "/CN=localhost",
+      "-days",
+      "1",
+    ],
+    { stdio: "ignore" },
+  );
+  const ca = readFileSync(cert);
+  const server = createServer({ cert: ca, key: readFileSync(key) });
+  const wss = new WebSocketServer({
+    server,
+    handleProtocols: (offers) => {
+      expect([...offers]).toEqual(
+        scenario === "enroll"
+          ? [subprotocol]
+          : [
+              modelsProtocol,
+              assistantsProtocol,
+              steeringProtocol,
+              sessionsProtocol,
+              runtimeProtocol,
+              subprotocol,
+            ],
+      );
+      if (scenario === "assistants") return assistantsProtocol;
+      if (scenario === "filtered" || scenario === "filteredModels") offers.delete(modelsProtocol);
+      if (scenario === "filtered") offers.delete(assistantsProtocol);
+      if (scenario === "steering") return steeringProtocol;
+      if (scenario === "models" || scenario === "filteredModels" || scenario === "filtered")
+        return [...offers][0];
+      if (scenario.includes("Session") || scenario === "sessions") return sessionsProtocol;
+      const supported = scenario === "legacy" ? "agent-gateway.v1.agents" : runtimeProtocol;
+      return offers.has(supported) ? supported : subprotocol;
+    },
+  });
+  const credentials = { daemonId: crypto.randomUUID(), key: "dk_" + "x".repeat(43) };
+  const runtime = {
+    jsonrpc: "2.0",
+    id: crypto.randomUUID(),
+    method: "runtimes.list",
+    params: {},
+  };
+  const observed: unknown[] = [];
+  wss.on("connection", (ws) =>
+    ws.on("message", (data) => {
+      if (!Buffer.isBuffer(data)) throw Error();
+      const rpc = JSON.parse(data.toString());
+      if (!rpc.method) {
+        observed.push(rpc);
         return;
       }
-      expect(ws.protocol).toBe(
-        scenario === "sessions" || scenario === "earlySession"
-          ? sessionsProtocol
-          : scenario === "legacy"
-            ? subprotocol
-            : runtimeProtocol,
-      );
-      writeFileSync(host.runtimes, "invalid", { mode: 0o600 });
-      const receive = vi.fn();
-      const ready = vi.fn(() => {
-        if (supportsRuntimes(ws.protocol)) listenForRuntimes(ws, host, signal, receive);
+      const ack = JSON.stringify({
+        jsonrpc: "2.0",
+        id: rpc.id,
+        result: { daemonId: credentials.daemonId },
       });
-      if (scenario === "early" || scenario === "earlySession") {
-        await expect(register(ws, credentials, ready)).rejects.toThrow("lost");
-        expect(ready).not.toHaveBeenCalled();
-      } else await register(ws, credentials, ready);
-      if (scenario === "extended" || scenario === "sessions")
-        await expect
-          .poll(() => observed[0])
-          .toMatchObject({ id: runtime.id, error: { data: "invalid_config" } });
-      else expect(observed).toEqual([]);
-      expect(receive).toHaveBeenCalledTimes(scenario === "sessions" ? 1 : 0);
-    } finally {
-      ws.terminate();
-      wss.close();
-      server.close();
+      if (rpc.method === "daemon.auth") return ws.send(ack);
+      if (scenario !== "early" && scenario !== "earlySession") ws.send(ack);
+      if (supportsSessions(ws.protocol))
+        ws.send(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method: "sessions.hello",
+            params: { daemonId: credentials.daemonId, generation: 1 },
+          }),
+        );
+      if (scenario !== "legacy") ws.send(JSON.stringify(runtime));
+    }),
+  );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error();
+  const signal = AbortSignal.timeout(3500);
+  const ws = await connect(
+    { url: "wss://localhost:" + address.port, headers: [] },
+    signal,
+    ca,
+    scenario !== "enroll",
+  );
+  try {
+    if (scenario === "enroll") {
+      expect(ws.protocol).toBe(subprotocol);
+      return;
     }
-  },
-);
+    expect(ws.protocol).toBe(
+      scenario === "models"
+        ? modelsProtocol
+        : scenario === "assistants" || scenario === "filteredModels"
+          ? assistantsProtocol
+          : scenario === "steering" || scenario === "filtered"
+            ? steeringProtocol
+            : scenario === "sessions" || scenario === "earlySession"
+              ? sessionsProtocol
+              : scenario === "legacy"
+                ? subprotocol
+                : runtimeProtocol,
+    );
+    writeFileSync(host.runtimes, "invalid", { mode: 0o600 });
+    const receive = vi.fn();
+    const ready = vi.fn(() => {
+      if (supportsRuntimes(ws.protocol)) listenForRuntimes(ws, host, signal, receive);
+    });
+    if (scenario === "early" || scenario === "earlySession") {
+      await expect(register(ws, credentials, ready)).rejects.toThrow("lost");
+      expect(ready).not.toHaveBeenCalled();
+    } else await register(ws, credentials, ready);
+    if (scenario === "extended" || scenario === "sessions" || supportsSteering(ws.protocol))
+      await expect
+        .poll(() => observed[0])
+        .toMatchObject({ id: runtime.id, error: { data: "invalid_config" } });
+    else expect(observed).toEqual([]);
+    if (scenario !== "earlySession" && supportsSessions(ws.protocol))
+      expect(receive).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ method: "sessions.hello" }),
+        expect.any(Function),
+        supportsSteering(ws.protocol),
+      );
+    else expect(receive).not.toHaveBeenCalled();
+  } finally {
+    ws.terminate();
+    wss.close();
+    server.close();
+  }
+});

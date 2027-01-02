@@ -8,6 +8,14 @@ test("chat scenarios use valid management snapshots", () => {
   }
 });
 
+test("Telegram has no replies or deliveries while waiting for a fresh session", () => {
+  const chat = snapshot.parse(chatFixture("awaiting_context", "telegram"));
+  const audit = resources.telegramAudit.result.parse(telegramAuditFixture(chat));
+  expect(chat.conversation.messages.map((message) => message.role)).toEqual(["user"]);
+  expect(chat.turns[0].tools).toEqual([]);
+  expect(audit.deliveries).toEqual([]);
+});
+
 test("read-only Telegram history links the author and reply to the displayed message", () => {
   const chat = snapshot.parse(chatFixture("stopped", "telegram"));
   const audit = resources.telegramAudit.result.parse(telegramAuditFixture(chat));

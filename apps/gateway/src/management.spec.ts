@@ -8,10 +8,10 @@ import {
   runtimeFailures,
   type RuntimeCode,
 } from "@agent-gateway/protocol";
-import type { RemoteCall } from "./remote";
+import type { ListModels, RemoteCall } from "./remote";
 import { runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -26,6 +26,7 @@ import { Store } from "./store";
 const now = Date.parse("2026-01-01T10:00:00Z");
 const url = "wss://public.example/ws";
 const remote = vi.fn<RemoteCall>();
+const listModels = vi.fn<ListModels>();
 let store: Store;
 let sessions: Coordinator;
 let registered = false;
@@ -42,13 +43,19 @@ beforeEach(async () => {
   store = new Store(file, () => now);
   db = new DatabaseSync(file);
   remote.mockReset();
+  listModels.mockReset();
   registered = false;
   sessions = new Coordinator(
     store,
     () => registered,
     () => now,
   );
-  server = management(new Daemons(store, url, () => undefined), store, remote, sessions);
+  server = management(
+    new Daemons(store, url, () => undefined),
+    store,
+    { call: remote, listModels },
+    sessions,
+  );
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
@@ -517,6 +524,60 @@ test("all published top-level agent operations round-trip through the typed clie
   await expect(client.getAgent(a.agentId)).rejects.toMatchObject({ code: "agent_not_found" });
 });
 
+test.each(["work", "builtin:pi"])(
+  "workspace choices are independent of %s and bind without filesystem access",
+  async (runtimeId) => {
+    connectClient();
+    const { daemonId, name } = binding();
+    const { providerId } = store.providers.create({
+      name: "Local",
+      baseUrl: "http://localhost/v1",
+      auth: { mode: "none" },
+    });
+    const pi = runtimeId === "builtin:pi";
+    remote.mockResolvedValue({
+      revision,
+      runtimes: [pi ? { runtimeId, builtin: true } : { runtimeId, command: "external" }],
+    });
+    const config = {
+      daemonId,
+      runtimeId,
+      name,
+      ...(pi && { modelSelection: { providerId, keyId: null, model: "test" } }),
+    };
+    const workspace = join(dir, "missing");
+    const a = await client.createAgent(config);
+    expect(a.workspace).toBe("scratch");
+    const chat = store.history.createConversation(a.agentId);
+    expect((await client.createAgent({ ...config, workspace })).workspace).toBe(workspace);
+    expect((await client.createAgent({ ...config, workspace: "scratch" })).workspace).toBe(
+      "scratch",
+    );
+    for (const bad of [config, { ...config, workspace: "relative" }]) {
+      await failure(await write("agents/" + a.agentId, bad, "PATCH"), 400, "invalid_request");
+      expect(await client.getAgent(a.agentId)).toEqual({
+        ...a,
+        chatCount: 1,
+        writableChatCount: 1,
+      });
+    }
+    for (const path of [workspace, workspace, "scratch"]) {
+      const moved = await client.editAgent(a.agentId, { ...config, workspace: path });
+      expect(moved).toMatchObject({
+        ...config,
+        workspace: path,
+        environmentRevision: path === workspace ? 2 : 3,
+      });
+      expect(store.history.conversation(chat.conversationId)).toMatchObject({
+        canSend: false,
+        snapshot: { workspace: "scratch", environmentRevision: 1 },
+      });
+    }
+    expect(existsSync(workspace)).toBe(false);
+    expect(remote.mock.calls.every(([, method]) => method === "runtimes.list")).toBe(true);
+  },
+);
+
 function write(path: string, body: unknown, method = "POST") {
   return fetch(base + "/api/v1/" + path, {
     method,
@@ -533,6 +594,10 @@ test("validate complete bindings and distinguish missing records, unavailable ho
     { daemonId: "bad" },
     { runtimeId: "Bad" },
     { extra: true },
+    { workspace: "none" },
+    { workspace: "" },
+    { workspace: null },
+    { workspace: "/" + "a".repeat(16384) },
     { workspace: "rel" },
     { workspace: "C:\\work" },
     { workspace: "/x\n" },
@@ -2158,5 +2223,391 @@ test("two stateless HTTP clients create a managed bot and admit only the separat
     ]);
   } finally {
     telegram.close();
+  }
+});
+
+test("built-in paths decode once, remain literal in JSON and reject edits before dispatch", async () => {
+  const { daemonId } = store.create("Studio");
+  const path = "/api/v1/daemons/" + daemonId + "/runtimes";
+  const original = globalThis.fetch;
+  const spy = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation((p, init) =>
+      original(typeof p === "string" && p.startsWith("/") ? base + p : p, init),
+    );
+  const pi = {
+    ...checked,
+    runtimeId: "builtin:pi",
+    check: { ...checked.check, instructionModes: ["append", "replace"] as ["append", "replace"] },
+  };
+  remote.mockResolvedValue(pi);
+  await expect(
+    client.runtimes(daemonId, "runtimes.check", { runtimeId: pi.runtimeId }),
+  ).resolves.toEqual(pi);
+  expect(spy.mock.calls[0][0]).toBe(path + "/builtin%3Api/check");
+  const query = "?revision=" + revision;
+  const headers = { "Content-Type": "application/json" };
+  for (const id of ["builtin:pi", "builtin%3Api"]) {
+    const res = await fetch(path + "/" + id + "/check", { method: "POST" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(pi);
+    expect(remote).toHaveBeenLastCalledWith(daemonId, "runtimes.check", {
+      runtimeId: "builtin:pi",
+    });
+  }
+  remote.mockClear();
+  await failure(
+    await fetch(path + query, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ runtimeId: pi.runtimeId, selection }),
+    }),
+    409,
+    "runtime_read_only",
+  );
+  for (const id of [
+    "builtin:pi",
+    "builtin%3Api",
+    "builtin%3",
+    "builtin%253Api",
+    "work%2Fmore",
+    "work%5Cmore",
+    "builtin:other",
+    "Bad",
+    "%00",
+  ]) {
+    const builtin = id === "builtin:pi" || id === "builtin%3Api";
+    for (const method of ["DELETE", "PUT", "POST"]) {
+      if (method === "POST" && builtin) continue;
+      const res = await fetch(path + "/" + id + (method === "POST" ? "/check" : query), {
+        method,
+        headers,
+        body: method === "PUT" ? JSON.stringify({ selection }) : undefined,
+      });
+      await failure(res, builtin ? 409 : 400, builtin ? "runtime_read_only" : "invalid_request");
+    }
+  }
+  expect(remote).not.toHaveBeenCalled();
+  remote.mockResolvedValue({ ...checked, runtimeId: "pi" });
+  expect((await client.runtimes(daemonId, "runtimes.check", { runtimeId: "pi" })).runtimeId).toBe(
+    "pi",
+  );
+  const doc = await (await fetch("/api/v1/openapi.json")).json();
+  expect(JSON.stringify(doc.paths[runtimeApi["runtimes.check"].path].post.parameters)).toContain(
+    "builtin:pi",
+  );
+  expect(
+    JSON.stringify(doc.paths[runtimeApi["runtimes.remove"].path].delete.responses[409]),
+  ).toContain("runtime_read_only");
+});
+
+const studio = {
+  name: "Studio",
+  baseUrl: "https://example.org/v1",
+  auth: { mode: "custom" as const, name: "X-Model-Key", prefix: "Token " },
+  headers: [{ name: "Authorization", value: "Bearer proxy-sentinel" }],
+};
+test("published provider and named key operations protect proxy and model credentials", async () => {
+  connectClient();
+  await verifyPublished([
+    "listProviders",
+    "getProvider",
+    "createProvider",
+    "updateProvider",
+    "deleteProvider",
+    "listProviderModels",
+    "listProviderKeys",
+    "getProviderKey",
+    "createProviderKey",
+    "updateProviderKey",
+    "deleteProviderKey",
+  ]);
+  const { providerId: id } = await client.createProvider(studio);
+  const path = "/api/v1/providers/" + id;
+  const key = await client.createProviderKey(id, { name: "Work", secret: "key-sentinel" });
+  const k = key.keyId;
+  expect(await client.getProviderKey(id, k)).toEqual(key);
+  expect(
+    (await client.updateProviderKey(id, k, { name: "Two", secret: "rotated-sentinel" })).keyId,
+  ).toBe(k);
+  expect((await client.listProviderKeys(id)).keys).toEqual([{ ...key, name: "Two" }]);
+  for (const suffix of ["", "/keys", "/keys/" + k]) {
+    const response = await fetch(path + suffix);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).not.toContain("sentinel");
+    await failure(
+      await fetch(path + suffix, {
+        method: "DELETE",
+        headers: { origin: "https://foreign.example" },
+      }),
+      403,
+      "forbidden",
+    );
+  }
+  const renamed = await client.updateProvider(id, {
+    name: "Demo",
+    headers: [{ name: "authorization" }],
+  });
+  expect(renamed.headers).toEqual([{ name: "authorization", hasValue: true }]);
+  expect((await client.listProviders()).providers).toEqual([renamed]);
+  const selection = { providerId: id, keyId: k, model: "chat" };
+  expect(store.providers.resolve(selection)).toMatchObject({
+    key: "rotated-sentinel",
+    headers: [{ value: "Bearer proxy-sentinel" }],
+  });
+  const baseUrl = "http://localhost:9000/v1";
+  await failure(
+    await write("providers/" + id, { baseUrl }, "PATCH"),
+    409,
+    "provider_reentry_required",
+  );
+  expect(await client.getProvider(id)).toEqual(renamed);
+  await client.updateProvider(id, {
+    baseUrl,
+    headers: [{ name: "Authorization", value: "new-proxy" }],
+    replacements: [{ keyId: k, secret: "new-model-key" }],
+  });
+  expect(store.providers.resolve(selection)).toMatchObject({
+    baseUrl,
+    key: "new-model-key",
+    headers: [{ value: "new-proxy" }],
+  });
+  await client.deleteProviderKey(id, k);
+  await failure(await fetch(path + "/keys/" + k), 404, "provider_key_not_found");
+  await client.deleteProvider(id);
+  await failure(await fetch(path), 404, "provider_not_found");
+});
+test("unsafe provider edits are atomic, including generated header collisions", async () => {
+  connectClient();
+  const provider = await client.createProvider(studio);
+  for (const edit of [
+    ...["https://a:b@host/v1", "file:///tmp", "https://host?key=s", "https://host#tag"].map(
+      (baseUrl) => ({ baseUrl }),
+    ),
+    { auth: { mode: "bearer" } },
+    { headers: [...studio.headers, { name: "AUTHORIZATION", value: "other" }] },
+    ...["Host", "X-model-key", "Bad Header", "Content-Length", "Connection"].map((name) => ({
+      headers: [{ name, value: "bad" }],
+    })),
+    { headers: [{ name: "X-Proxy", value: "two\r\nlines" }] },
+  ]) {
+    await failure(
+      await write("providers/" + provider.providerId, edit, "PATCH"),
+      400,
+      "invalid_request",
+    );
+    expect(await client.getProvider(provider.providerId)).toEqual(provider);
+  }
+});
+test("Pi binding validates references and freezes only the environment across model edits", async () => {
+  connectClient();
+  const { daemonId } = binding();
+  const { providerId } = await client.createProvider(studio);
+  const keys = await Promise.all(
+    ["Work", "Personal"].map((name) =>
+      client.createProviderKey(providerId, { name, secret: name + "-sentinel" }),
+    ),
+  );
+  const local = await client.createProvider({
+    name: "Local",
+    baseUrl: "http://localhost/v1",
+    auth: { mode: "none" },
+  });
+  const pi = {
+    runtimeId: "builtin:pi" as const,
+    builtin: true as const,
+  };
+  remote.mockResolvedValue({
+    revision,
+    runtimes: [
+      pi,
+      {
+        runtimeId: "pi",
+        command: "external",
+        lastCheck: { status: "passed", instructionModes: ["append"] },
+      },
+    ],
+  });
+  const modelSelection = { providerId, keyId: keys[0].keyId, model: "chat" };
+  const data = {
+    name: "Assistant",
+    daemonId,
+    runtimeId: pi.runtimeId,
+    modelSelection,
+    instructions: { mode: "append" as const, text: "Line 1\n" + "界".repeat(5000) },
+  };
+  const a = await client.createAgent(data);
+  expect(a.workspace).toBe("scratch");
+  expect(await client.getAgent(a.agentId)).toEqual(a);
+  const b = await client.createAgent({ ...data, name: "Second" });
+  expect(b.workspace).toBe("scratch");
+  const chat = store.history.createConversation(a.agentId);
+  const second = { ...modelSelection, keyId: keys[1].keyId, model: "next" };
+  const edited = await client.editAgent(a.agentId, { modelSelection: second });
+  expect(edited).toMatchObject({
+    modelSelection: second,
+    environmentRevision: 1,
+    writableChatCount: 1,
+    instructions: data.instructions,
+  });
+  const path = "providers/" + providerId;
+  for (const resource of [path, ...keys.map((k) => path + "/keys/" + k.keyId)])
+    await failure(await fetch("/api/v1/" + resource, { method: "DELETE" }), 409, "provider_in_use");
+  await failure(await write(path, { auth: { mode: "none" } }, "PATCH"), 409, "provider_in_use");
+  const external = { daemonId, runtimeId: "pi", workspace: "/app" };
+  for (const edit of [
+    { modelSelection: { ...second, keyId: null } },
+    { modelSelection: { ...second, keyId: crypto.randomUUID() } },
+    { modelSelection: { ...second, providerId: crypto.randomUUID() } },
+    { modelSelection: { ...second, providerId: local.providerId } },
+    { modelSelection: { ...second, model: " " } },
+    data,
+    { ...external, modelSelection },
+    { ...external, instructions: { text: "test", mode: "replace" } },
+    { instructions: { mode: "append", text: "   " } },
+  ]) {
+    await failure(
+      await write("agents/" + a.agentId, { name: "Fail", ...edit }, "PATCH"),
+      400,
+      "invalid_request",
+    );
+    expect(await client.getAgent(a.agentId)).toEqual(edited);
+  }
+  const noKey = { providerId: local.providerId, keyId: null, model: "local" };
+  expect(
+    (await client.editAgent(a.agentId, { modelSelection: noKey, instructions: null })).instructions,
+  ).toBeUndefined();
+  expect(store.history.conversation(chat.conversationId).canSend).toBe(true);
+  const moved = await client.editAgent(a.agentId, external);
+  expect(moved.modelSelection).toBeUndefined();
+  expect(moved.environmentRevision).toBe(2);
+  expect(store.history.conversation(chat.conversationId).canSend).toBe(false);
+  await failure(
+    await write("agents/" + a.agentId, { modelSelection }, "PATCH"),
+    400,
+    "invalid_request",
+  );
+  expect(JSON.stringify(await client.listAgents())).not.toContain("sentinel");
+});
+
+test("model lookup resolves only the selected credentials before an agent exists", async () => {
+  connectClient();
+  const log = vi.spyOn(console, "log");
+  const errors = vi.spyOn(console, "error");
+  const { daemonId } = binding();
+  const { providerId } = await client.createProvider(studio);
+  const { keyId } = await client.createProviderKey(providerId, {
+    name: "Work",
+    secret: "key-sentinel",
+  });
+  const settings: unknown[] = [];
+  listModels.mockImplementation(async (id, resolve) => {
+    expect(id).toBe(daemonId);
+    const value = resolve();
+    settings.push(value);
+    return {
+      jsonrpc: "2.0",
+      id: crypto.randomUUID(),
+      result: { models: value.key ? ["team/chat"] : [] },
+    };
+  });
+  const result = await write("providers/" + providerId + "/models", { daemonId, keyId });
+  expect(result.headers.get("cache-control")).toBe("no-store");
+  expect(await result.json()).toEqual({ models: ["team/chat"] });
+  await client.updateProviderKey(providerId, keyId, { secret: "updated-sentinel" });
+  expect(await client.listProviderModels(providerId, { daemonId, keyId })).toEqual({
+    models: ["team/chat"],
+  });
+  const local = await client.createProvider({ ...studio, auth: { mode: "none" } });
+  expect(await client.listProviderModels(local.providerId, { daemonId, keyId: null })).toEqual({
+    models: [],
+  });
+  const { baseUrl, headers, auth } = studio;
+  expect(settings).toEqual([
+    { baseUrl, headers, auth, key: "key-sentinel" },
+    { baseUrl, headers, auth, key: "updated-sentinel" },
+    { baseUrl, headers, auth: { mode: "none" }, key: null },
+  ]);
+  expect(remote).not.toHaveBeenCalled();
+  expect(await client.listAgents()).toEqual({ agents: [] });
+  expect(
+    JSON.stringify([
+      log.mock.calls,
+      errors.mock.calls,
+      db.prepare("SELECT * FROM providers").all(),
+      db.prepare("SELECT * FROM providerKeys").all(),
+    ]),
+  ).not.toMatch(/sentinel|team\/chat/);
+});
+
+test("rejects foreign origins, invalid references, overrides and unavailable registrations safely", async () => {
+  connectClient();
+  const { daemonId } = binding();
+  const { providerId } = await client.createProvider(studio);
+  const other = await client.createProvider(studio);
+  const { keyId } = await client.createProviderKey(providerId, {
+    name: "Work",
+    secret: "key-sentinel",
+  });
+  const path = "providers/" + providerId + "/models";
+  const body = { daemonId, keyId };
+  await failure(
+    await fetch("/api/v1/" + path, {
+      method: "POST",
+      headers: { origin: "https://other.example", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    403,
+    "forbidden",
+  );
+  for (const invalid of [
+    { daemonId },
+    { keyId },
+    { ...body, keyId: null },
+    { ...body, baseUrl: "https://other.example" },
+    { ...body, headers: [] },
+    { ...body, key: "secret" },
+  ])
+    await failure(await write(path, invalid), 400, "invalid_request");
+  await failure(
+    await write(path, { ...body, daemonId: crypto.randomUUID() }),
+    404,
+    "daemon_not_found",
+  );
+  await failure(
+    await write("providers/" + crypto.randomUUID() + "/models", body),
+    404,
+    "provider_not_found",
+  );
+  await failure(
+    await write("providers/" + other.providerId + "/models", body),
+    404,
+    "provider_key_not_found",
+  );
+  await failure(
+    await write(path, { ...body, keyId: crypto.randomUUID() }),
+    404,
+    "provider_key_not_found",
+  );
+  expect(listModels).not.toHaveBeenCalled();
+  const lookup = vi.spyOn(store.providers, "lookup");
+  for (const code of ["unsupported_daemon", "daemon_unavailable"] as const) {
+    listModels.mockRejectedValueOnce(new RuntimeError(code));
+    await failure(await write(path, body), 503, code);
+  }
+  expect(lookup).not.toHaveBeenCalled();
+  const api = await (await fetch("/api/v1/openapi.json")).json();
+  const responses = api.paths[resources.listProviderModels.path].post.responses;
+  for (const code of ["provider_auth_failed", "provider_models_unavailable", "timeout"] as const) {
+    listModels.mockResolvedValueOnce({
+      jsonrpc: "2.0",
+      id: crypto.randomUUID(),
+      error: { code: -32011, message: "Model lookup failed.", data: code },
+    });
+    const response = await write(path, body);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(responses[response.status].description).toContain(code);
+    expect(await response.clone().text()).not.toContain("sentinel");
+    await failure(response, code === "timeout" ? 504 : 502, code);
   }
 });

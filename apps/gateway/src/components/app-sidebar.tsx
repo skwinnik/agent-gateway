@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import {
+  KeyRound,
   Send,
   UsersRound,
   ArrowUpRight,
@@ -27,6 +28,7 @@ import {
 const icons = {
   daemons: Server,
   agents: Bot,
+  providers: KeyRound,
   chats: MessagesSquare,
   telegram: Send,
   "telegram-directory": UsersRound,
@@ -87,6 +89,7 @@ function Navigation({ rail, close, home }: NavigationProps) {
       </a>
       <div className="grid gap-1">
         {link("daemons")}
+        {link("providers")}
         {link("agents")}
         {link("chats")}
       </div>

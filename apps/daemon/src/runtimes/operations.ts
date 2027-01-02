@@ -1,5 +1,6 @@
 import {
   RuntimeError,
+  piId,
   checkFailure,
   hostDeadline,
   encodeReply,
@@ -15,7 +16,8 @@ import { check } from "./check";
 import { discover, resolveCommand, searchPath } from "./discovery";
 import { install } from "./install";
 import { catalog, selectRegistry } from "./registry";
-import { commit, listRuntimes, readRuntimes, recordCheck, reviewed } from "./store";
+import { builtInPi, commit, listRuntimes, readRuntimes, recordCheck, reviewed } from "./store";
+import { piLaunch } from "./builtin";
 
 async function prepare(
   host: Host,
@@ -63,17 +65,22 @@ export async function operate(
     const dirs = searchPath(host);
     switch (request.method) {
       case "runtimes.list":
-        return { revision, runtimes: listRuntimes(host, runtimes) };
+        return { revision, runtimes: [builtInPi(host), ...listRuntimes(host, runtimes)] };
       case "runtimes.discover":
         return discover(dirs);
       case "runtimes.registry":
         return { choices: (await catalog(dirs, signal)).map((o) => o.choice) };
       case "runtimes.check": {
         const { runtimeId } = request.params;
-        if (!Object.hasOwn(runtimes, runtimeId)) throw new RuntimeError("runtime_not_found");
+        if (runtimeId !== piId && !Object.hasOwn(runtimes, runtimeId))
+          throw new RuntimeError("runtime_not_found");
         let result;
         try {
-          result = await check(host, resolveCommand(runtimes[runtimeId], dirs), signal);
+          result = await check(
+            host,
+            runtimeId === piId ? piLaunch : resolveCommand(runtimes[runtimeId], dirs),
+            signal,
+          );
           signal.throwIfAborted();
         } catch (error) {
           const code = checkFailure.safeParse(
@@ -83,7 +90,11 @@ export async function operate(
             recordCheck(host, { runtimeId, revision }, { status: "failed", code: code.data });
           throw error;
         }
-        recordCheck(host, { runtimeId, revision }, { status: "passed" });
+        recordCheck(
+          host,
+          { runtimeId, revision },
+          { status: "passed", instructionModes: result.instructionModes },
+        );
         return { runtimeId, revision, check: result };
       }
       case "runtimes.add":
@@ -94,7 +105,10 @@ export async function operate(
         try {
           const result = await check(host, definition, signal);
           signal.throwIfAborted();
-          return { ...commit(host, request.params, definition, create), check: result };
+          return {
+            ...commit(host, request.params, definition, create, result.instructionModes),
+            check: result,
+          };
         } catch (error) {
           cleanup?.();
           throw error;
@@ -108,14 +122,20 @@ export async function operate(
   }
 }
 
-export async function dispatch(host: Host, text: string, signal: AbortSignal, busy = false) {
+export async function dispatch(
+  host: Host,
+  text: string,
+  signal: AbortSignal,
+  busy = false,
+  assistants = false,
+) {
   let id = "";
   try {
-    const request = parseRuntimeRequest(text);
+    const request = parseRuntimeRequest(text, assistants);
     id = request.id;
     if (busy) throw new RuntimeError("busy");
     const result = await operate(host, request, signal);
-    return encodeReply(request, result);
+    return encodeReply(request, result, assistants);
   } catch (error) {
     if (!id) {
       try {

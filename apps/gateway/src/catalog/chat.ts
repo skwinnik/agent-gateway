@@ -6,7 +6,7 @@ export const reviewRequest = "Review the changes to the deployment script and ch
 export type ChatSource = "web" | "telegram";
 
 export function chatFixture(
-  state: "stopped" | "running" | "awaiting_permission" | "failed",
+  state: "stopped" | "running" | "awaiting_context" | "awaiting_permission" | "failed",
   source: ChatSource = "web",
 ): Snapshot {
   const { host, agent } = agentFixtures();
@@ -21,7 +21,7 @@ export function chatFixture(
       createdAt,
     },
   ];
-  if (state !== "failed") {
+  if (state !== "failed" && state !== "awaiting_context") {
     if (source === "telegram" && state === "stopped")
       messages.push({
         messageId: fixtureId(26),
@@ -96,9 +96,9 @@ export function chatFixture(
           ]
         : [],
     freshContext: false,
-    choiceBy: null,
+    choiceBy: state === "awaiting_context" ? Date.now() + 300000 : null,
     reconnecting: false,
-    promptAuthorized: state !== "failed",
+    promptAuthorized: state !== "failed" && state !== "awaiting_context",
   };
   return {
     conversationId,
@@ -161,13 +161,16 @@ export function telegramAuditFixture(
         text: reviewRequest,
       },
     ],
-    deliveries: ["answer", "tools", "answer"].map((kind, index) => ({
-      kind,
-      requestId: turn.requestId,
-      state: index === 2 ? last : "sent",
-      messageId: String(42 + index),
-      diagnostic: index === 2 && last === "unknown" ? "Delivery interrupted" : null,
-    })),
+    deliveries:
+      turn.state === "awaiting_context"
+        ? []
+        : ["answer", "tools", "answer"].map((kind, index) => ({
+            kind,
+            requestId: turn.requestId,
+            state: index === 2 ? last : "sent",
+            messageId: String(42 + index),
+            diagnostic: index === 2 && last === "unknown" ? "Delivery interrupted" : null,
+          })),
     decisions: [],
   };
 }

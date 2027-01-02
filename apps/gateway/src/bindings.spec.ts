@@ -145,3 +145,35 @@ test("removal waits for an in-flight binding edit, then locks the committed bind
   expect(store.history.agent(a.agentId)).toMatchObject({ daemonId: first, available: false });
   expect(remote).toHaveBeenCalledTimes(3);
 });
+
+test("a legacy list reconciles editable pi but preserves Pi chats across downgrade", async () => {
+  const builtin = {
+    runtimeId: "builtin:pi" as const,
+    builtin: true as const,
+  };
+  registration = { ...registration, assistants: true };
+  const mixed = { revision, runtimes: [builtin, { runtimeId: "pi", command: "external" }] };
+  remote.mockResolvedValueOnce(mixed);
+  expect(await bindings.runtime(first, "runtimes.list", {})).toEqual(mixed);
+  const { providerId } = store.providers.create({
+    name: "Local",
+    baseUrl: "http://localhost/v1",
+    auth: { mode: "none" },
+  });
+  const pi = store.history.createAgent({
+    name: "Pi",
+    daemonId: first,
+    runtimeId: builtin.runtimeId,
+    modelSelection: { providerId, keyId: null, model: "chat" },
+  });
+  const external = store.history.createAgent({ ...input(first), runtimeId: "pi" });
+  const chat = store.history.createConversation(pi.agentId);
+  registration = { os: "linux", version: "legacy" };
+  remote.mockResolvedValue(missing);
+  await bindings.runtime(first, "runtimes.list", {});
+  expect(store.history.agent(external.agentId).available).toBe(false);
+  expect(store.history.conversation(chat.conversationId).canSend).toBe(true);
+  registration = { ...registration, assistants: true };
+  await bindings.runtime(first, "runtimes.list", {});
+  expect(store.history.conversation(chat.conversationId).canSend).toBe(false);
+});

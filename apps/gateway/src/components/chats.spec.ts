@@ -240,6 +240,34 @@ test("mobile back and switching chat views preserve agent and title filters", as
   expect(screen.getByText("No matching chats")).toBeTruthy();
 });
 
+test("New chat displays None without a path or tooltip", async () => {
+  vi.mocked(client.listAgents).mockResolvedValue({ agents: [{ ...agent, workspace: "scratch" }] });
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const picker = dialog.getByRole("combobox", { name: "Agent" });
+  fireEvent.pointerDown(picker, { button: 0, pointerType: "mouse" });
+  fireEvent.click(await screen.findByRole("option", { name: /work · None/ }));
+  expect(dialog.getByText("work · None")).toBeTruthy();
+  expect(picker.hasAttribute("title")).toBe(false);
+  expect(screen.getByRole("dialog").textContent).not.toMatch(/scratch|\/app|temporary/i);
+});
+
+test.each(["scratch", "/srv/" + "very-long-name/".repeat(40)])(
+  "thread and details keep the original workspace %s",
+  async (workspace) => {
+    const original = { ...chat, snapshot: { ...chat.snapshot, workspace } };
+    vi.mocked(client.getConversation).mockResolvedValue(original);
+    open(chat.conversationId);
+    const expected = workspace === "scratch" ? "None" : "Host path · " + workspace;
+    expect((await screen.findByText(expected)).hasAttribute("title")).toBe(false);
+    fireEvent.click(screen.getByLabelText("Chat details"));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Workspace").nextElementSibling?.textContent).toBe(expected);
+    expect(dialog.textContent).not.toMatch(/scratch|\/app|temporary/i);
+  },
+);
+
 test("New chat offers available agents only and starts independent threads", async () => {
   const create = vi
     .spyOn(client, "createConversation")
@@ -258,11 +286,12 @@ test("New chat offers available agents only and starts independent threads", asy
     fireEvent.pointerDown(picker, { button: 0, pointerType: "mouse" });
     const list = within(await screen.findByRole("listbox"));
     expect(list.getAllByRole("option")).toHaveLength(1);
-    fireEvent.click(list.getByRole("option", { name: /Developer.*work · \/app/ }));
+    fireEvent.click(list.getByRole("option", { name: /Developer.*work · Host path · \/app/ }));
     expect(picker.textContent).toBe("Developer (1)");
+    expect(dialog.getAllByText("Developer (1)")).toHaveLength(1);
     expect(picker.title).not.toContain(agent.agentId.slice(0, 8));
     expect(screen.getByRole("dialog").textContent).not.toContain(agent.daemonId);
-    expect(dialog.getByText("work · /app")).toBeTruthy();
+    expect(dialog.getByText("work · Host path · /app")).toBeTruthy();
     fireEvent.click(dialog.getByText("Start chat"));
     await waitFor(() => expect(location.hash).toContain(record.conversationId));
   }
@@ -553,7 +582,7 @@ test("a stale Web send refreshes into a locked thread with the original environm
     "Renamed",
     "Read-only",
     "Studio",
-    "/app",
+    "Host path · /app",
     "work",
     agent.daemonId,
     chat.conversationId,
@@ -663,8 +692,8 @@ test("browsing is local and distinguishes offline, unsupported and provider fail
   open(chat.conversationId);
   await screen.findByText("Studio");
   expect(screen.getByText("work")).toBeTruthy();
-  expect(screen.getByText("/app")).toBeTruthy();
-  expect(screen.queryByText(/provider charges/)).toBeNull();
+  expect(screen.getByText("Host path · /app")).toBeTruthy();
+  expect(screen.getByText(/change files.*provider charges/)).toBeTruthy();
   publish(chat, [], "daemon_unavailable");
   expect(screen.getByText(/Host offline/)).toBeTruthy();
   publish(chat, [], "unsupported_daemon");
@@ -749,7 +778,10 @@ test.each(["confirm", "cancel", "lock"])(
       userMessageId: pending.messageId,
     };
     publish(history, [waiting]);
-    await screen.findByText(/only your pending message/);
+    await screen.findByText(
+      "Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.",
+    );
+    expect(screen.getByText("Not sent")).toBeTruthy();
     if (action === "lock") {
       publish(
         { ...history, canSend: false, status: "read-only", readOnlyReason: "runtime_deleted" },
@@ -823,3 +855,34 @@ test("Telegram shows authors and controls without a composer, revokes them on re
   await screen.findByText(/Retired/);
   expect(screen.queryByText("Stop")).toBeNull();
 });
+
+test.each(["builtin:pi", "pi"])(
+  "uses the original %s snapshot after an agent move for warnings and authentication",
+  async (runtimeId) => {
+    open(chat.conversationId);
+    await screen.findByText("Studio");
+    const original = { ...saved, snapshot: { ...saved.snapshot, runtimeId } };
+    const failed = {
+      ...turn,
+      state: "failed" as const,
+      failure: "auth_required" as const,
+      promptAuthorized: false,
+      finishedAt: now,
+    };
+    const builtin = runtimeId === "builtin:pi";
+    publish(original, [failed]);
+    const warning = builtin
+      ? /no file editing tools.*provider charges/
+      : /change files.*provider charges/;
+    expect(await screen.findByText(warning)).toBeTruthy();
+    publish(
+      { ...original, status: "read-only", canSend: false, readOnlyReason: "environment_changed" },
+      [failed],
+    );
+    expect((await screen.findByText(/Provider authentication required/)).textContent).toContain(
+      builtin ? "Providers" : "daemon account",
+    );
+    fireEvent.click(screen.getByLabelText("Chat details"));
+    expect(within(await screen.findByRole("dialog")).getByText(warning)).toBeTruthy();
+  },
+);

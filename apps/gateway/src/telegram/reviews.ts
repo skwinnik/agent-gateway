@@ -1,4 +1,5 @@
 import type { Permission } from "@agent-gateway/protocol";
+import { freshContextQuestion } from "../resources";
 import { HistoryError } from "../history";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -269,9 +270,7 @@ export class Reviews {
         r,
         d,
         target,
-        header +
-          "The previous context is unavailable. Only this pending message will be sent in a fresh session:\n" +
-          safe(m.text),
+        header + freshContextQuestion + "\n" + safe(m.text),
         [
           { text: "Start fresh", choice: "continue" },
           { text: "Decline", choice: "decline" },

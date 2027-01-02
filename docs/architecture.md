@@ -148,8 +148,7 @@ account. Protect the whole HTTP listener. The gateway forwards discovery,
 configuration and check requests over the current authenticated WSS
 registration. It keeps runtime settings out of SQLite and daemon snapshots.
 
-Enrollment uses `agent-gateway.v1`. Registration connections offer
-`agent-gateway.v1.runtimes` and `agent-gateway.v1`. Authentication and
+Enrollment uses `agent-gateway.v1`. Registration connections offer the session variants in [negotiation order](#connection-and-registration), followed by `agent-gateway.v1.runtimes` and `agent-gateway.v1`. Authentication and
 registration retain the original 4 KiB contract. Only after acknowledgment
 on the extension can the gateway issue `runtimes.*` JSON-RPC requests. Up to eight
 requests per socket use independent IDs, with a 1 MiB reply ceiling and a
@@ -164,13 +163,13 @@ successful ACP v1 initialization within a 90-second budget and an unchanged
 file revision. Each check releases its process
 group without starting a session or establishing provider access. The daemon
 keeps the most recent result per runtime in a private `runtime-checks.json`
-file keyed by a fingerprint of the ID and launch definition. The dashboard
+file keyed by a fingerprint of the ID and launch definition for external programs, or by build identity for Pi. The dashboard
 and CLI read these results with the runtime list. Live sessions initialize independently of these checks.
 
 ## Gateway agents and conversations
 
 Each agent selects one configured runtime by `(daemonId, runtimeId)` and
-an absolute POSIX workspace path. The gateway validates a new binding against
+a workspace, either `scratch` (the default, shown as **None**) or an absolute POSIX path (**Host path**). The gateway validates a new binding against
 the current registration's runtime list without inspecting files or launching
 a program. Several agents can use the same runtime.
 
@@ -369,21 +368,41 @@ The daemon resolves a runtime ID to a command, arguments and environment.
 Several IDs can launch the same program with different settings. Provider
 credentials stay on the host.
 
+## Pi model selection
+
+The agent form requests `POST /api/v1/providers/{providerId}/models` with the selected daemon and key IDs. A no-key provider takes a null key ID. Gateway verifies ownership and checks the current registration for model listing before decrypting credentials. The `providers.models` RPC shares the management connection's request IDs, concurrency limit and disconnect handling. It never uses the local runtime socket or the turn replay buffer.
+
+The selected daemon sends one `GET` to the provider's base path plus `/models` with Pi's literal headers. This can deliver credentials before the agent is saved. The daemon rejects redirects, bounds the decoded response and WSS reply to 1 MiB each and aborts the lookup after 15 seconds or on disconnect. It returns distinct, valid `data[].id` values in provider order or a safe error. Listing never launches Pi, opens a workspace or sends a prompt.
+
+Model choices live in the dialog. A change of provider clears the key and model. A change of key refreshes the list and keeps the model ID. Saving checks references and ID syntax independently of listing, so manual IDs and existing bindings work when the provider omits a model or lacks the endpoint.
+
 ## Session execution
+
+Gateway stores provider metadata and sealed values separately from the owner-only `providers.key`. A Pi agent selects one provider, a named key (or null for no-key auth) and a model. Pi session records live in private daemon storage under `pi-sessions/<conversationId>`, independent of the working directory.
+
+Every runtime receives the conversation's workspace choice. Both assistants variants support `scratch`. Earlier connections can still run external programs with absolute paths and no Gateway instructions. Gateway rejects unsupported turns before saving the input. Existing paths, including earlier Pi paths, keep their original revisions and sessions.
+
+The daemon checks read and traversal access to Host paths at launch. For Scratch it allocates an owner-only directory under the OS temporary directory per new ACP session. Child launch and ACP setup use the same path. Private daemon state associates it with the daemon, conversation, environment revision, runtime binding and session ID. Warm turns, eviction, credential refresh and restart preserve this association. If the directory is missing, the daemon recreates it empty at the verified path. A substituted directory fails with `workspace_unavailable`. Failed setup discards a new allocation. A confirmed fresh session gets a new directory and the daemon removes the retired one after Gateway authorizes the prompt.
+
+Web and Telegram creation copy the current instructions, including absence, in the same transaction as the conversation. Older chats retain an absent snapshot. Both assistants variants can carry a snapshot or Pi settings. Gateway checks compatibility and the encoded 256 KiB frame before committing admission. It resolves the selected credentials at dispatch and again on confirmed continuation. Steering and reconciliation use only the existing session and owner.
+
+The daemon launches the bundled entry with Node and sends its initial settings through inherited descriptor 3. ACP uses stdin and stdout. Pi sends streaming Chat Completions requests directly to the configured endpoint with tools and host discovery disabled. An idle process with an outdated settings version retires before native recovery. The binding fingerprint covers the logical runtime and storage generation, so key rotation and compatible builds preserve history.
+
+Live ACP support determines how the daemon sends instructions. Native sessions receive a single system block on new, resume and load. A session without support receives a separate first text block on its first prompt. The daemon records the delivery method alongside binding evidence. Recovery respects the original method, suppresses replay and fails before prompting if native instructions can no longer be applied. A confirmed fresh session repeats the original setup with the pending input. A new conversation takes a new snapshot.
 
 SQLite adds execution records on startup. Existing messages keep their IDs
 and Demo flags. A migration creates no session for old history. A unique
 request ID per conversation makes an identical submission return the stored
 turn. One unfinished turn and one current session are allowed per conversation.
 
-| Event                   | Conversation and session behavior                                                                                                                                                                   |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| First live send         | Commit the user message and turn before dispatch. Create a session in the original workspace with no MCP servers.                                                                                   |
-| Next send               | Recheck the local runtime and reuse the conversation's process. After eviction, prefer native resume, then load if resume is unavailable. Ignore replay during setup.                               |
-| Definitive context loss | Wait up to five minutes for a decision. A confirmed replacement retires the old session and records a boundary before the pending message in one commit. Only that message goes to the new session. |
-| Temporary setup failure | Preserve the saved binding. Record the failure without sending the prompt.                                                                                                                          |
-| Stop or permanent lock  | Invalidate choices in the transaction. Cancel the original work after commit. Before readiness the turn stays unsent. After readiness wait for the real result or record uncertainty.               |
-| Prompt result           | Retain the exact stop reason, ordered message references and tool patches, even for an empty answer.                                                                                                |
+| Event                   | Conversation and session behavior                                                                                                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| First live send         | Commit the user message and turn before dispatch. Create a session in the original workspace with no MCP servers.                                                                                      |
+| Next send               | Recheck the local runtime and reuse the conversation's process. After eviction, prefer native resume, then load if resume is unavailable. Ignore replay during setup.                                  |
+| Definitive context loss | Wait up to five minutes for a decision. A confirmed replacement retires the old session and records a boundary before the pending message in one commit. The chat’s original instructions still apply. |
+| Temporary setup failure | Preserve the saved binding. Record the failure without sending the prompt.                                                                                                                             |
+| Stop or permanent lock  | Invalidate choices in the transaction. Cancel the original work after commit. Before readiness the turn stays unsent. After readiness wait for the real result or record uncertainty.                  |
+| Prompt result           | Retain the exact stop reason, ordered message references and tool patches, even for an empty answer.                                                                                                   |
 
 The daemon keeps the definition fingerprint and a random binding ID in
 owner-only storage. Only the ID crosses WSS. Each process belongs to one
@@ -488,15 +507,26 @@ require no runtimes or workspaces.
 Enrollment offers only `agent-gateway.v1`. Registration offers the following
 protocols in order. The gateway chooses the first one both peers support.
 
-| Protocol                             | Available after registration                                                                  |
-| ------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `agent-gateway.v1.sessions.steering` | Preferred for registration. Adds live steering readiness, scoped input and sequenced outcomes |
-| `agent-gateway.v1.sessions`          | Runtime management and live execution                                                         |
-| `agent-gateway.v1.runtimes`          | Runtime management when either peer lacks sessions                                            |
-| `agent-gateway.v1`                   | Registration and heartbeats, including peers with only the retired agents extension           |
+| Protocol                                      | Available after registration                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `agent-gateway.v1.sessions.assistants.models` | All assistants features and model listing on the selected daemon                                      |
+| `agent-gateway.v1.sessions.assistants`        | Steering, built-in Pi, instruction support in checks, chat instructions and Pi-only provider settings |
+| `agent-gateway.v1.sessions.steering`          | Live execution with steering readiness, scoped input and sequenced outcomes                           |
+| `agent-gateway.v1.sessions`                   | Runtime management and live execution                                                                 |
+| `agent-gateway.v1.runtimes`                   | Runtime management when either peer lacks sessions                                                    |
+| `agent-gateway.v1`                            | Registration and heartbeats, including peers with only the retired agents extension                   |
 
 The daemon installs its dispatcher synchronously on the registration reply.
-Registration chooses the highest common protocol. Enrollment uses only the base protocol. On either older peer, the original sessions frames stay strict and Telegram corrections queue. A new pair also needs live ACP v1 support. The daemon checks the adapter name and version against the [Codex steering contract](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/steering.md) in `@agentclientprotocol/codex-acp` 2.18.0 and the [Claude example](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/examples/steering.ts) in `@agentclientprotocol/claude-agent-acp` 0.120.1. Explicit advertisement of the same idle behavior also qualifies.
+An older gateway, an older daemon or a proxy filtering the first offer limits
+both peers to their shared features. All four session variants can run
+external turns without Gateway instructions. The two assistants variants
+carry instruction snapshots and provider settings. Filtering the model listing
+offer alone leaves Pi turns available with saved or manually entered IDs. Earlier variants keep
+their strict frames and report only editable runtimes. Their lists cannot
+establish that a built-in binding has disappeared.
+
+On the original sessions variant, Telegram corrections queue. All three steering
+variants also need live ACP v1 support to inject a correction. The daemon checks the adapter name and version against the [Codex steering contract](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/steering.md) in `@agentclientprotocol/codex-acp` 2.18.0 and the [Claude example](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/examples/steering.ts) in `@agentclientprotocol/claude-agent-acp` 0.120.1. Explicit advertisement of the same idle behavior also qualifies.
 
 Each steering input reserves a FIFO position and targets one owner, turn and session. The daemon serializes corrections with terminal accounting. An injected result splits assistant output at the new attributed user message. A definite refusal or unused input restores the queue position. Ambiguity pauses dispatch. Recovery replays sequenced events without resending corrections.
 

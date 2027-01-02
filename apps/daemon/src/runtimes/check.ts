@@ -8,13 +8,27 @@ import {
   PROTOCOL_VERSION,
   type InitializeRequest,
 } from "@agentclientprotocol/sdk";
-import { RuntimeError, type Definition, type Check } from "@agent-gateway/protocol";
+import { RuntimeError, type InstructionModes, type Check } from "@agent-gateway/protocol";
+import type { Launch } from "./builtin";
 import { z } from "zod";
 import { version } from "../../package.json";
 import type { Host } from "../local";
 
 const maxOutput = 1024 * 1024;
 const envelope = { jsonrpc: z.literal("2.0"), id: z.literal(1) };
+const promptCapabilities = z
+  .object({
+    systemPrompt: z
+      .object({ mode: z.object({ override: z.looseObject({}).nullish() }).nullish() })
+      .nullish(),
+  })
+  .nullish();
+export function supportedInstructions(
+  session: z.infer<typeof promptCapabilities>,
+): InstructionModes {
+  if (session?.systemPrompt == null) return [];
+  return session.systemPrompt.mode?.override != null ? ["append", "replace"] : ["append"];
+}
 const result = z.object({
   protocolVersion: z.int(),
   agentInfo: z.object({ name: z.string(), version: z.string() }).nullish(),
@@ -22,6 +36,7 @@ const result = z.object({
   agentCapabilities: z
     .object({
       loadSession: z.boolean().optional(),
+      sessionCapabilities: promptCapabilities,
       promptCapabilities: z
         .object({
           image: z.boolean().optional(),
@@ -37,13 +52,16 @@ const reply = z.union([
   z.strictObject({ ...envelope, error: z.object({ code: z.int(), message: z.string() }) }),
 ]);
 
-function project(value: unknown, definition: Definition): Check {
+function project(value: unknown, definition: Launch): Check {
   const response = reply.parse(value);
   if ("error" in response)
     throw new RuntimeError(response.error.code === -32000 ? "auth_required" : "protocol_error");
   const { protocolVersion, agentInfo, agentCapabilities } = response.result;
   if (protocolVersion !== 1) throw new RuntimeError("incompatible_version");
-  const settings = [...(definition.args ?? []), ...Object.values(definition.env ?? {})];
+  const settings =
+    "builtin" in definition
+      ? []
+      : [...(definition.args ?? []), ...Object.values(definition.env ?? {})];
   const inherited = Object.values(process.env);
   function safe(text?: string) {
     if (
@@ -65,6 +83,7 @@ function project(value: unknown, definition: Definition): Check {
     name: safe(agentInfo?.name),
     version: safe(agentInfo?.version),
     capabilities,
+    instructionModes: supportedInstructions(agentCapabilities?.sessionCapabilities),
   };
 }
 
@@ -149,11 +168,7 @@ async function initialize(child: ChildProcessWithoutNullStreams, signal: AbortSi
 }
 const envelopeValue = { jsonrpc: "2.0", id: 1 } as const;
 
-export async function check(
-  host: Host,
-  definition: Definition,
-  signal: AbortSignal,
-): Promise<Check> {
+export async function check(host: Host, definition: Launch, signal: AbortSignal): Promise<Check> {
   signal.throwIfAborted();
   const cwd = mkdtempSync(join(host.dir, "check-"));
   try {

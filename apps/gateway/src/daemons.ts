@@ -8,7 +8,7 @@ function quote(value: string) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
-export type Registration = { os: "darwin" | "linux"; version: string };
+export type Registration = { assistants?: boolean; os: "darwin" | "linux"; version: string };
 export type Lookup = (id: string) => Registration | undefined;
 
 export class Daemons {

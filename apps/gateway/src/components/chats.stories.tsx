@@ -41,8 +41,17 @@ export const InitialFailure = page({
 function thread(
   state: Parameters<typeof chatFixture>[0],
   source: ChatSource = "web",
-  queued = false,
-  delivery: "sent" | "pending" | "unknown" = "sent",
+  {
+    queued = false,
+    runtimeId = "work",
+    workspace = runtimeId === "builtin:pi" ? "scratch" : "/app",
+    delivery = "sent",
+  }: {
+    queued?: boolean;
+    runtimeId?: string;
+    workspace?: string;
+    delivery?: Parameters<typeof telegramAuditFixture>[1];
+  } = {},
 ) {
   const telegram = source === "telegram";
   return page({
@@ -50,6 +59,8 @@ function thread(
     data() {
       const { host, agent } = agentFixtures();
       const chat = chatFixture(state, source);
+      chat.conversation.snapshot.runtimeId = runtimeId;
+      chat.conversation.snapshot.workspace = workspace;
       if (queued)
         chat.queue = [
           {
@@ -75,7 +86,9 @@ function thread(
             : [],
         responses: {
           listAgents: () => ({
-            agents: [{ ...agent, chatCount: 1, writableChatCount: telegram ? 0 : 1 }],
+            agents: [
+              { ...agent, runtimeId, workspace, chatCount: 1, writableChatCount: telegram ? 0 : 1 },
+            ],
           }),
           listConversations: () => ({ conversations: [chat.conversation] }),
           getConversation: () => chat.conversation,
@@ -86,7 +99,7 @@ function thread(
     async prepare() {
       const view = within(document.body);
       await view.findByText(reviewRequest, { selector: "p" }, { timeout: 5000 });
-      if (telegram)
+      if (telegram && state !== "awaiting_context")
         await view.findByText(
           "Telegram reply · sent" + (delivery === "sent" ? "" : ", " + delivery),
         );
@@ -94,11 +107,58 @@ function thread(
   });
 }
 
+export const NewChat = page({
+  route: chatLink(),
+  data() {
+    const { host, agent } = agentFixtures();
+    const agents = [
+      { ...agent, workspace: "scratch" },
+      { ...agent, name: "Reviewer", agentId: fixtureId(11), workspace: "/srv/app" },
+      {
+        ...agent,
+        name: "Writer",
+        agentId: fixtureId(12),
+        runtimeId: "builtin:pi",
+        workspace: "scratch",
+      },
+      {
+        ...agent,
+        name: "Planner",
+        agentId: fixtureId(13),
+        runtimeId: "builtin:pi",
+        workspace: "/srv/app",
+      },
+    ];
+    return {
+      daemons: [host],
+      responses: {
+        listAgents: () => ({ agents }),
+        listConversations: () => ({ conversations: [] }),
+      },
+    };
+  },
+  async prepare() {
+    const view = within(document.body);
+    (await view.findByRole("button", { name: "New chat" })).click();
+    await view.findByRole("combobox", { name: "Agent" });
+  },
+});
 export const History = thread("stopped");
+export const ExternalNone = thread("stopped", "web", { workspace: "scratch" });
+export const PiHostPath = thread("stopped", "web", {
+  runtimeId: "builtin:pi",
+  workspace:
+    "/srv/workspaces/development/gateway/integration-tests/automation/long-running-release-verification",
+});
 export const TelegramReadOnly = thread("stopped", "telegram");
-export const TelegramPendingEdit = thread("stopped", "telegram", false, "pending");
-export const TelegramInterruptedEdit = thread("stopped", "telegram", false, "unknown");
+export const TelegramPendingEdit = thread("stopped", "telegram", { delivery: "pending" });
+export const TelegramInterruptedEdit = thread("stopped", "telegram", { delivery: "unknown" });
 export const StreamingReply = thread("running");
 export const PermissionRequested = thread("awaiting_permission");
-export const Queued = thread("running", "web", true);
+export const Queued = thread("running", "web", { queued: true });
 export const FailedTurn = thread("failed");
+
+export const PiAuthentication = thread("failed", "web", { runtimeId: "builtin:pi" });
+export const ExternalPiAuthentication = thread("failed", "web", { runtimeId: "pi" });
+export const WebFreshSession = thread("awaiting_context", "web", { runtimeId: "builtin:pi" });
+export const TelegramFreshSession = thread("awaiting_context", "telegram", { runtimeId: "pi" });

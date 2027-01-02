@@ -16,12 +16,13 @@ import { openapi, worktreeOpenapi } from "./openapi";
 import { api, failures, maxBodyBytes, runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import {
   RuntimeError,
-  runtimeId,
+  effectiveRuntimeId,
+  piId,
   runtimeFailures,
   revision,
   maxRuntimeBody,
 } from "@agent-gateway/protocol";
-import type { RemoteCall } from "./remote";
+import type { RemoteCall, ListModels } from "./remote";
 import type { Daemons } from "./daemons";
 import { GatewayError, type Store } from "./store";
 import { Bindings } from "./bindings";
@@ -98,12 +99,12 @@ function demoReply(text: string) {
 export function management(
   daemons: Daemons,
   store: Store,
-  remote: RemoteCall,
+  remote: { call: RemoteCall; listModels: ListModels },
   sessions = new Coordinator(store, (id) => !!daemons.registration(id)),
   dashboard?: RequestListener,
 ) {
   const { history } = store;
-  const bindings = new Bindings(daemons, store.history, remote);
+  const bindings = new Bindings(daemons, store.history, remote.call);
   const streams = snapshots(daemons);
   const chats = conversationStreams(store, sessions);
   const daemonChanged = daemons.onChange;
@@ -136,6 +137,7 @@ export function management(
         )
           throw new InvalidBody();
         const id = match[1] ? resourceId.parse(match[1]) : "";
+        const keyId = match.groups?.keyId ? resourceId.parse(match.groups.keyId) : "";
         const botId = match.groups?.botId ? resourceId.parse(match.groups.botId) : "";
         const managedId = match.groups?.requestId ? resourceId.parse(match.groups.requestId) : "";
         const agentId = match.groups?.agentId ? resourceId.parse(match.groups.agentId) : "";
@@ -148,6 +150,61 @@ export function management(
             : undefined;
         const turnId = route.path.includes("{turnId}") ? resourceId.parse(match[2]) : "";
         switch (operation) {
+          case "listProviders":
+            return json(res, 200, { providers: store.providers.list() });
+          case "getProvider":
+            return json(res, 200, store.providers.get(id));
+          case "createProvider":
+            return json(
+              res,
+              201,
+              store.providers.create(resources.createProvider.input.parse(body)),
+            );
+          case "updateProvider":
+            return json(
+              res,
+              200,
+              store.providers.edit(id, resources.updateProvider.input.parse(body)),
+            );
+          case "deleteProvider":
+            store.providers.remove(id);
+            res.writeHead(204).end();
+            return;
+          case "listProviderModels": {
+            const input = resources.listProviderModels.input.parse(body);
+            daemons.detail(input.daemonId);
+            store.providers.validate({ providerId: id, keyId: input.keyId });
+            const reply = await remote.listModels(input.daemonId, () =>
+              store.providers.lookup(id, input.keyId),
+            );
+            if ("error" in reply) {
+              const code = reply.error.data;
+              if (code === "provider_auth_failed" || code === "provider_models_unavailable")
+                throw new HistoryError(code);
+              throw new RuntimeError(code);
+            }
+            return json(res, 200, reply.result);
+          }
+          case "listProviderKeys":
+            return json(res, 200, { keys: store.providers.keys(id) });
+          case "getProviderKey":
+            return json(res, 200, store.providers.getKey(id, keyId));
+          case "createProviderKey":
+            return json(
+              res,
+              201,
+              store.providers.createKey(id, resources.createProviderKey.input.parse(body)),
+            );
+          case "updateProviderKey":
+            return json(
+              res,
+              200,
+              store.providers.editKey(id, keyId, resources.updateProviderKey.input.parse(body)),
+            );
+          case "deleteProviderKey":
+            store.providers.removeKey(id, keyId);
+            res.writeHead(204).end();
+            return;
           case "rotateManagedToken": {
             const { revision, managerRevision } = resources[operation].input.parse(body);
             return json(
@@ -395,8 +452,16 @@ export function management(
         const query = new URLSearchParams(req.url?.slice(path.length));
         if (query.size !== (needsRevision(method) ? 1 : 0))
           throw new RuntimeError("invalid_request");
+        let runtimeId: string | undefined;
+        if (match[2]) {
+          try {
+            runtimeId = effectiveRuntimeId.parse(decodeURIComponent(match[2]));
+          } catch {
+            throw new RuntimeError("invalid_request");
+          }
+        }
         const params = {
-          ...(match[2] && { runtimeId: runtimeId.parse(match[2]) }),
+          ...(runtimeId && { runtimeId }),
           ...(needsRevision(method) && { revision: revision.parse(query.get("revision")) }),
           ...("input" in route && route.input.parse(await readJson(req, maxRuntimeBody))),
         };
@@ -405,6 +470,8 @@ export function management(
           (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) > 0)
         )
           throw new RuntimeError("invalid_request");
+        if (needsRevision(method) && params.runtimeId === piId)
+          throw new RuntimeError("runtime_read_only");
         const value = await bindings.runtime(daemonId, method, params);
         return json(res, route.status, value);
       }
@@ -432,7 +499,7 @@ export function management(
           error: { code: error.code, message: error.message },
         });
       if (error instanceof InvalidBody || error instanceof ZodError) {
-        if (/^\/api\/v1\/(agents|conversations|gateways)\b/.test(req.url ?? ""))
+        if (/^\/api\/v1\/(agents|conversations|gateways|providers)\b/.test(req.url ?? ""))
           return json(res, 400, {
             error: { code: "invalid_request", message: "Check the ID, query and JSON fields." },
           });

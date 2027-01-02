@@ -1,3 +1,4 @@
+import { workspaceLabel } from "./workspace";
 import { useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, MessageSquarePlus, Plus, Pencil, Trash2 } from "lucide-react";
 import { useStartChat } from "../hooks/use-start-chat";
@@ -56,7 +57,14 @@ export function Agents({
     .filter(
       ({ agent: a, host, readiness }) =>
         (status === "All" || status === readiness.label) &&
-        [labels.get(a.agentId), a.agentId, a.daemonId, a.workspace, a.runtimeId, host?.name]
+        [
+          labels.get(a.agentId),
+          a.agentId,
+          a.daemonId,
+          workspaceLabel(a.workspace),
+          a.runtimeId,
+          host?.name,
+        ]
           .join(" ")
           .toLowerCase()
           .includes(search),
@@ -117,7 +125,7 @@ export function Agents({
         <TableSkeleton label="agents" />
       ) : !data.agents.length ? (
         <EmptyState title="No agents yet" icon={<Bot className="size-6 text-primary" />}>
-          Add an agent with a configured runtime and a workspace on its daemon.
+          Add an agent to start a chat.
         </EmptyState>
       ) : (
         <Table aria-label="Agents" className="table-fixed @max-3xl:block">

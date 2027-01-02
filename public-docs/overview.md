@@ -15,6 +15,18 @@ without a login.
 [Transfer settings from an earlier canary](runtimes.md#transfer-settings-from-a-canary-build)
 before adding runtimes on a previously configured host.
 
+## Start with Pi
+
+Each upgraded daemon includes **Pi (built-in)**. After the daemon connects, [add a provider](providers.md) with a Chat Completions base URL and a named key if required. Choose a trusted daemon because it receives credentials when it loads models, even before you save.
+
+1. Choose **Agents → Add agent**, name the agent and select the daemon and Pi. Leave **Workspace** set to **None**.
+2. Select the provider and a key if required. Choose a chat model from **Model**. If the list is unavailable, choose **Enter ID manually** and supply a known ID.
+3. Choose **Create agent**. In the agent’s row, choose **New chat** and send a short question.
+
+The daemon contacts the endpoint directly. Pi has no file editing tools.
+
+## Use an external runtime
+
 A **runtime** saves how a daemon starts an ACP program. You can save several
 runtimes for the same program with different arguments and environment settings.
 
@@ -28,13 +40,12 @@ You can also [manage runtimes over HTTP](management-api.md#manage-runtimes-on-on
 A successful check confirms ACP v1 compatibility. The daemon closes the
 program without opening a session or checking provider access.
 
-[Configure an agent](agents.md) to use a runtime and workspace on that host.
+[Configure an agent](agents.md) to use the runtime on that host. Leave **Workspace** set to **None** or select **Host path** and enter an existing directory such as `/srv/app`. These choices also work with Pi.
 Open [Agents](http://127.0.0.1:8080/#/agents) and select an agent by name or click its row.
 Use **Configuration** to manage its environment and **Integrations** to
 manage its connections. Select the chat count to see the agent's history.
 Choose **New chat** for an independent Web chat. **Sending now runs the configured program on the host.**
-It can change files and incur provider charges. Back up the stopped gateway's
-database before upgrading. Upgrade the dashboard and gateway together, then
+External programs can change files. Pi and external programs can incur provider charges. Back up the stopped gateway's database and matching `providers.key` and `telegram.key` files if present before upgrading. Upgrade the dashboard and gateway together, then
 upgrade daemons for live sends. Older daemons can still connect.
 
 [Delete a daemon from the gateway](daemon-setup.md#delete-a-daemon-from-the-gateway)

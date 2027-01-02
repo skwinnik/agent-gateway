@@ -1,3 +1,5 @@
+import { createConnection } from "node:net";
+import { once } from "node:events";
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { test, expect, vi } from "vite-plus/test";
 import { lock } from "../local";
@@ -22,7 +24,21 @@ test("service owns a separate private socket while disconnected, with no unsafe 
   const close = await publishRuntimes(host, "service", controller.signal);
   try {
     expect(statSync(host.runtimeSocket).mode & 0o777).toBe(0o600);
-    expect((await call("runtimes.list", {})).runtimes).toEqual([]);
+    expect((await call("runtimes.list", {})).runtimes).toMatchObject([
+      { runtimeId: "builtin:pi", builtin: true },
+    ]);
+    const old = createConnection(host.runtimeSocket);
+    old.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: crypto.randomUUID(),
+        method: "runtimes.list",
+        params: {},
+      }) + "\n",
+    );
+    const [data] = await once(old, "data");
+    expect(JSON.parse(data.toString()).reply.result.runtimes).toEqual([]);
+    old.destroy();
     expect(context).toHaveBeenLastCalledWith("service");
     expect(await inspect(host)).toMatchObject({ state: "disconnected" });
     chmodSync(host.runtimeSocket, 0o666);

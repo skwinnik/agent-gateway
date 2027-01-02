@@ -1,4 +1,4 @@
-import { runtimeId } from "@agent-gateway/protocol";
+import { effectiveRuntimeId } from "@agent-gateway/protocol";
 import type { Command } from "commander";
 import { Diagnostic } from "../connection";
 import type { CliServices } from "../container";
@@ -16,7 +16,7 @@ export function registerRuntimes(program: Command, services: CliServices) {
     .action(() => services.daemon.runtimes(["list"]));
 
   function parseId(value: string) {
-    if (!runtimeId.safeParse(value).success) throw new Diagnostic("Invalid runtime ID.");
+    if (!effectiveRuntimeId.safeParse(value).success) throw new Diagnostic("Invalid runtime ID.");
     return value;
   }
   runtimes

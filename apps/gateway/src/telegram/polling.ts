@@ -353,7 +353,11 @@ export class Telegram {
               this.store.outbox.queue(
                 id,
                 m,
-                "Agent unavailable. Check the target and send a new request when it is online.",
+                result.code === "unsupported_daemon"
+                  ? "Agent unavailable (unsupported_daemon). Ask the operator to check the daemon version and connection."
+                  : result.code === "provider_key_unavailable"
+                    ? "Provider access unavailable. Ask the operator to check Providers."
+                    : "Agent unavailable. Check the target and send a new request when it is online.",
                 "notice",
               );
             if (result?.requestId)

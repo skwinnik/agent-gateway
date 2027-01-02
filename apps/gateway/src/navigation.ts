@@ -17,7 +17,7 @@ export function useNavigation() {
       ? "telegram-directory"
       : telegram
         ? "telegram"
-        : section === "agents" || section === "chats"
+        : section === "agents" || section === "chats" || section === "providers"
           ? section
           : "daemons";
   const search = new URLSearchParams(query);
@@ -54,6 +54,7 @@ export function telegramBotLink(botId: string, tab: "configure" | "agents" = "co
 
 export const links = {
   daemons: { label: "Daemons", href: "#/" },
+  providers: { label: "Providers", href: "#/providers" },
   agents: { label: "Agents", href: "#/agents" },
   chats: { label: "Chats", href: "#/chats" },
   telegram: { label: "Telegram", href: "#/gateways/telegram" },

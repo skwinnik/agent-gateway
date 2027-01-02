@@ -53,7 +53,14 @@ function Loading({
 export function TableSkeleton({
   label,
 }: {
-  label: "agents" | "runtimes" | "bots" | "users and groups" | "agent" | "bot details";
+  label:
+    | "providers"
+    | "agents"
+    | "runtimes"
+    | "bots"
+    | "users and groups"
+    | "agent"
+    | "bot details";
 }) {
   const detail = label === "agent" || label === "bot details";
   const filters = label === "agents";

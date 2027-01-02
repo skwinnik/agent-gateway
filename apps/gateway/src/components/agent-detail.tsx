@@ -1,8 +1,11 @@
-import { Fragment, useCallback, useState } from "react";
+import { workspaceLabel } from "./workspace";
+import { useCallback, useState } from "react";
 import {
   Cable,
   Settings2,
   Bot,
+  Box,
+  FileText,
   Folder,
   Server,
   SquareTerminal,
@@ -19,6 +22,7 @@ import { useStartChat } from "../hooks/use-start-chat";
 import { AgentIntegrations, ConnectionCard } from "./agent-integrations";
 import { AgentStatus, agentStatus } from "./agent-status";
 import type { Agent } from "../resources";
+import { ModelSummary } from "./model-fields";
 import { AgentDialog } from "./agent-dialog";
 import { DetailNavigation } from "./detail-navigation";
 import { agentLink, chatLink } from "../navigation";
@@ -157,15 +161,29 @@ export function AgentDetail({ agentId, botId, configuration, daemons }: Props) {
                   {
                     label: "Workspace",
                     icon: Folder,
-                    value: (
-                      <code className="text-label">
-                        {a.workspace.split(/(?<=\/)/).map((part, index) => (
-                          <Fragment key={index}>
-                            {part}
-                            <wbr />
-                          </Fragment>
-                        ))}
-                      </code>
+                    value: workspaceLabel(a.workspace),
+                  },
+                  ...(a.modelSelection
+                    ? [
+                        {
+                          label: "Model",
+                          icon: Box,
+                          value: <ModelSummary selection={a.modelSelection} />,
+                        },
+                      ]
+                    : []),
+                  {
+                    label: "Instructions",
+                    icon: FileText,
+                    value: a.instructions ? (
+                      <div className="min-w-0 whitespace-pre-wrap">
+                        <span className="mb-1 block font-medium">
+                          {a.instructions.mode === "append" ? "Append" : "Replace"}
+                        </span>
+                        {a.instructions.text}
+                      </div>
+                    ) : (
+                      "None"
                     ),
                   },
                 ].map(({ label, icon: Icon, value, status }) => (

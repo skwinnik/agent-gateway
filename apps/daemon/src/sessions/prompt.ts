@@ -79,7 +79,8 @@ export class Prompt {
     private emit: (event: Progress) => void,
     private limits = sessionLimits,
   ) {
-    const { definition } = prepared;
+    const definition =
+      "builtin" in prepared.definition ? { env: undefined, args: undefined } : prepared.definition;
     this.secrets = [
       ...Object.values(definition.env ?? {}),
       ...(definition.args ?? []),
@@ -248,7 +249,10 @@ export class Prompt {
     try {
       const result = await live.connection.agent.request("session/prompt", {
         sessionId: binding.sessionId,
-        prompt: [{ type: "text", text }],
+        prompt: [
+          ...(this.prepared.prefix ? [{ type: "text" as const, text: this.prepared.prefix }] : []),
+          { type: "text", text },
+        ],
       });
       return { kind: "stopped", reason: stopReason.parse(result.stopReason) };
     } catch (error) {

@@ -15,7 +15,8 @@ try {
     const tag = `localhost/${app}:${sha}-${arch}`;
     const archive = join(context, "app.tgz");
     copyFileSync(join(dir, app + ".tgz"), archive);
-    const original = (file: string) => execFileSync("tar", ["-xOf", archive, "package/" + file]);
+    const original = (file: string) =>
+      execFileSync("tar", ["-xOf", archive, "package/" + file], { maxBuffer: 16 * 1024 * 1024 });
     const { version } = JSON.parse(original("package.json").toString());
     execFileSync(
       engine,
@@ -40,10 +41,23 @@ try {
     assert.equal(image.Config.User, "node");
     assert.deepEqual(image.Config.Entrypoint, ["node", "/opt/package/dist/index.mjs"]);
     const run = (...args: string[]) =>
-      execFileSync(engine, ["run", "--rm", "--platform", platform, ...args]);
-    for (const file of ["package.json", "dist/index.mjs"]) {
-      assert(run("--entrypoint", "cat", tag, "/opt/package/" + file).equals(original(file)), file);
+      execFileSync(engine, ["run", "--rm", "--platform", platform, ...args], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+    const files = ["package.json", "dist/index.mjs"];
+    if (app === "daemon")
+      files.push(
+        ...["index.mjs", "LICENSE", "LICENSE.pi", "NOTICE", "THIRD-PARTY", "package.json"].map(
+          (file) => "dist/runtimes/pi/" + file,
+        ),
+      );
+    let bytes = 0;
+    for (const file of files) {
+      const source = original(file);
+      assert(run("--entrypoint", "cat", tag, "/opt/package/" + file).equals(source), file);
+      bytes += source.length;
     }
+    if (app === "daemon") console.log("Installed daemon on " + platform + ": " + bytes + " bytes");
     assert.equal(run(tag, "--version").toString().trim(), version);
     assert.match(run(tag, "--help").toString(), app === "gateway" ? /gateway serve/ : /run\|setup/);
     console.log(`Verified ${tag} at ${version}`);

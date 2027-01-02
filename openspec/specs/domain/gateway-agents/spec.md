@@ -8,12 +8,12 @@ Let operators configure reusable gateway agents and change their environments wi
 
 ### Requirement: Manage agents from the dashboard
 
-The dashboard SHALL keep Daemons as its landing page and provide separate Agents and Chats navigation alongside the API reference. The Agents table MUST identify each agent, its daemon, runtime, workspace, availability and chat count. It MUST support search, status filtering and actions to edit, delete, start a chat and view that agent's chats. Selecting an agent's name MUST open its detail page by ID.
+The dashboard SHALL open on Daemons and offer separate Agents, Chats and API reference links. The Agents table MUST show each agent, daemon, runtime, availability and chat count. It MUST support search, including by hidden workspace path, status filtering and actions to edit, delete, start a chat and view that agent's chats. Selecting the name or a passive part of the row MUST open that agent's details by ID.
 
 #### Scenario: Find a specific assistant
 
 - **WHEN** an operator filters Agents by readiness and searches for a name
-- **THEN** matching rows show names and environments without displaying agent IDs
+- **THEN** matching rows show agent names and only the daemon and runtime in **Environment**, without displaying agent IDs or workspace paths
 - **AND** searching by agent ID selects the matching row even when names repeat
 - **AND** the filter and single-line badges distinguish a valid binding on an online daemon (**Ready**), a valid binding without an online daemon (**Not ready**) and a lost binding (**Error**)
 - **AND** choosing a chat count opens Chats filtered to the selected agent, with archived chats accessible under the same filter
@@ -29,13 +29,34 @@ The dashboard SHALL keep Daemons as its landing page and provide separate Agents
 - **THEN** its header shows the selected agent's name, readiness, daemon and runtime without the agent ID
 - **AND** the chat count, New chat and delete actions target only that agent
 
+#### Scenario: Open an agent from a compact row
+
+- **WHEN** an operator views the Agents table on desktop or mobile
+- **THEN** each name has an agent icon in the position reserved for an avatar
+- **AND** selecting the icon, environment, **Ready** badge or row whitespace opens the same agent as activating its name by keyboard
+- **AND** two matching names remain distinguishable and lead to different IDs
+
+#### Scenario: Inspect agent readiness
+
+- **WHEN** an operator hovers over, focuses or taps a status other than **Ready** in the Agents table or agent header
+- **THEN** a tooltip explains the cause and the next step without navigating or changing the filter
+- **AND** **Not ready** distinguishes an offline daemon, a pending first connection and an unknown daemon state
+- **AND** **Error** identifies the missing binding and directs the operator to repair it
+- **AND** **Ready** has no tooltip or separate keyboard stop
+
+#### Scenario: Use a row action independently
+
+- **WHEN** the operator selects the chat count, New chat, Edit, Delete or another interactive target inside a row
+- **THEN** only that target's action can run and the agent detail page does not open
+- **AND** pressing a disabled control does nothing
+
 ### Requirement: Choose an agent's environment
 
-Creation and editing SHALL use modal dialogs with name, daemon, runtime and workspace. The operator MUST choose a configured runtime on the selected daemon and enter an absolute path on that host. Creating or changing a binding MUST NOT run a check, access the workspace or start a program.
+Creation and editing SHALL use modal dialogs with name, daemon, a runtime listed on that host and a **Workspace** selector. Every daemon MUST offer **None** and **Host path** for both Pi and external runtimes. New agents MUST default to **None**. Only **Host path** requires an absolute path on the selected daemon. Creating or changing a binding MUST NOT run a check, access the workspace or start a program.
 
 #### Scenario: Share a runtime
 
-- **WHEN** the operator creates two agents on one daemon with the same runtime and different workspaces
+- **WHEN** the operator creates two agents on one daemon with the same external runtime and different workspaces
 - **THEN** the agents have distinct persistent IDs and independent chat histories
 - **AND** both are available for simulated chats without instructions or provider credentials
 
@@ -44,6 +65,30 @@ Creation and editing SHALL use modal dialogs with name, daemon, runtime and work
 - **WHEN** the operator switches daemons while the first runtime list is loading
 - **THEN** the dialog clears the old selection and ignores late results for the previous daemon
 - **AND** an offline host, an unsupported host or an empty list explains why a new binding cannot be saved
+
+#### Scenario: Leave Workspace set to None
+
+- **WHEN** an operator selects Pi or an external program on any daemon in Add agent
+- **THEN** Workspace shows **None** without a path field, hint or tooltip
+- **AND** after saving, Configuration and Edit agent display only **None** as the workspace value
+
+#### Scenario: Choose Host path
+
+- **WHEN** the operator selects Host path for either runtime kind
+- **THEN** a required path field appears and a blank or relative path prevents saving
+- **AND** Configuration and Edit agent show Host path and the saved absolute path after reload
+
+#### Scenario: Switch back to None
+
+- **WHEN** the operator switches from **Host path** to **None**
+- **THEN** the path field and its validation disappear and the submitted choice contains no stale path
+- **AND** changing the saved mode or host path triggers the existing warning about chats that will become read-only
+
+#### Scenario: Choose Pi on a new daemon
+
+- **WHEN** an operator chooses the built-in Pi entry
+- **THEN** the form offers provider, key and model selection with either workspace choice
+- **AND** Configuration shows the saved workspace choice and model selection without any secret values
 
 ### Requirement: Keep renames separate from environment changes
 
@@ -83,7 +128,7 @@ Confirmed deletion of the bound daemon or loss of the runtime as defined by `sys
 
 ### Requirement: Delete an agent and retain history
 
-The dashboard SHALL ask for confirmation with the selected agent and affected chat count. Deletion MUST remove the agent from management and new chat choices, retain its last name for audit and make all its chats permanently read-only. Other agents sharing the runtime MUST remain unaffected.
+The dashboard SHALL ask for confirmation with the selected agent, affected chat count and a concise explanation of the effect on new chats and history. Deletion MUST remove the agent from management and new chat choices, retain its last name for audit and make all its chats permanently read-only. Other agents sharing the runtime MUST remain unaffected.
 
 #### Scenario: Retire an agent with archived chats
 
@@ -96,9 +141,16 @@ The dashboard SHALL ask for confirmation with the selected agent and affected ch
 - **WHEN** the operator dismisses confirmation
 - **THEN** the agent and its chats remain unchanged
 
+#### Scenario: Review the consequences of deletion
+
+- **WHEN** the operator starts deletion from the list or agent details
+- **THEN** the confirmation identifies the agent by name and ID, explains that new chats will be unavailable and history will remain, and shows how many chats will permanently become read-only
+- **AND** the description omits the Telegram assignment explanation
+- **AND** retained connections still follow `domain/telegram-gateway`
+
 ### Requirement: Configure an agent from its detail page
 
-An agent's page SHALL open **Integrations** by default and offer **Configuration** alongside it. Each tab MUST have a link that restores the selected agent and tab on reload. **Integrations** MUST show that agent's connections as defined in `domain/telegram-gateway` across the available width. **Configuration** MUST show the agent’s name, daemon, runtime and workspace together under **Basics** with an **Edit** action.
+An agent's page SHALL open **Integrations** by default and offer **Configuration** alongside it. Each tab MUST have a link that restores the selected agent and tab on reload. Both panels MUST use the full available content width. **Integrations** MUST show that agent's connections as defined in `domain/telegram-gateway` without repeating the tab title. **Configuration** MUST show the agent’s name, daemon, runtime and workspace together under **Basics** with an **Edit** action.
 
 #### Scenario: Review an agent's integrations and chats
 
@@ -130,4 +182,96 @@ An agent's page SHALL open **Integrations** by default and offer **Configuration
 
 - **WHEN** an operator opens an agent that lost its runtime or daemon
 - **THEN** its configuration, binding repair action, existing connections and chat history remain accessible
+- **AND** hovering over, focusing or tapping **Error** in the agent header on either tab explains the loss and how to repair it through **Configuration**, **Edit** and **Rebind**
+- **AND** **Configuration** omits the separate binding warning above **Basics**
+- **AND** **Basics** shows a dot beside each daemon and runtime value, with status text in tooltips accessible by hover, keyboard focus and tap
+- **AND** a removed runtime reports **Removed** while the daemon retains its own status
+- **AND** a deleted daemon reports **Deleted** and the runtime reports **Unavailable**
 - **AND** starting a chat and connecting a new bot remain unavailable until the binding is repaired
+
+#### Scenario: Distinguish an offline daemon from a lost binding
+
+- **WHEN** an operator opens **Configuration** with a valid binding
+- **THEN** the daemon tooltip in **Basics** shows its reported state or **Unknown** if no matching snapshot is available
+- **AND** the runtime tooltip shows **Bound** even while the daemon is offline
+- **AND** the runtime status describes the saved binding without implying that the program passed a compatibility check
+
+#### Scenario: Align both tab panels
+
+- **WHEN** an operator opens Integrations on a wide screen and then switches to Configuration
+- **THEN** both panels align with the left and right content edges of the tab bar
+- **AND** Connect aligns with the right edge when displayed and the empty integration message is centered across the panel
+- **AND** populated connections and the Basics section use the same available width
+- **AND** narrowing the page keeps the controls reachable and long workspace paths readable
+
+### Requirement: Select one model and credential per Pi agent
+
+Only built-in Pi agents SHALL offer model settings from `domain/model-providers`. Operators MUST select a provider, a named key belonging to it when authentication requires one, and a model ID. Changing providers MUST clear the key and model. No-key mode MUST require no key. External agents MUST retain their own provider setup.
+
+#### Scenario: Split usage by agent
+
+- **WHEN** two agents share Pi on the same host and select different keys for one endpoint
+- **THEN** each uses its own selected key even while the other is active
+- **AND** changing one selection affects that agent's subsequent turns without locking chats
+
+#### Scenario: Leave Pi
+
+- **WHEN** an operator switches to an external runtime while editing an agent
+- **THEN** model settings disappear and the external binding receives no Pi credentials
+- **AND** the usual confirmation for an environment change still applies
+
+### Requirement: Choose a Pi model from the provider
+
+Add agent and Edit agent SHALL load model choices through `system/model-provider-api` when the operator selects a provider with no key or chooses the required key. Operators MUST be able to refresh the list, select an ID or enter one manually. The form MUST NOT select a model automatically or require a successful lookup to save a valid ID.
+
+#### Scenario: Choose a model without typing
+
+- **WHEN** an operator selects a provider that requires a key and then selects one of its keys
+- **THEN** the form waits for the key before loading and shows the returned IDs for the selected daemon, provider and key
+- **AND** choosing a model and saving stores its exact ID as `modelSelection.model` and shows it in Configuration
+
+#### Scenario: Choose a provider without a key
+
+- **WHEN** the operator selects a no-key provider for Pi
+- **THEN** model choices load immediately without a key field or a request for credentials
+
+#### Scenario: Change the selection during a lookup
+
+- **WHEN** the daemon, runtime, provider or key changes while models are loading
+- **THEN** the previous choices disappear and late results and errors cannot affect the new selection
+- **AND** changing only the key retains the current model ID while loading the new key's choices
+
+#### Scenario: Keep an unlisted model
+
+- **WHEN** an operator opens Edit agent for a saved Pi selection
+- **THEN** the form shows the saved ID without contacting the provider
+- **AND** refreshing the list keeps the ID visible and usable even if absent from the result
+- **AND** the operator can keep it, select a listed model or enter another ID without changing the environment
+
+#### Scenario: Recover from an empty or unavailable list
+
+- **WHEN** the list is empty, the daemon cannot list models or the provider request fails
+- **THEN** the form distinguishes an empty list from a failed lookup and offers manual entry and a retry
+- **AND** neither a failure nor a later successful retry overwrites an ID entered by the operator
+
+### Requirement: Edit optional instructions for any runtime
+
+Every agent SHALL offer a multiline Instructions field in Configuration. The editor MUST use the selected runtime's reported support to communicate available delivery modes. An operator MUST be able to save or clear instructions without modifying the environment, interrupting a turn or seeing warnings, prompts or badges about existing chats.
+
+#### Scenario: Choose a supported mode
+
+- **WHEN** the runtime supports replacing system instructions
+- **THEN** Append and Replace are both selectable with Append as the initial default
+- **AND** on an Append-only runtime Replace is disabled and identified as unsupported
+
+#### Scenario: Configure a runtime without system prompt support
+
+- **WHEN** the runtime advertises neither mode
+- **THEN** the field stays editable and a short explanation of context delivery replaces the mode selector
+- **AND** the operator does not have to choose a fallback mode
+
+#### Scenario: Inspect unverified support
+
+- **WHEN** an external runtime has no current successful check
+- **THEN** the editor distinguishes unknown support from known absence and offers an explicit check when online
+- **AND** opening the editor starts no program and makes no assumption that Replace is supported

@@ -91,3 +91,146 @@ export const DeleteConfirmation = page({
     await view.findByRole("dialog");
   },
 });
+
+import {
+  catalog,
+  piRuntime,
+  local,
+  selection,
+  longModel,
+  type ModelState,
+} from "../catalog/providers";
+import type { InstructionModes } from "@agent-gateway/protocol";
+import type { Agent } from "../resources";
+import { fireEvent, waitFor } from "@testing-library/dom";
+function configure(
+  kind: "pi" | "no-key" | "missing" | "external" | "unlisted" | "long",
+  edit = true,
+  modes?: InstructionModes,
+  workspace = kind === "external" ? agent.workspace : "scratch",
+) {
+  return page({
+    route: agentLink(agent.agentId) + "?tab=config",
+    data() {
+      const a: Agent = {
+        ...agent,
+        workspace,
+        chatCount: 2,
+        writableChatCount: 2,
+        instructions: { mode: "append", text: "Answer in English.\nInclude the test results." },
+      };
+      if (kind !== "external") {
+        a.runtimeId = piRuntime.runtimeId;
+        a.modelSelection =
+          kind === "no-key"
+            ? { ...selection, providerId: local.providerId, keyId: null, model: "local-chat" }
+            : kind === "unlisted"
+              ? { ...selection, model: "archived-model" }
+              : kind === "long"
+                ? { ...selection, model: longModel }
+                : selection;
+      }
+      return {
+        ...data(),
+        runtimes: [
+          piRuntime,
+          {
+            runtimeId: agent.runtimeId,
+            command: "external",
+            lastCheck: modes ? { status: "passed" as const, instructionModes: modes } : undefined,
+          },
+        ],
+        responses: {
+          ...data().responses,
+          ...catalog(kind === "missing"),
+          getAgent: () => a,
+          listAgents: () => ({ agents: [a] }),
+        },
+      };
+    },
+    async prepare() {
+      const view = within(document.body);
+      const button = await view.findByRole("button", { name: "Edit" });
+      if (edit) {
+        button.click();
+        await view.findByLabelText("Instructions");
+        if (kind === "unlisted" || kind === "no-key") {
+          await waitFor(() => {
+            const refresh = view.getByLabelText("Refresh models");
+            if (refresh.hasAttribute("disabled")) throw Error("Loading keys");
+            refresh.click();
+          });
+          await waitFor(() => {
+            if (view.getByRole("combobox", { name: "Model" }).hasAttribute("disabled"))
+              throw Error("Loading models");
+          });
+        }
+      }
+    },
+  });
+}
+export const PiConfiguration = configure("pi", false);
+export const LongModelConfiguration = configure("long", false);
+export const UnlistedModel = configure("unlisted");
+export const EditPi = configure("pi");
+export const EditPiHostPath = configure("pi", true, undefined, "/srv/app");
+export const ExternalNone = configure("external", false, undefined, "scratch");
+export const NoKey = configure("no-key");
+export const MissingProvider = configure("missing");
+export const UnknownSupport = configure("external");
+export const AppendOnly = configure("external", true, ["append"]);
+export const BothModes = configure("external", true, ["append", "replace"]);
+export const ContextDelivery = configure("external", true, []);
+function create(pi: boolean, state: ModelState = "populated") {
+  return page({
+    route,
+    data: () => ({
+      ...data(),
+      runtimes: [piRuntime, { runtimeId: "pi", command: "external" }],
+      pending: state === "loading" ? "listProviderModels" : undefined,
+      responses: { ...data().responses, ...catalog(false, state) },
+    }),
+    async prepare() {
+      const view = within(document.body);
+      (await view.findByRole("button", { name: "Add agent" })).click();
+      const steps: [string, RegExp][] = [
+        ["Daemon", /Build Mac · online/],
+        ["Runtime", pi ? /Pi \(built-in\)/ : /^pi$/],
+      ];
+      if (pi) {
+        steps.push(["Provider", state === "no-key" ? /^Local$/ : /^Studio$/]);
+        if (state !== "no-key") steps.push(["Key", /^Work$/]);
+      }
+      for (const [name, label] of steps) {
+        const trigger = await waitFor(() => {
+          const button = view.getByRole("combobox", { name });
+          if (button.hasAttribute("disabled")) throw Error("Loading");
+          return button;
+        });
+        fireEvent.keyDown(trigger, { key: "ArrowDown" });
+        fireEvent.keyDown(await view.findByRole("option", { name: label }), { key: "Enter" });
+        await waitFor(() => {
+          if (!label.test(trigger.textContent ?? "")) throw Error("Selecting runtime");
+        });
+      }
+      if (pi) {
+        await view.findByRole("combobox", { name: "Model" });
+        if (state === "manual") {
+          (await view.findByText("Enter ID manually")).click();
+          fireEvent.change(await view.findByLabelText("Model ID"), {
+            target: { value: "custom-id" },
+          });
+        }
+      }
+      await view.findByRole("combobox", { name: "Workspace" });
+    },
+  });
+}
+export const CreatePi = create(true);
+export const ModelsLoading = create(true, "loading");
+export const ModelsEmpty = create(true, "empty");
+export const ModelsFailed = create(true, "failed");
+export const ModelsUnsupported = create(true, "unsupported");
+export const ModelsWithoutKey = create(true, "no-key");
+export const ManualModel = create(true, "manual");
+export const CreateExternal = create(false);

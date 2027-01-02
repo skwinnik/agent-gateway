@@ -1,5 +1,15 @@
 import {
+  modelSelection,
+  modelFailures,
+  providerFailures,
+  providerResources,
+} from "./provider-contract";
+import {
   daemonId,
+  workspace,
+  effectiveRuntimeId,
+  instructions,
+  piId,
   runtimeId,
   tool,
   permission,
@@ -38,6 +48,8 @@ export const telegramFailures = {
   telegram_discovery_invalid: [409, "Detection expired or changed. Start detection again."],
 } as const;
 export const historyFailures = {
+  ...providerFailures,
+  ...modelFailures,
   ...telegramFailures,
   turn_not_found: [404, "No turn in this conversation has that ID."],
   permission_not_found: [404, "No permission on this turn has that ID."],
@@ -56,15 +68,25 @@ export const historyFailures = {
 } as const;
 
 export const resourceId = z.uuidv4();
-export const workspace = z
-  .string()
-  .regex(/^\/[^\p{Cc}]*$/u)
-  .describe("Absolute POSIX path on the daemon host. The gateway checks syntax only.");
-const binding = z.strictObject({ daemonId, runtimeId, workspace });
-const createAgent = binding.extend({ name });
-const editAgent = z.union([z.strictObject({ name }), binding.extend({ name: name.optional() })]);
+const binding = z.strictObject({ daemonId, runtimeId: effectiveRuntimeId, workspace });
+const external = z.strictObject({ daemonId, runtimeId, workspace });
+const builtin = z.strictObject({ daemonId, runtimeId: z.literal(piId), workspace, modelSelection });
+const fields = { name, instructions: instructions.nullish() };
+const creation = { ...fields, workspace: workspace.optional().meta({ default: "scratch" }) };
+const createAgent = z.union([external.extend(creation), builtin.extend(creation)]);
+const changes = { ...fields, name: name.optional() };
+const editAgent = z.union([
+  z
+    .strictObject({ ...changes, modelSelection: modelSelection.optional() })
+    .refine((value) => Object.keys(value).length > 0),
+  external.extend(changes),
+  builtin.extend(changes),
+]);
 const loss = z.enum(["daemon_deleted", "runtime_deleted"]);
-const agent = createAgent.extend({
+const agent = binding.extend({
+  name,
+  instructions: instructions.optional(),
+  modelSelection: modelSelection.optional(),
   agentId: resourceId,
   environmentRevision: z.int().positive(),
   available: z.boolean(),
@@ -363,7 +385,10 @@ const tokenAction = z.strictObject({
   revision: bot.shape.revision,
   managerRevision: bot.shape.revision,
 });
+export const freshContextQuestion =
+  "Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.";
 export const resources = {
+  ...providerResources,
   rotateManagedToken: {
     path: byBot + "/rotate-token",
     method: "POST",
@@ -646,7 +671,7 @@ export const resources = {
     method: "POST",
     path: byTurn + "/continue",
     status: 202,
-    summary: "Confirm fresh context for the pending message only",
+    summary: freshContextQuestion,
     input: z.strictObject({ freshContext: z.literal(true) }),
     example: { freshContext: true },
     result: turn,
@@ -742,8 +767,9 @@ export const resources = {
     method: "POST",
     path: agents,
     status: 201,
-    summary: "Create an agent from a configured runtime",
+    summary: "Create an agent from a configured runtime. Workspace defaults to scratch.",
     input: createAgent,
+    maxBytes: 128 * 1024,
     example: { name: "Developer", ...exampleBinding },
     result: agent,
   },
@@ -751,8 +777,10 @@ export const resources = {
     method: "PATCH",
     path: byAgent,
     status: 200,
-    summary: "Rename or rebind an agent. Changing the environment permanently locks prior chats.",
+    summary:
+      "Edit an agent. Only environment changes lock prior chats. Null clears instructions for new chats.",
     input: editAgent,
+    maxBytes: 128 * 1024,
     example: exampleBinding,
     result: agent,
   },

@@ -36,3 +36,10 @@ export const Wizard = page({
   },
 });
 export const Unavailable = page({ data: () => ({ daemons: [daemonFixtures().offline] }), prepare });
+
+import { piRuntime } from "../catalog/providers";
+export const PiOnly = page({ data: () => ({ ...data(), runtimes: [piRuntime] }), prepare });
+export const PiAndExternal = page({
+  data: () => ({ ...data(), runtimes: [piRuntime, { runtimeId: "pi", command: "pi-acp" }] }),
+  prepare,
+});

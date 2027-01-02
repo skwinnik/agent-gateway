@@ -315,3 +315,19 @@ test("never restores a revoked correction on a late fallback or management resum
   expect(() => f.sessions.resumeQueue(id, inputId)).toThrow();
   expect(f.store.routes.audit(id).inputs.at(-1)?.disposition).toBe("uncertain");
 });
+
+test("an edit before first send and a clear during queued work never change chat instructions", () => {
+  const f = fixture(),
+    h = f.store.history;
+  const original = { mode: "append" as const, text: "Once" };
+  const a = h.editAgent(f.agent, { instructions: original });
+  const id = h.createConversation(a.agentId).conversationId;
+  const b = h.editAgent(a, { instructions: { mode: "replace", text: "Other" } });
+  f.submit("first", crypto.randomUUID(), id);
+  f.store.turns.enqueue(id, { text: "second", requestId: crypto.randomUUID() });
+  h.editAgent(b, { instructions: null });
+  expect(h.instructions(h.createConversation(a.agentId).conversationId)).toBeUndefined();
+  f.reopen();
+  expect(f.store.history.instructions(id)).toEqual(original);
+  expect(f.store.turns.queue(id)).toHaveLength(1);
+});

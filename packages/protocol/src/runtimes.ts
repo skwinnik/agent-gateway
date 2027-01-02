@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { instructionModes, piId } from "./assistants";
 
 export const runtimeId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+export const effectiveRuntimeId = z.union([runtimeId, z.literal(piId)]);
 const literal = z
   .string()
   .max(8192)
@@ -30,6 +32,7 @@ export const runtimeFailures = {
   too_large: [400, "Runtime request or response exceeds the size limit."],
   runtime_not_found: [404, "No runtime has that ID. Refresh the list."],
   duplicate_id: [409, "That ID exists. Select Replace or choose another ID."],
+  runtime_read_only: [409, "Built-in Pi is read-only. Choose an editable runtime ID."],
   stale_revision: [409, "Runtime settings changed. Refresh and review again."],
   selection_changed: [409, "The selected source changed. Refresh and review again."],
   invalid_config: [
@@ -91,18 +94,30 @@ export const checkFailure = z.enum([
   "output_limit",
   "timeout",
 ]);
+const passed = z.strictObject({ status: z.literal("passed") });
+const failed = z.strictObject({ status: z.literal("failed"), code: checkFailure });
+const legacyCheck = z.discriminatedUnion("status", [passed, failed]);
 export const lastCheck = z.discriminatedUnion("status", [
-  z.strictObject({ status: z.literal("passed") }),
-  z.strictObject({ status: z.literal("failed"), code: checkFailure }),
+  passed.extend({ instructionModes: instructionModes.optional() }),
+  failed,
 ]);
 export type LastCheck = z.infer<typeof lastCheck>;
 const summary = z.strictObject({
   runtimeId,
   command,
   source: source.optional(),
-  lastCheck: lastCheck.optional(),
+  lastCheck: legacyCheck.optional(),
 });
 const list = z.strictObject({ revision, runtimes: z.array(summary) });
+const checkedState = { lastCheck: lastCheck.optional() };
+const piSummary = z.strictObject({
+  runtimeId: z.literal(piId),
+  builtin: z.literal(true),
+  ...checkedState,
+});
+const effectiveList = list.extend({
+  runtimes: z.array(z.union([summary.extend(checkedState), piSummary])),
+});
 const discovery = z.strictObject({
   candidates: z.array(detected.extend({ command: absolute, args: z.array(label) })),
   hints: z.array(z.strictObject({ base: runtimeId, registryId: label })),
@@ -134,8 +149,11 @@ const checked = removed.extend({
     capabilities: z.array(z.enum(["loadSession", "image", "audio", "embeddedContext"])),
   }),
 });
-export type Check = z.infer<typeof checked>["check"];
-export type RuntimeList = z.infer<typeof list>;
+const effectiveCheck = checked.extend({
+  check: checked.shape.check.extend({ instructionModes: instructionModes.optional() }),
+});
+export type Check = z.infer<typeof effectiveCheck>["check"];
+export type RuntimeList = z.infer<typeof effectiveList>;
 export type Discovery = z.infer<typeof discovery>;
 export type RegistryChoice = z.infer<typeof choices>["choices"][number];
 const envelope = { jsonrpc: z.literal("2.0"), id: z.uuidv4() };
@@ -154,6 +172,14 @@ export const runtimeRequest = z.discriminatedUnion("method", [
   }),
   z.strictObject({ ...envelope, method: z.literal("runtimes.remove"), params: removed }),
 ]);
+export const assistantsRuntimeRequest = z.union([
+  runtimeRequest,
+  z.strictObject({
+    ...envelope,
+    method: z.literal("runtimes.check"),
+    params: z.strictObject({ runtimeId: z.literal(piId) }),
+  }),
+]);
 export const runtimeResults = {
   "runtimes.list": list,
   "runtimes.discover": discovery,
@@ -163,10 +189,17 @@ export const runtimeResults = {
   "runtimes.check": checked,
   "runtimes.remove": removed,
 };
+export const assistantsRuntimeResults = {
+  ...runtimeResults,
+  "runtimes.list": effectiveList,
+  "runtimes.check": effectiveCheck.extend({ runtimeId: effectiveRuntimeId }),
+  "runtimes.add": effectiveCheck,
+  "runtimes.replace": effectiveCheck,
+};
 export type RuntimeRequest = z.infer<typeof runtimeRequest>;
 export type RuntimeMethod = RuntimeRequest["method"];
 export type RuntimeResult<M extends RuntimeMethod = RuntimeMethod> = z.infer<
-  (typeof runtimeResults)[M]
+  (typeof assistantsRuntimeResults)[M]
 >;
 export type RuntimeParams<M extends RuntimeMethod> = Extract<
   RuntimeRequest,
@@ -186,11 +219,11 @@ export const runtimeReply = z.union([
   }),
 ]);
 
-export function parseRuntimeRequest(text: string) {
+export function parseRuntimeRequest(text: string, assistants = false) {
   if (new TextEncoder().encode(text).length > maxRuntimeBody + 1024)
     throw new RuntimeError("too_large");
   try {
-    return runtimeRequest.parse(JSON.parse(text));
+    return (assistants ? assistantsRuntimeRequest : runtimeRequest).parse(JSON.parse(text));
   } catch {
     throw new RuntimeError("invalid_request");
   }
@@ -205,19 +238,51 @@ export function failureReply(id: string, problem: unknown) {
   });
 }
 
-export function encodeReply(request: RuntimeRequest, result: RuntimeResult) {
-  const value = runtimeResults[request.method].parse(result);
+export function encodeReply(request: RuntimeRequest, result: RuntimeResult, assistants = false) {
+  if (!assistants) {
+    if ("runtimes" in result) {
+      result = {
+        ...result,
+        runtimes: result.runtimes
+          .filter((r) => !("builtin" in r))
+          .map((r) => ({
+            ...r,
+            lastCheck:
+              r.lastCheck?.status === "passed" ? { status: "passed" as const } : r.lastCheck,
+          })),
+      };
+    } else if ("check" in result) {
+      const { instructionModes: _modes, ...check } = result.check;
+      result = { ...result, check };
+    }
+  }
+  const value = (assistants ? assistantsRuntimeResults : runtimeResults)[request.method].parse(
+    result,
+  );
   const message = JSON.stringify({ jsonrpc: "2.0", id: request.id, result: value });
   if (new TextEncoder().encode(message).length > maxRuntimeMessage)
     throw new RuntimeError("too_large");
   return message;
 }
 
-export function readReply<M extends RuntimeMethod>(method: M, value: unknown): RuntimeResult<M> {
-  const reply = runtimeReply.safeParse(value);
+const extendedReply = z.union([
+  runtimeReply,
+  z.strictObject({
+    ...envelope,
+    result: z.union([effectiveList, assistantsRuntimeResults["runtimes.check"]]),
+  }),
+]);
+export function readReply<M extends RuntimeMethod>(
+  method: M,
+  value: unknown,
+  assistants = false,
+): RuntimeResult<M> {
+  const reply = (assistants ? extendedReply : runtimeReply).safeParse(value);
   if (!reply.success) throw new RuntimeError("outcome_unknown");
   if ("error" in reply.data) throw new RuntimeError(reply.data.error.data);
-  const result = runtimeResults[method].safeParse(reply.data.result);
+  const result = (assistants ? assistantsRuntimeResults : runtimeResults)[method].safeParse(
+    reply.data.result,
+  );
   if (!result.success) throw new RuntimeError("outcome_unknown");
   return result.data as RuntimeResult<M>;
 }

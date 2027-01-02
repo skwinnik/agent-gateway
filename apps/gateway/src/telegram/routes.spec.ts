@@ -295,6 +295,56 @@ it("pauses every linked connection once when its own manager reports a different
   expect(f.pair(a).enabled).toBe(false);
 });
 
+it("takes the new agent instructions only after Telegram /new", async () => {
+  const f = await setup();
+  const original = { mode: "append" as const, text: "First" };
+  const a = f.store.history.editAgent(f.agent, { instructions: original });
+  const id = f.start();
+  f.ready(id);
+  const replacement = { mode: "replace" as const, text: "Second" };
+  f.store.history.editAgent(a, { instructions: replacement });
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  expect(f.store.routes.command(f.b.botId, f.message({ command: "new" }))).toContain(
+    "new conversation",
+  );
+  const next = f.start();
+  expect(next).not.toBe(id);
+  expect(f.store.history.instructions(id)).toEqual(original);
+  expect(f.store.history.instructions(next)).toEqual(replacement);
+});
+
+it("rejects Scratch on legacy peers before saving Telegram input and keeps the original snapshot", async () => {
+  const f = await setup();
+  const a = f.store.history.editAgent(f.agent, { ...f.agent, workspace: "scratch" });
+  f.peer.assistants = false;
+  expect(f.receive()).toEqual({ unavailable: true, code: "unsupported_daemon" });
+  expect(f.store.history.conversations()).toEqual([]);
+  expect(f.send).not.toHaveBeenCalled();
+  f.peer.assistants = true;
+  const id = f.start();
+  expect(f.send.mock.calls[0][0].params).toMatchObject({ workspace: "scratch" });
+  f.ready(id);
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  f.store.history.editAgent(a, { ...a, workspace: "/new" });
+  expect(f.store.history.conversation(id).snapshot.workspace).toBe("scratch");
+});
+it("rejects instructed Telegram messages on older peers before creating history", async () => {
+  const f = await setup();
+  f.store.history.editAgent(f.agent, { instructions: { text: "policy", mode: "append" } });
+  f.peer.assistants = false;
+  expect(f.receive()).toEqual({ unavailable: true, code: "unsupported_daemon" });
+  expect(f.store.history.conversations()).toEqual([]);
+  f.peer.assistants = true;
+  const id = f.start();
+  expect(f.send.mock.calls[0][0].params).toMatchObject({
+    instructions: { text: "policy" },
+    text: "Telegram user 10\nhello",
+  });
+  f.peer.assistants = false;
+  expect(f.receive()).toEqual({ unavailable: true, code: "unsupported_daemon" });
+  expect(f.store.turns.queue(id)).toEqual([]);
+});
+
 it("keeps a single audit entry per visible part across edits", async () => {
   const f = await setup(),
     id = f.start();

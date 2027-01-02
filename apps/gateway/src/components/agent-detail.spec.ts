@@ -6,6 +6,7 @@ import { defaults } from "../telegram/policy";
 import { client, ManagementError } from "../client";
 import type { Agent, Conversation } from "../resources";
 import type { Daemon } from "../contract";
+import { studio, keys, selection } from "../catalog/providers";
 import { AgentDetail } from "./agent-detail";
 
 const host: Daemon = {
@@ -95,7 +96,7 @@ test("keeps agent configuration, rename and New chat independent of Telegram fai
   expect(basics.queryByText("Agent ID")).toBeNull();
   expect(screen.queryByText(agentId)).toBeNull();
   expect(screen.queryByText(host.daemonId)).toBeNull();
-  for (const value of [agent.name, host.name, agent.runtimeId, agent.workspace]) {
+  for (const value of [agent.name, host.name, agent.runtimeId, "Host path · " + agent.workspace]) {
     expect(basics.getByText(value)).toBeTruthy();
   }
   expect(screen.queryByRole("button", { name: "Ready" })).toBeNull();
@@ -111,12 +112,24 @@ test("keeps agent configuration, rename and New chat independent of Telegram fai
   click("Edit");
   click("Change environment");
   await screen.findByRole("combobox", { name: "Runtime" });
-  fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "/new" } });
+  fireEvent.change(screen.getByLabelText("Host path"), { target: { value: "/new" } });
   expect(screen.getByRole("alert").textContent).toContain("2 chats");
   click("Cancel");
   click("New chat");
   await waitFor(() => expect(location.hash).toBe("#/chats/" + conversationId));
   expect(start).toHaveBeenCalledExactlyOnceWith(agentId);
+});
+test("None is the entire workspace value in configuration and restores on edit", async () => {
+  configuration({ ...agent, workspace: "scratch" });
+  const label = await screen.findByText("Workspace");
+  expect(label.nextElementSibling?.textContent).toBe("None");
+  click("Edit");
+  expect(screen.getByRole("dialog").textContent).toContain("work · None");
+  click("Change environment");
+  const picker = await screen.findByRole("combobox", { name: "Workspace" });
+  expect(picker.textContent).toBe("None");
+  expect(picker.hasAttribute("aria-describedby")).toBe(false);
+  expect(screen.queryByLabelText("Host path")).toBeNull();
 });
 test.each(["offline", "pending"] as const)(
   "keeps the runtime bound while the daemon is %s",
@@ -321,3 +334,13 @@ test.each([true, false])(
     expect(remove).toHaveBeenCalledExactlyOnceWith(agentId, botId, 2);
   },
 );
+
+test("Configuration shows the saved Pi ID without contacting the provider", async () => {
+  vi.spyOn(client, "listProviders").mockResolvedValue({ providers: [studio] });
+  vi.spyOn(client, "listProviderKeys").mockResolvedValue({ keys });
+  const lookup = vi.spyOn(client, "listProviderModels");
+  configuration({ ...agent, runtimeId: "builtin:pi", modelSelection: selection });
+  expect(await screen.findByText(selection.model)).toBeTruthy();
+  expect(await screen.findByText("Studio · Work")).toBeTruthy();
+  expect(lookup).not.toHaveBeenCalled();
+});

@@ -49,6 +49,7 @@ export function account(
     log: join(dir, "daemon.log"),
     socket: paths?.socket ?? join(dir, "status.sock"),
     entry: join(dir, "bin", "daemon.mjs"),
+    releases: join(dir, "bin", "releases"),
     launchAgents: join(user.homedir, "Library", "LaunchAgents"),
   };
 }

@@ -1,7 +1,8 @@
+import { modelFailures, providerFailures } from "./provider-contract";
 import { assignmentConflict } from "./telegram/policy";
 import {
   daemonId,
-  runtimeId,
+  effectiveRuntimeId as runtimeId,
   runtimeFailures,
   revision,
   maxRuntimeBody,
@@ -155,7 +156,7 @@ for (const method of runtimeMethods) {
     tags: ["Runtimes"],
     parameters,
     description:
-      "Use the current daemon ID. Settings are write-only. Checks verify initialization only. Refresh after conflicts or uncertain outcomes. Never automatically repeat a launch.",
+      "Use builtin%3Api in a path or builtin:pi in JSON. Built-in Pi is read-only. Adding, replacing or deleting it returns 409 runtime_read_only. Settings are write-only. Checks verify initialization only. Refresh after conflicts or uncertain outcomes. Never automatically repeat a launch.",
     ...("input" in route && {
       requestBody: {
         required: true,
@@ -274,6 +275,19 @@ for (const [operationId, route] of Object.entries(resources)) {
         schema: z.toJSONSchema(schema.unwrap()),
       });
   const codes: Record<string, readonly [number, string]> = {
+    ...(route === resources.listProviderModels
+      ? {
+          ...modelFailures,
+          daemon_not_found: [404, failures[404].message] as const,
+          provider_not_found: providerFailures.provider_not_found,
+          provider_key_not_found: providerFailures.provider_key_not_found,
+          provider_key_unavailable: providerFailures.provider_key_unavailable,
+          unsupported_daemon: runtimeFailures.unsupported_daemon,
+          daemon_unavailable: runtimeFailures.daemon_unavailable,
+          busy: runtimeFailures.busy,
+          timeout: runtimeFailures.timeout,
+        }
+      : path.startsWith(resources.listProviders.path) && providerFailures),
     ...(path.includes("/telegram/") && {
       ...(route === resources.rotateManagedToken && {
         telegram_rotation_uncertain: telegramFailures.telegram_rotation_uncertain,
@@ -343,6 +357,13 @@ for (const [operationId, route] of Object.entries(resources)) {
       }),
     }),
     ...(saving && runtimeFailures),
+    ...((route === resources.enqueueMessage ||
+      route === resources.resumeQueue ||
+      route === resources.submitTurn ||
+      route === resources.continueTurn) && {
+      provider_key_unavailable: providerFailures.provider_key_unavailable,
+      unsupported_daemon: runtimeFailures.unsupported_daemon,
+    }),
     ...(path.includes("/queue") && {
       source_read_only: historyFailures.source_read_only,
       conversation_read_only: historyFailures.conversation_read_only,
@@ -462,11 +483,13 @@ for (const [operationId, route] of Object.entries(resources)) {
     summary,
     parameters,
     tags: [
-      path.includes("/telegram")
-        ? "Telegram"
-        : path.startsWith(resources.listAgents.path)
-          ? "Agents"
-          : "Conversations",
+      path.startsWith(resources.listProviders.path)
+        ? "Providers"
+        : path.includes("/telegram")
+          ? "Telegram"
+          : path.startsWith(resources.listAgents.path)
+            ? "Agents"
+            : "Conversations",
     ],
     responses,
     ...("input" in route && {

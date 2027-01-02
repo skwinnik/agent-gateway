@@ -6,9 +6,7 @@ import {
   codes,
   endpoint,
   maxMessage,
-  runtimeProtocol,
-  steeringProtocol,
-  sessionsProtocol,
+  registrationProtocols,
   supportsRuntimes,
   maxRuntimeMessage,
   response,
@@ -77,15 +75,11 @@ export async function connect(
   const opts = options(settings);
   signal.throwIfAborted();
   const tls = Buffer.isBuffer(ca) ? { ca } : (ca ?? localTLS(settings.url));
-  const ws = new WebSocket(
-    settings.url,
-    registration ? [steeringProtocol, sessionsProtocol, runtimeProtocol, subprotocol] : subprotocol,
-    {
-      ...opts,
-      ...tls,
-      maxPayload: registration ? maxRuntimeMessage : maxMessage,
-    },
-  );
+  const ws = new WebSocket(settings.url, registration ? registrationProtocols : subprotocol, {
+    ...opts,
+    ...tls,
+    maxPayload: registration ? maxRuntimeMessage : maxMessage,
+  });
   const stop = () => ws.terminate();
   signal.addEventListener("abort", stop, { once: true });
   ws.once("close", () => signal.removeEventListener("abort", stop));

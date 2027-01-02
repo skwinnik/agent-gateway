@@ -81,7 +81,7 @@ export async function setup() {
   const b: import("./policy").Bot = await addBot("1:token");
   const identity = { daemonId, generation: 1, instanceId: crypto.randomUUID() };
   const send = vi.fn((_cmd: SessionCommand) => true);
-  const peer = { identity, send, steering: true };
+  const peer = { identity, send, steering: true, assistants: true };
   function connect() {
     const c = new Coordinator(store, () => true);
     c.connected(peer);

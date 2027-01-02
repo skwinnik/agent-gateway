@@ -342,3 +342,74 @@ test("default enrollment reserves one ID atomically and never reissues a lost to
   store.delete(daemonId);
   expect(store.defaultDaemon()).toBeNull();
 });
+
+test.each(["work", "builtin:pi"])("upgrades keep %s host paths and live sessions", (runtimeId) => {
+  const { daemonId } = store.create("Work");
+  const { providerId } = store.providers.create({
+    name: "Local",
+    baseUrl: "http://localhost/v1",
+    auth: { mode: "none" },
+  });
+  const workspace =
+    runtimeId === "work" ? "/srv/work" : "/old/pi-workspaces/" + crypto.randomUUID();
+  const a = store.history.createAgent({
+    daemonId,
+    runtimeId,
+    name: "A",
+    workspace,
+    ...(runtimeId === "builtin:pi" && {
+      modelSelection: { providerId, keyId: null, model: "test" },
+    }),
+  });
+  const chat = store.history.createConversation(a.agentId);
+  db.prepare("INSERT INTO agentSessions VALUES(?,?,?,?,?,?,?,NULL)").run(
+    "ref",
+    chat.conversationId,
+    daemonId,
+    1,
+    "binding",
+    "session",
+    chat.createdAt,
+  );
+  store.close();
+  store = new Store(path, () => now);
+  expect(store.history.agent(a.agentId)).toMatchObject({
+    workspace,
+    environmentRevision: 1,
+    writableChatCount: 1,
+  });
+  expect(store.history.conversation(chat.conversationId)).toEqual(chat);
+  expect(db.prepare("SELECT sessionId FROM agentSessions WHERE retiredAt IS NULL").all()).toEqual([
+    { sessionId: "session" },
+  ]);
+});
+
+test("older chats keep an absent snapshot across repeated upgrades and later edits", () => {
+  const daemonId = store.create("Work").daemonId;
+  const a = store.history.createAgent({
+    daemonId,
+    name: "A",
+    runtimeId: "work",
+    workspace: "/app",
+  });
+  const old = store.history.createConversation(a.agentId);
+  store.close();
+  db.exec(
+    "ALTER TABLE agents DROP COLUMN instructions; ALTER TABLE agents DROP COLUMN modelSelection; ALTER TABLE conversations DROP COLUMN instructions;",
+  );
+  const original = { mode: "append" as const, text: "Original" };
+  store = new Store(path, () => now);
+  const updated = store.history.editAgent(store.history.agent(a.agentId), {
+    instructions: original,
+  });
+  const next = store.history.createConversation(a.agentId);
+  store.history.updateConversation(next.conversationId, { archived: true });
+  store.history.editAgent(updated, { instructions: { mode: "replace", text: "Changed" } });
+  store.close();
+  store = new Store(path, () => now);
+  expect(store.history.conversation(old.conversationId)).toEqual(old);
+  expect(store.history.instructions(old.conversationId)).toBeUndefined();
+  expect(store.history.instructions(next.conversationId)).toEqual(original);
+  expect(JSON.stringify(store.history.conversation(next.conversationId))).not.toContain("Original");
+  expect(store.history.agent(a.agentId).instructions?.text).toBe("Changed");
+});

@@ -1,3 +1,4 @@
+import { distribution } from "./stage";
 import { existsSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -28,7 +29,7 @@ function argumentsFor(host: Host, node: string, installation: string) {
   if (!isAbsolute(node) || /\p{Cc}/u.test(node))
     throw new Diagnostic("Invalid service runtime path.");
   validateInstallationId(installation);
-  return [node, host.entry, "service", installation];
+  return [node, join(distribution(host, installation), "index.mjs"), "service", installation];
 }
 
 function xml(value: string) {

@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { runtimeId, runtimeProtocol } from "./runtimes";
+import { supportsAssistants, instructions, piId, piSettings } from "./assistants";
 
 export const sessionsProtocol = "agent-gateway.v1.sessions";
 export const steeringProtocol = "agent-gateway.v1.sessions.steering";
+export const supportsSteering = (protocol: string) =>
+  protocol === steeringProtocol || supportsAssistants(protocol);
 export const supportsSessions = (protocol: string) =>
-  protocol === steeringProtocol || protocol === sessionsProtocol;
+  supportsSteering(protocol) || protocol === sessionsProtocol;
 export const supportsRuntimes = (protocol: string) =>
   supportsSessions(protocol) || protocol === runtimeProtocol;
 export const sessionLimits = {
@@ -54,18 +57,26 @@ export function sameOwner(a: Owner, b: Owner) {
 }
 const binding = z.strictObject({ bindingId: uuid, sessionId: opaque });
 export type SessionBinding = z.infer<typeof binding>;
+export const hostPath = z
+  .string()
+  .regex(/^\/[^\p{Cc}]*$/u)
+  .max(16384)
+  .describe("Absolute POSIX path on the daemon host. Gateway checks syntax only.");
+export const workspace = z.union([z.literal("scratch"), hostPath]);
 export const startTurn = z.strictObject({
   owner,
   runtimeId,
-  workspace: z
-    .string()
-    .regex(/^\/[^\p{Cc}]*$/u)
-    .max(16384),
+  workspace: hostPath,
   text: promptText,
   session: binding.nullable(),
   deadline: positive,
 });
-export type StartTurn = z.infer<typeof startTurn>;
+const instructedTurn = startTurn.extend({ workspace, instructions: instructions.optional() });
+export type StartTurn = z.infer<typeof instructedTurn>;
+const assistantTurn = z.union([
+  instructedTurn,
+  instructedTurn.extend({ runtimeId: z.literal(piId), pi: piSettings }),
+]);
 export const stopReason = z.enum([
   "end_turn",
   "max_tokens",
@@ -75,6 +86,7 @@ export const stopReason = z.enum([
 ]);
 export const executionError = z.enum([
   "invalid_config",
+  "unsupported_instruction_mode",
   "runtime_not_found",
   "workspace_unavailable",
   "launch_failed",
@@ -210,7 +222,16 @@ export const steeringReply = z.union([
   sessionReply,
   z.strictObject({ ...rpc, method: z.literal("sessions.progress"), params: extendedParams }),
 ]);
-export type SessionCommand = z.infer<typeof steeringCommand>;
+export const assistantsCommand = z.union([
+  steeringCommand,
+  z.strictObject({ ...request, method: z.literal("sessions.start"), params: assistantTurn }),
+  z.strictObject({
+    ...request,
+    method: z.literal("sessions.continue"),
+    params: scoped.extend({ bindingId: uuid, runtimeId: z.literal(piId), pi: piSettings }),
+  }),
+]);
+export type SessionCommand = z.infer<typeof assistantsCommand>;
 export type SessionReply = z.infer<typeof steeringReply>;
 export type TurnEvent = z.infer<typeof extendedParams>;
 export function sessionFrame<T>(schema: z.ZodType<T>, raw: string): T {

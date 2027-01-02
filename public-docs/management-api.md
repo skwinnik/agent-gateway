@@ -186,6 +186,28 @@ curl -fsS "$host/runtime-candidates" | jq .
 curl -fsS "$host/runtime-registry" | jq '.choices[] | {registryId, version, distribution, reference, reason}'
 ```
 
+With the assistants protocol, a new host returns one entry with
+`runtimeId` set to `builtin:pi` and `builtin` set to true. Runtime lists omit workspace paths. The revision covers editable entries only. Older
+connections list just those entries. Their lists leave Pi bindings intact.
+
+Check Pi without a provider. Encode the colon once in the URL. The literal
+colon also works. A successful response returns HTTP 200 and the literal
+JSON ID `builtin:pi`.
+
+```sh
+curl -fsS -X POST "$host/runtimes/builtin%3Api/check" | jq '{runtimeId, revision, modes: .check.instructionModes}'
+```
+
+Adding, replacing or deleting Pi returns HTTP 409 with `runtime_read_only`.
+Malformed escapes, double encoding and embedded path separators return
+HTTP 400 with `invalid_request`. The editable ID `pi` follows the usual
+external runtime rules.
+
+A current successful check reports `instructionModes` on `check` and
+`lastCheck`. Pi reports `append` and `replace`. External programs may
+support only `append` or return an empty array for first-message context
+delivery. A missing field means support is unknown.
+
 Each runtime can include `lastCheck` with a `status` of `passed` or `failed`. A failure includes a safe error `code`. An absent `lastCheck` means the daemon has no recorded result for that runtime and its current settings. Checking a saved runtime leaves the configuration revision unchanged.
 
 For a detected selection, copy its ID and fingerprint and set the kind to `detected`. For a Registry selection, copy the registryId, version, distribution and fingerprint and set the kind to `registry`. Review the source and any missing digest first. A reason indicates an unavailable distribution. The [interactive reference](http://127.0.0.1:8080/docs) shows each request shape.
@@ -225,7 +247,64 @@ daemon. Refresh the list and check the host and runtime IDs.
 
 On HTTP 409, inspect `error.code`. For `duplicate_id`, choose a different ID or explicitly replace the existing one. For `stale_revision`, read the runtimes again and review intervening edits. For `selection_changed`, repeat discovery before confirming. On `outcome_unknown` or a lost HTTP reply, refresh the list before taking further action. Never automatically repeat a launch or mutation. See [check results](runtimes.md#interpret-a-check) for recovery steps.
 
+## Configure Pi and rotate a key
+
+Use the connected daemon ID and API root from above. This example uses synthetic credentials for a [custom key and reverse proxy](providers.md). Replace the example base URL with an endpoint reachable from the daemon. For live use, supply the JSON on standard input from a protected source. Keep credentials out of shell history, arguments and logs.
+
+```sh
+provider=$(curl -fsS -H 'Content-Type: application/json' --data-binary @- "$api/providers" <<'JSON' | jq -r .providerId
+{"name":"Studio","baseUrl":"https://example.org/v1","auth":{"mode":"custom","name":"X-Model-Key","prefix":"Token "},"headers":[{"name":"Authorization","value":"Bearer proxy-sentinel"}]}
+JSON
+)
+keys="$api/providers/$provider/keys"
+key=$(printf '%s' '{"name":"Work","secret":"key-sentinel"}' | curl -fsS -H 'Content-Type: application/json' --data-binary @- "$keys" | jq -r .keyId)
+```
+
+Choose a daemon you trust. Listing sends the selected key and any additional headers to that daemon before you create an agent. The daemon requests the provider’s model list without starting Pi or sending a prompt.
+
+```sh
+jq -nc --arg host "$id" --arg key "$key" '{daemonId:$host,keyId:$key}' |
+  curl -fsS -H 'Content-Type: application/json' --data-binary @- "$api/providers/$provider/models" | jq .
+```
+
+For a provider configured with **No key**, set `no_key_provider` to its provider ID and send a null key ID.
+
+```sh
+jq -nc --arg host "$id" '{daemonId:$host,keyId:null}' |
+  curl -fsS -H 'Content-Type: application/json' --data-binary @- "$api/providers/$no_key_provider/models" | jq .
+```
+
+A successful response contains the distinct IDs in provider order. For example, a provider might return the following list.
+
+```json
+{ "models": ["team/chat", "team/fast"] }
+```
+
+An empty array means the provider returned no usable IDs. For HTTP 502, check the selected key and headers for `provider_auth_failed`, or the base URL and support for `GET /models` for `provider_models_unavailable`. For HTTP 503, check [daemon connectivity and versions](daemon-setup.md#start-the-gateway). For HTTP 504, retry after checking the endpoint from the daemon host.
+
+Set `model` to a Chat Completions ID for the first provider. You can also use a known ID if listing fails or omits it. Creating the agent and rotating the key are independent of listing.
+
+```sh
+model='team/chat'
+jq -nc --arg host "$id" --arg provider "$provider" --arg key "$key" --arg model "$model" \
+  '{name:"Assistant",daemonId:$host,runtimeId:"builtin:pi",modelSelection:{providerId:$provider,keyId:$key,model:$model},instructions:{text:"Answer briefly.",mode:"append"}}' |
+  curl -fsS -H 'Content-Type: application/json' --data-binary @- "$api/agents" | jq .
+printf '%s' '{"secret":"rotated-sentinel"}' | curl -fsS -X PATCH -H 'Content-Type: application/json' --data-binary @- "$keys/$key" | jq .
+curl -fsS "$api/providers/$provider" | jq .
+curl -fsS "$keys" | jq .
+```
+
+Provider and key creation each return 201. Agent and provider writes accept JSON bodies up to 128 KiB. Rotation returns 200 with the same key ID. Reads return names, IDs and presence flags for credentials. Deleting the assigned key or provider returns 409 with `provider_in_use`. Reassign the agent first. DELETE on an unused record returns 204.
+
+Other auth modes are `bearer`, `api-key` and `none`. For these modes send only `mode` in `auth`. Use a null `keyId` for `none`. Omit `headers` on PATCH to retain the list. To replace it, send the whole list and omit `value` on unchanged names. Changing `baseUrl` requires all retained header values and a `replacements` array with one `keyId` and new `secret` per key. A 503 with `provider_key_unavailable` calls for [restoring the matching backup](providers.md#protect-and-restore-credentials).
+
+The example omits `workspace`, so the response contains `"workspace": "scratch"`. Only Pi requires and accepts `modelSelection`. PATCH that selection alone to switch models or keys on the next turn. Any runtime accepts multiline instructions of up to 16,384 characters with mode `append` or `replace`. PATCH with null `instructions` to clear them for new chats. Existing chats keep their original instructions.
+
 ## Configure an agent
+
+For any runtime, set `workspace` to `scratch` (**None**) or an absolute POSIX path (**Host path**). POST defaults to `scratch`. Gateway stores the same value in each new chat. The daemon checks the directory when a turn starts. See [workspace access and file lifetime](runtimes.md#choose-a-workspace).
+
+An older daemon can run external programs with a host path and no Gateway instructions. A turn that requires `scratch`, Pi or instructions returns `unsupported_daemon` before Gateway saves the message. Upgrade the daemon and retry.
 
 Use the `api` variable above and the `id` of a connected daemon with
 a [configured runtime](runtimes.md) named `work`. Adjust the runtime ID and
@@ -244,7 +323,7 @@ curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"name":"Reviewer"}' 
 A rename works offline. Changing the environment permanently closes all
 previously writable chats, including archived ones. Check `writableChatCount`
 before saving. To move or repair the agent, send all three environment
-fields together. For example, after recreating the same runtime, explicitly
+fields together, including `workspace`. For Pi, include the full `modelSelection` too. For example, after recreating the same runtime, explicitly
 save the original binding to enable new chats.
 
 ```sh
@@ -272,8 +351,7 @@ curl -fsS "$thread" | jq '{snapshot, source, canSend, readOnlyReason, messages}'
 
 ### Run a live turn
 
-**A live send can incur provider charges and change files on the host.** Check
-the original workspace and [provider setup](runtimes.md#prepare-a-runtime-for-live-chats).
+**A live send can incur provider charges.** Check the original workspace and runtime. Built-in Pi has no file editing tools and uses [Providers](providers.md). External programs can change files and use [provider access on the host](runtimes.md#prepare-a-runtime-for-live-chats).
 Anyone with management access can read the thread, authorize tools or stop work.
 
 In another terminal with the same thread URL, follow committed changes.
@@ -352,9 +430,7 @@ curl -fsS -H 'Content-Type: application/json' -d "$decision" "$job/permissions/$
 HTTP 202 accepts the decision without guaranteeing tool success. A stale
 choice returns HTTP 409. Never repeat an approval after a lost reply.
 
-Only for `awaiting_context`, confirm if you want a new session to receive
-**only the pending message**. Earlier history stays visible in the same chat.
-The choice expires after five minutes.
+For `awaiting_context`, match `userMessageId` to the pending message. “Start a fresh session with the pending message? The chat’s original instructions still apply if set. Earlier messages won’t be sent.” Confirm once within five minutes. Earlier history stays visible in the same chat. Successful recovery needs no confirmation. Create a new conversation to use current agent instructions.
 
 ```sh
 curl -fsS -H 'Content-Type: application/json' -d '{"freshContext":true}' "$job/continue" | jq .state
@@ -614,6 +690,6 @@ Refresh this read on conversation events and reconnect. Telegram conversations h
 
 ### Resolve a shared decision
 
-Use the same scoped permission, continue and cancel operations as for Web chats. Send exactly one offered option ID, including for persistent grants and refusals. Continue sends the pending message alone with fresh context. Cancel declines the replacement. Expiry and Stop invalidate pending actions.
+Use the same scoped permission, continue and cancel operations as for Web chats. Send exactly one offered option ID, including for persistent grants and refusals. Continue keeps the chat’s original instructions and sends only the pending message. Cancel declines the replacement. Expiry and Stop invalidate pending actions.
 
 A 202 response records acceptance. A competing client can receive 409 `permission_conflict` or `turn_conflict`. Refresh the conversation and Telegram audit before acting again. The decision source is `telegram` with an actor ID or `management` for both dashboard and API. **Nobody** restricts only Telegram. A lost acknowledgement does not authorize another submission.

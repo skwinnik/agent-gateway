@@ -1,3 +1,4 @@
+import { workspaceLabel } from "./workspace";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   AssistantRuntimeProvider,
@@ -8,11 +9,13 @@ import {
   useExternalStoreRuntime,
 } from "@assistant-ui/react";
 import { ArrowUp, Bot, LoaderCircle, Square, Server } from "lucide-react";
+import { RuntimeError } from "@agent-gateway/protocol";
 import { client, ManagementError } from "../client";
+import { freshContextQuestion } from "../resources";
 import type { Audit, Conversation, Message, Snapshot, Turn } from "../resources";
 import { MessageInput, MessageQueue } from "./chat-composer";
 import { Activity, Review, visible } from "./turn-details";
-import { isWritable, senderLabels } from "./chat-details";
+import { runtimeWarning, isWritable, senderLabels } from "./chat-details";
 import { Alert, Button } from "@agent-gateway/ui-kit";
 
 function convertMessage(message: Message) {
@@ -28,6 +31,7 @@ function convertMessage(message: Message) {
 const RichText = lazy(() => import("./rich-text"));
 
 function Entry({
+  runtimeId,
   agent,
   turns,
   senders,
@@ -35,6 +39,7 @@ function Entry({
   telegram,
 }: {
   agent: string;
+  runtimeId: string;
   turns: Turn[];
   senders: Map<string, string>;
   audit?: Audit;
@@ -100,7 +105,7 @@ function Entry({
           Telegram reply · {[...new Set(delivery.map((d) => d.state))].join(", ")}
         </p>
       )}
-      {turn && <Activity turn={turn} id={message.id} />}
+      {turn && <Activity runtimeId={runtimeId} turn={turn} id={message.id} />}
     </MessagePrimitive.Root>
   );
 }
@@ -217,7 +222,9 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
       } catch (e) {
         submissions.current = Promise.resolve();
         if (!active.current) return;
-        if (e instanceof ManagementError) setError(e.message);
+        if (e instanceof RuntimeError && e.code === "unsupported_daemon")
+          setError("Upgrade the daemon and check the connection before sending again.");
+        else if (e instanceof ManagementError) setError(e.message);
         else {
           const saved = await client.listTurns(id).catch(() => undefined);
           if (!saved?.turns.some((t) => t.requestId === requestId))
@@ -243,8 +250,15 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
           <span className="font-medium wrap-anywhere">{visible(daemonName)}</span>
           <span aria-hidden="true">/</span>
           <code className="wrap-anywhere">{runtimeId}</code>
-          <code className="text-muted-foreground wrap-anywhere">{visible(workspace)}</code>
+          <code className="text-muted-foreground wrap-anywhere">
+            {visible(workspaceLabel(workspace))}
+          </code>
         </div>
+        {writable && (
+          <p className="border-b px-4 py-1 text-xs text-muted-foreground sm:px-5">
+            {runtimeWarning(runtimeId)}
+          </p>
+        )}
         {audit && (
           <div className="flex flex-wrap gap-2 border-b px-4 py-1.5 text-xs wrap-anywhere sm:px-5">
             <strong>@{audit.username}</strong> ·{" "}
@@ -259,17 +273,16 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
                   <Bot className="size-5" />
                 </span>
                 <h3 className="text-base font-medium wrap-anywhere">{chat.agentName}</h3>
-                <p className="max-w-72 text-muted-foreground">
-                  {writable
-                    ? "Send a message to start a live session in this workspace."
-                    : "No messages in this chat."}
-                </p>
+                {!writable && (
+                  <p className="max-w-72 text-muted-foreground">No messages in this chat.</p>
+                )}
               </div>
             )}
             <ThreadPrimitive.Messages>
               {() => (
                 <Entry
                   senders={senders}
+                  runtimeId={runtimeId}
                   agent={chat.agentName}
                   turns={turns}
                   audit={audit}
@@ -296,11 +309,7 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
                     aria-label="Fresh context"
                     className="grid gap-2 rounded-md border bg-muted p-3"
                   >
-                    <h3 className="font-semibold">Start with fresh context?</h3>
-                    <p>
-                      The previous session is unavailable. The agent will receive only your pending
-                      message. Earlier history stays here for you to review.
-                    </p>
+                    <p>{freshContextQuestion}</p>
                     <div className="flex flex-wrap gap-2">
                       <Button
                         disabled={!available || pending || current.reconnecting}

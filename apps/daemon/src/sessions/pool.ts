@@ -2,24 +2,31 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { RequestError, type NewSessionRequest } from "@agentclientprotocol/sdk";
 import {
+  piId,
+  type PiSettings,
   sessionLimits,
   type SessionBinding,
   type StartTurn,
-  type Definition,
 } from "@agent-gateway/protocol";
 import { z } from "zod";
 import { writePrivate, type Host } from "../local";
 import { readPrivateText, fingerprint } from "../runtimes/store";
 import { LiveError, resolveRuntime } from "../runtimes/process";
 import { client, type Client } from "./client";
+import { allocateScratch, recoverScratch, scratchRetirement } from "./workspace";
+import type { Launch } from "../runtimes/builtin";
 
-function evidence(host: Host, id: string, definition: Definition) {
+function evidence(host: Host, id: string, definition: Launch) {
   const path = join(host.dir, "binding-" + id + ".json");
   const hash = fingerprint(
-    JSON.stringify({
-      ...definition,
-      env: Object.entries(definition.env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
-    }),
+    JSON.stringify(
+      "builtin" in definition
+        ? definition
+        : {
+            ...definition,
+            env: Object.entries(definition.env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+          },
+    ),
   );
   try {
     const raw = readPrivateText(host, path, 4096);
@@ -35,7 +42,39 @@ function evidence(host: Host, id: string, definition: Definition) {
   }
 }
 
+// Store only the delivery method. A recovered context prefix is already in
+// the agent's history and must never be repeated, even after an upgrade.
+function deliveryFile(host: Host, start: StartTurn, binding: SessionBinding) {
+  return join(
+    host.dir,
+    "delivery-" +
+      fingerprint(
+        JSON.stringify([start.owner.conversationId, binding.bindingId, binding.sessionId]),
+      ) +
+      ".json",
+  );
+}
+
+function delivery(host: Host, start: StartTurn, newSession: boolean, modes: readonly string[]) {
+  if (!start.instructions) return;
+  if (!newSession && start.session) {
+    const path = deliveryFile(host, start, start.session);
+    let saved: string | undefined;
+    try {
+      saved = readPrivateText(host, path, 64);
+    } catch {
+      throw new LiveError("invalid_config");
+    }
+    if (saved === "context") return "context";
+    if (saved !== "native" || !modes.length) throw new LiveError("invalid_config");
+  }
+  if (!modes.length) return "context";
+  if (!modes.includes(start.instructions.mode)) throw new LiveError("unsupported_instruction_mode");
+  return "native";
+}
 type Slot = {
+  scratchIdentity?: string;
+  version?: string;
   live: Client;
   start: StartTurn;
   binding?: SessionBinding;
@@ -98,16 +137,25 @@ export class Pool {
     await Promise.all(this.closing);
   }
 
-  async prepare(start: StartTurn, signal: AbortSignal, fresh?: string) {
+  async prepare(start: StartTurn, signal: AbortSignal, fresh?: string, pi?: PiSettings) {
     const { owner, session, workspace, runtimeId } = start;
     const id = owner.conversationId;
     const prior = this.slots.get(id);
     if (this.stopped || this.reserved.has(id) || (prior && !prior.idle))
       throw new LiveError("busy");
     this.reserved.add(id);
+    let allocation: ReturnType<typeof allocateScratch> | undefined;
     try {
+      if ((runtimeId === piId) !== !!pi) {
+        if (prior) await this.retire(id);
+        throw new LiveError("invalid_config");
+      }
       const definition = resolveRuntime(this.host, runtimeId, workspace);
       const bindingId = evidence(this.host, runtimeId, definition);
+      const recovered =
+        workspace === "scratch" && !fresh && session?.bindingId === bindingId
+          ? recoverScratch(this.host, start, session)
+          : undefined;
       if (prior) {
         if (
           !fresh &&
@@ -115,7 +163,10 @@ export class Pool {
           session.bindingId === bindingId &&
           prior.binding?.bindingId === bindingId &&
           prior.binding.sessionId === session.sessionId &&
+          prior.version === pi?.version &&
+          JSON.stringify(prior.start.instructions) === JSON.stringify(start.instructions) &&
           prior.start.workspace === workspace &&
+          prior.scratchIdentity === recovered?.identity &&
           prior.start.runtimeId === runtimeId &&
           prior.start.owner.daemonId === owner.daemonId &&
           prior.start.owner.environmentRevision === owner.environmentRevision &&
@@ -124,6 +175,7 @@ export class Pool {
           clearTimeout(prior.idle);
           prior.idle = undefined;
           return {
+            prefix: undefined,
             live: prior.live,
             binding: prior.binding,
             definition,
@@ -142,8 +194,24 @@ export class Pool {
       signal.throwIfAborted();
       if (this.stopped || this.slots.size + this.closing.size >= this.limits.processes)
         throw new LiveError("busy");
-      const live = client(this.host, definition, workspace);
-      const slot: Slot = { live, start };
+      if (workspace === "scratch" && !recovered)
+        allocation = allocateScratch(this.host, start, bindingId);
+      const directory = recovered ?? allocation;
+      const cwd = directory?.cwd ?? workspace;
+      const live = client(
+        this.host,
+        definition,
+        cwd,
+        pi ? { settings: pi, conversationId: id } : undefined,
+      );
+      const slot: Slot = {
+        live,
+        start,
+        version: pi?.version,
+        scratchIdentity: directory?.identity,
+      };
+      pi = undefined;
+      let prefix: string | undefined;
       this.slots.set(id, slot);
       const abort = () => live.fail("timeout");
       signal.addEventListener("abort", abort, { once: true });
@@ -152,12 +220,31 @@ export class Pool {
           slot.evidence = await live.initialize();
           const { capabilities } = slot.evidence;
           slot.canClose = !!capabilities.sessionCapabilities?.close;
-          const args: NewSessionRequest = { cwd: workspace, mcpServers: [] };
+          const creating = !session || !!fresh;
+          const methodOfDelivery = delivery(
+            this.host,
+            start,
+            creating,
+            slot.evidence.instructionModes,
+          );
+          const args: NewSessionRequest = { cwd, mcpServers: [] };
+          if (start.instructions && methodOfDelivery === "native")
+            args.systemPrompt = {
+              mode: start.instructions.mode === "append" ? "append" : "override",
+              content: [{ type: "text", text: start.instructions.text }],
+            };
           const agent = live.connection.agent;
           if (!session || fresh) {
             const { sessionId } = await agent.request("session/new", args);
             if (!sessionId || sessionId.length > 2048 || sessionId.includes("\0"))
               throw new LiveError("protocol_error");
+            if (methodOfDelivery) {
+              writePrivate(
+                deliveryFile(this.host, start, { bindingId, sessionId }),
+                methodOfDelivery,
+              );
+              if (methodOfDelivery === "context") prefix = start.instructions?.text;
+            }
             return { bindingId, sessionId };
           }
           const method =
@@ -181,8 +268,11 @@ export class Pool {
           }
           return session;
         }, this.limits.setup);
+        const retirePrevious = fresh ? scratchRetirement(this.host, start, binding) : undefined;
+        allocation?.bind(binding.sessionId);
+        allocation = undefined;
         slot.binding = binding;
-        return { live, binding, definition, evidence: slot.evidence! };
+        return { prefix, live, binding, definition, evidence: slot.evidence!, retirePrevious };
       } catch (error) {
         await this.retire(id);
         throw error;
@@ -190,6 +280,7 @@ export class Pool {
         signal.removeEventListener("abort", abort);
       }
     } finally {
+      allocation?.discard();
       this.reserved.delete(id);
     }
   }

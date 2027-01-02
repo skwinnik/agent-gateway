@@ -1,13 +1,14 @@
 import {
   RuntimeError,
-  runtimeResults,
+  assistantsRuntimeResults as runtimeResults,
+  piId,
   type RuntimeMethod,
   type RuntimeResult,
 } from "@agent-gateway/protocol";
 import type { RemoteCall } from "./remote";
 import type { Daemons } from "./daemons";
 import { changedBinding, type AgentInput, type AgentEdit, type Binding } from "./resources";
-import type { History } from "./history";
+import { HistoryError, type History } from "./history";
 
 export class Bindings {
   private latest = new Map<string, number>();
@@ -58,7 +59,12 @@ export class Bindings {
     const present = new Set(result.data.runtimes.map((r) => r.runtimeId));
     this.history.reconcile(
       daemonId,
-      candidates.filter((a) => !a.unavailableReason && !present.has(a.runtimeId)),
+      candidates.filter(
+        (a) =>
+          !a.unavailableReason &&
+          (registration?.assistants || a.runtimeId !== piId) &&
+          !present.has(a.runtimeId),
+      ),
     );
     return accept(result.data);
   }
@@ -90,25 +96,42 @@ export class Bindings {
     return result;
   }
 
-  private validate<T>({ daemonId, runtimeId }: Binding, save: () => T) {
+  private validate<T>(
+    { daemonId, runtimeId }: Pick<Binding, "daemonId" | "runtimeId">,
+    replace: boolean,
+    save: () => T,
+  ) {
     return this.exclusive(daemonId, () =>
       this.list(daemonId, ({ runtimes }) => {
-        if (!runtimes.some((r) => r.runtimeId === runtimeId))
-          throw new RuntimeError("runtime_not_found");
+        const runtime = runtimes.find((r) => r.runtimeId === runtimeId);
+        if (!runtime) throw new RuntimeError("runtime_not_found");
+        if (
+          replace &&
+          runtime.lastCheck?.status === "passed" &&
+          runtime.lastCheck.instructionModes?.length === 1
+        )
+          throw new HistoryError("invalid_request");
         return save();
       }),
     );
   }
 
   create(input: AgentInput) {
-    return this.validate(input, () => this.history.createAgent(input));
+    return this.validate(input, input.instructions?.mode === "replace", () =>
+      this.history.createAgent(input),
+    );
   }
 
   async edit(id: string, edit: AgentEdit) {
     const current = this.history.agent(id);
     const save = () => this.history.editAgent(current, edit);
+    const replace =
+      (edit.instructions === undefined ? current.instructions : edit.instructions)?.mode ===
+      "replace";
     if ("daemonId" in edit && (!current.available || changedBinding(current, edit)))
-      return this.validate(edit, save);
+      return this.validate(edit, replace, save);
+    if (edit.instructions?.mode === "replace" && current.runtimeId !== piId)
+      return this.validate(current, true, save);
     return save();
   }
 }

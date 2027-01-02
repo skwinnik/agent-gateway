@@ -5,7 +5,7 @@ import { Diagnostic } from "./connection";
 import { configure } from "./enroll";
 import { lock, preflight, storage, type Host, type LaunchOptions } from "./local";
 import { manager, type Manager } from "./service";
-import { stage } from "./stage";
+import { stage, currentDistribution } from "./stage";
 import { inspect } from "./status";
 import { checkService } from "./system";
 
@@ -46,14 +46,15 @@ export async function setup(
       previous.daemonId === launch.saved?.daemonId &&
       service.installed() &&
       !launch.token &&
-      launch.headers === launch.saved.headers
+      launch.headers === launch.saved.headers &&
+      currentDistribution(host, source, previous.installation)
     )
       return previous.daemonId;
 
     const config = await configure(host, launch, signal, ca);
     const installation = randomUUID();
     try {
-      stage(host.dir, source);
+      stage(host, source, installation);
       if (running || (host.platform === "linux" && service.installed())) await service.stop();
       service.install(installation);
       release?.();

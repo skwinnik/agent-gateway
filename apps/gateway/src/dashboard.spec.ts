@@ -781,7 +781,7 @@ test("agent tabs and a specific missing bot survive direct links, reload and bro
     window.dispatchEvent(new Event("hashchange"));
   });
   await current("Configuration");
-  expect(screen.getByText(agent.workspace)).toBeTruthy();
+  expect(screen.getByText("Host path · " + agent.workspace)).toBeTruthy();
   expect(screen.queryByText(/no longer connected/)).toBeNull();
   act(() => history.back());
   expect(await screen.findByText(/no longer connected/)).toBeTruthy();
@@ -1046,4 +1046,29 @@ test("home, the parent and leaving the section clear the runtime host even on an
   fireEvent.click(navigation().getByRole("link", { name: "Daemons" }));
   await screen.findByRole("table", { name: "Daemons" });
   expect(client.runtimes).toHaveBeenCalledTimes(3);
+});
+
+test("mobile Providers navigation and separate Pi and external pi controls", async () => {
+  vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
+  vi.spyOn(client, "listProviders").mockResolvedValue({ providers: [] });
+  vi.spyOn(client, "runtimes").mockResolvedValue({
+    revision,
+    runtimes: [
+      { runtimeId: "builtin:pi", builtin: true },
+      { runtimeId: "pi", command: "external" },
+    ],
+  });
+  showRuntimes();
+  openRuntime("online");
+  await screen.findByRole("heading", { name: "Built-in Pi" });
+  expect(screen.getByRole("status", { name: "ACP v1 check for builtin:pi" })).toBeTruthy();
+  expect(screen.queryByText("builtin:pi")).toBeNull();
+  for (const action of ["Edit", "Remove"]) {
+    expect(screen.queryByLabelText(action + " runtime builtin:pi")).toBeNull();
+    expect(screen.getByLabelText(action + " runtime pi")).toBeTruthy();
+  }
+  fireEvent.click(screen.getByLabelText("Toggle sidebar"));
+  fireEvent.click(navigation().getByRole("link", { name: "Providers" }));
+  await screen.findByText("No providers yet");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

@@ -1,22 +1,24 @@
 # Configure a gateway agent
 
-An agent gives a name to a daemon, one of its configured runtimes and an
-absolute workspace path on that host. Several agents can share a runtime.
-Each chat has its own context. Creating an agent or opening a chat sends no
-prompt. A live message can change files and consume paid provider resources.
-[Set up provider access](runtimes.md#prepare-a-runtime-for-live-chats) on the host.
+An agent pairs a daemon and runtime with a workspace. Several agents can share a runtime. Creating an agent or opening a chat sends no prompt. Each chat has its own context. Live messages may incur provider charges. Built-in Pi has no file editing tools. External programs can change files with the daemon account’s permissions.
+
+## Choose instructions
+
+Use **Instructions** in **Add agent** or **Configuration → Edit**. Enter multiline text or clear the field. **Append** keeps the program’s default instructions. **Replace** uses your text as the system prompt. On an Append-only runtime, Replace is disabled.
+
+For an unchecked external program, **Check** starts it to determine support. When the runtime lacks system prompt support, the editor explains context delivery. The daemon includes instructions as a separate block with the first message of each new session. Warm turns and restored sessions get no duplicate block.
+
+The chat keeps the instructions it had when created, even if you edit them before the first send. Start a new conversation to use an edit. Changing the Pi model or selected key takes effect on the next turn. These changes leave the environment revision and chat access intact.
 
 ## Add an agent
 
-1. [Connect a daemon](daemon-setup.md#add-a-daemon-in-the-dashboard) and
-   [configure a runtime](runtimes.md#use-the-dashboard) on that host.
+1. [Connect a daemon](daemon-setup.md#add-a-daemon-in-the-dashboard) and [add a provider](providers.md) for Pi. For an external program, [configure a runtime](runtimes.md#use-the-dashboard) and [set up provider access](runtimes.md#prepare-a-runtime-for-live-chats) on that host.
 2. Open [Agents](http://127.0.0.1:8080/#/agents) and choose **Add agent**.
 3. Enter an **Agent name**. Choose the **Daemon** by name and status,
    then choose its **Runtime**. Changing the daemon clears the previous selection.
-4. Enter an absolute **Workspace** such as `/srv/app`. The gateway checks
-   path syntax and reads the runtime list. It never opens the directory,
-   checks the program or launches it when saving an agent.
-5. Choose **Create agent**. If names repeat, the list numbers them before
+4. Leave **Workspace** set to **None** for a separate temporary directory per session. To use an existing directory, choose **Host path** and enter its absolute path on the daemon, such as `/srv/app`. Both choices work with every runtime. Gateway checks the path syntax and reads the runtime list. Saving never opens the directory or starts the program.
+5. For **Pi (built-in)**, make sure you trust the selected daemon. It receives credentials to list models before you save. Choose a **Provider** and a **Key** if required, then select a chat model from **Model**. For a missing model or unavailable list, choose **Enter ID manually**. [Check model access or retry](providers.md#choose-a-model).
+6. Choose **Create agent**. If names repeat, the list numbers them before
    filtering. Check the daemon and runtime in the row. To see the workspace,
    open the agent and choose **Configuration**.
    Select the **New chat** icon (a speech bubble with a plus sign) to
@@ -58,6 +60,12 @@ connection status or the runtime's binding status. **Bound** means the agent
 still has its saved binding, even when the daemon is offline. You can bookmark
 either tab or a particular bot's settings.
 
+## Change a Pi model
+
+Under **Configuration**, choose **Edit**. Opening the form shows the saved ID without contacting the provider. Choose **Refresh models** to load the list. Select a model or use **Enter ID manually**. **Choose from list** returns to the selector and keeps your current ID.
+
+Changing providers clears both the key and model. Changing only the key reloads the list and keeps the model ID. Check that the new key can use it. **Save changes** applies the selection to the next turn and keeps existing chats writable.
+
 ## Rename or change the environment
 
 Choose **Edit** on **Configuration** or **Edit agent** in the table. To rename, change **Agent name** and choose
@@ -65,7 +73,7 @@ Choose **Edit** on **Configuration** or **Edit agent** in the table. To rename, 
 all chats without changing titles, permissions or bot connections.
 
 **Changing the daemon, runtime or workspace permanently locks earlier chats**,
-including archived chats. Returning to the original settings cannot reopen
+including archived chats. This applies when switching between **None** and **Host path** or editing the path. Returning to the original settings cannot reopen
 them. Choose **Change environment**, edit the fields and review the number
 of affected chats. Choose **Cancel** to discard changes or **Save changes**
 to commit them. The gateway cancels pending choices and asks the original

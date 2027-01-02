@@ -78,6 +78,7 @@ export function Review({
   );
 }
 
+import { piId } from "@agent-gateway/protocol";
 const reasons = {
   end_turn: "Completed",
   max_tokens: "Token limit reached",
@@ -86,6 +87,8 @@ const reasons = {
   cancelled: "Cancelled by the agent. Earlier effects may remain.",
 };
 const errors = {
+  unsupported_instruction_mode:
+    "The runtime cannot apply this chat’s instruction mode. Check runtime support before starting another chat.",
   workspace_unavailable: "Check that the workspace exists and is accessible on the host.",
   binding_changed: "The runtime changed during review. Check its settings on the host.",
   context_expired: "The fresh context choice expired.",
@@ -93,7 +96,7 @@ const errors = {
   auth_required:
     "Provider authentication required. Configure provider access in the daemon account.",
 };
-export function outcome(turn: Turn) {
+export function outcome(turn: Turn, runtimeId?: string) {
   if (turn.reconnecting) return "Reconnecting to the original daemon…";
   switch (turn.state) {
     case "preparing":
@@ -103,7 +106,7 @@ export function outcome(turn: Turn) {
     case "awaiting_permission":
       return "Waiting for permission";
     case "awaiting_context":
-      return "Not sent · Waiting for a fresh context decision";
+      return "Not sent";
     case "cancelling":
       return "Stopping…";
     case "cancelled_before_send":
@@ -113,11 +116,13 @@ export function outcome(turn: Turn) {
     case "failed": {
       const code = turn.failure;
       const reason =
-        code && code in errors
-          ? errors[code as keyof typeof errors]
-          : code && code in runtimeFailures
-            ? runtimeFailures[code as keyof typeof runtimeFailures][1]
-            : "Check the daemon.";
+        code === "auth_required" && runtimeId === piId
+          ? "Provider authentication required. Check the selected key and headers in Providers."
+          : code && code in errors
+            ? errors[code as keyof typeof errors]
+            : code && code in runtimeFailures
+              ? runtimeFailures[code as keyof typeof runtimeFailures][1]
+              : "Check the daemon.";
       return (turn.promptAuthorized ? "Failed. " : "Not sent to the agent. ") + reason;
     }
     case "stopped":
@@ -125,7 +130,7 @@ export function outcome(turn: Turn) {
   }
 }
 
-export function Activity({ turn, id }: { turn: Turn; id: string }) {
+export function Activity({ turn, id, runtimeId }: { turn: Turn; id: string; runtimeId: string }) {
   const position = turn.messageIds.indexOf(id) + 1;
   const last = position === turn.messageIds.length;
   return (
@@ -152,7 +157,7 @@ export function Activity({ turn, id }: { turn: Turn; id: string }) {
               : "text-muted-foreground")
           }
         >
-          {outcome(turn)}
+          {outcome(turn, runtimeId)}
         </p>
       )}
     </>

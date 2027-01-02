@@ -23,7 +23,7 @@ async function setup(text: string, options: Partial<typeof sessionLimits> = {}, 
   if (!("method" in first) || first.method !== "sessions.instance") throw Error();
   const owner = { ...start.owner, ...first.params },
     rpc = { jsonrpc: "2.0", id: "s:1" } as const;
-  const params = { ...start, owner, text };
+  const params = { ...start, owner, text, instructions: { mode: "append" as const, text: "once" } };
   request({ ...rpc, method: "sessions.start", params });
   const events = () =>
     replies.flatMap((r): TurnEvent[] =>
@@ -168,6 +168,13 @@ test.each(["injected", "promptRequired", "startedNewTurn", "bad", "race", "hang"
       )
       .toBe(1);
     expect(p.trace().filter((r) => r.method === "session/prompt")).toHaveLength(1);
+    expect(p.trace().find((r) => r.method === "session/prompt").params.prompt).toEqual([
+      { type: "text", text: "once" },
+      { type: "text", text: "wait" },
+    ]);
+    expect(p.trace().find((r) => r.method === "_session/steering").params.prompt).toEqual([
+      { type: "text", text },
+    ]);
     expect(p.trace().filter((r) => r.method === "_session/steering")).toMatchObject([
       { params: { _meta: { steering: { idleBehavior: "promptRequired" } } } },
     ]);

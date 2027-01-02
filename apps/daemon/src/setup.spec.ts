@@ -3,7 +3,7 @@ import { configure } from "./enroll";
 import { account, lock, preflight } from "./local";
 import type { Manager } from "./service";
 import { setup } from "./setup";
-import { stage } from "./stage";
+import { stage, currentDistribution } from "./stage";
 import { inspect } from "./status";
 
 vi.mock("./local", async (importOriginal) => ({
@@ -56,6 +56,7 @@ test("a foreground process blocks setup before enrollment", async () => {
 
 test("an unchanged online service needs no reinstallation", async () => {
   vi.mocked(inspect).mockResolvedValueOnce(online);
+  vi.mocked(currentDistribution).mockReturnValueOnce(true);
   service.installed.mockReturnValue(true);
   service.running.mockReturnValue(true);
   await expect(install()).resolves.toBe(daemonId);
@@ -88,4 +89,28 @@ test("a failed installation releases both locks and recommends retrying without 
   expect(service.start).not.toHaveBeenCalled();
   expect(release).toHaveBeenCalledOnce();
   expect(unlock).toHaveBeenCalledOnce();
+});
+test("an online installation upgrades when its distribution differs", async () => {
+  service.installed.mockReturnValue(true);
+  service.running.mockReturnValue(true);
+  vi.mocked(inspect)
+    .mockResolvedValueOnce({ ...online, installation: crypto.randomUUID() })
+    .mockImplementationOnce(async () => ({
+      ...online,
+      installation: service.install.mock.calls[0][0],
+    }));
+  await expect(install()).resolves.toBe(daemonId);
+  expect(stage).toHaveBeenCalledBefore(service.stop);
+  expect(service.start).toHaveBeenCalledOnce();
+});
+test("failed staging leaves the previous online service alone", async () => {
+  service.installed.mockReturnValue(true);
+  service.running.mockReturnValue(true);
+  vi.mocked(inspect).mockResolvedValueOnce(online);
+  vi.mocked(stage).mockImplementationOnce(() => {
+    throw Error("disk");
+  });
+  await expect(install()).rejects.toThrow("without a token");
+  expect(service.stop).not.toHaveBeenCalled();
+  expect(service.install).not.toHaveBeenCalled();
 });

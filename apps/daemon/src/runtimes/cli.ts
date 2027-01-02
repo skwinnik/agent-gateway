@@ -1,4 +1,10 @@
-import { RuntimeError, runtimeId, type RuntimeCall, type Check } from "@agent-gateway/protocol";
+import {
+  RuntimeError,
+  effectiveRuntimeId,
+  piId,
+  type RuntimeCall,
+  type Check,
+} from "@agent-gateway/protocol";
 import { Diagnostic } from "../connection";
 import type { Host } from "../local";
 import { localCall } from "./socket";
@@ -8,14 +14,21 @@ const runtimesHelp = "See runtimes --help.";
 type Print = (message: string) => void;
 
 function success(id: string, check: Check) {
-  return [id, "ACP v1 compatible", check.name, check.version, ...check.capabilities]
+  return [
+    id,
+    "ACP v1 compatible",
+    check.name,
+    check.version,
+    ...check.capabilities,
+    "Instructions: " + ((check.instructionModes?.join(", ") ?? "unknown") || "context"),
+  ]
     .filter(Boolean)
     .join(" ");
 }
 
 export async function commands(call: RuntimeCall, args: string[], print: Print) {
   const [action, id] = args;
-  if (args.length > 2 || (id !== undefined && !runtimeId.safeParse(id).success))
+  if (args.length > 2 || (id !== undefined && !effectiveRuntimeId.safeParse(id).success))
     throw new Diagnostic(runtimesHelp);
   if (action === "list" && !id) {
     const { runtimes } = await call("runtimes.list", {});
@@ -24,11 +37,15 @@ export async function commands(call: RuntimeCall, args: string[], print: Print) 
       print(
         [
           a.runtimeId,
-          "configured",
-          a.command,
-          a.source?.registryId,
-          a.source?.version,
-          a.source?.distribution,
+          ...("builtin" in a
+            ? ["built-in Pi"]
+            : [
+                "configured",
+                a.command,
+                a.source?.registryId,
+                a.source?.version,
+                a.source?.distribution,
+              ]),
           a.lastCheck?.status,
           a.lastCheck?.status === "failed" && a.lastCheck.code,
         ]
@@ -38,6 +55,7 @@ export async function commands(call: RuntimeCall, args: string[], print: Print) 
     return;
   }
   if (action === "remove" && id) {
+    if (id === piId) throw new RuntimeError("runtime_read_only");
     const { revision } = await call("runtimes.list", {});
     await call("runtimes.remove", { runtimeId: id, revision });
     print("Removed runtime " + id + ". Installed software retained.");
