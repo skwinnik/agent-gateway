@@ -1,17 +1,16 @@
 import { fireEvent, within } from "@testing-library/dom";
-import { mcpFixture, mcpResponses } from "../catalog/mcp";
-import { agentFixtures, fixtureId } from "../catalog/fixtures";
-import { page } from "../catalog/page";
-import type { Scenario } from "../catalog/session";
+import { mcpFixture, mcpResponses } from "./mcp";
+import { agentFixtures, fixtureId } from "./fixtures";
+import { page } from "./page";
+import type { Scenario } from "./session";
 import { ManagementError } from "../client-errors";
 import { links, mcpLink } from "../navigation";
 import type { McpServer } from "../mcp/contract";
 
-export default { title: "Pages/MCP" };
-const route = links.mcp.href;
 const { serverId } = mcpFixture().server;
-const details = mcpLink(serverId);
-const agentsTab = mcpLink(serverId, "agents");
+export const details = mcpLink(serverId);
+export const agentsTab = mcpLink(serverId, "agents");
+
 type State =
   | "empty"
   | "retry"
@@ -24,7 +23,7 @@ type State =
   | "list"
   | "no-agents"
   | "agents-retry";
-function data(state: State = "populated"): Scenario {
+export function serverScenario(state: State = "populated"): Scenario {
   const fixture = mcpFixture();
   const { server, catalog, connection } = fixture;
   const { agent, other, host } = agentFixtures();
@@ -184,30 +183,15 @@ function data(state: State = "populated"): Scenario {
     },
   };
 }
-export const Loading = page({ route, data: () => ({ ...data(), pending: "listMcpServers" }) });
-export const Empty = page({ route, data: () => data("empty") });
-export const Populated = page({ route, data: () => data("list") });
-export const Retry = page({ route, data: () => data("retry") });
-export const Details = page({ route: details, data });
-export const ConnectedAgents = page({ route: agentsTab, data });
-export const EmptyAgents = page({ route: agentsTab, data: () => data("no-agents") });
-export const AgentsRetry = page({ route: agentsTab, data: () => data("agents-retry") });
-export const LoadingAgents = page({
-  route: agentsTab,
-  data: () => ({ ...data(), pending: "listAgents" }),
-});
-export const Unchecked = page({ route: details, data: () => data("unloaded") });
-export const NoTools = page({ route: details, data: () => data("zero") });
-export const FailedCheck = page({ route: details, data: () => data("failed") });
-export const StaleRefresh = page({ route: details, data: () => data("stale") });
-function form(
+
+export function form(
   action: "Add server" | "Edit" | "Delete server",
   state: State = "populated",
   oauth = false,
 ) {
   return page({
-    route: action === "Add server" ? route : details,
-    data: () => data(state),
+    route: action === "Add server" ? links.mcp.href : details,
+    data: () => serverScenario(state),
     async prepare() {
       const view = within(document.body);
       (await view.findByRole("button", { name: action })).click();
@@ -221,16 +205,3 @@ function form(
     },
   });
 }
-export const NoAuthentication = form("Add server");
-export const BearerToken = form("Edit");
-export const CustomHeaders = form("Edit", "custom");
-export const DisabledOAuth = form("Add server", "empty", true);
-export const DeleteWithAgents = form("Delete server");
-export const Disconnected = page({
-  route: details,
-  data,
-  backend: "Disconnected",
-  async prepare() {
-    await within(document.body).findByText("create_task");
-  },
-});
