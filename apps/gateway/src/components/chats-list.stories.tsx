@@ -1,5 +1,5 @@
 import { within } from "@testing-library/dom";
-import { chatFixture } from "../catalog/chat";
+import { chatFixture, reviewRequest } from "../catalog/chat";
 import { agentFixtures, fixtureId } from "../catalog/fixtures";
 import { page } from "../catalog/page";
 import { chatLink } from "../navigation";
@@ -13,7 +13,29 @@ const empty = () => ({
   },
 });
 
+const chatList = {
+  route: chatLink(),
+  data() {
+    const chat = chatFixture("stopped");
+    const { host, agent } = agentFixtures();
+    agent.name = "Production deployment and release automation";
+    chat.conversation.agentName = agent.name;
+    chat.conversation.title = reviewRequest;
+    return {
+      daemons: [host],
+      chat,
+      responses: {
+        listAgents: () => ({ agents: [agent] }),
+        listConversations: () => ({ conversations: [chat.conversation] }),
+        getConversation: () => chat.conversation,
+      },
+    };
+  },
+};
+
 export const Empty = page({ route: chatLink(), data: empty });
+
+export const LongChatTitle = { name: "Long chat title", ...page(chatList) };
 
 export const NewChat = {
   name: "New chat",
@@ -57,21 +79,5 @@ export const NewChat = {
 
 export const InitialFailure = {
   name: "Initial failure",
-  ...page({
-    route: chatLink(),
-    backend: "Disconnected",
-    data() {
-      const chat = chatFixture("stopped");
-      const { host, agent } = agentFixtures();
-      return {
-        daemons: [host],
-        chat,
-        responses: {
-          listAgents: () => ({ agents: [agent] }),
-          listConversations: () => ({ conversations: [chat.conversation] }),
-          getConversation: () => chat.conversation,
-        },
-      };
-    },
-  }),
+  ...page({ ...chatList, backend: "Disconnected" }),
 };
