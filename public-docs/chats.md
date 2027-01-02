@@ -1,7 +1,7 @@
 # Run and review chats
 
 Open [Chats](http://127.0.0.1:8080/#/chats) to work with a [gateway agent](agents.md).
-**Sending a message can incur provider charges.** Built-in Pi has no file editing tools. External programs, including an external runtime named `pi`, can change files with the daemon account’s permissions.
+**Sending a message can incur provider charges.** The built-in runtime has no file editing tools. External programs, including an external runtime named `pi`, can change files with the daemon account’s permissions.
 Anyone with management access can read messages, paths and tool requests
 and make decisions. Keep secrets out of the conversation.
 
@@ -11,7 +11,7 @@ and make decisions. Keep secrets out of the conversation.
    agent and check the daemon name, runtime and workspace. **None** appears on its own. **Host path** shows the directory, for example `/srv/app`.
 2. Choose **Start chat**. Creating or opening a chat runs nothing. Each chat
    has separate history and agent context, even for the same agent.
-3. Check **Web**, the original host, runtime and workspace above the messages.
+3. Check **Web**, the original host, runtime and workspace above the messages. **Built-in** identifies the bundled runtime even if the agent has since moved.
    After an upgrade, earlier **Demo** replies stay labeled. The next send is
    live. The agent receives the new message and any original chat instructions.
 4. Type a message. Use Shift+Enter for a line break and Enter or **Send message**
@@ -22,7 +22,7 @@ and make decisions. Keep secrets out of the conversation.
 While the agent is working, press Enter or choose **Queue message** to save
 the next message. The gateway sends one message at a time in the order shown
 above the input. It continues even if you switch chats or close the tab.
-Use the **×** beside a waiting message to remove it before it starts.
+In a Telegram queue, the sender appears above each waiting message. Use the **×** beside a waiting message to remove it before it starts.
 
 After **Stop**, a failure, a refusal or a limit, review the result and choose
 **Resume queue** when ready. If a chat becomes permanently read-only, the

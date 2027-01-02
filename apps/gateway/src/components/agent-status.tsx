@@ -21,23 +21,25 @@ export function agentStatus(agent: Agent, host?: Daemon): Readiness {
         : "The agent's environment is unavailable. Review the daemon and runtime in Configuration → Edit → Rebind.",
     };
   }
-  if (host?.state === "online") return { label: "Ready" };
-  if (host?.state === "offline")
-    return { label: "Not ready", hint: "The daemon is offline. Reconnect it to send messages." };
-  if (host?.state === "pending")
-    return {
-      label: "Not ready",
-      hint: "The daemon has not connected yet. Start it on the host to finish registration.",
-    };
-  return {
-    label: "Not ready",
-    hint: "The daemon's status is unknown. Check its connection under Daemons.",
-  };
+  const hint = daemonWarning(host);
+  return hint ? { label: "Not ready", hint } : { label: "Ready" };
 }
 
-export function AgentStatus({ status }: { status: Readiness }) {
+export function daemonWarning(host?: Daemon) {
+  if (host?.state === "online") return;
+  if (host?.state === "offline") return "The daemon is offline. Reconnect it to send messages.";
+  if (host?.state === "pending")
+    return "The daemon has not connected yet. Start it on the host to finish registration.";
+  return "The daemon's status is unknown. Check its connection under Daemons.";
+}
+
+export function AgentStatus({ status, inTable = false }: { status: Readiness; inTable?: boolean }) {
   const badge = (
-    <Badge variant="dot" tone={tones[status.label]} className="whitespace-nowrap">
+    <Badge
+      variant={inTable ? "inline" : "dot"}
+      tone={tones[status.label]}
+      className={inTable ? "whitespace-nowrap @max-3xl:badge-frame" : "whitespace-nowrap"}
+    >
       {status.label}
     </Badge>
   );

@@ -98,3 +98,23 @@ test("disabled choices are labelled and cannot be selected", async () => {
   fireEvent.click(locked);
   expect(change).not.toHaveBeenCalled();
 });
+
+test("selected details keep their own lines and the field keeps its name", () => {
+  const detail = "Online\n/" + "workspaces/".repeat(20);
+  render(
+    h(Select, {
+      label: "Host",
+      value: "second",
+      onChange: vi.fn(),
+      options: [
+        { value: "first", label: "Developer", detail: "Offline" },
+        { value: "second", label: "Developer", detail },
+      ],
+    }),
+  );
+  const trigger = screen.getByRole("combobox", { name: "Host" });
+  expect(trigger.textContent).toBe("Developer");
+  expect(trigger.title).toBe("Developer\n" + detail);
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(screen.getByText(/Online/).textContent).toBe(detail);
+});

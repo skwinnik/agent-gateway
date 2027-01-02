@@ -15,15 +15,15 @@ without a login.
 [Transfer settings from an earlier canary](runtimes.md#transfer-settings-from-a-canary-build)
 before adding runtimes on a previously configured host.
 
-## Start with Pi
+## Start with the built-in runtime
 
-Each upgraded daemon includes **Pi (built-in)**. After the daemon connects, [add a provider](providers.md) with a Chat Completions base URL and a named key if required. Choose a trusted daemon because it receives credentials when it loads models, even before you save.
+Each upgraded daemon includes a runtime called **Built-in**. After the daemon connects, [add a provider](providers.md) with a Chat Completions base URL and a named key if required. Choose a trusted daemon because it receives credentials when it loads models, even before you save.
 
-1. Choose **Agents → Add agent**, name the agent and select the daemon and Pi. Leave **Workspace** set to **None**.
+1. Choose **Agents → Add agent**, name the agent and select the daemon and **Built-in**. Leave **Workspace** set to **None**.
 2. Select the provider and a key if required. Choose a chat model from **Model**. If the list is unavailable, choose **Enter ID manually** and supply a known ID.
 3. Choose **Create agent**. In the agent’s row, choose **New chat** and send a short question.
 
-The daemon contacts the endpoint directly. Pi has no file editing tools.
+The daemon contacts the endpoint directly. The built-in runtime has no file editing tools.
 
 ## Use an external runtime
 
@@ -33,19 +33,19 @@ runtimes for the same program with different arguments and environment settings.
 [Configure runtimes on a host](runtimes.md) before enrollment or
 [use the dashboard](runtimes.md#use-the-dashboard) after the host connects.
 On **Daemons**, select a host row to open **Daemon details**. Hover over a
-runtime status, focus it or press and hold to read the result. **Refresh**
+result in **Status**, focus it or press and hold to read the result. **Refresh**
 reads the list without launching programs. Clicking or tapping the status
 runs a check. Use the pencil to edit a runtime or the trash icon to review removal.
 You can also [manage runtimes over HTTP](management-api.md#manage-runtimes-on-one-connected-host).
 A successful check confirms ACP v1 compatibility. The daemon closes the
 program without opening a session or checking provider access.
 
-[Configure an agent](agents.md) to use the runtime on that host. Leave **Workspace** set to **None** or select **Host path** and enter an existing directory such as `/srv/app`. These choices also work with Pi.
+[Configure an agent](agents.md) to use the runtime on that host. Leave **Workspace** set to **None** or select **Host path** and enter an existing directory such as `/srv/app`. These choices also work with the built-in runtime.
 Open [Agents](http://127.0.0.1:8080/#/agents) and select an agent by name or click its row.
 Use **Configuration** to manage its environment and **Integrations** to
 manage its connections. Select the chat count to see the agent's history.
 Choose **New chat** for an independent Web chat. **Sending now runs the configured program on the host.**
-External programs can change files. Pi and external programs can incur provider charges. Back up the stopped gateway's database and matching `providers.key` and `telegram.key` files if present before upgrading. Upgrade the dashboard and gateway together, then
+External programs can change files. Both kinds of runtime can incur provider charges. Back up the stopped gateway's database and matching `providers.key` and `telegram.key` files if present before upgrading. Upgrade the dashboard and gateway together, then
 upgrade daemons for live sends. Older daemons can still connect.
 
 [Delete a daemon from the gateway](daemon-setup.md#delete-a-daemon-from-the-gateway)
@@ -70,10 +70,12 @@ takes you back to the filtered list from a conversation. **Agent Gateway**
 opens **Daemons**. The number beside **Daemons** or **Agents** counts all
 records, even when a filter hides some rows.
 
-The indicator at the right of the header describes the gateway connection.
-It reads **Connecting**, **Online** or **Reconnecting**. On a phone, only the
-dot is visible and a screen reader can read the status. While reconnecting,
-the daemon list may show the last known state of each host.
+The badge at the right of the header shows the gateway connection.
+It reads **Connecting**, **Online** or **Reconnecting**. On a phone, only
+the dot is visible. A screen reader still announces the status.
+
+Check **Status** in the daemon or agent list for the state of each resource. While the
+gateway reconnects, the list can still show the last known state of each host.
 
 ## Connect Telegram
 
@@ -84,7 +86,7 @@ Under **Gateways > Telegram**, choose **Add bot > Add by token** to
 
 On the [bot list](telegram.md#read-the-bot-table), **Status** counts hidden
 rows needing attention when you collapse a manager. Hover over, focus or tap
-a diagnostic badge in **Status** or **Management** to see the reason.
+a diagnostic label in **Status** or **Management** to see the reason.
 
 Before you create an agent, you can [save users, groups and topics](telegram.md#save-users-groups-and-topics)
 under **Gateways > Telegram > Users & Groups**. Each entry is available to

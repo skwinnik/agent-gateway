@@ -6,8 +6,16 @@ import { useResource } from "../hooks/use-resource";
 import { Trash2, X } from "lucide-react";
 import { client, ManagementError } from "../client";
 import type { Agent, BotAccount, ConnectionRecord, AssignmentSummary } from "../resources";
-import { settings, type Group, type Settings, type Topic } from "../telegram/policy";
-import { assignmentLabels, conflictLabel, exceptions, planSettings } from "./telegram-assignments";
+import {
+  settings,
+  scopeKey,
+  type AssignmentConflict,
+  type Group,
+  type Settings,
+  type Topic,
+} from "../telegram/policy";
+import { AssignmentHeading, AssignmentReview, AssignmentCard } from "./telegram-assignment-review";
+import { assignmentLabels, exceptions, planSettings } from "./telegram-assignments";
 import { DirectoryDialog, ReadinessPanel } from "./telegram-checks";
 import {
   Alert,
@@ -304,14 +312,11 @@ function Rules({
           />
         )}
       </div>
-      <div className={note}>
-        {who.kind === "everyone" && (
-          <p className="text-amber-900">
-            Everyone with access can make persistent choices for other participants.
-          </p>
-        )}
-        <p>Decisions can always be made through the gateway dashboard or management API.</p>
-      </div>
+      {who.kind === "everyone" && (
+        <p className="text-xs leading-4 text-amber-900">
+          Everyone with access can make persistent choices for other participants.
+        </p>
+      )}
     </>
   );
 }
@@ -366,13 +371,14 @@ function Audience({
       >
         {"topicScope" in rule && rule.topicScope === "selected" ? (
           <>
-            Default audience for selected topics · {members}. Only listed topics can grant access.
-            Check each topic’s overrides.
+            <span className="block font-medium">Default audience for selected topics</span>
+            <span className="block">{members}</span> Only listed topics can grant access. Check each
+            topic’s overrides.
           </>
         ) : (
           <>
-            Effective audience ·{" "}
-            {a.kind === "everyone" ? "Everyone in this location can request work." : members + "."}{" "}
+            <span className="block font-medium">Effective audience</span>
+            <span className="block">{members}</span>
             Anyone with access can stop another participant’s request and reset idle history.
           </>
         )}
@@ -408,7 +414,7 @@ export function SettingsEditor({
   reload: () => Promise<void>;
 }) {
   const directory = useResource(client.getDirectory);
-  const agent = agents.find((a) => a.agentId === connection.agentId);
+  const [conflict, setConflict] = useState<AssignmentConflict>();
   const [draft, update] = useState<{ revision: number; settings: Settings }>();
   const [saving, pending] = useState(false),
     [error, fail] = useState("");
@@ -427,9 +433,9 @@ export function SettingsEditor({
   const parsed = settings.safeParse(s);
   const plan =
     draft && parsed.success && !stale
-      ? planSettings(summary.assignments, connection, parsed.data, assignments)
+      ? planSettings(summary.assignments, connection, parsed.data)
       : undefined;
-  const confirm = plan && (plan.moves.length > 0 || plan.released.length > 0);
+  const confirm = plan && plan.changes.length > 0;
   const set = (change: Partial<Settings>) => {
     if (blocked) return;
     fail("");
@@ -464,10 +470,8 @@ export function SettingsEditor({
         ].includes(e.code)
       ) {
         block(true);
-        fail(
-          (e.conflict ? conflictLabel(e.conflict, assignments) : e.message.replace(/\.$/, "")) +
-            ". Discard edits and reload to review the saved assignments.",
-        );
+        setConflict(e.conflict);
+        fail(e.conflict ? "Assignment conflict" : e.message);
         return;
       }
       fail(
@@ -490,11 +494,9 @@ export function SettingsEditor({
         className="@container grid min-w-0 grid-cols-1 gap-3 wrap-anywhere"
       >
         <header className="grid gap-1">
-          <h2 className="text-base font-medium">Settings · @{bot.identity.usernames[0]}</h2>
-          <p className="wrap-anywhere">
-            {agent?.name ?? "Deleted agent"}
-            {!agent?.available && " · Unavailable"}
-          </p>
+          <h2 className="text-base font-medium">Settings for @{bot.identity.usernames[0]}</h2>
+          <p>{assignments.agent(connection.agentId)}</p>
+          {!assignments.available(connection.agentId) && <p className={note}>Unavailable</p>}
         </header>
         {directory.failed && (
           <LoadFailure retry={directory.reload} retryLabel="Retry directory">
@@ -525,15 +527,17 @@ export function SettingsEditor({
             </label>
           </div>
           <p className={note}>
-            Private topics · {bot.identity.privateTopics ? "Supported" : "Check BotFather settings"}
-            . Each user and topic has separate history on this connection.
+            {bot.identity.privateTopics
+              ? "Private topics are supported."
+              : "Check private topics in BotFather."}{" "}
+            Each user and topic has separate history on this connection.
           </p>
           <Users
             label="Private users"
             ids={privateRule.users}
             set={(users) => set({ private: { ...privateRule, users } })}
           />
-          {!privateRule.enabled && <p className={note}>Private audience · Disabled</p>}
+          {!privateRule.enabled && <p className={note}>Private chats are disabled.</p>}
           <Rules
             rule={privateRule}
             parent={s}
@@ -597,13 +601,14 @@ export function SettingsEditor({
                   />
                 </div>
                 {g.topicScope === "all" &&
-                  exceptions(plan?.assignments ?? summary.assignments, g.chatId, assignments).map(
-                    (line) => (
-                      <p className="wrap-anywhere text-amber-900" key={line}>
-                        Reserved exception · {line}
-                      </p>
-                    ),
-                  )}
+                  exceptions(plan?.assignments ?? summary.assignments, g.chatId).map((a) => (
+                    <AssignmentCard
+                      key={scopeKey(a)}
+                      assignment={a}
+                      labels={assignments}
+                      caption="Reserved exception"
+                    />
+                  ))}
                 <Audience rule={g} set={change} />
                 <Rules rule={g} parent={s} set={change} />
                 {g.topics.map((t, j) => {
@@ -651,20 +656,7 @@ export function SettingsEditor({
             );
           })}
         </section>
-        {plan && confirm && (
-          <Alert tone="warning">
-            {plan.warnings.map((line) => (
-              <p className="wrap-anywhere" key={line}>
-                {line}
-              </p>
-            ))}
-            {plan.released.map((line) => (
-              <p className="wrap-anywhere" key={line}>
-                After release · {line}
-              </p>
-            ))}
-          </Alert>
-        )}
+        {plan && confirm && <AssignmentReview changes={plan.changes} labels={assignments} />}
         {review && plan && (
           <Dialog
             open
@@ -672,21 +664,14 @@ export function SettingsEditor({
               if (!saving) showReview(v);
             }}
           >
-            <DialogContent showCloseButton={!saving}>
+            <DialogContent className="sm:max-w-2xl" showCloseButton={!saving}>
               <DialogHeader>
                 <DialogTitle>
                   {plan.moves.length ? "Move assignments" : "Release topics"}
                 </DialogTitle>
-                <DialogDescription>
-                  Review the resulting access before saving. Changing agents stops affected work and
-                  starts a fresh conversation.
-                </DialogDescription>
+                <DialogDescription>@{bot.identity.usernames[0]}</DialogDescription>
               </DialogHeader>
-              {[...plan.warnings, ...plan.released].map((line) => (
-                <p className="rounded-md bg-muted p-3 text-sm wrap-anywhere" key={line}>
-                  {line}
-                </p>
-              ))}
+              <AssignmentReview changes={plan.changes} labels={assignments} />
               <DialogFooter>
                 <Button disabled={saving} variant="outline" onClick={() => showReview(false)}>
                   Cancel
@@ -702,7 +687,21 @@ export function SettingsEditor({
           <div className="sticky bottom-0 z-10 flex max-h-[45dvh] flex-wrap items-center justify-end gap-2 overflow-y-auto border-t bg-background py-2">
             {(error || stale) && (
               <Alert tone="danger" className="min-w-0 flex-1 basis-52">
-                {stale ? "This bot changed. Discard edits and review the current revision." : error}
+                {stale ? (
+                  "This bot changed. Discard edits and review the current revision."
+                ) : (
+                  <>
+                    {conflict ? (
+                      <>
+                        <AssignmentHeading scope={conflict} labels={assignments} />
+                        <p>Reserved by {assignments.agent(conflict.ownerId)}</p>
+                      </>
+                    ) : (
+                      error
+                    )}
+                    {blocked && <p>Discard edits and reload to review the saved assignments.</p>}
+                  </>
+                )}
               </Alert>
             )}
             <Button
@@ -710,6 +709,7 @@ export function SettingsEditor({
               onClick={() => {
                 update(undefined);
                 block(false);
+                setConflict(undefined);
                 showReview(false);
                 fail("");
                 void reload();
@@ -722,7 +722,7 @@ export function SettingsEditor({
                 ? "Saving…"
                 : plan?.moves.length
                   ? "Review move"
-                  : plan?.released.length
+                  : plan?.changes.length
                     ? "Review release"
                     : "Save settings"}
             </Button>

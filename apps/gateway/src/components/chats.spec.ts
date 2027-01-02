@@ -247,8 +247,8 @@ test("New chat displays None without a path or tooltip", async () => {
   const dialog = within(screen.getByRole("dialog"));
   const picker = dialog.getByRole("combobox", { name: "Agent" });
   fireEvent.pointerDown(picker, { button: 0, pointerType: "mouse" });
-  fireEvent.click(await screen.findByRole("option", { name: /work · None/ }));
-  expect(dialog.getByText("work · None")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("option", { name: /work\s+None/ }));
+  expect(dialog.getByText("None")).toBeTruthy();
   expect(picker.hasAttribute("title")).toBe(false);
   expect(screen.getByRole("dialog").textContent).not.toMatch(/scratch|\/app|temporary/i);
 });
@@ -259,8 +259,10 @@ test.each(["scratch", "/srv/" + "very-long-name/".repeat(40)])(
     const original = { ...chat, snapshot: { ...chat.snapshot, workspace } };
     vi.mocked(client.getConversation).mockResolvedValue(original);
     open(chat.conversationId);
-    const expected = workspace === "scratch" ? "None" : "Host path · " + workspace;
-    expect((await screen.findByText(expected)).hasAttribute("title")).toBe(false);
+    const expected = workspace === "scratch" ? "None" : "Host path\n" + workspace;
+    expect((await screen.findByText(expected.replace("\n", " "))).hasAttribute("title")).toBe(
+      false,
+    );
     fireEvent.click(screen.getByLabelText("Chat details"));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Workspace").nextElementSibling?.textContent).toBe(expected);
@@ -286,12 +288,12 @@ test("New chat offers available agents only and starts independent threads", asy
     fireEvent.pointerDown(picker, { button: 0, pointerType: "mouse" });
     const list = within(await screen.findByRole("listbox"));
     expect(list.getAllByRole("option")).toHaveLength(1);
-    fireEvent.click(list.getByRole("option", { name: /Developer.*work · Host path · \/app/ }));
+    fireEvent.click(list.getByRole("option", { name: /Developer.*work\s+Host path\s+\/app/ }));
     expect(picker.textContent).toBe("Developer (1)");
     expect(dialog.getAllByText("Developer (1)")).toHaveLength(1);
     expect(picker.title).not.toContain(agent.agentId.slice(0, 8));
     expect(screen.getByRole("dialog").textContent).not.toContain(agent.daemonId);
-    expect(dialog.getByText("work · Host path · /app")).toBeTruthy();
+    expect(dialog.getByText("Host path /app")).toBeTruthy();
     fireEvent.click(dialog.getByText("Start chat"));
     await waitFor(() => expect(location.hash).toContain(record.conversationId));
   }
@@ -535,7 +537,7 @@ test("Shift+Enter retains input, Enter sends once and switching fences late prog
 
 test("Markdown preserves code and breaks without raw HTML, script links or external images", async () => {
   const text =
-    "**Bold**\nline\n\n```js\nconst x = 1;\n```\n\n<img src='bad'> ![track](https://bad.example) [link](javascript:alert)";
+    "**Bold**\nline\u00b7two\n\n```js\nconst x = 1;\n```\n\n<img src='bad'> ![track](https://bad.example) [link](javascript:alert)";
   vi.mocked(client.getConversation).mockResolvedValue({
     ...chat,
     messages: [{ ...pair[0], text }],
@@ -544,6 +546,7 @@ test("Markdown preserves code and breaks without raw HTML, script links or exter
   open(chat.conversationId);
   expect((await screen.findByText("Bold")).tagName).toBe("STRONG");
   expect(document.querySelector(".chat-text br")).toBeTruthy();
+  expect(document.querySelector(".chat-text")?.textContent).toContain("line\u00b7two");
   expect(document.querySelector("pre code .hljs-keyword")?.textContent).toBe("const");
   expect(document.querySelector(".chat-text img, .chat-text a[href^='javascript'] ")).toBeNull();
 });
@@ -582,7 +585,7 @@ test("a stale Web send refreshes into a locked thread with the original environm
     "Renamed",
     "Read-only",
     "Studio",
-    "Host path · /app",
+    "Host path /app",
     "work",
     agent.daemonId,
     chat.conversationId,
@@ -692,7 +695,7 @@ test("browsing is local and distinguishes offline, unsupported and provider fail
   open(chat.conversationId);
   await screen.findByText("Studio");
   expect(screen.getByText("work")).toBeTruthy();
-  expect(screen.getByText("Host path · /app")).toBeTruthy();
+  expect(screen.getByText("Host path /app")).toBeTruthy();
   expect(screen.getByText(/change files.*provider charges/)).toBeTruthy();
   publish(chat, [], "daemon_unavailable");
   expect(screen.getByText(/Host offline/)).toBeTruthy();
@@ -827,7 +830,7 @@ test("Telegram shows authors and controls without a composer, revokes them on re
         requestId: turn.requestId,
         messageId: turn.userMessageId,
         senderId: "12",
-        sender: "Anna",
+        sender: "Anna\u00b7B",
         telegramMessageId: "5",
         disposition: "started",
         turnId: turn.turnId,
@@ -843,8 +846,9 @@ test("Telegram shows authors and controls without a composer, revokes them on re
   publish(thread, [{ ...turn, state: "awaiting_context" }], "available", [
     { text: "waiting", requestId: crypto.randomUUID() },
   ]);
-  expect(await screen.findByText("Anna · started")).toBeTruthy();
-  expect(screen.queryByText(/Anna · 12/)).toBeNull();
+  expect(await screen.findByText("Anna\u00b7B")).toBeTruthy();
+  expect(screen.getByText("started")).toBeTruthy();
+  expect(screen.queryByText("12")).toBeNull();
   expect(screen.getByText("Start fresh and send")).toBeTruthy();
   expect(screen.getByLabelText("Message queue")).toBeTruthy();
   expect(screen.queryByLabelText("Message")).toBeNull();
@@ -875,6 +879,8 @@ test.each(["builtin:pi", "pi"])(
       ? /no file editing tools.*provider charges/
       : /change files.*provider charges/;
     expect(await screen.findByText(warning)).toBeTruthy();
+    expect(screen.getByText(builtin ? "Built-in" : "pi")).toBeTruthy();
+    expect(screen.queryByText("builtin:pi")).toBeNull();
     publish(
       { ...original, status: "read-only", canSend: false, readOnlyReason: "environment_changed" },
       [failed],

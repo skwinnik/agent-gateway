@@ -32,6 +32,10 @@
   --color-ring: #6386ff;
 }
 
+@utility badge-frame {
+  @apply min-h-7 rounded-md border px-2.5 py-0.5;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring;

@@ -90,6 +90,7 @@ test("the bot list links to the bot by username and shows connected agent names"
     "Agents",
   ]);
   const row = table.getByRole("row", { name: /@test_bot.*Developer/ });
+  expect(within(row).getByText("Idle").classList.contains("@max-3xl:badge-frame")).toBe(true);
   expect(row.textContent).not.toContain(b.identity.id);
   expect(row.textContent).not.toContain(agentId);
   expect(within(row).getByRole("link", { name: "@test_bot" }).getAttribute("href")).toBe(

@@ -156,7 +156,7 @@ for (const method of runtimeMethods) {
     tags: ["Runtimes"],
     parameters,
     description:
-      "Use builtin%3Api in a path or builtin:pi in JSON. Built-in Pi is read-only. Adding, replacing or deleting it returns 409 runtime_read_only. Settings are write-only. Checks verify initialization only. Refresh after conflicts or uncertain outcomes. Never automatically repeat a launch.",
+      "Use builtin%3Api in a path or builtin:pi in JSON. The built-in runtime is read-only. Adding, replacing or deleting it returns 409 runtime_read_only. Settings are write-only. Checks verify initialization only. Refresh after conflicts or uncertain outcomes. Never automatically repeat a launch.",
     ...("input" in route && {
       requestBody: {
         required: true,

@@ -123,7 +123,7 @@ export function MessageQueue({
   disabled,
   available,
 }: {
-  items: QueuedMessage[];
+  items: (QueuedMessage & { sender?: string })[];
   resume?: () => void;
   remove: (requestId: string) => void;
   disabled: boolean;
@@ -132,8 +132,9 @@ export function MessageQueue({
   return (
     <section aria-label="Message queue" className="mb-2 rounded-md border bg-muted/50 px-3 py-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-        <span aria-live="polite">
-          {resume ? "Queue paused" : "Queued"} · {items.length}
+        <span aria-live="polite" className="inline-flex items-center gap-2">
+          {resume ? "Queue paused" : "Queued"}{" "}
+          <span className="rounded bg-muted px-1 tabular-nums">{items.length}</span>
         </span>
         {resume && (
           <Button
@@ -148,10 +149,11 @@ export function MessageQueue({
         )}
       </div>
       <ol className="mt-1 max-h-[20dvh] overflow-y-auto">
-        {items.map(({ requestId, text }, index) => (
+        {items.map(({ requestId, text, sender }, index) => (
           <li className="flex items-start gap-2 py-0.5 text-label" key={requestId}>
             <span className="text-xs text-muted-foreground">{index + 1}.</span>
             <span className="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap" title={text}>
+              {sender && <strong className="block">{sender}</strong>}
               {text}
             </span>
             <Button

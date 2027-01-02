@@ -99,10 +99,7 @@ function thread(
     async prepare() {
       const view = within(document.body);
       await view.findByText(reviewRequest, { selector: "p" }, { timeout: 5000 });
-      if (telegram && state !== "awaiting_context")
-        await view.findByText(
-          "Telegram reply · sent" + (delivery === "sent" ? "" : ", " + delivery),
-        );
+      if (telegram && state !== "awaiting_context") await view.findByText(delivery);
     },
   });
 }
@@ -145,11 +142,14 @@ export const NewChat = page({
 });
 export const History = thread("stopped");
 export const ExternalNone = thread("stopped", "web", { workspace: "scratch" });
-export const PiHostPath = thread("stopped", "web", {
-  runtimeId: "builtin:pi",
-  workspace:
-    "/srv/workspaces/development/gateway/integration-tests/automation/long-running-release-verification",
-});
+export const PiHostPath = {
+  ...thread("stopped", "web", {
+    runtimeId: "builtin:pi",
+    workspace:
+      "/srv/workspaces/development/gateway/integration-tests/automation/long-running-release-verification",
+  }),
+  name: "Built-in Host Path",
+};
 export const TelegramReadOnly = thread("stopped", "telegram");
 export const TelegramPendingEdit = thread("stopped", "telegram", { delivery: "pending" });
 export const TelegramInterruptedEdit = thread("stopped", "telegram", { delivery: "unknown" });
@@ -158,7 +158,10 @@ export const PermissionRequested = thread("awaiting_permission");
 export const Queued = thread("running", "web", { queued: true });
 export const FailedTurn = thread("failed");
 
-export const PiAuthentication = thread("failed", "web", { runtimeId: "builtin:pi" });
+export const PiAuthentication = {
+  ...thread("failed", "web", { runtimeId: "builtin:pi" }),
+  name: "Built-in Authentication",
+};
 export const ExternalPiAuthentication = thread("failed", "web", { runtimeId: "pi" });
 export const WebFreshSession = thread("awaiting_context", "web", { runtimeId: "builtin:pi" });
 export const TelegramFreshSession = thread("awaiting_context", "telegram", { runtimeId: "pi" });

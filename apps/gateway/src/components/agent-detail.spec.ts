@@ -47,18 +47,29 @@ function configuration(a = agent, daemons: Daemon[] = [host]) {
   render(createElement(AgentDetail, { agentId, configuration: true, daemons }));
   return edit;
 }
-async function expectBinding(daemon: string, runtime: string) {
+async function expectBindingWarnings(daemon?: string, runtime?: string) {
   const basics = within(screen.getByRole("region", { name: "Basics" }));
-  for (const [label, state] of [
+  for (const [label, warning] of [
     ["Daemon", daemon],
     ["Runtime", runtime],
-  ]) {
-    const dot = basics.getByRole("button", { name: label + " status" });
-    expect(basics.getByText(label).nextElementSibling?.contains(dot)).toBe(true);
-    expect(basics.queryByText(state)).toBeNull();
-    fireEvent.focus(dot);
-    expect((await screen.findByRole("tooltip")).textContent).toBe(state);
-    fireEvent.keyDown(dot, { key: "Escape" });
+  ] as const) {
+    const field = basics.getByText(label).nextElementSibling as HTMLElement;
+    expect(field.querySelector(".badge-frame")).toBeNull();
+    if (!warning) {
+      expect(within(field).queryByRole("button")).toBeNull();
+      expect(field.querySelector("svg")).toBeNull();
+      continue;
+    }
+    const trigger = within(field).getByRole("button", { name: label + " warning" });
+    expect(trigger.querySelector("svg")).toBeTruthy();
+    expect(trigger.textContent).toBe(label + " warning");
+    fireEvent.focus(trigger);
+    expect((await screen.findByRole("tooltip")).textContent).toContain(warning);
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    fireEvent.click(trigger);
+    expect((await screen.findByRole("tooltip")).textContent).toContain(warning);
+    fireEvent.keyDown(trigger, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
   }
   expect(client.runtimes).not.toHaveBeenCalled();
@@ -96,11 +107,11 @@ test("keeps agent configuration, rename and New chat independent of Telegram fai
   expect(basics.queryByText("Agent ID")).toBeNull();
   expect(screen.queryByText(agentId)).toBeNull();
   expect(screen.queryByText(host.daemonId)).toBeNull();
-  for (const value of [agent.name, host.name, agent.runtimeId, "Host path · " + agent.workspace]) {
+  for (const value of [agent.name, host.name, agent.runtimeId, agent.workspace]) {
     expect(basics.getByText(value)).toBeTruthy();
   }
   expect(screen.queryByRole("button", { name: "Ready" })).toBeNull();
-  await expectBinding("Online", "Bound");
+  await expectBindingWarnings();
   expect(screen.getByRole("link", { name: "3 chats" }).getAttribute("href")).toBe(
     "#/chats?agentId=" + agentId,
   );
@@ -124,7 +135,7 @@ test("None is the entire workspace value in configuration and restores on edit",
   const label = await screen.findByText("Workspace");
   expect(label.nextElementSibling?.textContent).toBe("None");
   click("Edit");
-  expect(screen.getByRole("dialog").textContent).toContain("work · None");
+  expect(within(screen.getByRole("dialog")).getByText("None")).toBeTruthy();
   click("Change environment");
   const picker = await screen.findByRole("combobox", { name: "Workspace" });
   expect(picker.textContent).toBe("None");
@@ -141,7 +152,7 @@ test.each(["offline", "pending"] as const)(
     expect(hint.textContent).toContain(state === "offline" ? "Reconnect" : "finish registration");
     fireEvent.blur(badge);
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
-    await expectBinding(state === "offline" ? "Offline" : "Pending", "Bound");
+    await expectBindingWarnings(state === "offline" ? "offline" : "finish registration");
     expect(screen.queryByRole("alert")).toBeNull();
   },
 );
@@ -155,14 +166,14 @@ test("does not infer deletion from a missing daemon snapshot", async () => {
   );
   fireEvent.keyDown(badge, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
-  await expectBinding("Unknown", "Bound");
+  await expectBindingWarnings("unknown");
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("identifies a deleted daemon even when its last snapshot still says online", async () => {
   configuration({ ...agent, available: false, unavailableReason: "daemon_deleted" });
   await expectRepairHint("The daemon was deleted", "Select a connected daemon");
-  await expectBinding("Deleted", "Unavailable");
+  await expectBindingWarnings("daemon was deleted", "runtime is unavailable");
   expect(screen.queryByText(host.name)).toBeNull();
 });
 
@@ -171,7 +182,7 @@ test("identifies a removed runtime, repairs its binding or confirms deletion for
   const remove = vi.spyOn(client, "deleteAgent").mockResolvedValue();
   await expectRepairHint("The runtime was removed", "Select a runtime");
   expect(screen.getByRole("button", { name: "New chat" }).hasAttribute("disabled")).toBe(true);
-  await expectBinding("Online", "Removed");
+  await expectBindingWarnings(undefined, "runtime was removed");
   const basics = screen.getByRole("region", { name: "Basics" });
   fireEvent.click(within(basics).getByRole("button", { name: "Edit" }));
   click("Rebind");
@@ -209,13 +220,16 @@ function integrations() {
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent] });
   return vi.spyOn(client, "listConversations").mockResolvedValue({ conversations: [] });
 }
-test("shows the labeled environment and neutral integrations without requesting recent chats", async () => {
+test("shows the agent status without repeating configuration or requesting recent chats", async () => {
   const list = integrations();
   render(createElement(AgentDetail, { agentId, configuration: false, daemons: [host] }));
   await screen.findByText("No integrations connected");
   expect(screen.queryByText(agentId)).toBeNull();
-  expect(screen.getByText("Daemon").nextElementSibling?.textContent).toBe(host.name);
-  expect(screen.getByText("Runtime").nextElementSibling?.textContent).toBe(agent.runtimeId);
+  expect(screen.queryByText("Daemon")).toBeNull();
+  expect(screen.queryByText("Runtime")).toBeNull();
+  expect(screen.getByRole("heading", { name: agent.name }).parentElement?.textContent).toContain(
+    "Ready",
+  );
   expect(screen.getByText("Ready")).toBeTruthy();
   const panel = within(screen.getByRole("region", { name: "Integrations" }));
   expect(panel.getByRole("button", { name: "Connect" }).hasAttribute("disabled")).toBe(false);
@@ -324,23 +338,27 @@ test.each([true, false])(
     expect(screen.queryByText("Enable")).toBeNull();
     const line = fallback ? /General.*DevOps.*Everyone/ : /General.*No access/;
     click("Disconnect");
-    await screen.findByText(line);
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toMatch(line));
     click("Cancel");
     expect(remove).not.toHaveBeenCalled();
     click("Disconnect");
-    await screen.findByText(line);
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toMatch(line));
     click("Confirm");
     await waitFor(() => expect(location.hash).toBe("#/gateways/telegram/" + botId + "?tab=agents"));
     expect(remove).toHaveBeenCalledExactlyOnceWith(agentId, botId, 2);
   },
 );
 
-test("Configuration shows the saved Pi ID without contacting the provider", async () => {
+test("Configuration shows the built-in model without contacting the provider", async () => {
   vi.spyOn(client, "listProviders").mockResolvedValue({ providers: [studio] });
   vi.spyOn(client, "listProviderKeys").mockResolvedValue({ keys });
   const lookup = vi.spyOn(client, "listProviderModels");
   configuration({ ...agent, runtimeId: "builtin:pi", modelSelection: selection });
   expect(await screen.findByText(selection.model)).toBeTruthy();
-  expect(await screen.findByText("Studio · Work")).toBeTruthy();
+  expect(await screen.findByText("Studio")).toBeTruthy();
+  expect(await screen.findByText("Work")).toBeTruthy();
+  expect(screen.getByText("Built-in").closest("button")).toBeNull();
+  await expectBindingWarnings();
+  expect(screen.queryByText("builtin:pi")).toBeNull();
   expect(lookup).not.toHaveBeenCalled();
 });

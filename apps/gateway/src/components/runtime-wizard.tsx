@@ -25,15 +25,23 @@ import { ChoicesSkeleton, LoadFailure } from "./loading";
 type Choice = {
   input: Selection;
   title: string;
-  description: string;
+  details: [string, string][];
+  summary?: string;
   link?: { label: string; href: string };
   reason?: string;
 };
+function launchDetails(command: string, args: string[]): [string, string][] {
+  return [
+    ["Command", command],
+    ...args.map((arg, i): [string, string] => [`Argument ${i + 1}`, JSON.stringify(arg)]),
+  ];
+}
 function detected({ id, command, args, fingerprint }: Discovery["candidates"][number]): Choice {
   return {
     input: { kind: "detected", id, fingerprint },
     title: id,
-    description: [command, ...args].join(" "),
+    summary: [command, ...args].join(" "),
+    details: launchDetails(command, args),
   };
 }
 function distributionLink({ distribution, reference }: RegistryChoice): Choice["link"] {
@@ -60,16 +68,19 @@ function distributionLink({ distribution, reference }: RegistryChoice): Choice["
 }
 function distribution(c: RegistryChoice): Choice {
   const { registryId, version, distribution, fingerprint } = c;
-  const digest =
-    distribution === "binary"
-      ? c.sha256
-        ? "SHA-256 " + c.sha256
-        : "No SHA-256 digest provided"
-      : "";
+  const details: Choice["details"] = [
+    ["Registry ID", registryId],
+    ["Version", version],
+    ["Distribution", distribution],
+  ];
+  if (c.target) details.push(["Target", c.target]);
+  details.push([distribution === "binary" ? "Archive" : "Package", c.reference]);
+  if (distribution === "binary")
+    details.push(["SHA-256", c.sha256 ?? "No SHA-256 digest provided"]);
   return {
     input: { kind: "registry", registryId, version, distribution, fingerprint },
-    title: [c.name, version, distribution].join(" · "),
-    description: [registryId, c.target, c.reference, digest].filter(Boolean).join(" · "),
+    title: c.name,
+    details,
     link: distributionLink(c),
     reason: c.reason,
   };
@@ -89,9 +100,10 @@ function Custom({ edit }: { edit: (choice: Choice) => void }) {
         env: Object.fromEntries(env.map((e) => [e.key, e.value])),
       },
       title: "Custom command",
-      description:
-        JSON.stringify([command, ...args]) +
-        (names.length ? " · Environment keys: " + names.join(", ") : ""),
+      details: [
+        ...launchDetails(command, args),
+        ...names.map((name, i): [string, string] => [`Environment key ${i + 1}`, name]),
+      ],
       reason: new Set(names).size === names.length ? undefined : "Use each environment name once.",
     });
   }, [command, args, env, edit]);
@@ -248,7 +260,10 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
     setReview(true);
   }
   const visible = choices?.filter((c) =>
-    (c.title + " " + c.description).toLowerCase().includes(filter.toLowerCase()),
+    [c.title, ...c.details.map(([, value]) => value)]
+      .join(" ")
+      .toLowerCase()
+      .includes(filter.toLowerCase()),
   );
   return (
     <>
@@ -326,10 +341,16 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
                       onChange={() => setChoice(c)}
                     />
                     <span className="grid min-w-0 gap-1 font-medium">
-                      {c.title}
-                      {c.input.kind === "detected" && (
+                      <span>{c.title}</span>
+                      {c.input.kind === "registry" && (
+                        <span className="flex flex-wrap gap-x-2 text-xs font-normal text-muted-foreground">
+                          <span>{c.input.version}</span>
+                          <span>{c.input.distribution}</span>
+                        </span>
+                      )}
+                      {c.summary && (
                         <span className="text-xs font-normal text-muted-foreground">
-                          {c.description}
+                          {c.summary}
                         </span>
                       )}
                       {c.reason && <span className="text-xs text-amber-800">{c.reason}</span>}
@@ -375,12 +396,20 @@ export function RuntimeWizard({ host, existing, replace, busy, save, cancel }: P
       </div>
       {review && choice && (
         <>
-          <div className="grid gap-2 rounded-md border bg-muted p-3">
-            <strong>
-              {id} · {source}
-            </strong>
-            <p>{choice.title}</p>
-            <p className="font-mono text-xs">{choice.description}</p>
+          <div className="grid min-w-0 gap-2 rounded-md border bg-muted p-3 wrap-anywhere">
+            <strong>{id}</strong>
+            <dl className="grid gap-1.5">
+              {[
+                ["Source", source],
+                ...(choice.input.kind === "registry" ? [["Program", choice.title]] : []),
+                ...choice.details,
+              ].map(([label, value]) => (
+                <div key={label} className="grid gap-x-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="font-mono text-xs whitespace-pre-wrap">{value}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
           <p>
             {replace && "This replaces all settings for this ID. "}

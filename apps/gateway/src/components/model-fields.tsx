@@ -221,10 +221,18 @@ export function ModelSummary({ selection }: { selection: ModelSelection }) {
   return (
     <div className="grid gap-1 wrap-anywhere">
       <strong>{selection.model}</strong>
-      <span>
-        {provider?.name ?? selection.providerId}
-        {selection.keyId && " · " + (key?.name ?? selection.keyId)}
-      </span>
+      <dl className="flex flex-wrap gap-x-4 gap-y-1 text-label">
+        <div className="flex gap-1.5">
+          <dt className="text-muted-foreground">Provider</dt>
+          <dd>{provider?.name ?? selection.providerId}</dd>
+        </div>
+        {selection.keyId && (
+          <div className="flex gap-1.5">
+            <dt className="text-muted-foreground">Key</dt>
+            <dd>{key?.name ?? selection.keyId}</dd>
+          </div>
+        )}
+      </dl>
     </div>
   );
 }

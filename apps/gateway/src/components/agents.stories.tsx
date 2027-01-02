@@ -71,6 +71,14 @@ export const DeletedDaemon = page({
   data: () => data("deleted-daemon"),
 });
 export const OfflineDaemon = page({ route: agentLink(fixtureId(12)) + "?tab=config", data });
+export const PendingDaemon = page({
+  route: agentLink(agent.agentId) + "?tab=config",
+  data: () => ({ ...data(), daemons: [{ ...agentFixtures().host, state: "pending" }] }),
+});
+export const UnknownDaemon = page({
+  route: agentLink(agent.agentId) + "?tab=config",
+  data: () => ({ ...data(), daemons: [] }),
+});
 
 export const RepairBinding = page({
   route: agentLink(other.agentId) + "?tab=config",
@@ -169,11 +177,14 @@ function configure(
     },
   });
 }
-export const PiConfiguration = configure("pi", false);
+export const PiConfiguration = { ...configure("pi", false), name: "Built-in Configuration" };
 export const LongModelConfiguration = configure("long", false);
 export const UnlistedModel = configure("unlisted");
-export const EditPi = configure("pi");
-export const EditPiHostPath = configure("pi", true, undefined, "/srv/app");
+export const EditPi = { ...configure("pi"), name: "Edit Built-in" };
+export const EditPiHostPath = {
+  ...configure("pi", true, undefined, "/srv/app"),
+  name: "Edit Built-in Host Path",
+};
 export const ExternalNone = configure("external", false, undefined, "scratch");
 export const NoKey = configure("no-key");
 export const MissingProvider = configure("missing");
@@ -194,8 +205,8 @@ function create(pi: boolean, state: ModelState = "populated") {
       const view = within(document.body);
       (await view.findByRole("button", { name: "Add agent" })).click();
       const steps: [string, RegExp][] = [
-        ["Daemon", /Build Mac · online/],
-        ["Runtime", pi ? /Pi \(built-in\)/ : /^pi$/],
+        ["Daemon", /Build Mac online/],
+        ["Runtime", pi ? /^Built-in$/ : /^pi$/],
       ];
       if (pi) {
         steps.push(["Provider", state === "no-key" ? /^Local$/ : /^Studio$/]);
@@ -226,7 +237,7 @@ function create(pi: boolean, state: ModelState = "populated") {
     },
   });
 }
-export const CreatePi = create(true);
+export const CreatePi = { ...create(true), name: "Create Built-in" };
 export const ModelsLoading = create(true, "loading");
 export const ModelsEmpty = create(true, "empty");
 export const ModelsFailed = create(true, "failed");

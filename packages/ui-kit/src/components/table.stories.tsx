@@ -123,7 +123,7 @@ export const CompactRows = {
             <TableRow key={name}>
               <TableCell>{name}</TableCell>
               <TableCell>
-                <Badge variant="dot" tone="success">
+                <Badge variant="inline" tone="success">
                   Online
                 </Badge>
               </TableCell>

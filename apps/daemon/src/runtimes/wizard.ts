@@ -6,6 +6,7 @@ import {
   launchDefinition,
   selection,
   type RuntimeCall,
+  type Check,
   type RuntimeList,
   type RegistryChoice,
   type Selection,
@@ -27,31 +28,40 @@ const theme = {
   },
 };
 
-function banner(context: string, title: string) {
+type ExecutionContext = { account: string; home: string; mode: string };
+
+export function contextRows(context: ExecutionContext) {
+  return row("Account", context.account) + row("Home", context.home) + row("Mode", context.mode);
+}
+
+export function checkRows(check: Check, builtin = false) {
+  return (
+    (check.name && !builtin ? row("Program", check.name) : "") +
+    (check.version ? row("Version", check.version) : "") +
+    (check.capabilities.length ? row("Capabilities", check.capabilities.join(", ")) : "") +
+    row("Instructions", (check.instructionModes?.join(", ") ?? "unknown") || "context")
+  );
+}
+
+function banner(context: ExecutionContext, title: string) {
   return [
     "",
     `  ${accent("◆")}  ${bold("Agent Gateway")}${dim("  /  " + title)}`,
-    "     " + dim(context),
-    "",
+    contextRows(context),
     "",
   ].join("\n");
 }
 
-function heading(context: string, step: number, id = "") {
+function heading(context: ExecutionContext, step: number, id = "") {
   const steps = ["Runtime", "Source", "Review"].map((label, index) => {
     if (index < step) return ok("✓ " + (index === 0 ? id : label));
     const text = `${index + 1} ${label}`;
     return index === step ? accent(text) : dim(text);
   });
-  return (
-    banner(step === 2 ? "Run as " + context : context, "Configure runtime") +
-    "  " +
-    steps.join(dim("  ──  ")) +
-    "\n\n"
-  );
+  return banner(context, "Configure runtime") + "  " + steps.join(dim("  ──  ")) + "\n\n";
 }
 
-function row(label: string, value: string) {
+export function row(label: string, value: string) {
   const width = Math.max(12, (process.stdout.columns || 80) - 16);
   const lines = value.match(new RegExp(`.{1,${width}}`, "gsu")) ?? [];
   return "  " + dim(label.padEnd(13)) + lines.join("\n" + " ".repeat(15)) + "\n";
@@ -133,7 +143,7 @@ function registryRows(choices: RegistryChoice[], term = "") {
     const name = `${c.name.padEnd(width)}  ${c.distribution.padEnd(6)}  ${c.version}`;
     const text = [name, c.registryId, c.reference].join(" ").toLowerCase();
     if (!words.every((word) => text.includes(word))) return [];
-    return [{ name, value: c, short: c.name, disabled: c.reason && "· " + c.reason }];
+    return [{ name, value: c, short: c.name, disabled: c.reason }];
   });
 }
 
@@ -163,9 +173,12 @@ async function registry({ ui, call, header, review }: Wizard, filter = "") {
     const { registryId, version, distribution, fingerprint, target, reference, sha256 } = result;
     const binary = distribution === "binary";
     const details =
-      row("Source", "ACP Registry  ·  " + registryId) +
-      row("ACP program", result.name + "  ·  " + version) +
-      row(binary ? "Build" : "Runner", [distribution, target].filter(Boolean).join("  ·  ")) +
+      row("Source", "ACP Registry") +
+      row("Registry ID", registryId) +
+      row("ACP program", result.name) +
+      row("Version", version) +
+      row(binary ? "Build" : "Runner", distribution) +
+      (target ? row("Target", target) : "") +
       row(binary ? "Archive" : "Package", reference) +
       (binary
         ? sha256
@@ -180,6 +193,10 @@ async function registry({ ui, call, header, review }: Wizard, filter = "") {
   }
 }
 
+function argumentRows(args: string[]) {
+  return args.map((arg, i) => row("Argument " + (i + 1), JSON.stringify(arg))).join("");
+}
+
 async function detected(wizard: Wizard) {
   const { ui, call, header, review } = wizard;
   for (;;) {
@@ -190,7 +207,7 @@ async function detected(wizard: Wizard) {
         value: c,
       })),
       ...hints.map((h) => ({
-        name: h.base + "  " + warn("ACP adapter missing") + dim("  →  " + h.registryId),
+        name: h.base + "  " + warn("ACP adapter missing") + dim("  " + h.registryId),
         value: h,
       })),
       { name: "Rescan", value: "rescan" as const },
@@ -208,7 +225,7 @@ async function detected(wizard: Wizard) {
     }
     const { id, fingerprint, command, args } = answer;
     const details =
-      row("Source", "Detected  ·  " + id) + row("Command", [command, ...args].join(" "));
+      row("Source", "Detected") + row("Program", id) + row("Command", command) + argumentRows(args);
     const decision = await review({ kind: "detected", id, fingerprint }, details);
     if (decision !== undefined) return decision;
   }
@@ -229,16 +246,16 @@ async function custom({ ui, header, review }: Wizard) {
     const keys = Object.keys(env);
     const details =
       row("Executable", command) +
-      (args.length ? row("Arguments", args.map((arg) => JSON.stringify(arg)).join(" ")) : "") +
+      argumentRows(args) +
       (keys.length ? row("Environment", keys.join(", ")) : "");
     const summary = header() + details + "\n";
     const action = await ui.menu(summary, "Custom command", [
       { value: "review", name: "Review command" },
-      { value: "arg", name: "Add argument", disabled: args.length >= 128 && "· Limit reached" },
+      { value: "arg", name: "Add argument", disabled: args.length >= 128 && "Limit reached" },
       {
         value: "env",
         name: "Add environment variable",
-        disabled: keys.length >= 128 && "· Limit reached",
+        disabled: keys.length >= 128 && "Limit reached",
       },
     ]);
     if (!action) return;
@@ -308,7 +325,7 @@ async function choose(wizard: Wizard) {
 
 type Session = {
   call: RuntimeCall;
-  context: () => string;
+  context: () => ExecutionContext;
   ui: Wizard["ui"];
   list: RuntimeList;
 };
@@ -367,10 +384,10 @@ async function configure({ call, context, ui, list }: Session, existing?: string
         selection: selected,
       }),
     );
-    const info = [check.name, check.version, ...check.capabilities].filter(Boolean).join("  ·  ");
     return (
-      `${bold(id)} ${existing ? "replaced" : "added"}  ·  ${ok("ACP v1 compatible")}` +
-      (info ? "\n     " + info : "")
+      `${bold(id)} ${existing ? "replaced" : "added"}\n` +
+      row("Check", "ACP v1 compatible") +
+      checkRows(check).trimEnd()
     );
   }
 }
@@ -378,29 +395,40 @@ async function configure({ call, context, ui, list }: Session, existing?: string
 type Runtime = RuntimeList["runtimes"][number];
 
 function summary(runtime: Runtime) {
-  if ("builtin" in runtime) return "Built-in Pi (read-only)";
-  const { command, source } = runtime;
-  return source ? [source.registryId, source.version, source.distribution].join("  ·  ") : command;
+  if ("builtin" in runtime) return "Read-only";
+  return runtime.source?.registryId ?? runtime.command;
+}
+
+export function registryDetails(runtime: Runtime) {
+  if ("builtin" in runtime || !runtime.source) return "";
+  const { registryId, version, distribution } = runtime.source;
+  return (
+    row("Registry ID", registryId) + row("Version", version) + row("Distribution", distribution)
+  );
 }
 
 async function manage(session: Session, runtime: Runtime) {
   const { ui, call, context, list } = session;
   if ("builtin" in runtime) {
-    const action = await ui.menu(banner(context(), "Built-in Pi"), "Read-only runtime", [
-      { value: "check", name: "Check Pi" },
-      { value: "back", name: "Back" },
-    ]);
+    const action = await ui.menu(
+      banner(context(), "Built-in") + row("Runtime ID", runtime.runtimeId),
+      "Read-only runtime",
+      [
+        { value: "check", name: "Check Built-in" },
+        { value: "back", name: "Back" },
+      ],
+    );
     if (action === "check") {
-      await call("runtimes.check", { runtimeId: runtime.runtimeId });
-      return "Pi is ACP v1 compatible";
+      const { check } = await call("runtimes.check", { runtimeId: runtime.runtimeId });
+      return "Built-in is ACP v1 compatible\n" + checkRows(check, true).trimEnd();
     }
     return;
   }
-  const { runtimeId, command, source } = runtime;
+  const { runtimeId, command } = runtime;
   const header =
     banner(context(), "Runtimes") +
     row("Runtime ID", runtimeId) +
-    (source ? row("Registry", summary(runtime)) : "") +
+    registryDetails(runtime) +
     row("Command", command) +
     "\n";
   for (;;) {
@@ -430,7 +458,7 @@ async function manage(session: Session, runtime: Runtime) {
 
 export async function configureRuntime(
   call: RuntimeCall,
-  context: () => string,
+  context: () => ExecutionContext,
   signal: AbortSignal,
   streams: Streams = { input: process.stdin, output: process.stdout },
 ) {
@@ -449,7 +477,7 @@ export async function configureRuntime(
           ...runtimes.map((runtime) => ({
             value: runtime,
             name:
-              runtime.runtimeId.padEnd(14) +
+              ("builtin" in runtime ? "Built-in" : runtime.runtimeId).padEnd(14) +
               "  " +
               dim(summary(runtime)) +
               (runtime.lastCheck

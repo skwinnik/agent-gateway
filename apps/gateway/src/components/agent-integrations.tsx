@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Cable, ChevronDown, Plus, Send } from "lucide-react";
 import {
   Alert,
+  Badge,
   Switch,
   Button,
   DropdownMenu,
@@ -22,6 +23,9 @@ import { ManagedRegistration } from "./managed-registration";
 import { ManagedCredentials, ChangedUser, useRotationWarnings } from "./managed-credentials";
 import { SettingsEditor } from "./telegram-settings";
 import { directoryLabels } from "./telegram-labels";
+import { AssignmentReview, AssignmentCard } from "./telegram-assignment-review";
+import { pollingTones } from "./telegram-tree";
+import { scopeKey } from "../telegram/policy";
 import { assignmentLabels, coverage, releases } from "./telegram-assignments";
 import { client, ManagementError } from "../client";
 import { LoadFailure } from "./loading";
@@ -173,7 +177,9 @@ export function ConnectionCard({
             >
               @{bot.identity.usernames[0]}
             </a>
-            <span className="text-xs text-muted-foreground">Bot {bot.status}</span>
+            <Badge variant="dot" className="justify-self-start" tone={pollingTones[bot.status]}>
+              Bot {bot.status}
+            </Badge>
           </div>
         </div>
         <Switch
@@ -436,7 +442,7 @@ function ConnectionDialog({
   const { botId, agentId, revision } = pair;
   const preview = useResource(
     useCallback(async () => {
-      if (operation === "Disable") return { lines: [] };
+      if (operation === "Disable") return {};
       const [summary, { agents }, management] = await Promise.all([
         client.getAssignments(botId),
         client.listAgents(),
@@ -453,25 +459,23 @@ function ConnectionDialog({
         bot.connectedAgentIds,
         directoryLabels(directory, summary.assignments),
       );
-      if (operation === "Disconnect")
+      if (operation === "Disconnect") {
         return {
-          lines: releases(
+          labels,
+          changes: releases(
             pair,
             summary.assignments.filter((a) => a.ownerId !== agentId),
-            labels,
           ),
         };
-      const lines = coverage(
+      }
+      const grants = coverage(
         summary.assignments.map((a) => (a.ownerId === agentId ? { ...a, enabled: true } : a)),
         agentId,
-        labels,
       );
-      return {
-        current,
-        lines: [labels.agent(agentId), ...(lines.length ? lines : ["No access grants."])],
-      };
+      return { current, labels, grants };
     }, [operation, agentId, botId, revision, pair, bot.connectedAgentIds]),
   );
+  const result = preview.data;
   async function confirm() {
     if (!preview.data || pending || error || stale) return;
     const origin = location.hash;
@@ -499,6 +503,7 @@ function ConnectionDialog({
       }}
     >
       <DialogContent
+        className={operation === "Disconnect" ? "sm:max-w-2xl" : undefined}
         showCloseButton={!pending}
         onCloseAutoFocus={() => {
           if (trigger instanceof HTMLElement) trigger.focus();
@@ -507,7 +512,8 @@ function ConnectionDialog({
         <DialogHeader>
           <DialogTitle>{operation} connection</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            @{bot.identity.usernames[0]} · {agentId}.{" "}
+            <span className="block font-medium">@{bot.identity.usernames[0]}</span>
+            <span className="mb-1 block">{preview.data?.labels?.agent(agentId) ?? agentId}</span>
             {operation === "Disable"
               ? "Stop active work and discard waiting requests. Assignments stay reserved."
               : operation === "Disconnect"
@@ -522,16 +528,29 @@ function ConnectionDialog({
           </Alert>
         ) : preview.failed ? (
           <LoadFailure>Could not verify the current assignments. Cancel and reload.</LoadFailure>
-        ) : !preview.data ? (
+        ) : !result ? (
           <p role="status">Checking assignments…</p>
-        ) : (
-          preview.data.lines.map((line) => (
-            <p key={line} className="rounded-md bg-muted p-2.5 text-sm wrap-anywhere">
-              {operation === "Disconnect" && "After release · "}
-              {line}
-            </p>
-          ))
-        )}
+        ) : result.changes ? (
+          <AssignmentReview changes={result.changes} labels={result.labels} />
+        ) : result.grants ? (
+          result.grants.length ? (
+            result.grants.map(({ assignment, exceptions }) => (
+              <div className="grid gap-2" key={scopeKey(assignment)}>
+                <AssignmentCard assignment={assignment} labels={result.labels} />
+                {exceptions.map((topic) => (
+                  <AssignmentCard
+                    key={scopeKey(topic)}
+                    caption="Reserved exception"
+                    assignment={topic}
+                    labels={result.labels}
+                  />
+                ))}
+              </div>
+            ))
+          ) : (
+            <p>No access grants.</p>
+          )
+        ) : null}
         {error && <Alert tone="danger">{error}</Alert>}
         <DialogFooter>
           <Button disabled={pending} variant="outline" onClick={close}>

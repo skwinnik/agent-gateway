@@ -21,9 +21,12 @@ type Target = { row: Turn; botId: string; input: Incoming };
 // Only protocol enums belong in a public progress line. A title can be a command.
 function lineFor({ kind, status }: Tool) {
   const label = kind ? kind[0].toUpperCase() + kind.slice(1).replace("_", " ") : "Tool";
-  return label + " · " + (status?.replace("_", " ") ?? "unknown");
+  if (!status) return kind ? label + " state unknown" : "Tool status unknown";
+  return label + " " + status.replace("_", " ");
 }
-const linesPerPart = Math.floor(4096 / "Switch mode · in progress\n".length);
+// Keep the original part boundaries for late updates. The longest line
+// ("Switch mode state unknown") takes 26 characters including the newline.
+const linesPerPart = Math.floor(4096 / 26);
 
 export class LiveProgress {
   constructor(private outbox: Outbox) {}

@@ -31,9 +31,10 @@ export function ReadinessPanel({
     const [chatId, topicId] = scope.split("/");
     if (!labels || !topicId) return null;
     return (
-      labels.group(chatId) +
-      " · " +
-      (topicId === "all" ? "All topics" : labels.topic(chatId, topicId))
+      <>
+        <span className="block">{labels.group(chatId)}</span>
+        {topicId === "all" ? "All topics" : labels.topic(chatId, topicId)}
+      </>
     );
   }
   const [report, set] = useState<Readiness>();
@@ -73,7 +74,10 @@ export function ReadinessPanel({
       {report && (
         <>
           <p className="text-xs text-muted-foreground">
-            Revision {report.revision} · {new Date(report.checkedAt).toLocaleString()}
+            <span className="block">Revision {report.revision}</span>
+            <time dateTime={new Date(report.checkedAt).toISOString()}>
+              {new Date(report.checkedAt).toLocaleString()}
+            </time>
           </p>
           <dl className="divide-y">
             {report.results
@@ -352,7 +356,8 @@ function DirectoryCommand({
           <p>Check the name and ID before saving.</p>
           {candidate.kind === "topic" && (
             <p>
-              Group · {candidate.groupName} <code>{candidate.chatId}</code>
+              <span className="block">Group</span>
+              {candidate.groupName} <code>{candidate.chatId}</code>
             </p>
           )}
           <strong>

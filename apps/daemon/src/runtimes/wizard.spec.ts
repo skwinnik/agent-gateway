@@ -2,7 +2,7 @@ import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
-import { RuntimeError, type RuntimeCall } from "@agent-gateway/protocol";
+import { RuntimeError, type RuntimeList, type RuntimeCall } from "@agent-gateway/protocol";
 import { configureRuntime } from "./wizard";
 
 const revision = "1".repeat(64);
@@ -13,12 +13,14 @@ const up = "\x1b[A";
 const cancel = "\x03";
 const add = down + enter;
 
-async function wizard(unavailable = false) {
+async function wizard(unavailable = false, builtin = false) {
   vi.stubEnv("TERM", "xterm-256color");
   onTestFinished(() => {
     vi.unstubAllEnvs();
   });
-  const runtimes = [{ runtimeId: "work", command: "/bin/example" }];
+  const runtimes: RuntimeList["runtimes"] = builtin
+    ? [{ runtimeId: "builtin:pi", builtin: true }]
+    : [{ runtimeId: "work", command: "/bin/example" }];
   const call = vi.fn(async (method: string, params: { runtimeId?: string }) => {
     if (method === "runtimes.list") return { revision, runtimes: [...runtimes] };
     if (method === "runtimes.remove") {
@@ -41,7 +43,12 @@ async function wizard(unavailable = false) {
             reference: "@example/tool@1.2.3",
             reason: "Requires npx",
           },
-          { ...base, distribution: "binary", reference: "https://example.test/agent.zip" },
+          {
+            ...base,
+            distribution: "binary",
+            target: "darwin-arm64",
+            reference: "https://example.test/agent.zip",
+          },
           {
             ...base,
             name: "Other",
@@ -67,7 +74,7 @@ async function wizard(unavailable = false) {
   });
   const done = configureRuntime(
     call as RuntimeCall,
-    () => "tester  ·  /home/tester  ·  direct",
+    () => ({ account: "tester", home: "/home/tester", mode: "direct" }),
     controller.signal,
     { input, output },
   );
@@ -138,9 +145,9 @@ test("validate the ID inline, rescan, and confirm a detected program with the ke
   expect(found).toContain("codex-acp");
   await send("r" + enter);
   const review = await send(enter);
-  expect(review).toContain("/opt/opencode acp");
+  expect(review).toMatch(/Command +\/opt\/opencode\s+Argument 1 +"acp"/);
   expect(review).toContain("Add and check?");
-  expect(review).toContain("Run as tester");
+  expect(review).toMatch(/Account +tester\s+Home +\/home\/tester\s+Mode +direct/);
   expect(review).not.toMatch(/this account|Saves only/);
   expect(call).toHaveBeenCalledTimes(3);
   expect(await send("y" + enter)).toContain("Configured runtimes (2)");
@@ -166,6 +173,7 @@ test("adapter hints filter the registry and review shows download details only a
   expect(registry).not.toContain("agent.zip");
   const review = await send(enter);
   expect(review).toContain("https://example.test/agent.zip");
+  expect(review).toMatch(/Version +1\.2\.3\s+Build +binary\s+Target +darwin-arm64/);
   expect(review).toContain("No SHA-256");
   expect(review).toContain("downloaded");
   expect(await send("escape")).toContain("codex-acp");
@@ -229,4 +237,17 @@ test("custom settings survive review and replacement never displays secret value
     selection: { kind: "custom", command: "tool", args: ["a b"], env: { TOKEN: "secret" } },
   });
   expect(transcript()).not.toContain("secret");
+});
+
+test("checks the read-only Built-in runtime by its exact ID", async () => {
+  const { call, send, done, transcript } = await wizard(false, true);
+  expect(transcript()).toMatch(/Built-in +Read-only/);
+  const review = await send(enter);
+  expect(review).toMatch(/Runtime ID +builtin:pi/);
+  expect(review).toContain("Check Built-in");
+  expect(review).not.toContain("Replace runtime");
+  expect(await send(enter)).toContain("Built-in is ACP v1 compatible");
+  expect(call).toHaveBeenCalledWith("runtimes.check", { runtimeId: "builtin:pi" });
+  await send("escape");
+  await done;
 });

@@ -1,7 +1,7 @@
 import { chatLink, links, type useNavigation } from "../navigation";
 import { ChevronRight, PanelLeft } from "lucide-react";
 import type { RefObject } from "react";
-import { Button, Separator } from "@agent-gateway/ui-kit";
+import { Badge, Button, Separator } from "@agent-gateway/ui-kit";
 type Trail = {
   route: ReturnType<typeof useNavigation>;
   host?: string;
@@ -85,15 +85,16 @@ export function SiteHeader({
       </Button>
       <Separator orientation="vertical" className="my-auto h-4" />
       <Breadcrumbs {...trail} />
-      <span
+      <Badge
+        variant="dot"
+        tone={live ? "success" : "warning"}
         role="status"
         aria-label="Gateway connection"
         title={status}
-        className="ml-auto flex shrink-0 items-center gap-2 text-muted-foreground"
+        className="ml-auto shrink-0 max-sm:gap-0 max-sm:px-2"
       >
-        <span className={`size-2 rounded-full ${live ? "bg-emerald-500" : "bg-amber-500"}`} />
         <span className="max-sm:sr-only">{status}</span>
-      </span>
+      </Badge>
     </header>
   );
 }

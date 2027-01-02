@@ -188,9 +188,9 @@ curl -fsS "$host/runtime-registry" | jq '.choices[] | {registryId, version, dist
 
 With the assistants protocol, a new host returns one entry with
 `runtimeId` set to `builtin:pi` and `builtin` set to true. Runtime lists omit workspace paths. The revision covers editable entries only. Older
-connections list just those entries. Their lists leave Pi bindings intact.
+connections list just those entries. Their lists leave bindings to **Built-in** intact.
 
-Check Pi without a provider. Encode the colon once in the URL. The literal
+Check **Built-in** without a provider. Encode the colon once in the URL. The literal
 colon also works. A successful response returns HTTP 200 and the literal
 JSON ID `builtin:pi`.
 
@@ -198,13 +198,13 @@ JSON ID `builtin:pi`.
 curl -fsS -X POST "$host/runtimes/builtin%3Api/check" | jq '{runtimeId, revision, modes: .check.instructionModes}'
 ```
 
-Adding, replacing or deleting Pi returns HTTP 409 with `runtime_read_only`.
+Adding, replacing or deleting **Built-in** returns HTTP 409 with `runtime_read_only`.
 Malformed escapes, double encoding and embedded path separators return
 HTTP 400 with `invalid_request`. The editable ID `pi` follows the usual
 external runtime rules.
 
 A current successful check reports `instructionModes` on `check` and
-`lastCheck`. Pi reports `append` and `replace`. External programs may
+`lastCheck`. **Built-in** reports `append` and `replace`. External programs may
 support only `append` or return an empty array for first-message context
 delivery. A missing field means support is unknown.
 
@@ -247,7 +247,7 @@ daemon. Refresh the list and check the host and runtime IDs.
 
 On HTTP 409, inspect `error.code`. For `duplicate_id`, choose a different ID or explicitly replace the existing one. For `stale_revision`, read the runtimes again and review intervening edits. For `selection_changed`, repeat discovery before confirming. On `outcome_unknown` or a lost HTTP reply, refresh the list before taking further action. Never automatically repeat a launch or mutation. See [check results](runtimes.md#interpret-a-check) for recovery steps.
 
-## Configure Pi and rotate a key
+## Configure the built-in runtime and rotate a key
 
 Use the connected daemon ID and API root from above. This example uses synthetic credentials for a [custom key and reverse proxy](providers.md). Replace the example base URL with an endpoint reachable from the daemon. For live use, supply the JSON on standard input from a protected source. Keep credentials out of shell history, arguments and logs.
 
@@ -260,7 +260,7 @@ keys="$api/providers/$provider/keys"
 key=$(printf '%s' '{"name":"Work","secret":"key-sentinel"}' | curl -fsS -H 'Content-Type: application/json' --data-binary @- "$keys" | jq -r .keyId)
 ```
 
-Choose a daemon you trust. Listing sends the selected key and any additional headers to that daemon before you create an agent. The daemon requests the provider’s model list without starting Pi or sending a prompt.
+Choose a daemon you trust. Listing sends the selected key and any additional headers to that daemon before you create an agent. The daemon requests the provider’s model list without starting the runtime or sending a prompt.
 
 ```sh
 jq -nc --arg host "$id" --arg key "$key" '{daemonId:$host,keyId:$key}' |
@@ -298,13 +298,13 @@ Provider and key creation each return 201. Agent and provider writes accept JSON
 
 Other auth modes are `bearer`, `api-key` and `none`. For these modes send only `mode` in `auth`. Use a null `keyId` for `none`. Omit `headers` on PATCH to retain the list. To replace it, send the whole list and omit `value` on unchanged names. Changing `baseUrl` requires all retained header values and a `replacements` array with one `keyId` and new `secret` per key. A 503 with `provider_key_unavailable` calls for [restoring the matching backup](providers.md#protect-and-restore-credentials).
 
-The example omits `workspace`, so the response contains `"workspace": "scratch"`. Only Pi requires and accepts `modelSelection`. PATCH that selection alone to switch models or keys on the next turn. Any runtime accepts multiline instructions of up to 16,384 characters with mode `append` or `replace`. PATCH with null `instructions` to clear them for new chats. Existing chats keep their original instructions.
+The example omits `workspace`, so the response contains `"workspace": "scratch"`. Only **Built-in** requires and accepts `modelSelection`. PATCH that selection alone to switch models or keys on the next turn. Any runtime accepts multiline instructions of up to 16,384 characters with mode `append` or `replace`. PATCH with null `instructions` to clear them for new chats. Existing chats keep their original instructions.
 
 ## Configure an agent
 
 For any runtime, set `workspace` to `scratch` (**None**) or an absolute POSIX path (**Host path**). POST defaults to `scratch`. Gateway stores the same value in each new chat. The daemon checks the directory when a turn starts. See [workspace access and file lifetime](runtimes.md#choose-a-workspace).
 
-An older daemon can run external programs with a host path and no Gateway instructions. A turn that requires `scratch`, Pi or instructions returns `unsupported_daemon` before Gateway saves the message. Upgrade the daemon and retry.
+An older daemon can run external programs with a host path and no Gateway instructions. A turn that requires `scratch`, **Built-in** or instructions returns `unsupported_daemon` before Gateway saves the message. Upgrade the daemon and retry.
 
 Use the `api` variable above and the `id` of a connected daemon with
 a [configured runtime](runtimes.md) named `work`. Adjust the runtime ID and
@@ -323,7 +323,7 @@ curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"name":"Reviewer"}' 
 A rename works offline. Changing the environment permanently closes all
 previously writable chats, including archived ones. Check `writableChatCount`
 before saving. To move or repair the agent, send all three environment
-fields together, including `workspace`. For Pi, include the full `modelSelection` too. For example, after recreating the same runtime, explicitly
+fields together, including `workspace`. For **Built-in**, include the full `modelSelection` too. For example, after recreating the same runtime, explicitly
 save the original binding to enable new chats.
 
 ```sh
@@ -351,7 +351,7 @@ curl -fsS "$thread" | jq '{snapshot, source, canSend, readOnlyReason, messages}'
 
 ### Run a live turn
 
-**A live send can incur provider charges.** Check the original workspace and runtime. Built-in Pi has no file editing tools and uses [Providers](providers.md). External programs can change files and use [provider access on the host](runtimes.md#prepare-a-runtime-for-live-chats).
+**A live send can incur provider charges.** Check the original workspace and runtime. **Built-in** has no file editing tools and uses [Providers](providers.md). External programs can change files and use [provider access on the host](runtimes.md#prepare-a-runtime-for-live-chats).
 Anyone with management access can read the thread, authorize tools or stop work.
 
 In another terminal with the same thread URL, follow committed changes.

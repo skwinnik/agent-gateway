@@ -236,16 +236,7 @@ export class Reviews {
   private details(r: Route, d: Decision, actor: string, target: Incoming) {
     const row = this.routes.turns.scoped(r.conversationId, d.turnId);
     const m = this.routes.input(row.requestId)!;
-    const header =
-      "Request " +
-      m.messageId +
-      " by " +
-      m.senderId +
-      " · chat " +
-      r.chatId +
-      " · topic " +
-      r.topicId +
-      "\n";
+    const header = `Request ${m.messageId}\nSender ${m.senderId}\nChat ${r.chatId}\nTopic ${r.topicId}\n`;
     const p = this.routes.turns.view(row).permissions.find((p) => p.permissionId === d.id);
     if (p) {
       const options = p.options.map((o, i) => i + 1 + ". " + safe(o.name) + " (" + o.kind + ")");

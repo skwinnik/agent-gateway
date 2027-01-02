@@ -1,6 +1,6 @@
 # Configure runtimes on a host
 
-A new daemon lists **Built-in Pi** as `builtin:pi` before enrollment. You can check it without installing software or configuring a provider. Pi has no file editing tools. For a live chat, configure a provider in Gateway and select a model on the agent.
+A new daemon lists **Built-in** as `builtin:pi` before enrollment. You can check it without installing software or configuring a provider. The built-in runtime has no file editing tools. For a live chat, configure a provider in Gateway and select a model on the agent.
 
 Add an external runtime for each other ACP program you want to launch. Only external runtimes offer **Edit** and **Remove**. An external program named `pi` remains separate from `builtin:pi`.
 
@@ -20,13 +20,13 @@ pnpm dev:daemon --id '<manual-id>' runtimes list
 pnpm dev:daemon --id '<manual-id>' runtimes check
 ```
 
-The default daemon keeps `runtimes.json`, `runtime-checks.json` and managed binaries under `.dev/daemon/`. Manual daemons use `.dev/manual/<id>/`. The dashboard and CLI share the selected daemon's files. With no runtime file, the list contains only Pi. External ACP programs still see your real home directory and provider sign-ins.
+The default daemon keeps `runtimes.json`, `runtime-checks.json` and managed binaries under `.dev/daemon/`. Manual daemons use `.dev/manual/<id>/`. The dashboard and CLI share the selected daemon's files. With no runtime file, the list contains only **Built-in**. External ACP programs still see your real home directory and provider sign-ins.
 
 The account paths below apply to the regular CLI and service.
 
 ## Transfer settings from a canary build
 
-If your daemon account has an `agents.json` file from an earlier canary, transfer it before adding runtimes. The new daemon reads only `runtimes.json`. If only Pi appears, your external entries may still need to be transferred. For a fresh installation, skip to [the dashboard](#use-the-dashboard) or [the daemon CLI](#use-the-daemon-cli).
+If your daemon account has an `agents.json` file from an earlier canary, transfer it before adding runtimes. The new daemon reads only `runtimes.json`. If only **Built-in** appears, your external entries may still need to be transferred. For a fresh installation, skip to [the dashboard](#use-the-dashboard) or [the daemon CLI](#use-the-daemon-cli).
 
 1. Pause automation, [update the gateway and proxy](daemon-setup.md#start-the-gateway) and stop the old daemon. Work in the daemon account's `~/.agent-gateway/` directory or its persistent container volume. Make a private backup. Keep the directory at mode 0700 and the files at 0600, owned by that account.
 2. Copy the contents of `agents.json` into a new private `runtimes.json`. Change only the top-level key from `agents` to `runtimes`. Keep IDs, command paths, arguments, environment variables and source details. If the destination already exists, merge the entries by ID and review any conflicts before saving. Keep each ID once.
@@ -38,16 +38,14 @@ To roll back, pause writes, stop the daemon and back up the new files. Restore b
 ## Use the dashboard
 
 1. On **Daemons**, search for the host by name or paste its ID if names repeat. Select the host name or click its row to open **Daemon details**. Wait for the host to come online. Older hosts may need an upgrade.
-2. For Pi, skip to step 4. For an external program, choose **Add runtime** and enter a **Runtime ID**. Use **Detected** to scan installed programs and **Rescan** to pick up changes. Use **ACP Registry** to search available distributions and see missing prerequisites. Use **Custom** for your own executable, literal arguments and environment variables.
+2. For **Built-in**, skip to step 4. For an external program, choose **Add runtime** and enter a **Runtime ID**. Use **Detected** to scan installed programs and **Rescan** to pick up changes. Use **ACP Registry** to search available distributions and see missing prerequisites. Use **Custom** for your own executable, literal arguments and environment variables.
 3. Choose **Review**. Check the host, runtime ID, command or package and any download notice. **Cancel** leaves the host unchanged. **Add and check** executes the program under the daemon account and saves the runtime if initialization succeeds.
 4. Under **Configured runtimes**, hover over a status, focus it with Tab or press and hold it on a touch screen to [read the result](#interpret-a-check). Inspection and **Refresh** read the last results without launching programs.
 5. **A check runs the program under the daemon account.** Click or tap **Ready**, **Error** or **Unknown** to check that runtime. Its status shows **Checking** until the result arrives. Choose **Check all** to run each check in turn.
 
-The page shows the selected host and its availability. Choose **Daemons** in the header or
-use the back button above the runtime list to choose a different host.
-On a wider screen, **Agent Gateway** also returns to the daemon list.
+The **Status** column shows each runtime's latest check result. On narrow screens the command wraps below the runtime name. Choose **Daemons** in the header to return to the host list.
 
-Use the pencil icon in a runtime row to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds.
+External runtimes have pencil and trash icons to the right of the status. Use the pencil to supply new settings for the same ID. **Save and check** replaces all settings if the check succeeds.
 
 **Removing a runtime affects every agent using that ID on this daemon.** Once the gateway confirms removal, those agents become unavailable immediately and all their existing chats become permanently read-only, including archived chats. Choose the trash icon, then **Remove runtime**, to delete the selected runtime.
 
@@ -61,7 +59,7 @@ For the same actions from a script, see [Manage runtimes over HTTP](management-a
 
 ## Edit runtimes directly
 
-Use the account's `~/.agent-gateway/runtimes.json`. Keep the directory private (0700) and the file owned by the account (0600), without links. Leave `config.json` for enrollment. The file contains only external definitions. Leave out `builtin:pi`. A missing file leaves Pi available.
+Use the account's `~/.agent-gateway/runtimes.json`. Keep the directory private (0700) and the file owned by the account (0600), without links. Leave `config.json` for enrollment. The file contains only external definitions. Leave out `builtin:pi`. A missing file leaves **Built-in** available.
 
 Replace the example executable with a program you trust.
 
@@ -108,11 +106,11 @@ Every runtime on every daemon offers the same two choices.
 - **None** is the default. Each new session starts in its own empty temporary directory on the daemon. Reconnecting or recovering the session reuses its path. The OS or a container replacement can clear the files. A confirmed fresh start gets a new directory.
 - **Host path** uses an existing absolute directory such as `/srv/app`. Give the daemon account read and traversal access. Grant write access only where needed. Sessions using the same path share its files, even after a fresh start. The daemon never creates or removes this directory.
 
-A workspace sets the working directory. External programs retain the daemon account's other permissions. Pi has no file tools in either mode. A missing host directory or unsafe temporary location fails with `workspace_unavailable`. Check the path and permissions on the daemon.
+A workspace sets the working directory. External programs retain the daemon account's other permissions. The built-in runtime has no file tools in either mode. A missing host directory or unsafe temporary location fails with `workspace_unavailable`. Check the path and permissions on the daemon.
 
 ## Prepare a runtime for live chats
 
-A live send can incur provider charges. Check Pi directly in the runtime list. For a Pi authentication error, review the selected key and proxy headers under **Providers**.
+A live send can incur provider charges. Check **Built-in** directly in the runtime list. If authentication fails for this runtime, review the selected key and proxy headers under **Providers**.
 
 External programs can modify files with the daemon account's permissions. Only run programs you trust. ACP permission requests cover operations the program asks you to review. The program can also act without asking.
 
@@ -129,7 +127,7 @@ The dashboard shows **Unknown** until the daemon has a result for the current se
 
 A successful check means the program answered ACP v1 initialization over stdio. The daemon closes it immediately, without opening a session, prompting a model or starting sign-in. Advertised capabilities and login methods do not establish provider access.
 
-A current check reports **Append** to extend the default instructions, or **Append** and **Replace** when the program can also replace them. Pi supports both. With neither mode, the daemon puts the instructions before the first message of each new session. Failed, stale and older checks without capability data leave support unknown. Choose the status button to check again.
+A current check reports **Append** to extend the default instructions, or **Append** and **Replace** when the program can also replace them. The built-in runtime supports both. With neither mode, the daemon puts the instructions before the first message of each new session. Failed, stale and older checks without capability data leave support unknown. Choose the status button to check again.
 
 | Result                                     | What to do                                                                                                                                       |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -150,18 +148,23 @@ With the daemon CLI on your PATH, open the interactive wizard from the account t
 agent-gateway-daemon runtimes configure
 ```
 
-The wizard opens with the configured runtimes for this account. Use the arrow keys to move and **Enter** to select. Press **Esc** to go back or exit from the list.
+Check **Account**, **Home** and **Mode** above the list of configured runtimes.
+Select **Built-in** and choose **Check Built-in** to test the read-only runtime. Use the arrow keys to move and **Enter** to select. Press **Esc** to go back or exit from the list.
 
 1. Select **Add runtime** and enter a unique **Runtime ID**. To replace a runtime, select the existing runtime and choose **Replace runtime**. This keeps the ID and replaces all its settings if the check succeeds.
 2. Choose a source.
    - **Detected** lists installed programs. Select **Rescan** to refresh the list or choose a program marked **ACP adapter missing** to find its adapter in the Registry.
    - **ACP Registry** lets you filter the list by typing a name or distribution.
    - **Custom** lets you enter an executable, add arguments and environment variables individually, then select **Review command**. Environment values stay hidden.
-3. Review the ID, launch source and any download notice. **Add and check** or **Replace and check** runs the software under the displayed account. Type **y** and press **Enter** to proceed. Press **Enter** alone to cancel without running or saving anything.
+3. Review the ID, source and any download notice. For a Registry entry, check **Version**, the build or runner and any **Target**. For a command, check each numbered argument. **Add and check** or **Replace and check** runs the software under the displayed account. Type **y** and press **Enter** to proceed. Press **Enter** alone to cancel without running or saving anything.
 
 Before removing a runtime, review [how removal affects agents and chats](#recover-after-removal). Select the runtime and choose **Remove runtime**. Check the ID, type **y** and press **Enter**. Installed software stays on the host. The wizard refreshes the list after each change.
 
-List configured IDs, check one runtime or check all runtimes. These commands work without a terminal, including before enrollment. A failed check gives a nonzero exit status. Checking all runtimes prints a separate result for each.
+List configured IDs, check one runtime or check all runtimes. These commands work without a terminal, including before enrollment. Use the ID in the list, including `builtin:pi` for **Built-in**. An external runtime named `pi` has its own ID and check result.
+
+Each result starts with the runtime ID. Successful checks show ACP compatibility
+and supported instruction modes. A failed check shows an error code and reason.
+Checking all runtimes continues after a failure and exits with a nonzero status.
 
 ```sh
 agent-gateway-daemon runtimes list

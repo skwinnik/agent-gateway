@@ -42,7 +42,7 @@ Dialogs and sheets scroll within the viewport. Keep long forms inside the conten
 
 ## Filter and select
 
-The caller keeps the query, status and selected ID. Set `value` to a stable, nonempty ID and use `detail` to distinguish duplicate names. A feature decides which options to include, how to encode inheritance and when a missing value blocks submission.
+The caller keeps the query, status and selected ID. Set `value` to a stable, nonempty ID and use `detail` to distinguish duplicate names. Separate additional details with `\n` to put each on its own line in the list and the selected title. A feature decides which options to include, how to encode inheritance and when a missing value blocks submission.
 
 ```tsx
 import { SearchInput, SegmentedControl, Select } from "@agent-gateway/ui-kit";
@@ -154,7 +154,9 @@ import {
 
 ## Loading and feedback
 
-Use a dot with a visible status label in a dense row. The default pill adds emphasis to a standalone badge. The caller maps request state to views and status to tone. `FieldSkeleton` announces a loading field. Wrap groups of decorative `Skeleton` elements in a single status region.
+Use `variant="dot"` for an outlined status with a visible label. Use `variant="inline"` inside outlined buttons and under visible table headers. It keeps the marker aligned with the column heading. When a table switches to cards, apply `badge-frame` at the same container breakpoint that hides the header, for example `className="@max-3xl:badge-frame"`.
+
+The default pill adds emphasis to a standalone badge. The caller maps request state to views and status to tone. `FieldSkeleton` announces a loading field. Wrap groups of decorative `Skeleton` elements in a single status region.
 
 ```tsx
 import { Alert, Badge, Button, EmptyState, FieldSkeleton, Skeleton } from "@agent-gateway/ui-kit";

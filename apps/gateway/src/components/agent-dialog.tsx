@@ -14,6 +14,7 @@ import { listLabels } from "./list-labels";
 import { LoadFailure } from "./loading";
 import type { Daemon } from "../contract";
 import { name as nameRule } from "../contract";
+import { runtimeLabel } from "./runtime-label";
 import { workspaceLabel } from "./workspace";
 import { type Agent, changedBinding } from "../resources";
 import {
@@ -50,6 +51,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
   const [path, setPath] = useState(initialPath);
   const workspace = path ?? "scratch";
   const [binding, setBinding] = useState(!agent);
+  const hostNames = listLabels(daemons?.map((d) => [d.daemonId, d.name] as const) ?? []);
   const host = daemons?.find((d) => d.daemonId === daemonId);
   const [runtimes, setRuntimes] = useState<RuntimeList["runtimes"]>();
   const [selection, setSelection] = useState(agent?.modelSelection ?? blankSelection);
@@ -242,9 +244,10 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
               {agent && (
                 <div className="grid gap-2 rounded-md border bg-muted/50 p-3 text-xs wrap-anywhere">
                   {!binding && (
-                    <span>
-                      {agent.runtimeId} · {workspaceLabel(agent.workspace)}
-                    </span>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span>{runtimeLabel(agent.runtimeId)}</span>
+                      <code>{workspaceLabel(agent.workspace)}</code>
+                    </div>
                   )}
                   {!agent.available && (
                     <p className="text-amber-800">
@@ -286,10 +289,11 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
                         placeholder="Select a daemon"
                         disabled={pending}
                         value={daemonId}
-                        options={Array.from(
-                          listLabels(daemons.map((d) => [d.daemonId, `${d.name} · ${d.state}`])),
-                          ([value, label]) => ({ value, label }),
-                        )}
+                        options={daemons.map((d) => ({
+                          value: d.daemonId,
+                          label: hostNames.get(d.daemonId)!,
+                          detail: d.state,
+                        }))}
                         onChange={(next) => {
                           setHost(next);
                           setRuntimes(undefined);
@@ -310,7 +314,7 @@ export function AgentDialog({ action, daemons, refresh, close, onDeleted }: Prop
                         value={runtimeId}
                         options={(runtimes ?? []).map(({ runtimeId: id }) => ({
                           value: id,
-                          label: id === piId ? "Pi (built-in)" : id,
+                          label: runtimeLabel(id),
                         }))}
                         onChange={chooseRuntime}
                       />

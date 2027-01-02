@@ -71,6 +71,21 @@ test("the environment shows only daemon and runtime while workspace stays search
   expect(row.getByText(agent.runtimeId)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Developer \(2\)/ })).toBeNull();
 });
+test("searches by the displayed built-in label and preserves an external pi", async () => {
+  vi.spyOn(client, "listAgents").mockResolvedValue({
+    agents: [
+      { ...agent, runtimeId: "builtin:pi" },
+      { ...other, runtimeId: "pi" },
+    ],
+  });
+  render(createElement(Agents, { daemons: [host] }));
+  const table = within(await screen.findByRole("table", { name: "Agents" }));
+  expect(table.getByText("pi")).toBeTruthy();
+  expect(screen.queryByText("builtin:pi")).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Built-in" } });
+  expect(table.getByText("Built-in")).toBeTruthy();
+  expect(table.queryByText("pi")).toBeNull();
+});
 test("passive agent cells and the icon follow the name while row actions stay independent", async () => {
   vi.spyOn(client, "listAgents").mockResolvedValue({ agents: [agent, other] });
   render(createElement(Agents, { daemons: [host] }));
@@ -103,6 +118,7 @@ test("passive agent cells and the icon follow the name while row actions stay in
   expect(open).toHaveBeenCalledTimes(3);
   const ready = within(screen.getByRole("row", { name: /Ready/ }));
   expect(ready.queryByRole("button", { name: "Ready" })).toBeNull();
+  expect(ready.getByText("Ready").classList.contains("@max-3xl:badge-frame")).toBe(true);
   fireEvent.click(ready.getByText("Ready"));
   await waitFor(() => expect(location.hash).toBe("#/agents/" + agent.agentId));
 });
@@ -167,23 +183,23 @@ test("selection ignores late lists and blocks invalid paths, empty and offline h
     for (const option of list.getAllByRole("option"))
       expect(option.textContent).not.toMatch(/[0-9a-f]{8}-/);
     fireEvent.click(list.getByRole("option", { name }));
-    expect(daemon.title).toBe(name);
+    expect(daemon.title.replace("\n", " ")).toBe(name);
   }
   expect(daemon.textContent).toBe("Select a daemon");
   expect(runtime().hasAttribute("disabled")).toBe(true);
   change("Agent name", "A");
-  await chooseHost("Build Mac · online (1)");
+  await chooseHost("Build Mac (1) online");
   expect(screen.getByText(/Loading runtimes/)).toBeTruthy();
   expect(screen.queryByLabelText("Runtime")).toBeNull();
-  await chooseHost("Build Mac · online (2)");
+  await chooseHost("Build Mac (2) online");
   await screen.findByText(/No runtimes configured/);
   expect(screen.queryByText(/Loading runtimes/)).toBeNull();
   expect(runtime().hasAttribute("disabled")).toBe(true);
   finish(list("stale"));
-  await chooseHost("Build Mac · offline");
+  await chooseHost("Build Mac (3) offline");
   await screen.findByText(/host is offline/);
-  expect(daemon.textContent).toContain("offline");
-  await chooseHost("Build Mac · online (2)");
+  expect(daemon.textContent).toBe("Build Mac (3)");
+  await chooseHost("Build Mac (2) online");
   await waitFor(() => expect(runtime().hasAttribute("disabled")).toBe(false));
   expect(runtime().textContent).toBe("Select a runtime");
   fireEvent.keyDown(runtime(), { key: "ArrowDown" });
@@ -316,8 +332,8 @@ test("Pi clears dependent choices and accepts a manual model ID and no key", asy
   const change = (name: string, value: string) =>
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
   change("Agent name", "Pi");
-  await selectValue("Daemon", "Build Mac · online");
-  await selectValue("Runtime", "Pi (built-in)");
+  await selectValue("Daemon", "Build Mac online");
+  await selectValue("Runtime", "Built-in");
   expect(screen.getByRole("combobox", { name: "Workspace" }).textContent).toBe("None");
   expect(screen.queryByLabelText("Host path")).toBeNull();
   await selectValue("Workspace", "Host path");
@@ -354,7 +370,7 @@ test("Pi clears dependent choices and accepts a manual model ID and no key", asy
   change("Host path", "invalid");
   await selectValue("Workspace", "None");
   expect(screen.queryByRole("alert")).toBeNull();
-  await selectValue("Runtime", "Pi (built-in)");
+  await selectValue("Runtime", "Built-in");
   expect(screen.getByRole("combobox", { name: "Provider" }).textContent).toBe("Select a provider");
   await selectValue("Provider", "Local");
   await selectValue("Instruction mode", "Replace");
@@ -493,8 +509,8 @@ test("selects an exact Pi model ID without typing or accepting stale choices", a
   render(createElement(Agents, { daemons: [host] }));
   fireEvent.click(await screen.findByText("Add agent"));
   fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Pi" } });
-  await selectValue("Daemon", "Build Mac · online");
-  await selectValue("Runtime", "Pi (built-in)");
+  await selectValue("Daemon", "Build Mac online");
+  await selectValue("Runtime", "Built-in");
   await selectValue("Provider", "Studio");
   expect(models).not.toHaveBeenCalled();
   await selectValue("Key", "Work");

@@ -1,4 +1,5 @@
-import { workspaceLabel } from "./workspace";
+import { runtimeLabel } from "./runtime-label";
+import { workspaceDetails } from "./workspace";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   AssistantRuntimeProvider,
@@ -68,12 +69,13 @@ function Entry({
         <span className="truncate font-medium text-foreground">
           {user
             ? source
-              ? senders.get(source.senderId) + " · " + source.disposition
+              ? senders.get(source.senderId)
               : telegram
                 ? "Telegram user"
                 : "You"
             : agent}
         </span>
+        {user && source && <span className="shrink-0">{source.disposition}</span>}
         {message.metadata.custom.simulated === true && (
           <span className="rounded bg-secondary px-1.5 py-0.5 font-medium text-secondary-foreground">
             Demo
@@ -101,8 +103,11 @@ function Entry({
         )}
       </div>
       {!!delivery?.length && (
-        <p className="text-xs text-muted-foreground">
-          Telegram reply · {[...new Set(delivery.map((d) => d.state))].join(", ")}
+        <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+          <span>Telegram reply</span>
+          {[...new Set(delivery.map((d) => d.state))].map((state) => (
+            <span key={state}>{state}</span>
+          ))}
         </p>
       )}
       {turn && <Activity runtimeId={runtimeId} turn={turn} id={message.id} />}
@@ -248,10 +253,9 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b bg-muted/60 px-4 py-1.5 text-xs wrap-anywhere sm:px-5">
           <Server className="size-3.5 text-muted-foreground" />
           <span className="font-medium wrap-anywhere">{visible(daemonName)}</span>
-          <span aria-hidden="true">/</span>
-          <code className="wrap-anywhere">{runtimeId}</code>
-          <code className="text-muted-foreground wrap-anywhere">
-            {visible(workspaceLabel(workspace))}
+          <code className="wrap-anywhere">{runtimeLabel(runtimeId)}</code>
+          <code className="text-muted-foreground wrap-anywhere whitespace-pre-line">
+            {workspaceDetails(visible(workspace))}
           </code>
         </div>
         {writable && (
@@ -261,8 +265,8 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
         )}
         {audit && (
           <div className="flex flex-wrap gap-2 border-b px-4 py-1.5 text-xs wrap-anywhere sm:px-5">
-            <strong>@{audit.username}</strong> ·{" "}
-            {audit.retired ? "Retired" : audit.active ? "Active route" : "Disabled"}
+            <strong>@{audit.username}</strong>
+            <span>{audit.retired ? "Retired" : audit.active ? "Active route" : "Disabled"}</span>
           </div>
         )}
         <ThreadPrimitive.Viewport className="min-h-24 flex-1 overflow-y-auto overscroll-contain">
@@ -355,7 +359,7 @@ export function Transcript({ chat, audit, snapshot, disconnected, reload, refres
                   audit
                     ? queue.map((q) => {
                         const i = audit.inputs.find((i) => i.requestId === q.requestId);
-                        return i ? { ...q, text: senders.get(i.senderId) + " · " + q.text } : q;
+                        return i ? { ...q, sender: senders.get(i.senderId) } : q;
                       })
                     : queue
                 }
