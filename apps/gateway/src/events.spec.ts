@@ -3,7 +3,7 @@ import type { ServerResponse } from "node:http";
 import { expect, test, vi } from "vite-plus/test";
 import { Daemons } from "./daemons";
 import { Coordinator } from "./coordinator";
-import { snapshots, conversationStreams } from "./events";
+import { debugStream, snapshots, conversationStreams } from "./events";
 import { Store } from "./store";
 
 test("two subscribers see one snapshot per delete, including the last pending record", ({
@@ -119,4 +119,52 @@ test("conversation subscriptions register before the first write and drop slow o
   expect(fast.end).toHaveBeenCalledOnce();
   sessions.close();
   store.close();
+});
+
+test("Debug releases a stalled subscriber independently of the healthy reader", () => {
+  vi.useFakeTimers();
+  const db = new Store(":memory:"),
+    daemonId = db.create("host").daemonId;
+  const sessions = new Coordinator(db, () => true);
+  try {
+    const agent = db.history.createAgent({
+      daemonId,
+      runtimeId: "local",
+      workspace: "/app",
+      name: "Fixture",
+    });
+    const id = db.history.createConversation(agent.agentId).conversationId;
+    const peer = {
+      identity: { daemonId, generation: 1, instanceId: crypto.randomUUID() },
+      send: () => true,
+      debug: (command: import("@agent-gateway/protocol").DebugControl): boolean => {
+        if (command.method === "debug.subscribe")
+          sessions.debugFrame(peer, { ...command, method: "debug.ready" });
+        return true;
+      },
+    };
+    sessions.connected(peer);
+    const reader = (healthy: boolean) => {
+      const response = Object.assign(new EventEmitter(), {
+        writeHead: vi.fn(),
+        write: vi.fn(() => healthy),
+        writableLength: 0,
+        destroy: vi.fn(() => response.emit("close")),
+        end: () => response.emit("close"),
+      });
+      debugStream(sessions, id, response as unknown as ServerResponse);
+      return response;
+    };
+    const slow = reader(false),
+      fast = reader(true);
+    vi.advanceTimersByTime(5100);
+    expect(slow.destroy).toHaveBeenCalledOnce();
+    sessions.submit(id, crypto.randomUUID(), "live");
+    expect(JSON.stringify(fast.write.mock.calls)).toContain("sessions.start");
+    expect(JSON.stringify(slow.write.mock.calls)).not.toContain("sessions.start");
+  } finally {
+    sessions.close();
+    db.close();
+    vi.useRealTimers();
+  }
 });

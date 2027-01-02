@@ -16,7 +16,7 @@ const text = (text: string, messageId?: string, id?: string) =>
 const stop = (stopReason: string) => send({ id: promptId, result: { stopReason } });
 function ask(i: number, title = "Run command") {
   send({
-    id: "tool-" + i,
+    id: MODE === "collision" && i === 1 ? promptId : "tool-" + i,
     method: "session/request_permission",
     params: {
       sessionId,

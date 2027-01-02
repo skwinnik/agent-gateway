@@ -381,3 +381,29 @@ it("keeps a single audit entry per visible part across edits", async () => {
     })),
   );
 });
+it("observes only future attributed sends for an active read-only route", async () => {
+  const f = await setup();
+  const id = f.start();
+  f.ready(id);
+  const events: import("../debug-contract").DebugEvent[] = [];
+  Object.assign(f.peer, {
+    debug: (command: import("@agent-gateway/protocol").DebugControl) => {
+      if (command.method === "debug.subscribe")
+        f.sessions.debugFrame(f.peer, { ...command, method: "debug.ready" });
+      return true;
+    },
+  });
+  const detach = f.sessions.debug.subscribe(
+    id,
+    (e) => events.push(e),
+    () => {},
+  );
+  expect(events.at(-1)).toMatchObject({ type: "context", sample: "attachment" });
+  f.progress(id, { kind: "stopped", reason: "end_turn" });
+  f.start({ senderId: "20", sender: "Anna" });
+  const starts = events.filter(
+    (e) => e.type === "exchange" && e.record.operation === "sessions.start",
+  );
+  expect(starts).toMatchObject([{ record: { data: { text: "Telegram user 20\nhello" } } }]);
+  detach();
+});

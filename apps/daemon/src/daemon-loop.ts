@@ -5,7 +5,10 @@ import {
   sessionLimits,
   supportsSessions,
   supportsAssistants,
-  modelsProtocol,
+  supportsModels,
+  supportsDebug,
+  debugControl,
+  debugLimits,
   assistantsCommand,
   supportsSteering,
   steeringCommand,
@@ -77,6 +80,7 @@ export function listenForRuntimes(
   host: Host,
   signal: AbortSignal,
   sessions?: SessionHandler,
+  debug?: Registry["observers"]["receive"],
 ) {
   const disconnected = new AbortController();
   const active = AbortSignal.any([signal, disconnected.signal]);
@@ -96,7 +100,26 @@ export function listenForRuntimes(
       try {
         const raw = data.toString();
         const frame = JSON.parse(raw);
-        if (ws.protocol === modelsProtocol && frame?.method === "providers.models") lookup = frame;
+        if (supportsDebug(ws.protocol) && frame?.method?.startsWith("debug.")) {
+          const control = debugControl.safeParse(frame);
+          if (control.success)
+            debug?.(control.data, (message) => {
+              if (
+                active.aborted ||
+                ws.readyState !== ws.OPEN ||
+                ws.bufferedAmount > debugLimits.buffer
+              )
+                return false;
+              try {
+                ws.send(JSON.stringify(message));
+                return true;
+              } catch {
+                return false;
+              }
+            });
+          return;
+        }
+        if (supportsModels(ws.protocol) && frame?.method === "providers.models") lookup = frame;
         if (frame?.method?.startsWith("sessions.")) {
           sessions?.(
             sessionFrame<SessionCommand>(commands, raw),
@@ -184,7 +207,13 @@ export async function runDaemon(
         const peer = ws;
         await register(peer, config, () => {
           if (host && supportsRuntimes(peer.protocol))
-            drain = listenForRuntimes(peer, host, signal, registry?.receive);
+            drain = listenForRuntimes(
+              peer,
+              host,
+              signal,
+              registry?.receive,
+              registry?.observers.receive,
+            );
           else if (host)
             peer.on("message", (data) => {
               if (!Buffer.isBuffer(data) || data.length > maxMessage) peer.terminate();

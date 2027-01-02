@@ -129,3 +129,31 @@ test("runtime checks stay local and pending checks never replay after reconnecti
     runtimeFixtures(),
   );
 });
+
+import { debugFixture } from "./debug";
+import { debugEvent } from "../debug-contract";
+test.each([
+  "waiting",
+  "external",
+  "telegram",
+  "pi",
+  "override",
+  "partial",
+  "interrupted",
+  "reconnected",
+  "unavailable",
+] as const)("Debug story %s stays local and releases its viewer", (state) => {
+  const chat = chatFixture("stopped");
+  const session = createSession({ chat, debug: debugFixture(state) });
+  const receive = vi.fn((e: unknown) => debugEvent.parse(e)),
+    lost = vi.fn();
+  const stop = session.client.watchDebug(chat.conversationId, receive, lost);
+  expect(receive).toHaveBeenCalled();
+  expect(lost).toHaveBeenCalledTimes(state === "interrupted" || state === "reconnected" ? 1 : 0);
+  stop();
+  receive.mockClear();
+  session.connect("Disconnected");
+  session.connect("Connected");
+  expect(receive).not.toHaveBeenCalled();
+  session.close();
+});

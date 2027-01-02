@@ -251,3 +251,59 @@ test("native Append is explicit, blank settings omit systemPrompt and denied set
   expect(setups[1].params.systemPrompt).toBeUndefined();
   expect(trace().some((r) => r.method === "session/prompt")).toBe(false);
 });
+
+test.each(["append", "replace", "absent", "context", "unsupported"] as const)(
+  "Debug reflects actual %s setup, reuse, recovery and replacement",
+  async (mode) => {
+    const { watch, host, pool, trace, start, signal } = agentFixture(
+      mode === "append" ? "load" : "resume",
+    );
+    if (mode !== "context")
+      writePrivate(
+        join(host.home, "log.cap"),
+        mode === "unsupported" ? "{}" : JSON.stringify({ mode: { override: {} } }),
+      );
+    if (mode !== "absent")
+      start.instructions = {
+        mode: mode === "replace" || mode === "unsupported" ? "replace" : "append",
+        text: "Policy\n ",
+      };
+    const records = watch();
+    if (mode === "unsupported") {
+      await expect(pool.prepare(start, signal)).rejects.toThrow("unsupported_instruction_mode");
+      expect(records.at(-1)?.data.outcome).toBe("unsupported_instruction_mode");
+      expect(records.some((r) => r.operation === "session/prompt")).toBe(false);
+      return;
+    }
+    for (const action of ["create", "reuse", "recover", "replace"]) {
+      start.owner = { ...start.owner, turnId: crypto.randomUUID() };
+      const ready = await pool.prepare(
+        start,
+        signal,
+        action === "replace" ? start.session?.bindingId : undefined,
+      );
+      await new Prompt(ready, () => {}).run("hello");
+      start.session = ready.binding;
+      pool.release(start.owner.conversationId, action !== "create");
+    }
+    expect(
+      records
+        .filter((r) => ["create", "reuse", "recover", "replace"].includes(r.operation))
+        .map((r) => r.operation),
+    ).toEqual(["create", "reuse", "recover", "replace"]);
+    const observed = records
+      .filter((r) => r.phase === "request" && r.direction === "out" && r.operation !== "initialize")
+      .map((r) => [r.operation, r.data.mode, r.data.blocks]);
+    const actual = trace()
+      .filter((r) => r.method && r.method !== "initialize")
+      .map((r) => [
+        r.method,
+        r.params.systemPrompt?.mode,
+        (r.params.systemPrompt?.content ?? r.params.prompt)?.map((b: { text: string }) => b.text),
+      ]);
+    expect(observed).toEqual(actual);
+    expect(
+      records.filter((r) => r.data.delivery === "context" && r.operation === "session/prompt"),
+    ).toHaveLength(mode === "context" ? 2 : 0);
+  },
+);

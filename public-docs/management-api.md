@@ -349,6 +349,52 @@ thread="$api/conversations/$chat"
 curl -fsS "$thread" | jq '{snapshot, source, canSend, readOnlyReason, messages}'
 ```
 
+### Watch live runtime traffic
+
+**Anyone with management access can see sensitive content**, including instructions,
+messages, tool descriptions and earlier messages sent to Pi again. Keep the
+terminal private. Disable response logging, caching and buffering for this
+stream at every proxy. Use the management listener for Web chats and active
+Telegram conversations.
+
+Send a GET request to `/api/v1/conversations/{conversationId}/debug` without
+a body or query parameters. Use the thread URL above. Press Ctrl+C to detach.
+
+```sh
+curl -fsSN "$thread/debug"
+```
+
+HTTP 200 opens a `text/event-stream` response with `Cache-Control: no-store`
+and `X-Accel-Buffering: no`. Wait for the second status below before sending a
+message if you want to observe setup. Subscribing starts no work. Disconnecting
+leaves the turn running.
+
+```text
+event: status
+data: {"conversationId":"c50f7b19-b426-48d3-83a2-808a31fc9987","sequence":1,"type":"status","status":"connecting"}
+
+event: status
+data: {"conversationId":"c50f7b19-b426-48d3-83a2-808a31fc9987","sequence":2,"type":"status","status":"live"}
+```
+
+- A `context` event samples current agent instructions and the original chat
+  settings on attachment and dispatch. A late attachment can identify the
+  active turn. Earlier exchanges remain unavailable.
+- An `exchange` event describes observed Gateway, ACP or built-in Pi traffic.
+  Group by `turnId`. Match a request to its response using the process, initiator
+  and RPC ID. Pi numbers assistant and compaction calls within the prompt.
+  A request alone does not confirm acceptance. Check for omitted fields.
+- A `gap`, missing sequence number or disconnect means evidence may be
+  incomplete. Slow readers can lose events or be disconnected. Reconnect
+  with the same GET for future activity. Sequence numbers restart at one.
+  There is no replay, even with `Last-Event-ID`. Do not repeat the turn.
+
+An `unavailable` status ends the stream. Choose a current conversation for
+`binding_closed`, restore the host for `daemon_unavailable`, update both peers
+for `unsupported_daemon` or retry later for `busy`. An invalid ID, body or
+query returns HTTP 400 (`invalid_request`). A disallowed Host or Origin returns
+403 (`forbidden`). An unknown ID returns 404 (`conversation_not_found`).
+
 ### Run a live turn
 
 **A live send can incur provider charges.** Check the original workspace and runtime. **Built-in** has no file editing tools and uses [Providers](providers.md). External programs can change files and use [provider access on the host](runtimes.md#prepare-a-runtime-for-live-chats).

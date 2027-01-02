@@ -3,7 +3,9 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import { join } from "node:path";
-import { Readable, Writable } from "node:stream";
+import { parentChannel } from "./channel";
+import type { DebugRecord } from "@agent-gateway/protocol";
+import { Duplex, Readable, Writable } from "node:stream";
 import {
   ClientApp,
   ndJsonStream,
@@ -27,12 +29,18 @@ async function fixture() {
     };
   }[] = [];
   let closed = false;
+  let resume = () => {};
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const part of req) raw += part;
     const body = JSON.parse(raw);
     requests.push({ path: req.url, headers: req.headers, body });
     const last = body.messages.at(-1)?.content;
+    if (
+      body.messages[0]?.content?.startsWith("Summarize") &&
+      requests[0]?.body.messages.at(-1)?.content === "fail summary"
+    )
+      return res.writeHead(503).end("private-key");
     if (last === "redirect") return res.writeHead(307, { Location: "/leaked" }).end();
     if (last === "denied" || last === "error")
       return res.writeHead(last === "denied" ? 401 : 503).end("private-key proxy-value");
@@ -46,15 +54,28 @@ async function fixture() {
             model: body.model,
             choices: [{ index: 0, delta, finish_reason }],
             usage: {
-              prompt_tokens: last === "compact" ? 127000 : 10,
+              prompt_tokens: last === "compact" || last === "fail summary" ? 127000 : 10,
               completion_tokens: 2,
-              total_tokens: last === "compact" ? 127002 : 12,
+              total_tokens: last === "compact" || last === "fail summary" ? 127002 : 12,
             },
           }) +
           "\n\n",
       );
     }
+    if (last === "split") {
+      const raw = Buffer.from(
+        'data: {"choices":[{"delta":{"content":"🌈"}}]}\r\n\r\ndata: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      );
+      const cut = raw.indexOf("🌈") + 1;
+      res.write(raw.subarray(0, cut));
+      setTimeout(() => res.end(raw.subarray(cut)), 20);
+      return;
+    }
     send({ role: "assistant", content: "hello" });
+    if (last === "join")
+      await new Promise<void>((resolve) => {
+        resume = resolve;
+      });
     if (last === "hold") {
       res.on("close", () => {
         closed = true;
@@ -97,7 +118,15 @@ async function fixture() {
     ],
     version: "a".repeat(64),
   };
-  async function start(options: Partial<PiSettings> = {}, systemPrompt?: SystemPrompt) {
+  async function start(
+    options: Partial<PiSettings> = {},
+    systemPrompt?: SystemPrompt,
+    observe?: boolean,
+  ) {
+    const initial =
+      observe === undefined
+        ? undefined
+        : { processId: crypto.randomUUID(), generation: observe ? crypto.randomUUID() : null };
     const child = spawn(
       process.execPath,
       process.env.TEST_PACKAGED_PI
@@ -110,17 +139,42 @@ async function fixture() {
       {
         cwd: home,
         env: { HOME: home, OPENAI_API_KEY: "ambient", TOKEN: "do-not-expand" },
-        stdio: ["pipe", "pipe", "pipe", "pipe"],
+        stdio: initial
+          ? ["pipe", "pipe", "pipe", "pipe", "pipe"]
+          : ["pipe", "pipe", "pipe", "pipe"],
       },
     );
     let errors = "";
     child.stderr.on("data", (chunk) => {
       errors += chunk;
     });
+    const events: DebugRecord[] = [];
+    const channel = child.stdio[4];
+    let generation: string | null = initial?.generation ?? null;
+    const activate =
+      channel instanceof Duplex
+        ? parentChannel(
+            channel,
+            (current, event) => {
+              if (current === generation) events.push(event);
+            },
+            () => {},
+          )
+        : undefined;
+    const enable = (on: boolean) =>
+      new Promise<void>((resolve) => {
+        generation = on ? crypto.randomUUID() : null;
+        activate?.(generation, resolve);
+      });
     const pipe = child.stdio[3];
     if (!(pipe instanceof Writable)) throw Error("No bootstrap pipe");
     pipe.end(
-      JSON.stringify({ workspace: home, directory: dir, settings: { ...defaults, ...options } }),
+      JSON.stringify({
+        workspace: home,
+        directory: dir,
+        settings: { ...defaults, ...options },
+        diagnostics: initial,
+      }),
     );
     const app = new ClientApp();
     const updates: string[] = [];
@@ -155,6 +209,9 @@ async function fixture() {
     const params: NewSessionRequest = { cwd: home, mcpServers: [], systemPrompt };
     return {
       close,
+      enable,
+      channel,
+      events,
       updates,
       create: async () => (await agent.request("session/new", params)).sessionId,
       recover: (id: string, method: "session/resume" | "session/load") =>
@@ -164,7 +221,7 @@ async function fixture() {
       cancel: (sessionId: string) => agent.notify("session/cancel", { sessionId }),
     };
   }
-  return { start, requests, home, dir, closed: () => closed };
+  return { start, requests, home, dir, resume: () => resume(), closed: () => closed };
 }
 
 test("isolates concurrent chats and resumes or replays only the requested ID in fresh children", async () => {
@@ -255,20 +312,32 @@ test.each(["append", "override", undefined])(
       mode === "override"
         ? "exact\ntext"
         : "You are a helpful assistant." + (mode ? "\n\nexact\ntext" : "");
-    const child = await start({}, prompt);
+    const child = await start({}, prompt, true);
     const id = await child.create();
     await child.prompt(id, "/status");
     expect(requests).toHaveLength(1);
     expect(requests[0].body.messages.at(-1)?.content).toBe("/status");
     await child.prompt(id, "compact");
+    const captured = child.events.filter((e) => e.phase === "request");
     child.close();
     for (const method of ["session/resume", "session/load"] as const) {
-      const fresh = await start({}, prompt);
+      const fresh = await start({}, prompt, true);
       await fresh.recover(id, method);
       await fresh.prompt(id, method === "session/load" ? "shell" : "after");
+      captured.push(...fresh.events.filter((e) => e.phase === "request"));
       fresh.close();
     }
     expect(requests).toHaveLength(5);
+    expect(captured.map((e) => e.data.body)).toEqual(requests.map((r) => r.body));
+    expect(captured.map((e) => [e.purpose, e.call])).toEqual([
+      ["assistant", 1],
+      ["assistant", 1],
+      ["compaction", 1],
+      ["assistant", 2],
+      ["assistant", 1],
+    ]);
+    expect(captured[2].rpcId).toBe(captured[3].rpcId);
+    expect(JSON.stringify(captured)).not.toMatch(/private-key|proxy-value/);
     expect(requests[2].body.messages[0].content).toMatch(/Summarize/);
     for (const { body } of requests.filter((_, i) => i !== 2)) {
       expect(body.tools).toBeUndefined();
@@ -281,3 +350,89 @@ test.each(["append", "override", undefined])(
   },
   20000,
 );
+
+test("optional observation can change generations or lose its channel on a warm Pi session", async () => {
+  const { start, requests } = await fixture();
+  const child = await start({}, undefined, false);
+  const id = await child.create();
+  await child.prompt(id, "cold");
+  expect(child.events).toEqual([]);
+  await child.enable(true);
+  await child.prompt(id, "warm");
+  await child.enable(false);
+  const count = child.events.length;
+  expect(count).toBeGreaterThan(0);
+  await child.prompt(id, "disabled");
+  expect(child.events).toHaveLength(count);
+  await child.enable(true);
+  child.channel?.destroy();
+  expect(await child.prompt(id, "after loss")).toMatchObject({ stopReason: "end_turn" });
+  expect(requests).toHaveLength(4);
+  expect(child.updates).toHaveLength(8);
+  const plain = await start();
+  expect(plain.channel).toBeUndefined();
+  await plain.prompt(await plain.create(), "ordinary");
+}, 15000);
+test("a failed summary never attempts the assistant request", async () => {
+  const { start, requests } = await fixture();
+  const child = await start({}, undefined, true);
+  const id = await child.create();
+  await child.prompt(id, "fail summary");
+  await expect(child.prompt(id, "next")).rejects.toMatchObject({ code: -32603 });
+  expect(requests).toHaveLength(2);
+  expect(child.events.filter((e) => e.phase === "request").map((e) => e.purpose)).toEqual([
+    "assistant",
+    "compaction",
+  ]);
+});
+test("streamed UTF-8, usage, safe failures, cancellation and mid-stream enabling", async () => {
+  const { start, requests, resume, dir } = await fixture();
+  const child = await start({}, undefined, true);
+  const id = await child.create();
+  await child.prompt(id, "split");
+  const chunks = child.events.filter((e) => e.phase === "chunk");
+  expect(chunks.map((e) => e.data.delta)).toEqual(["🌈", "!"]);
+  expect(chunks[0].data.firstContentMs).toBeGreaterThan(0);
+  expect(chunks[1].data.finish).toBe("stop");
+  expect(chunks.some((e) => e.data.usage)).toBe(false);
+  expect(child.events.at(-1)).toMatchObject({ phase: "end", data: { httpStatus: 200 } });
+  await child.enable(false);
+  child.events.length = 0;
+  const pending = child.prompt(id, "join");
+  await expect.poll(() => child.updates.at(-1)).toBe("hello");
+  await child.enable(true);
+  resume();
+  await pending;
+  expect(child.events.map((e) => e.phase)).toEqual(["chunk", "end"]);
+  expect(child.events[0].data.firstContentMs).toBeUndefined();
+  expect(child.events[0].data).toMatchObject({
+    delta: " there",
+    usage: { total_tokens: 12 },
+    partial: true,
+  });
+  await expect(child.prompt(id, "denied")).rejects.toMatchObject({ code: -32000 });
+  expect(child.events.at(-1)?.data).toMatchObject({ httpStatus: 401, outcome: "auth_required" });
+  const hold = child.prompt(id, "hold");
+  await expect.poll(() => child.updates.at(-1)).toBe("hello");
+  await child.cancel(id);
+  await hold;
+  await expect.poll(() => child.events.at(-1)?.data.outcome).toBe("cancelled");
+  expect(JSON.stringify(child.events)).not.toMatch(/private-key|proxy-value/);
+  expect(requests).toHaveLength(4);
+  const plain = await start();
+  const plainId = await plain.create();
+  await plain.prompt(plainId, "split");
+  expect(plain.updates).toEqual(child.updates.slice(0, 2));
+  const entries = (key: string) =>
+    JSON.parse(readFileSync(join(dir, key + ".json"), "utf8"))
+      .slice(1)
+      .map((e: { message: { content: unknown } }) => e.message.content);
+  expect(entries(id).slice(0, 2)).toEqual(entries(plainId));
+  expect(requests).toHaveLength(5);
+  const failed = await start({ baseUrl: "http://127.0.0.1:1" }, undefined, true);
+  await expect(failed.prompt(await failed.create(), "error")).rejects.toMatchObject({
+    code: -32603,
+  });
+  expect(failed.events.at(-1)?.data.outcome).toBe("transport_failure");
+  expect(failed.events.at(-1)?.data.httpStatus).toBeUndefined();
+}, 15000);

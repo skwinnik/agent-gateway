@@ -11,7 +11,7 @@ import { account } from "./telegram/bots";
 import { check } from "./telegram/readiness";
 import { asset } from "./assets";
 import { Coordinator } from "./coordinator";
-import { snapshots, conversationStreams } from "./events";
+import { debugStream, snapshots, conversationStreams } from "./events";
 import { openapi, worktreeOpenapi } from "./openapi";
 import { api, failures, maxBodyBytes, runtimeApi, runtimeMethods, needsRevision } from "./contract";
 import {
@@ -386,6 +386,8 @@ export function management(
             );
           case "cancelTurn":
             return json(res, 202, store.turns.cancel(id, turnId));
+          case "conversationDebug":
+            return debugStream(sessions, id, res);
           case "conversationEvents":
             return chats.subscribe(id, res);
           case "sendMessage":

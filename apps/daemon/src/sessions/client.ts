@@ -13,6 +13,8 @@ import {
   sessionLimits,
 } from "@agent-gateway/protocol";
 import { version } from "../../package.json";
+import { Duplex } from "node:stream";
+import type { AcpTrace } from "./trace";
 import type { Host } from "../local";
 import { launch, LiveError, type Bootstrap } from "../runtimes/process";
 import type { Launch } from "../runtimes/builtin";
@@ -41,8 +43,25 @@ export function steeringSupport(result: {
     (info?.name === "@agentclientprotocol/claude-agent-acp" && info.version === "0.120.1")
   );
 }
-export function client(host: Host, definition: Launch, cwd: string, bootstrap?: Bootstrap) {
-  const { child, close } = launch(host, definition, cwd, bootstrap);
+export function client(
+  host: Host,
+  definition: Launch,
+  cwd: string,
+  bootstrap?: Bootstrap,
+  trace?: AcpTrace,
+) {
+  const { child, close } = launch(
+    host,
+    definition,
+    cwd,
+    bootstrap && { ...bootstrap, diagnostics: trace?.diagnostics },
+  );
+  const pipe = child.stdio[4];
+  const unbind = trace?.connect(pipe instanceof Duplex ? pipe : undefined);
+  child.once("close", () => {
+    trace?.release();
+    unbind?.();
+  });
   let fault: LiveError | undefined;
   const app = new ClientApp();
   let handlers:
@@ -64,9 +83,10 @@ export function client(host: Host, definition: Launch, cwd: string, bootstrap?: 
     write(chunk) {
       const rpc = JSON.parse(Buffer.from(chunk).toString());
       if (rpc.method && rpc.id !== undefined) pending.add(rpc.id);
-      return new Promise<void>((resolve, reject) =>
-        child.stdin.write(chunk, (e) => (e ? reject(e) : resolve())),
-      );
+      return new Promise<void>((resolve, reject) => {
+        child.stdin.write(chunk, (e) => (e ? reject(e) : resolve()));
+        trace?.observe("out", rpc);
+      });
     },
   });
   // Reject invalid UTF-8, partial frames and uncorrelated responses before SDK decoding.
@@ -99,6 +119,17 @@ export function client(host: Host, definition: Launch, cwd: string, bootstrap?: 
               Object.hasOwn(rpc, "result") === Object.hasOwn(rpc, "error")))
         )
           throw new LiveError("protocol_error");
+        // Observe all three envelope types at the same boundary. The SDK can
+        // prefetch a response before running callbacks for preceding updates.
+        if (
+          !rpc.method ||
+          (rpc.method === "session/update" && rpc.id === undefined && rpc.params?.update) ||
+          (rpc.method === "session/request_permission" &&
+            ["number", "string"].includes(typeof rpc.id) &&
+            rpc.params?.toolCall &&
+            Array.isArray(rpc.params.options))
+        )
+          trace?.observe("in", rpc);
         yield line;
         pieces.length = 0;
         bytes = 0;
@@ -131,6 +162,7 @@ export function client(host: Host, definition: Launch, cwd: string, bootstrap?: 
   void connection.closed.then(close);
   return {
     connection,
+    trace,
     pid: child.pid,
     entry: child.spawnargs.at(-1),
     fail,

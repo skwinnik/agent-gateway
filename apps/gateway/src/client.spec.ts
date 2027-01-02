@@ -93,3 +93,55 @@ test("the thread stream recovers gaps and focus changes, fencing obsolete callba
   event(1, 6);
   expect(receive).toHaveBeenCalledTimes(3);
 });
+test("Debug reconnects fresh on loss and ignores late messages without retrying an unavailable chat", () => {
+  const sources: Source[] = [];
+  class Source extends EventTarget {
+    constructor(public url: string) {
+      super();
+      sources.push(this);
+    }
+    close = vi.fn();
+    send(sequence: number, status = "live") {
+      this.dispatchEvent(
+        new MessageEvent("status", {
+          data: JSON.stringify({
+            sequence,
+            status,
+            conversationId: id,
+            type: "status",
+            ...(status === "unavailable" && { reason: "binding_closed" }),
+          }),
+        }),
+      );
+    }
+  }
+  vi.stubGlobal("EventSource", Source);
+  vi.useFakeTimers();
+  const id = crypto.randomUUID(),
+    receive = vi.fn(),
+    lost = vi.fn();
+  try {
+    const stop = client.watchDebug(id, receive, lost);
+    sources[0].send(1);
+    sources[0].send(3);
+    expect(lost).toHaveBeenCalledOnce();
+    expect(sources[0].close).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(2000);
+    expect(sources.map((s) => s.url)).toEqual(
+      Array(2).fill("/api/v1/conversations/" + id + "/debug"),
+    );
+    sources[0].send(2);
+    sources[1].send(1, "unavailable");
+    expect(receive).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(3000);
+    expect(sources).toHaveLength(2);
+    stop();
+    const cancel = client.watchDebug(id, receive, lost);
+    cancel();
+    sources[2].send(1);
+    expect(receive).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
