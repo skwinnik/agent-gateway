@@ -4,6 +4,7 @@ import { links } from "./navigation";
 import { page } from "./catalog/page";
 import { telegramScenario } from "./catalog/telegram";
 import { daemonFixtures } from "./catalog/fixtures";
+import { catalog } from "./catalog/providers";
 
 export default { title: "Pages/Navigation" };
 
@@ -16,6 +17,7 @@ function data() {
     daemons: [online, pending, offline],
   };
 }
+
 async function collapse() {
   const view = within(document.body);
   const toggle = await view.findByRole("button", { name: "Toggle sidebar" });
@@ -24,21 +26,37 @@ async function collapse() {
   await view.findByRole("button", { name: "Telegram" });
 }
 
-export const McpRail = page({ route: links.mcp.href, data, prepare: collapse });
-export const ReconnectingRail = page({ data, backend: "Disconnected", prepare: collapse });
-export const CollapsedRail = page({ data, prepare: collapse });
-export const TelegramMenu = page({
-  data,
-  async prepare() {
-    await collapse();
-    if (window.innerWidth < 768) return;
-    const view = within(document.body);
-    fireEvent.keyDown(view.getByRole("button", { name: "Telegram" }), { key: "ArrowDown" });
-    await view.findByRole("menuitem", { name: "Users & Groups" });
-  },
-});
+export const ExpandedSidebar = {
+  name: "Expanded sidebar with Providers selected",
+  ...page({
+    route: "#/providers",
+    data: () => ({ ...data(), responses: catalog() }),
+  }),
+};
+
+export const CollapsedRail = { name: "Collapsed rail", ...page({ data, prepare: collapse }) };
+
+export const McpRail = {
+  name: "MCP selected in rail",
+  ...page({ route: links.mcp.href, data, prepare: collapse }),
+};
+
+export const TelegramMenu = {
+  name: "Telegram menu",
+  ...page({
+    data,
+    async prepare() {
+      await collapse();
+      if (window.innerWidth < 768) return;
+      const view = within(document.body);
+      fireEvent.keyDown(view.getByRole("button", { name: "Telegram" }), { key: "ArrowDown" });
+      await view.findByRole("menuitem", { name: "Users & Groups" });
+    },
+  }),
+};
 
 export const MobileDrawer = {
+  name: "Mobile drawer",
   ...page({
     data,
     async prepare() {
@@ -56,8 +74,7 @@ export const MobileDrawer = {
   globals: { viewport: { value: "mobile", isRotated: false } },
 };
 
-import { catalog } from "./catalog/providers";
-export const Providers = page({
-  route: "#/providers",
-  data: () => ({ ...data(), responses: catalog() }),
-});
+export const ReconnectingRail = {
+  name: "Reconnecting rail",
+  ...page({ data, backend: "Disconnected", prepare: collapse }),
+};

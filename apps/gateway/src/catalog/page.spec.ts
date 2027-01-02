@@ -18,11 +18,11 @@ test("page cleanup preserves the next Storybook selection and toolbar settings",
   history.replaceState(
     null,
     "",
-    "/iframe.html?id=pages-chats--permission-requested&viewMode=story",
+    "/iframe.html?id=pages-chats-conversation--permission-requested&viewMode=story",
   );
   const leave = await enterPage("#/chats/123");
   const next =
-    "?id=pages-chats--telegram-read-only&viewMode=story&globals=backend:Disconnected;viewport.value:mobile";
+    "?id=pages-chats-conversation--telegram-read-only&viewMode=story&globals=backend:Disconnected;viewport.value:mobile";
   // Storybook selects the next story before it disposes the previous one.
   history.replaceState({ step: 2 }, "", next + location.hash);
   await leave();
