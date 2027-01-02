@@ -181,7 +181,7 @@ function ChatRow({
   return (
     <li className={`relative rounded-md ${selected ? "bg-secondary" : "hover:bg-muted"}`}>
       <a
-        className="grid min-w-0 gap-0.5 rounded-md px-2.5 py-2 pr-10"
+        className="grid min-w-0 grid-cols-1 gap-0.5 rounded-md px-2.5 py-2 pr-10"
         aria-current={selected ? "page" : undefined}
         href={chatLink(chat.conversationId, filters)}
       >

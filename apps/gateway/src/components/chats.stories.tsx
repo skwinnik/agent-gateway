@@ -20,13 +20,14 @@ const empty = () => ({
   },
 });
 
-export const Empty = page({ route: chatLink(), data: empty });
-export const InitialFailure = page({
+const chatList = {
   route: chatLink(),
-  backend: "Disconnected",
   data() {
     const chat = chatFixture("stopped");
     const { host, agent } = agentFixtures();
+    agent.name = "Production deployment and release automation";
+    chat.conversation.agentName = agent.name;
+    chat.conversation.title = reviewRequest;
     return {
       daemons: [host],
       chat,
@@ -37,7 +38,11 @@ export const InitialFailure = page({
       },
     };
   },
-});
+};
+
+export const Empty = page({ route: chatLink(), data: empty });
+export const LongChatTitle = page(chatList);
+export const InitialFailure = page({ ...chatList, backend: "Disconnected" });
 
 function thread(
   state: Parameters<typeof chatFixture>[0],
