@@ -11,6 +11,9 @@ import { writePrivate } from "../../daemon/src/local";
 import { testHost } from "../../daemon/src/runtimes/test-host";
 import { attach, type SessionPeer } from "./endpoint";
 import { Coordinator } from "./coordinator";
+import { management } from "./management";
+import { Daemons } from "./daemons";
+import { debugEvent, type DebugEvent } from "./debug-contract";
 import { Store } from "./store";
 import { TelegramApi } from "./telegram/api";
 import { defaults } from "./telegram/policy";
@@ -156,6 +159,9 @@ async function pair() {
     },
     get sessions() {
       return link.sessions;
+    },
+    get endpoint() {
+      return link.endpoint;
     },
     get peer() {
       return peer;
@@ -823,3 +829,164 @@ test("external context blocks stay private across interrupted delivery, reuse an
       .map((m) => m.text),
   ).toEqual(["first", "exit", "pending"]);
 });
+
+test("live Debug over management SSE and WSS isolates Pi and external traffic across warm reuse and recovery", async () => {
+  const p = await pair(),
+    { providers, history, turns } = p.store;
+  const { baseUrl, requests } = await localModel();
+  const { providerId } = providers.create({
+    name: "Local",
+    baseUrl,
+    auth: { mode: "bearer" },
+    headers: [{ name: "X-Proxy", value: "private-sentinel" }],
+  });
+  const { keyId } = providers.createKey(providerId, { name: "Team", secret: "key-sentinel" });
+  const agent = history.createAgent({
+    daemonId: p.agent.daemonId,
+    name: "Pi",
+    runtimeId: "builtin:pi",
+    modelSelection: { model: "example", providerId, keyId },
+    workspace: p.host.home,
+    instructions: { mode: "append", text: "Be brief." },
+  });
+  const pi = history.createConversation(agent.agentId).conversationId;
+  const http = management(
+    new Daemons(p.store, "wss://localhost/ws", (id) => p.endpoint.registration(id)),
+    p.store,
+    p.endpoint,
+    p.sessions,
+  );
+  http.listen(0, "127.0.0.1");
+  await once(http, "listening");
+  const root =
+    "http://127.0.0.1:" + (http.address() as AddressInfo).port + "/api/v1/conversations/";
+  const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+  const readers: AbortController[] = [];
+  onTestFinished(() => {
+    for (const r of readers) r.abort();
+    http.endStreams();
+    http.closeAllConnections();
+    http.close();
+    for (const log of logs) log.mockRestore();
+  });
+  async function watch(id: string) {
+    const controller = new AbortController();
+    readers.push(controller);
+    const response = await fetch(root + id + "/debug", {
+      signal: controller.signal,
+      headers: { "Last-Event-ID": "5" },
+    });
+    const stream = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    const events: DebugEvent[] = [];
+    const reading = (async () => {
+      let data = "";
+      while (true) {
+        const { done, value } = await stream.read();
+        if (done) break;
+        const lines = (data + value).split("\n\n");
+        data = lines.pop()!;
+        for (const line of lines) {
+          if (line.startsWith(":")) continue;
+          const event = debugEvent.parse(JSON.parse(line.split("\ndata: ")[1]));
+          expect(event.conversationId).toBe(id);
+          expect(event.sequence).toBe(events.length + 1);
+          events.push(event);
+        }
+      }
+    })().catch((error) => {
+      if (!controller.signal.aborted) throw error;
+    });
+    await expect.poll(() => events.some((e) => e.type === "context"), { timeout: 5000 }).toBe(true);
+    const records = () => events.flatMap((e) => (e.type === "exchange" ? [e.record] : []));
+    return {
+      events,
+      records,
+      reading,
+      close: async () => {
+        controller.abort();
+        await reading;
+      },
+    };
+  }
+  const [a, b] = await Promise.all([watch(pi), watch(p.id)]);
+  expect(requests).toEqual([]);
+  expect(p.trace()).toEqual([]);
+  const send = (text: string) => p.sessions.submit(pi, crypto.randomUUID(), text);
+  send("first Pi");
+  p.submit("stream");
+  const wait = async (id: string) =>
+    expect.poll(() => turns.list(id).at(-1)?.state, { timeout: 10000 }).toBe("stopped");
+  await Promise.all([wait(pi), wait(p.id)]);
+  await expect
+    .poll(() => a.records().filter((r) => r.source === "provider" && r.phase === "end").length)
+    .toBe(1);
+  const outgoing = () =>
+    a.records().filter((r) => r.source === "provider" && r.phase === "request");
+  expect(outgoing()[0].data.body?.messages).toEqual(requests[0].messages);
+  expect(
+    a
+      .records()
+      .filter((r) => r.data.delta)
+      .map((r) => r.data.delta),
+  ).toEqual(["Hello", " there"]);
+  expect(b.records().filter((r) => r.source === "provider")).toHaveLength(0);
+  expect(
+    b
+      .records()
+      .filter((r) => r.phase === "request" && r.direction === "out" && r.source === "acp")
+      .map((r) => r.operation),
+  ).toEqual(p.trace().map((r) => r.method));
+  expect(JSON.stringify(b.events)).not.toMatch(/first Pi|Be brief|sentinel|SECRET|foreign/);
+  expect(JSON.stringify(a.events)).not.toMatch(/sentinel|first part|tool_call/);
+  send("warm");
+  await wait(pi);
+  await expect.poll(() => outgoing().length).toBe(2);
+  expect(a.records().some((r) => r.operation === "reuse")).toBe(true);
+  expect(outgoing()[1].data.body?.messages).toEqual(requests[1].messages);
+  await a.close();
+  const warm = await watch(pi);
+  expect(warm.records()).toEqual([]);
+  send("after viewer reconnect");
+  await wait(pi);
+  await expect
+    .poll(
+      () => warm.records().filter((r) => r.source === "provider" && r.phase === "request").length,
+    )
+    .toBe(1);
+  p.submit("slow");
+  await expect.poll(() => b.records().some((r) => r.data.text === "partial ")).toBe(true);
+  await p.interrupt();
+  await b.reading;
+  await warm.reading;
+  const recovered = await watch(p.id);
+  await wait(p.id);
+  await expect.poll(() => recovered.records().some((r) => r.data.text === "complete")).toBe(true);
+  expect(recovered.records().some((r) => r.phase === "request" || r.data.text === "partial ")).toBe(
+    false,
+  );
+  expect(p.trace().filter((r) => r.method === "session/prompt")).toHaveLength(2);
+  expect(requests).toHaveLength(3);
+  await recovered.close();
+  const markers = a.records().flatMap((r) => r.processId ?? []);
+  expect(markers.length).toBeGreaterThan(0);
+  const ordinary = await Promise.all(
+    [pi, p.id].flatMap((id) =>
+      ["", "/turns"].map(async (suffix) => (await fetch(root + id + suffix)).text()),
+    ),
+  );
+  const files = readdirSync(p.host.dir, { recursive: true, encoding: "utf8" })
+    .map((name) => join(p.host.dir, name))
+    .filter((file) => statSync(file).isFile());
+  const dbFiles = readdirSync(p.host.home)
+    .filter((file) => file.startsWith("db"))
+    .map((file) => join(p.host.home, file));
+  expect(dbFiles.length).toBeGreaterThan(0);
+  for (const contents of [
+    ...ordinary,
+    JSON.stringify(logs.map((log) => log.mock.calls)),
+    ...files.concat(dbFiles).map((file) => readFileSync(file, "utf8")),
+  ]) {
+    expect(contents).not.toContain(markers[0]);
+    expect(contents).not.toMatch(/debug\.event|observationId|firstContentMs/);
+  }
+}, 30000);

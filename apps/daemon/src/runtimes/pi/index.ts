@@ -64,13 +64,13 @@ app.onRequest("session/load", async ({ client, params }) => {
   await setup(client, params, params.sessionId, true);
   return {};
 });
-app.onRequest("session/prompt", async ({ params }) => {
+app.onRequest("session/prompt", async ({ params, requestId }) => {
   if (!session || session.id !== params.sessionId)
     throw RequestError.sessionNotFound(params.sessionId);
   const [block] = params.prompt;
   if (opening || params.prompt.length !== 1 || block?.type !== "text")
     throw RequestError.invalidParams();
-  return { stopReason: await session.prompt(block.text) };
+  return { stopReason: await session.prompt(block.text, String(requestId)) };
 });
 app.onNotification("session/cancel", ({ params }) => {
   if (session?.id === params.sessionId) session.cancel();

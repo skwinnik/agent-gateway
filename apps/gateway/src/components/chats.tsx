@@ -1,6 +1,6 @@
 import { runtimeLabel } from "./runtime-label";
 import { workspaceDetails } from "./workspace";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { ArrowLeft, LockKeyhole, Plus } from "lucide-react";
 import { client } from "../client";
 import { chatLink, useNavigation } from "../navigation";
@@ -11,6 +11,7 @@ import { listLabels } from "./list-labels";
 import { runtimeWarning } from "./chat-details";
 import { ChatLayout } from "./chat-layout";
 import { Transcript } from "./transcript";
+import { DebugPanel } from "./debug-panel";
 import { ChatMenu } from "./chat-menu";
 import {
   Alert,
@@ -23,6 +24,7 @@ import {
   DialogTitle,
   FieldSkeleton,
   SearchInput,
+  SegmentedControl,
   Select,
   Skeleton,
 } from "@agent-gateway/ui-kit";
@@ -234,6 +236,9 @@ function Thread({
   start: (agentId: string) => void;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [debug, setDebug] = useState(false);
+  const [view, setView] = useState<"Chat" | "Inspector">("Inspector");
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const [disconnected, setDisconnected] = useState(false);
   const [epoch, setEpoch] = useState(0);
   const id = initial?.conversationId;
@@ -272,7 +277,7 @@ function Thread({
   return (
     <section
       aria-label="Conversation"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
+      className="@container/thread flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
     >
       <div className="flex min-h-14 shrink-0 items-center gap-1 border-b px-3 py-2 sm:gap-2 sm:px-5">
         <Button className="md:hidden" variant="ghost" size="icon" asChild>
@@ -297,7 +302,20 @@ function Thread({
           </div>
         )}
         {chat && <Details chat={chat} audit={details} />}
-        {chat && <ChatMenu chat={chat} changed={changed} />}
+        {chat && (
+          <ChatMenu
+            ref={menuTrigger}
+            chat={chat}
+            changed={changed}
+            debug={{
+              open: debug,
+              toggle: () => {
+                setView("Inspector");
+                setDebug(!debug);
+              },
+            }}
+          />
+        )}
       </div>
       {failed && !chat ? (
         <LoadFailure className="m-3 sm:mx-3" retry={reload}>
@@ -307,23 +325,49 @@ function Thread({
         <HistorySkeleton />
       ) : (
         <>
-          {telegram && audit.failed && (
-            <LoadFailure className="m-3 sm:mx-3" retry={reloadAudit}>
-              Telegram activity unavailable.
-            </LoadFailure>
+          {debug && (
+            <SegmentedControl
+              className="mx-3 my-2 shrink-0 @3xl/thread:hidden"
+              stretch
+              label="Conversation view"
+              options={["Chat", "Inspector"] as const}
+              value={view}
+              onChange={setView}
+            />
           )}
-          <Transcript
-            audit={details}
-            chat={chat}
-            snapshot={snapshot}
-            disconnected={disconnected}
-            reload={async () => {
-              setEpoch((n) => n + 1);
-              await reload();
-            }}
-            refresh={refresh}
-          />
-          {!isWritable(chat) && <Locked chat={chat} start={() => start(chat.agentId)} />}
+          <div className="flex min-h-0 min-w-0 flex-1">
+            <div
+              className={`min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${debug && view === "Inspector" ? "hidden @3xl/thread:flex" : "flex"}`}
+            >
+              {telegram && audit.failed && (
+                <LoadFailure className="m-3 sm:mx-3" retry={reloadAudit}>
+                  Telegram activity unavailable.
+                </LoadFailure>
+              )}
+              <Transcript
+                audit={details}
+                chat={chat}
+                snapshot={snapshot}
+                disconnected={disconnected}
+                reload={async () => {
+                  setEpoch((n) => n + 1);
+                  await reload();
+                }}
+                refresh={refresh}
+              />
+              {!isWritable(chat) && <Locked chat={chat} start={() => start(chat.agentId)} />}
+            </div>
+            {debug && (
+              <DebugPanel
+                chat={chat}
+                hidden={view === "Chat"}
+                close={() => {
+                  setDebug(false);
+                  menuTrigger.current?.focus();
+                }}
+              />
+            )}
+          </div>
         </>
       )}
     </section>

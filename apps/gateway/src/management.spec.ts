@@ -2611,3 +2611,63 @@ test("rejects foreign origins, invalid references, overrides and unavailable reg
     await failure(response, code === "timeout" ? 504 : 502, code);
   }
 });
+
+test("Debug validates management access, publishes SSE examples and exposes no unavailable configuration", async () => {
+  const { agent, id, connect, peer } = live();
+  const path = (key: string) =>
+    base + resources.conversationDebug.path.replace("{conversationId}", key);
+  await failure(await fetch(path("bad")), 400, "invalid_request");
+  await failure(await fetch(path(id) + "?cursor=5"), 400, "invalid_request");
+  await failure(await fetch(path(crypto.randomUUID())), 404, "conversation_not_found");
+  await failure(
+    await fetch(path(id), { headers: { origin: "http://other.example" } }),
+    403,
+    "forbidden",
+  );
+  for (const [headers, status] of [
+    [{ "content-length": "1" }, 400],
+    [{ host: "bad.example" }, 403],
+  ] as const) {
+    await expect(
+      new Promise((resolve, reject) =>
+        request(path(id), { headers }, (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        })
+          .on("error", reject)
+          .end("x"),
+      ),
+    ).resolves.toBe(status);
+  }
+  const route = resources.conversationDebug;
+  const doc = (await (await fetch(base + "/api/v1/openapi.json")).json()).paths[route.path].get;
+  const stream = doc.responses[200].content["text/event-stream"];
+  for (const option of route.result.options)
+    expect(stream["x-event-data-schema"][option.shape.type.value]).toEqual(z.toJSONSchema(option));
+  for (const part of stream.example.trim().split("\n\n")) {
+    const [event, data] = part.split("\n");
+    expect(event).toBe("event: " + route.result.parse(JSON.parse(data.slice(6))).type);
+  }
+  for (const reason of ["daemon_unavailable", "unsupported_daemon", "binding_closed"]) {
+    if (reason === "unsupported_daemon") connect();
+    if (reason === "binding_closed")
+      store.history.editAgent(agent, {
+        daemonId: agent.daemonId,
+        runtimeId: agent.runtimeId,
+        workspace: "/other",
+      });
+    const res = await fetch(path(id));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("x-accel-buffering")).toBe("no");
+    const value = await res.text();
+    expect(value).not.toContain("context");
+    expect(route.result.parse(JSON.parse(value.split("data: ")[1]))).toMatchObject({
+      conversationId: id,
+      status: "unavailable",
+      reason,
+    });
+  }
+  expect(peer.send).not.toHaveBeenCalled();
+});

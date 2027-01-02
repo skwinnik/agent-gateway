@@ -17,6 +17,42 @@ and make decisions. Keep secrets out of the conversation.
 4. Type a message. Use Shift+Enter for a line break and Enter or **Send message**
    to submit. Watch the reply and tool activity.
 
+## Watch a turn with Debug
+
+**Debug can show sensitive instructions, earlier messages and tool details.**
+Anyone with management access can open it. Keep the screen private and
+avoid putting secrets in messages. The gateway filters credentials and
+omits private fields, but sensitive prose may remain visible.
+
+1. In a Web chat or an active Telegram conversation, open **Chat actions**
+   (the three dots beside **Chat details**) and choose **Debug**.
+   Wait for **Live** before sending if you want to see
+   setup. **Waiting for activity** means you can leave it open. Opening
+   Debug sends no message.
+2. On a narrow screen, switch to **Chat** to type, stop work or review
+   a decision. Switch back to **Inspector** to see events that arrived
+   while you were away. For Telegram, send the message in Telegram.
+   Participants never receive the diagnostics.
+3. In **Timeline**, expand a row to read the JSON. Match requests and
+   responses within the same turn by process, direction of initiation
+   and request ID. Opening a tool row grants no permission. Built-in Pi
+   shows assistant and compaction calls separately. External programs
+   show ACP activity only.
+4. Choose **Instructions** to [compare the agent and chat settings](agents.md#verify-instruction-delivery).
+   If you join mid-turn, you can inspect later events. A missing request
+   or omitted text cannot tell you what was sent.
+
+**Reconnecting** means observation was interrupted. If the daemon is
+offline, reconnect it and choose **Retry Debug**. An unavailable inspector
+does not determine the outcome of the turn. Check the conversation before
+sending anything again.
+
+Debug keeps a bounded view in memory. Gaps and removed entries cannot be
+replayed. **Clear** removes your displayed events and keeps watching.
+Close Debug, change conversations, leave Chats or reload to discard the
+view and stop watching. Neither action changes chat history or another
+viewer’s panel.
+
 ## Queue follow-up messages
 
 While the agent is working, press Enter or choose **Queue message** to save
@@ -92,7 +128,7 @@ name and ID, runtime ID, workspace and revision stay fixed for that chat. Changi
 ## Rename, archive or restore
 
 Open **Chat actions** (the three dots) on a Web chat's row or beside
-**Chat details** in the thread. Telegram threads have no rename or archive menu.
+**Chat details** in the thread. Telegram threads only offer **Debug** in this menu.
 
 - Choose **Rename**, enter a title and choose **Save title**. An untitled
   chat appears as **New chat** until the first message supplies a title.

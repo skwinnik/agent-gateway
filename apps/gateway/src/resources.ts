@@ -17,6 +17,7 @@ import {
   executionError,
   promptText,
 } from "@agent-gateway/protocol";
+import { debugEvent } from "./debug-contract";
 import { z } from "zod";
 import { assignment, bot, connection, move, settings, groupId, numericId } from "./telegram/policy";
 import { name } from "./contract";
@@ -692,6 +693,13 @@ export const resources = {
     status: 202,
     summary: "Stop an outstanding turn and cancel pending choices",
     result: turn,
+  },
+  conversationDebug: {
+    method: "GET",
+    path: byChat + "/debug",
+    status: 200,
+    summary: "Watch sensitive live runtime traffic for one conversation without replay",
+    result: debugEvent,
   },
   conversationEvents: {
     method: "GET",

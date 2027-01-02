@@ -7,6 +7,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import {
   steeringProtocol,
   assistantsProtocol,
+  debugProtocol,
   modelsProtocol,
   supportsSessions,
   supportsSteering,
@@ -107,6 +108,7 @@ test.each([
   "steering",
   "filtered",
   "assistants",
+  "debug",
   "models",
   "filteredModels",
 ])("real WSS %s peer, including requests adjacent to the acknowledgment", async (scenario) => {
@@ -141,6 +143,7 @@ test.each([
         scenario === "enroll"
           ? [subprotocol]
           : [
+              debugProtocol,
               modelsProtocol,
               assistantsProtocol,
               steeringProtocol,
@@ -149,6 +152,8 @@ test.each([
               subprotocol,
             ],
       );
+      if (scenario === "debug") return [...offers][0];
+      offers.delete(debugProtocol);
       if (scenario === "assistants") return assistantsProtocol;
       if (scenario === "filtered" || scenario === "filteredModels") offers.delete(modelsProtocol);
       if (scenario === "filtered") offers.delete(assistantsProtocol);
@@ -211,17 +216,19 @@ test.each([
       return;
     }
     expect(ws.protocol).toBe(
-      scenario === "models"
-        ? modelsProtocol
-        : scenario === "assistants" || scenario === "filteredModels"
-          ? assistantsProtocol
-          : scenario === "steering" || scenario === "filtered"
-            ? steeringProtocol
-            : scenario === "sessions" || scenario === "earlySession"
-              ? sessionsProtocol
-              : scenario === "legacy"
-                ? subprotocol
-                : runtimeProtocol,
+      scenario === "debug"
+        ? debugProtocol
+        : scenario === "models"
+          ? modelsProtocol
+          : scenario === "assistants" || scenario === "filteredModels"
+            ? assistantsProtocol
+            : scenario === "steering" || scenario === "filtered"
+              ? steeringProtocol
+              : scenario === "sessions" || scenario === "earlySession"
+                ? sessionsProtocol
+                : scenario === "legacy"
+                  ? subprotocol
+                  : runtimeProtocol,
     );
     writeFileSync(host.runtimes, "invalid", { mode: 0o600 });
     const receive = vi.fn();

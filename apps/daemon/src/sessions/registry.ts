@@ -14,6 +14,7 @@ import {
 } from "@agent-gateway/protocol";
 import type { Host } from "../local";
 import { fingerprint } from "../runtimes/store";
+import { Observers } from "./debug";
 import { Pool, LostContext, type Prepared } from "./pool";
 import { Prompt } from "./prompt";
 import { failure } from "./client";
@@ -37,6 +38,7 @@ type Work = {
 };
 const rpc = { jsonrpc: "2.0" } as const;
 export class Registry {
+  readonly observers = new Observers(() => (this.send ? this.instance : undefined));
   private pool: Pool;
   private instanceId = randomUUID();
   private instance?: Instance;
@@ -50,7 +52,7 @@ export class Registry {
     private daemonId: string,
     private limits = sessionLimits,
   ) {
-    this.pool = new Pool(host, limits);
+    this.pool = new Pool(host, limits, this.observers);
   }
   receive = (command: SessionCommand, send: Sender, steering = false) => {
     if (command.method === "sessions.hello") {
@@ -279,12 +281,14 @@ export class Registry {
     this.stop(work);
   }
   disconnect() {
+    this.observers.clear();
     this.send = undefined;
     for (const work of this.work.values()) {
       work.lease ??= setTimeout(() => this.drop(work), this.limits.recovery);
     }
   }
   async close() {
+    this.observers.clear();
     this.send = undefined;
     for (const work of this.work.values()) this.drop(work);
     await this.pool.close();

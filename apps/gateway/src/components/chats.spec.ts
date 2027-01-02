@@ -118,6 +118,18 @@ async function chooseFilter(label: string, name: string | RegExp) {
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 }
 
+async function openThreadMenu() {
+  const thread = within(screen.getByLabelText("Conversation"));
+  const trigger = await thread.findByRole("button", { name: "Chat actions" });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  return within(await screen.findByRole("menu"));
+}
+
+async function openDebug() {
+  const menu = await openThreadMenu();
+  fireEvent.click(menu.getByRole("menuitem", { name: "Debug" }));
+}
+
 test("retry restores the chat list after a failed read without changing the filters", async () => {
   vi.mocked(client.listConversations).mockRejectedValueOnce(Error());
   vi.mocked(client.listAgents).mockRejectedValueOnce(Error());
@@ -615,6 +627,7 @@ test.each(["deleted", "external"])("audit %s conversations without send controls
   expect(thread.queryByRole("textbox")).toBeNull();
   expect(thread.queryByLabelText("Send message")).toBeNull();
   expect(thread.queryByRole("button", { name: "New chat" })).toBeNull();
+  if (mode === "external") expect(thread.queryByLabelText("Chat actions")).toBeNull();
   expect(
     thread.getByText(mode === "deleted" ? /agent was deleted/ : /only review messages/),
   ).toBeTruthy();
@@ -647,7 +660,9 @@ test("row rename, thread archive and manual restoration keep the title and lock"
   }
   const actions = await list.findByLabelText("Chat actions");
   fireEvent.keyDown(actions, { key: "Enter" });
-  fireEvent.keyDown(await screen.findByRole("menu"), { key: "Escape" });
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).queryByRole("menuitem", { name: "Debug" })).toBeNull();
+  fireEvent.keyDown(menu, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(actions));
   expect(screen.queryByRole("menu")).toBeNull();
   expect(update).not.toHaveBeenCalled();
@@ -716,6 +731,7 @@ test("browsing is local and distinguishes offline, unsupported and provider fail
   expect(submit).not.toHaveBeenCalled();
 });
 test("permissions show untruncated inert commands and scope and close on Stop in another tab", async () => {
+  vi.spyOn(client, "watchDebug").mockReturnValue(() => {});
   const decide = vi.spyOn(client, "decidePermission").mockResolvedValue(turn);
   open(chat.conversationId);
   await screen.findByLabelText("Message");
@@ -734,6 +750,8 @@ test("permissions show untruncated inert commands and scope and close on Stop in
       { name: "No", kind: "reject_once", optionId: "no" + n },
     ],
   }));
+  await openDebug();
+  fireEvent.click(screen.getByRole("button", { name: "Chat" }));
   publish(saved, [{ ...turn, state: "awaiting_permission", permissions }]);
   expect(screen.getAllByRole("group", { name: "Permission requested" })).toHaveLength(2);
   expect(screen.getAllByText(/\\u\{202E\}end/)[0].textContent).toContain("x".repeat(3000));
@@ -842,7 +860,12 @@ test("Telegram shows authors and controls without a composer, revokes them on re
   const load = vi.spyOn(client, "telegramAudit").mockResolvedValue(audit);
   const cancel = vi.spyOn(client, "cancelTurn").mockResolvedValue(turn);
   open(chat.conversationId);
+  vi.spyOn(client, "watchDebug").mockReturnValue(() => {});
   await screen.findByText("@example_bot");
+  const menu = await openThreadMenu();
+  expect(menu.getAllByRole("menuitem")).toHaveLength(1);
+  fireEvent.click(menu.getByRole("menuitem", { name: "Debug" }));
+  fireEvent.click(screen.getByRole("button", { name: "Chat" }));
   publish(thread, [{ ...turn, state: "awaiting_context" }], "available", [
     { text: "waiting", requestId: crypto.randomUUID() },
   ]);
@@ -878,8 +901,9 @@ test.each(["builtin:pi", "pi"])(
     const warning = builtin
       ? /no file editing tools.*provider charges/
       : /change files.*provider charges/;
-    expect(await screen.findByText(warning)).toBeTruthy();
-    expect(screen.getByText(builtin ? "Built-in" : "pi")).toBeTruthy();
+    expect(await screen.findByText(builtin ? "Built-in" : "pi")).toBeTruthy();
+    if (builtin) expect(screen.queryByText(/provider charges/)).toBeNull();
+    else expect(screen.getByText(warning)).toBeTruthy();
     expect(screen.queryByText("builtin:pi")).toBeNull();
     publish(
       { ...original, status: "read-only", canSend: false, readOnlyReason: "environment_changed" },
@@ -892,3 +916,87 @@ test.each(["builtin:pi", "pi"])(
     expect(within(await screen.findByRole("dialog")).getByText(warning)).toBeTruthy();
   },
 );
+test("Debug is opt-in and keeps the composer and subscription mounted across keyboard switches", async () => {
+  const detach = vi.fn(),
+    watch = vi.spyOn(client, "watchDebug").mockReturnValue(detach);
+  open(chat.conversationId);
+  const input = await screen.findByLabelText("Message");
+  fireEvent.change(input, { target: { value: "draft" } });
+  expect(watch).not.toHaveBeenCalled();
+  const thread = within(screen.getByLabelText("Conversation"));
+  expect(thread.queryByRole("button", { name: "Debug" })).toBeNull();
+  const trigger = thread.getByRole("button", { name: "Chat actions" });
+  const menu = await openThreadMenu();
+  expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Rename",
+    "Archive",
+    "Debug",
+  ]);
+  expect(watch).not.toHaveBeenCalled();
+  fireEvent.keyDown(menu.getByRole("menuitem", { name: "Debug" }), { key: "Enter" });
+  expect(screen.getByText("Connecting")).toBeTruthy();
+  const [id, receive, lost] = watch.mock.calls[0];
+  act(() => receive({ type: "status", conversationId: id, sequence: 1, status: "live" }));
+  expect(screen.getByText("Waiting for activity")).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Inspector" }), { key: "ArrowLeft" });
+  expect(screen.getByRole("button", { name: "Chat" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByLabelText("Message")).toBe(input);
+  expect(watch).toHaveBeenCalledOnce();
+  act(lost);
+  expect(screen.getByText("Reconnecting")).toBeTruthy();
+  act(() =>
+    receive({
+      type: "status",
+      conversationId: id,
+      sequence: 1,
+      status: "unavailable",
+      reason: "daemon_unavailable",
+    }),
+  );
+  fireEvent.click(screen.getByText("Retry Debug"));
+  expect(watch).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByLabelText("Close Debug"));
+  expect(document.activeElement).toBe(trigger);
+  expect(detach).toHaveBeenCalledTimes(2);
+  await openDebug();
+  const actions = await openThreadMenu();
+  fireEvent.click(actions.getByRole("menuitem", { name: "Close Debug" }));
+  expect(screen.queryByLabelText("Runtime debug")).toBeNull();
+  expect(detach).toHaveBeenCalledTimes(3);
+});
+test("Debug renders inert JSON, clears locally, and drops late traffic after switching chats", async () => {
+  const detach = vi.fn(),
+    watch = vi.spyOn(client, "watchDebug").mockReturnValue(detach);
+  open(chat.conversationId);
+  await openDebug();
+  const [id, receive] = watch.mock.calls[0];
+  const text = '<img src="https://invalid.example">' + "z".repeat(9000);
+  const push = () =>
+    receive({
+      type: "exchange",
+      conversationId: id,
+      turnId: turn.turnId,
+      sequence: 2,
+      record: {
+        source: "acp",
+        direction: "in",
+        operation: "session/update",
+        phase: "notification",
+        at: Date.now(),
+        data: { text, omitted: true, partial: true },
+      },
+    });
+  act(push);
+  fireEvent.click(screen.getByText("Fields omitted"));
+  expect(document.querySelector("aside pre")?.textContent).toContain("z".repeat(9000));
+  expect(document.querySelector("aside img")).toBeNull();
+  fireEvent.click(screen.getByText("Clear"));
+  expect(screen.queryByText("Partial capture")).toBeNull();
+  expect(detach).not.toHaveBeenCalled();
+  act(push);
+  navigate(chatLink(other.conversationId));
+  await waitFor(() => expect(detach).toHaveBeenCalledOnce());
+  act(push);
+  expect(screen.queryByText("Fields omitted")).toBeNull();
+  expect(screen.queryByLabelText("Runtime debug")).toBeNull();
+});

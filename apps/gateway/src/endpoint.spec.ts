@@ -4,6 +4,7 @@ import {
   steeringProtocol,
   assistantsProtocol,
   modelsProtocol,
+  debugProtocol,
   sessionsProtocol,
   subprotocol,
   runtimeProtocol,
@@ -18,6 +19,7 @@ import { Daemons } from "./daemons";
 import { Store } from "./store";
 
 test("registration selects the highest common protocol", () => {
+  expect(negotiate(new Set([modelsProtocol, debugProtocol]))).toBe(debugProtocol);
   expect(negotiate(new Set([assistantsProtocol, modelsProtocol]))).toBe(modelsProtocol);
   expect(negotiate(new Set([subprotocol, steeringProtocol, assistantsProtocol]))).toBe(
     assistantsProtocol,
@@ -300,7 +302,7 @@ test("execution is fenced by acknowledgement and current registration alongside 
   expect(sessions.disconnected).toHaveBeenCalledOnce();
 });
 
-test.each([sessionsProtocol, steeringProtocol, assistantsProtocol, modelsProtocol])(
+test.each([sessionsProtocol, steeringProtocol, assistantsProtocol, modelsProtocol, debugProtocol])(
   "negotiated frames on %s",
   (protocol) => {
     endpoint.close();
@@ -345,13 +347,17 @@ test.each([sessionsProtocol, steeringProtocol, assistantsProtocol, modelsProtoco
           },
         },
       }),
-    ).toBe(protocol === assistantsProtocol || protocol === modelsProtocol);
+    ).toBe(
+      protocol === assistantsProtocol || protocol === modelsProtocol || protocol === debugProtocol,
+    );
     expect(
       peer.send({
         ...start,
         params: { ...start.params, instructions: { mode: "append", text: "private" } },
       }),
-    ).toBe(protocol === assistantsProtocol || protocol === modelsProtocol);
+    ).toBe(
+      protocol === assistantsProtocol || protocol === modelsProtocol || protocol === debugProtocol,
+    );
     expect(
       peer.send({
         ...start,
@@ -359,7 +365,9 @@ test.each([sessionsProtocol, steeringProtocol, assistantsProtocol, modelsProtoco
         params: { owner, session, inputId: crypto.randomUUID(), text: "stop", deadline: 123 },
       }),
     ).toBe(protocol !== sessionsProtocol);
-    expect(peer.assistants).toBe(protocol === assistantsProtocol || protocol === modelsProtocol);
+    expect(peer.assistants).toBe(
+      protocol === assistantsProtocol || protocol === modelsProtocol || protocol === debugProtocol,
+    );
     expect(peer.steering).toBe(protocol !== sessionsProtocol);
   },
 );
@@ -378,26 +386,69 @@ test.each([subprotocol, runtimeProtocol, sessionsProtocol, steeringProtocol, ass
   },
 );
 
-test("model replies stay on the requesting registration", async () => {
-  const resolve = () => ({
-    baseUrl: "https://example.test",
-    auth: { mode: "none" as const },
-    key: null,
-    headers: [],
-  });
-  const first = openPeer(modelsProtocol, auth, register);
-  const pending = endpoint.listModels(daemonId, resolve);
-  const request = JSON.parse(first.send.mock.lastCall![0]);
-  expect(request).toMatchObject({ method: "providers.models", params: resolve() });
-  const second = openPeer(modelsProtocol, auth, register);
-  await expect(pending).rejects.toMatchObject({ code: "daemon_unavailable" });
-  const next = endpoint.listModels(daemonId, resolve);
-  const reply = (id: string, model: string) =>
-    Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, result: { models: [model] } }));
-  const id = JSON.parse(second.send.mock.lastCall![0]).id;
-  expect(id).not.toBe(request.id);
-  first.emit("message", reply(id, "stale"), false);
-  second.emit("message", reply(request.id, "stale"), false);
-  second.emit("message", reply(id, "new"), false);
-  await expect(next).resolves.toMatchObject({ result: { models: ["new"] } });
+test.each([debugProtocol, modelsProtocol])(
+  "model replies stay on the requesting registration %s",
+  async (protocol) => {
+    const resolve = () => ({
+      baseUrl: "https://example.test",
+      auth: { mode: "none" as const },
+      key: null,
+      headers: [],
+    });
+    const first = openPeer(protocol, auth, register);
+    const pending = endpoint.listModels(daemonId, resolve);
+    const request = JSON.parse(first.send.mock.lastCall![0]);
+    expect(request).toMatchObject({ method: "providers.models", params: resolve() });
+    const second = openPeer(protocol, auth, register);
+    await expect(pending).rejects.toMatchObject({ code: "daemon_unavailable" });
+    const next = endpoint.listModels(daemonId, resolve);
+    const reply = (id: string, model: string) =>
+      Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, result: { models: [model] } }));
+    const id = JSON.parse(second.send.mock.lastCall![0]).id;
+    expect(id).not.toBe(request.id);
+    first.emit("message", reply(id, "stale"), false);
+    second.emit("message", reply(request.id, "stale"), false);
+    second.emit("message", reply(id, "new"), false);
+    await expect(next).resolves.toMatchObject({ result: { models: ["new"] } });
+  },
+);
+
+test("Debug only reaches the acknowledged current peer on a separate route", () => {
+  endpoint.close();
+  const sessions = {
+    connected: vi.fn(),
+    disconnected: vi.fn(),
+    receive: vi.fn(),
+    debugFrame: vi.fn(),
+  };
+  endpoint = attach({} as Server, "/ws", store as unknown as Store, { sessions });
+  const socket = openPeer(debugProtocol, auth);
+  const params = { ...identity, instanceId: crypto.randomUUID() };
+  const frame = {
+    jsonrpc: "2.0",
+    method: "debug.ready",
+    params: {
+      ...params,
+      conversationId: crypto.randomUUID(),
+      subscriptionId: crypto.randomUUID(),
+      environmentRevision: 1,
+      boundary: crypto.randomUUID(),
+    },
+  };
+  const emit = (value: unknown) =>
+    socket.emit("message", Buffer.from(JSON.stringify(value)), false);
+  emit(frame);
+  emit(register);
+  emit(frame);
+  emit({ jsonrpc: "2.0", method: "sessions.instance", params });
+  emit({ ...frame, params: { ...frame.params, instanceId: crypto.randomUUID() } });
+  expect(sessions.debugFrame).not.toHaveBeenCalled();
+  emit(frame);
+  const peer = sessions.connected.mock.calls[0][0];
+  expect(peer.debug({ ...frame, method: "debug.subscribe" })).toBe(true);
+  openPeer(debugProtocol, auth, register);
+  expect(peer.debug({ ...frame, method: "debug.subscribe" })).toBe(false);
+  emit(frame);
+  expect(sessions.debugFrame).toHaveBeenCalledOnce();
+  expect(sessions.receive).not.toHaveBeenCalled();
 });

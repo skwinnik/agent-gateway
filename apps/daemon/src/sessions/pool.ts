@@ -12,7 +12,9 @@ import { z } from "zod";
 import { writePrivate, type Host } from "../local";
 import { readPrivateText, fingerprint } from "../runtimes/store";
 import { LiveError, resolveRuntime } from "../runtimes/process";
-import { client, type Client } from "./client";
+import { AcpTrace } from "./trace";
+import type { Observers } from "./debug";
+import { failure, client, type Client } from "./client";
 import { allocateScratch, recoverScratch, scratchRetirement } from "./workspace";
 import type { Launch } from "../runtimes/builtin";
 
@@ -95,6 +97,7 @@ export class Pool {
   constructor(
     private host: Host,
     private limits = sessionLimits,
+    private observers?: Observers,
   ) {}
 
   private retire(id: string) {
@@ -126,6 +129,7 @@ export class Pool {
       void this.retire(id);
       return;
     }
+    slot.live.trace?.release();
     slot.live.listen(undefined);
     clearTimeout(slot.idle);
     slot.idle = setTimeout(() => void this.retire(id), this.limits.idle);
@@ -174,6 +178,12 @@ export class Pool {
         ) {
           clearTimeout(prior.idle);
           prior.idle = undefined;
+          prior.start = start;
+          prior.live.trace?.reset(owner, definition, pi);
+          prior.live.trace?.state("reuse", {
+            delivery: "existing",
+            sessionId: prior.binding.sessionId,
+          });
           return {
             prefix: undefined,
             live: prior.live,
@@ -198,11 +208,14 @@ export class Pool {
         allocation = allocateScratch(this.host, start, bindingId);
       const directory = recovered ?? allocation;
       const cwd = directory?.cwd ?? workspace;
+      const trace = this.observers && new AcpTrace(this.observers, owner, definition, pi);
+      trace?.state(fresh ? "replace" : session ? "recover" : "create", {});
       const live = client(
         this.host,
         definition,
         cwd,
         pi ? { settings: pi, conversationId: id } : undefined,
+        trace,
       );
       const slot: Slot = {
         live,
@@ -218,6 +231,7 @@ export class Pool {
       try {
         const binding = await live.setup(async () => {
           slot.evidence = await live.initialize();
+          trace?.state("initialize", { modes: slot.evidence.instructionModes });
           const { capabilities } = slot.evidence;
           slot.canClose = !!capabilities.sessionCapabilities?.close;
           const creating = !session || !!fresh;
@@ -227,6 +241,12 @@ export class Pool {
             creating,
             slot.evidence.instructionModes,
           );
+          trace?.state("setup", {
+            delivery:
+              methodOfDelivery === "context" && !creating
+                ? "existing"
+                : (methodOfDelivery ?? "absent"),
+          });
           const args: NewSessionRequest = { cwd, mcpServers: [] };
           if (start.instructions && methodOfDelivery === "native")
             args.systemPrompt = {
@@ -274,6 +294,7 @@ export class Pool {
         slot.binding = binding;
         return { prefix, live, binding, definition, evidence: slot.evidence!, retirePrevious };
       } catch (error) {
+        trace?.state("setup", { outcome: error instanceof LostContext ? "lost" : failure(error) });
         await this.retire(id);
         throw error;
       } finally {

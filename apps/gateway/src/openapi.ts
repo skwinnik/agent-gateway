@@ -218,6 +218,33 @@ const initial = resources.conversationEvents.result.parse({
 const { text, requestId } = resources.submitTurn.example;
 const messageId = "376eac57-08d0-41f3-8930-825003d777b5";
 const turnId = "432a07b4-c4c8-4eda-85c6-5673bb0a85e3";
+const debugExamples = [
+  { type: "status", status: "connecting" },
+  { type: "status", status: "live" },
+  {
+    type: "context",
+    sample: "attachment",
+    at: 1767261600000,
+    runtime: "pi",
+    agent: { mode: "replace", text: "Answer briefly." },
+    original: null,
+  },
+  {
+    type: "exchange",
+    turnId,
+    record: {
+      at: 1767261601000,
+      source: "gateway",
+      direction: "out",
+      operation: "sessions.start",
+      phase: "request",
+      data: { text: "Hello", instructions: null, omitted: true },
+    },
+  },
+  { type: "gap", turnId, reason: "loss" },
+].map((e, i) =>
+  resources.conversationDebug.result.parse({ ...e, conversationId, sequence: i + 1 }),
+);
 const accepted = turnChange.parse({
   ...initial,
   cursor: 1,
@@ -421,24 +448,48 @@ for (const [operationId, route] of Object.entries(resources)) {
       description: summary,
       ...(status !== 204 && {
         content:
-          route === resources.conversationEvents
+          route === resources.conversationDebug
             ? {
                 "text/event-stream": {
                   schema: {
                     type: "string",
                     description:
-                      "Snapshots and turn events replace the conversation, turns and waiting messages. An omitted queue is empty. Reconnect for a snapshot on gaps.",
+                      "Sensitive, live only. Wait for live status. An unavailable status ends the stream. Sequence restarts for each connection. A gap means evidence was lost. No resume cursor, caching or proxy buffering.",
                   },
-                  "x-event-data-schema": {
-                    snapshot: z.toJSONSchema(result),
-                    turn: z.toJSONSchema(turnChange),
-                  },
-                  example: `event: snapshot\ndata: ${JSON.stringify(initial)}\n\nevent: turn\ndata: ${JSON.stringify(accepted)}\n\n`,
+                  "x-event-data-schema": Object.fromEntries(
+                    resources.conversationDebug.result.options.map((option) => [
+                      option.shape.type.value,
+                      z.toJSONSchema(option),
+                    ]),
+                  ),
+                  example: debugExamples
+                    .map((e) => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n")
+                    .join(""),
                 },
               }
-            : json(result),
+            : route === resources.conversationEvents
+              ? {
+                  "text/event-stream": {
+                    schema: {
+                      type: "string",
+                      description:
+                        "Snapshots and turn events replace the conversation, turns and waiting messages. An omitted queue is empty. Reconnect for a snapshot on gaps.",
+                    },
+                    "x-event-data-schema": {
+                      snapshot: z.toJSONSchema(result),
+                      turn: z.toJSONSchema(turnChange),
+                    },
+                    example: `event: snapshot\ndata: ${JSON.stringify(initial)}\n\nevent: turn\ndata: ${JSON.stringify(accepted)}\n\n`,
+                  },
+                }
+              : json(result),
       }),
-      headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
+      headers: {
+        "Cache-Control": { schema: { type: "string", const: "no-store" } },
+        ...(route === resources.conversationDebug && {
+          "X-Accel-Buffering": { schema: { type: "string", const: "no" } },
+        }),
+      },
     },
   };
   if (route === resources.submitTurn)

@@ -5,7 +5,7 @@ import {
   supportsRuntimes,
   runtimeRequest,
   supportsAssistants,
-  modelsProtocol,
+  supportsModels,
   modelsRequest,
   modelsReply,
   type ProviderSettings,
@@ -60,7 +60,7 @@ export class Remote {
   }
 
   async models(resolve: () => ProviderSettings) {
-    if (this.ws.protocol !== modelsProtocol) throw new RuntimeError("unsupported_daemon");
+    if (!supportsModels(this.ws.protocol)) throw new RuntimeError("unsupported_daemon");
     if (this.pending.size >= maxRuntimeCalls) throw new RuntimeError("busy");
     const request = modelsRequest.parse({
       jsonrpc: "2.0",
