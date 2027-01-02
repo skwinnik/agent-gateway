@@ -38,9 +38,13 @@ for manual enrollment through **Add daemon**, the standalone UI and reset instru
 
 After installing dependencies, run `pnpm storybook` from the repository root.
 Open the printed local URL. No application build, gateway or daemon is needed.
-Choose a state under **Pages** or a shared control under **UI Kit**. Copy the
-address bar URL to reopen that state, for example
-[Button disabled](http://127.0.0.1:6006/?path=/story/ui-kit-button--disabled)
-on the default port. Reloading starts the example again with synthetic data.
-Use **Backend** on page stories to interrupt or restore updates and the viewport
-menu to compare screen sizes.
+Under **Pages**, choose a dashboard area, a screen and a state, or search for
+the screen name. Shared navigation examples live under **Pages / Navigation**
+and controls under **UI Kit**. On the default port, try
+[Daemons / List / Loading](http://127.0.0.1:6006/?path=/story/pages-daemons-list--loading)
+or [Button / Disabled](http://127.0.0.1:6006/?path=/story/ui-kit-button--disabled).
+
+Copy the address bar URL to share a state. Reloading starts it again with
+fresh synthetic data. Use **Backend** to interrupt or restore updates and the
+viewport menu to compare screen sizes. See the
+[dashboard preview walkthrough](docs/architecture.md#dashboard-previews).
