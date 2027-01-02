@@ -978,6 +978,9 @@ test("shares one MCP endpoint across real WSS, Pi and external Web and Telegram 
   await run(web);
   expect(calls()).toEqual(["read"]);
   expect(turns.list(web).at(-1)?.tools).toMatchObject([{ title: "MCP", status: "completed" }]);
+  expect(turns.list(web, "mcp").at(-1)?.tools).toMatchObject([
+    { mcp: { server: "Tasks", remoteTool: "read" }, status: "completed", position: 1 },
+  ]);
   expect(requests[0].tools?.map((t) => t.function.name)).toEqual([
     expect.stringMatching(/^Tasks_read_/),
   ]);
@@ -1024,8 +1027,17 @@ test("shares one MCP endpoint across real WSS, Pi and external Web and Telegram 
       arguments: '{"id":"value"}',
     });
     approvals.add(review.permissionId);
+    const identity = { server: "Tasks", remoteTool: "write" };
+    const [activity] = turns.list(chat, "mcp").at(-1)!.tools;
+    expect(activity).toMatchObject({ mcp: identity, status: "pending" });
+    expect(activity.toolCallId).not.toBe(review.permissionId);
     p.sessions.decide(chat, turn.turnId, review.permissionId, decision);
-    await wait(chat);
+    expect((await wait(chat)).permissions).toEqual([]);
+    expect(turns.list(chat, "mcp").at(-1)?.tools).toContainEqual({
+      ...activity,
+      status: index === 0 ? "completed" : "failed",
+      title: index === 0 ? "MCP" : "MCP request declined or expired",
+    });
   }
   expect(approvals.size).toBe(2);
   expect(calls()).toEqual(["read", "read", "write"]);

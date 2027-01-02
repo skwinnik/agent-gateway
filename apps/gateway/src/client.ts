@@ -5,8 +5,8 @@ import { assignmentConflict } from "./telegram/policy";
 import { ManagementError, DaemonNotFound } from "./client-errors";
 import {
   resources,
-  snapshot,
-  turnChange,
+  mcpSnapshot,
+  mcpTurnChange,
   type Snapshot,
   type QueuedMessage,
   historyFailures,
@@ -420,7 +420,9 @@ export const client = {
       clearTimeout(retry);
       source?.close();
       if (closed) return;
-      const current = (source = new EventSource(path(resources.conversationEvents.path, id)));
+      const current = (source = new EventSource(
+        path(resources.conversationEvents.path, id) + "?include=mcp",
+      ));
       let cursor: number | undefined;
       function reset() {
         if (closed || source !== current) return;
@@ -432,7 +434,7 @@ export const client = {
         current.addEventListener(kind, (event: MessageEvent<string>) => {
           if (closed || source !== current) return;
           try {
-            const data = (kind === "snapshot" ? snapshot : turnChange).parse(
+            const data = (kind === "snapshot" ? mcpSnapshot : mcpTurnChange).parse(
               JSON.parse(event.data),
             );
             if (

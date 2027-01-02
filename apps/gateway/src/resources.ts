@@ -1,4 +1,4 @@
-import { mcpFailures, mcpResources } from "./mcp/contract";
+import { mcpFailures, mcpResources, mcpTool } from "./mcp/contract";
 import {
   modelSelection,
   modelFailures,
@@ -194,7 +194,17 @@ export const turn = z.strictObject({
   stopReason: stopReason.nullable(),
   failure: executionError.nullable(),
 });
-export type Turn = z.infer<typeof turn>;
+const activity = turn.shape.tools.element.extend({
+  mcp: z
+    .strictObject({
+      server: name,
+      remoteTool: mcpTool.shape.name,
+    })
+    .optional()
+    .describe("With include=mcp, the server and exact remote tool names recorded at invocation."),
+});
+const streamTurn = turn.extend({ tools: z.array(activity) });
+export type Turn = z.infer<typeof streamTurn>;
 const metadata = z.union([
   z.strictObject({ title: name, archived: z.boolean().optional() }),
   z.strictObject({ archived: z.boolean() }),
@@ -218,7 +228,10 @@ export const snapshot = turnList.extend({
   cursor: z.int().nonnegative(),
 });
 export const turnChange = snapshot.extend({ turnId: resourceId });
-export type Snapshot = z.infer<typeof snapshot>;
+export const eventQuery = z.strictObject({ include: z.literal("mcp").optional() });
+export const mcpSnapshot = snapshot.extend({ turns: z.array(streamTurn) });
+export const mcpTurnChange = mcpSnapshot.extend({ turnId: resourceId });
+export type Snapshot = z.infer<typeof mcpSnapshot>;
 const agents = "/api/v1/agents";
 const byAgent = agents + "/{agentId}";
 const exampleId = "ea447384-1458-43b1-8c8a-6642f5ab770c";

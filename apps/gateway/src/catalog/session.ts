@@ -128,8 +128,11 @@ export function createSession(scenario: Scenario, initial: Backend = "Connected"
       turn.stopReason = "end_turn";
       turn.finishedAt = new Date().toISOString();
       const allowed = option.kind.startsWith("allow");
-      for (const tool of turn.tools)
-        if (tool.status === "in_progress") tool.status = allowed ? "completed" : "failed";
+      for (const tool of turn.tools) {
+        if (tool.status !== "in_progress" && tool.status !== "pending") continue;
+        tool.status = allowed ? "completed" : "failed";
+        if (tool.mcp && !allowed) tool.title = "MCP request declined or expired";
+      }
       chat.conversation.messages.at(-1)!.text = allowed ? "Action completed." : "Request declined.";
       chat.cursor++;
       publish();

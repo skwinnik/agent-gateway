@@ -27,7 +27,7 @@ import type { Daemons } from "./daemons";
 import { GatewayError, type Store } from "./store";
 import { Bindings } from "./bindings";
 import { HistoryError } from "./history";
-import { filters, historyFailures, resources, resourceId } from "./resources";
+import { eventQuery, filters, historyFailures, resources, resourceId } from "./resources";
 
 export function loopback(address: string) {
   const ipv4 = address.replace(/^::ffff:/i, "");
@@ -132,6 +132,7 @@ export function management(
         const deletingMcp = operation === "deleteMcpServer" || operation === "disconnectMcp";
         if (
           operation !== "listConversations" &&
+          operation !== "conversationEvents" &&
           operation !== "deleteConnection" &&
           !deletingMcp &&
           query.size
@@ -443,8 +444,11 @@ export function management(
             return json(res, 202, store.turns.cancel(id, turnId));
           case "conversationDebug":
             return debugStream(sessions, id, res);
-          case "conversationEvents":
-            return chats.subscribe(id, res);
+          case "conversationEvents": {
+            if (query.size > 1) throw new InvalidBody();
+            const { include } = eventQuery.parse(Object.fromEntries(query));
+            return chats.subscribe(id, res, include);
+          }
           case "sendMessage":
             return json(
               res,

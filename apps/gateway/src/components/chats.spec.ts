@@ -363,6 +363,105 @@ const turn: Turn = {
   reconnecting: false,
   promptAuthorized: true,
 };
+const mcpCall = {
+  toolCallId: "gateway-mcp:first",
+  title: "MCP",
+  status: "pending",
+  position: 1,
+} as const;
+
+function expectOrder(...elements: HTMLElement[]) {
+  for (const [i, element] of elements.slice(1).entries())
+    expect(
+      elements[i].compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+}
+
+test("MCP calls stay on the left in call order before and between replies as statuses change", async () => {
+  open(chat.conversationId);
+  await screen.findByLabelText("Message");
+  const messages = [
+    { ...pair[0], text: "Check my tasks" },
+    { ...pair[1], text: "First reply", simulated: false },
+    { ...pair[1], messageId: crypto.randomUUID(), text: "Second reply", simulated: false },
+  ];
+  const named = { ...mcpCall, mcp: { server: "craft", remoteTool: "craft_write" } };
+  const calls = [
+    named,
+    { ...named, toolCallId: "gateway-mcp:second" },
+    { ...named, toolCallId: "gateway-mcp:third", position: 2 },
+  ];
+  const thread = { ...saved, messages, messageCount: messages.length };
+  const live = { ...turn, messageIds: messages.map((m) => m.messageId) };
+  publish(thread, [{ ...live, tools: calls }]);
+  const user = await screen.findByText("Check my tasks");
+  expect(user.closest(".items-end")).toBeTruthy();
+  const rows = () => screen.getAllByText("craft_write").map((label) => label.parentElement!);
+  const [a, b, c] = rows();
+  expectOrder(user, a, b, screen.getByText("First reply"), c, screen.getByText("Second reply"));
+  for (const row of [a, b, c]) expect(row.classList.contains("self-start")).toBe(true);
+  publish(thread, [{ ...live, tools: [calls[0], { ...calls[1], status: "completed" }, calls[2]] }]);
+  expect(rows()).toHaveLength(3);
+  expect(within(a).getByText("Pending")).toBeTruthy();
+  expect(within(b).getByText("Completed")).toBeTruthy();
+  expect(within(c).getByText("Pending")).toBeTruthy();
+  expect(screen.getAllByText("Working…")).toHaveLength(1);
+});
+
+test("a call without assistant text stays left before the single turn outcome", async () => {
+  open(chat.conversationId);
+  await screen.findByLabelText("Message");
+  publish({ ...saved, messageCount: 1, messages: [pair[0]] }, [
+    {
+      ...turn,
+      messageIds: [pair[0].messageId],
+      state: "stopped",
+      stopReason: "end_turn",
+      finishedAt: now,
+      tools: [{ ...mcpCall, status: "completed" }],
+    },
+  ]);
+  const row = (await screen.findByText("MCP")).parentElement!;
+  expect(row.classList.contains("self-start")).toBe(true);
+  expect(within(row).getByText("completed")).toBeTruthy();
+  expectOrder(screen.getByText("You"), row, screen.getByText("Completed"));
+  expect(screen.getByLabelText("Conversation").querySelectorAll("time")).toHaveLength(1);
+});
+
+test("named activity wraps literal names and distinguishes an unknown outcome from failure", async () => {
+  open(chat.conversationId);
+  await screen.findByLabelText("Message");
+  const server = "Dev · Ops / QA";
+  const remoteTool = "updates:write." + "long_name-".repeat(32);
+  const tool = { ...mcpCall, mcp: { server, remoteTool }, status: "failed" } as const;
+  publish({ ...saved, messageCount: 1, messages: [pair[0]] }, [
+    {
+      ...turn,
+      messageIds: [pair[0].messageId],
+      state: "outcome_unknown",
+      finishedAt: now,
+      tools: [tool, { ...tool, toolCallId: "gateway-mcp:second", title: "MCP outcome unknown" }],
+    },
+  ]);
+  const failed = await screen.findByText("Failed");
+  const unknown = screen.getByText("Outcome unknown");
+  expectOrder(failed, unknown, screen.getByText(/^Outcome unknown\. The agent/));
+  for (const status of [failed, unknown]) {
+    const row = status.parentElement!;
+    expect(row.classList.contains("self-start")).toBe(true);
+    expect(row.classList.contains("flex-wrap")).toBe(true);
+    expect(row.textContent).toBe(server + remoteTool + status.textContent);
+    expect(Array.from(row.children, (node) => node.textContent)).toEqual([
+      server,
+      remoteTool,
+      status.textContent,
+    ]);
+    expect(row.querySelectorAll("bdi.wrap-anywhere")).toHaveLength(2);
+    expect(within(row).getByText(remoteTool).classList.contains("font-mono")).toBe(true);
+    expect(row.querySelector("button, details, [aria-label], [aria-expanded], [title]")).toBeNull();
+  }
+});
+
 test("the composer takes focus on open, after a reply and when switching chats", async () => {
   open(chat.conversationId);
   const input = await screen.findByLabelText("Message");
@@ -948,9 +1047,11 @@ test.each(["web", "telegram"])(
     open(thread.conversationId);
     await screen.findByText(source === "web" ? "Studio" : "@example_bot");
     const permissionId = crypto.randomUUID();
+    const activity = { ...mcpCall, mcp: { server: "Team Tasks", remoteTool: "create" } };
     const waiting: Turn = {
       ...turn,
       state: "awaiting_permission",
+      tools: [activity],
       permissions: [
         {
           origin: "mcp",
@@ -975,8 +1076,15 @@ test.each(["web", "telegram"])(
     publish(thread, [waiting]);
     expect(screen.getByLabelText("Arguments").textContent).toBe('{"name":"<img src=x>"}');
     expect(document.querySelector("fieldset img")).toBeNull();
-    expect(screen.getByText("Team Tasks")).toBeTruthy();
-    expect(screen.getByText("create")).toBeTruthy();
+    const review = screen.getByRole("group", { name: "MCP permission requested" });
+    expect(within(review).getByText("Team Tasks")).toBeTruthy();
+    expect(within(review).getByText("create")).toBeTruthy();
+    expect(review.contains(screen.getByLabelText("Arguments"))).toBe(true);
+    const row = screen.getByText("Pending").parentElement!;
+    expect(row.textContent).toBe("Team TaskscreatePending");
+    expect(row.classList.contains("self-start")).toBe(true);
+    expect(row.querySelector("button, details, [aria-expanded]")).toBeNull();
+    expect(review.contains(screen.getByRole("button", { name: "Allow once" }))).toBe(true);
     expect(decide).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Reject once" }));
     await waitFor(() =>
@@ -992,8 +1100,7 @@ test.each(["web", "telegram"])(
         ...turn,
         tools: [
           {
-            position: 1,
-            toolCallId: "tool",
+            ...activity,
             title: "MCP request declined or expired",
             status: "failed",
           },
@@ -1001,7 +1108,10 @@ test.each(["web", "telegram"])(
       },
     ]);
     expect(screen.queryByText("Allow once")).toBeNull();
-    await screen.findByText("MCP request declined or expired");
+    expect(screen.queryByLabelText("Arguments")).toBeNull();
+    expect((await screen.findByText("Declined or expired")).parentElement!.textContent).toBe(
+      "Team TaskscreateDeclined or expired",
+    );
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Stop" }).hasAttribute("disabled")).toBe(false),
     );

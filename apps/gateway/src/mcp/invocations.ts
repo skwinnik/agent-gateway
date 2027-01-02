@@ -13,6 +13,11 @@ import type { McpTool } from "./contract";
 import { validateTools, invoke, containsSecret } from "./http";
 
 type Call = Extract<McpRequest, { method: "mcp.call" }>;
+type CallState =
+  | "pending"
+  | "sent"
+  | "completed"
+  | Extract<McpResult, { kind: "failure" }>["reason"];
 type Target = {
   serverId: string;
   server: string;
@@ -23,6 +28,8 @@ type Target = {
   level: "allow" | "ask";
 };
 const denied = { kind: "failure", reason: "denied" } as const;
+const unsafeReview =
+  /[\p{Cf}\p{Zl}\p{Zp}]|\bbearer\s+|(?:password|credential|secret|token|api[_-]?key|authorization)"?\s*[:=]|\b(?:dk|st)_[\w-]{43}/iu;
 type Flight = {
   turnId: string;
   id: string;
@@ -48,12 +55,7 @@ export class Invocations {
   ) {
     const { turnId } = flight;
     const text = JSON.stringify(args);
-    if (
-      Buffer.byteLength(text) > 2048 ||
-      /[\p{Cf}\p{Zl}\p{Zp}]|\bbearer\s+|(?:password|credential|secret|token|api[_-]?key|authorization)"?\s*[:=]|\b(?:dk|st)_[\w-]{43}/iu.test(
-        text + target.server + tool.name,
-      )
-    )
+    if (Buffer.byteLength(text) > 2048 || unsafeReview.test(text + target.server + tool.name))
       return false;
     const permissionId = randomUUID(),
       expiresAt = Math.min(target.deadline, this.now() + sessionLimits.choice);
@@ -117,20 +119,37 @@ export class Invocations {
     });
     store.history.validateInvocations = () => this.revalidate();
   }
-  private status(turnId: string, id: string, state: string) {
+  private status(
+    turnId: string,
+    id: string,
+    state: CallState,
+    mcp?: { server: string; remoteTool: string },
+  ) {
     const { history, bots, turns } = this.store;
-    history.transaction(() => {
+    return history.transaction(() => {
       const row = turns.row(turnId);
-      if (
-        !row ||
-        !bots.db
-          .prepare(
-            "UPDATE mcpCalls SET state=? WHERE turnId=? AND requestId=? AND state IN ('pending','sent')",
-          )
-          .run(state, turnId, id).changes
-      )
-        return;
+      if (!row) return false;
+      const { changes } =
+        state === "pending"
+          ? bots.db
+              .prepare(`INSERT OR IGNORE INTO mcpCalls SELECT ?,?,'pending' WHERE
+           (SELECT count(*) FROM mcpCalls WHERE turnId=?) < ?`)
+              .run(turnId, id, turnId, mcpLimits.calls)
+          : bots.db
+              .prepare(
+                "UPDATE mcpCalls SET state=? WHERE turnId=? AND requestId=? AND state IN ('pending','sent')",
+              )
+              .run(state, turnId, id);
+      if (!changes) return false;
       const toolCallId = "gateway-mcp:" + id;
+      // Replace Pi's placeholder entirely. Later transitions, including recovery,
+      // carry forward only the identity captured at admission.
+      if (state !== "pending") {
+        const prior = bots.db
+          .prepare("SELECT data FROM turnTools WHERE turnId=? AND toolCallId=?")
+          .get(turnId, toolCallId);
+        mcp = prior && JSON.parse(String(prior.data)).mcp;
+      }
       const title =
         state === "uncertain"
           ? "MCP outcome unknown"
@@ -140,20 +159,21 @@ export class Invocations {
       const tool = {
         toolCallId,
         title,
-        kind: "other" as const,
+        kind: "other",
         status:
-          state === "completed"
-            ? ("completed" as const)
-            : state === "pending" || state === "sent"
-              ? ("in_progress" as const)
-              : ("failed" as const),
-      };
+          state === "pending" || state === "completed"
+            ? state
+            : state === "sent"
+              ? "in_progress"
+              : "failed",
+      } as const;
       bots.db
         .prepare(`INSERT INTO turnTools VALUES(?,?,?,(SELECT count(*) FROM turnMessages WHERE turnId=?))
        ON CONFLICT(turnId,toolCallId) DO UPDATE SET data=excluded.data`)
-        .run(turnId, toolCallId, JSON.stringify(tool), turnId);
-      if (!row.finishedAt) turns.onProgress?.(row, { kind: "tool", tool });
+        .run(turnId, toolCallId, JSON.stringify({ ...tool, mcp }), turnId);
+      if (state !== "pending" && !row.finishedAt) turns.onProgress?.(row, { kind: "tool", tool });
       history.changed(row.conversationId, turnId);
+      return true;
     });
   }
   private revalidate() {
@@ -229,22 +249,19 @@ export class Invocations {
       const request = structuredClone(input),
         { owner, arguments: args } = request.params;
       const target = this.target(peer, request);
-      const db = this.store.bots.db;
-      if (
-        !db
-          .prepare(`INSERT OR IGNORE INTO mcpCalls SELECT ?,?,'pending' WHERE
-       (SELECT count(*) FROM mcpCalls WHERE turnId=?) < ?`)
-          .run(owner.turnId, request.id, owner.turnId, mcpLimits.calls).changes
-      )
-        return denied;
       const tool = JSON.parse(target.definition) as McpTool;
+      const settings = this.store.mcp.settings(target.serverId);
+      const safe = [target.server, tool.name].every(
+        (value) => !unsafeReview.test(value) && !containsSecret(settings, value),
+      );
+      const identity = safe ? { server: target.server, remoteTool: tool.name } : undefined;
+      if (!this.status(owner.turnId, request.id, "pending", identity)) return denied;
       const abort = new AbortController(),
         signal = AbortSignal.any([external, abort.signal]);
       const check = () => {
         signal.throwIfAborted();
         if (JSON.stringify(this.target(peer, request)) !== JSON.stringify(target)) throw Error();
       };
-      const settings = this.store.mcp.settings(target.serverId);
       flight = { turnId: owner.turnId, id: request.id, check, abort };
       this.flights.add(flight);
       if (
@@ -253,7 +270,10 @@ export class Invocations {
       )
         return denied;
       check();
-      if (target.level === "ask" && !(await this.review(flight, target, tool, args, signal)))
+      if (
+        target.level === "ask" &&
+        (!safe || !(await this.review(flight, target, tool, args, signal)))
+      )
         return denied;
       check();
       const remote = AbortSignal.any([

@@ -1,4 +1,5 @@
 import { ShieldQuestion, Wrench } from "lucide-react";
+import { cn } from "cn";
 import { runtimeFailures } from "@agent-gateway/protocol";
 import type { Turn } from "../resources";
 import { Button } from "@agent-gateway/ui-kit";
@@ -148,6 +149,48 @@ export function outcome(turn: Turn, runtimeId?: string) {
   }
 }
 
+const mcpStatuses = {
+  pending: "Pending",
+  in_progress: "In progress",
+  completed: "Completed",
+  failed: "Failed",
+};
+
+function ToolActivity({ tool }: { tool: Turn["tools"][number] }) {
+  const { mcp, title, status } = tool;
+  if (mcp) {
+    const label =
+      title === "MCP outcome unknown"
+        ? "Outcome unknown"
+        : title === "MCP request declined or expired"
+          ? "Declined or expired"
+          : status
+            ? mcpStatuses[status]
+            : "Status unknown";
+    return (
+      <div className="flex max-w-full flex-wrap items-baseline gap-x-2 gap-y-1 self-start rounded-md border bg-muted px-2 py-1.5 text-xs">
+        <bdi className="min-w-0 wrap-anywhere whitespace-pre-wrap">{visible(mcp.server)}</bdi>
+        <bdi className="min-w-0 font-mono wrap-anywhere whitespace-pre-wrap">
+          {visible(mcp.remoteTool)}
+        </bdi>
+        <span className="text-muted-foreground">{label}</span>
+      </div>
+    );
+  }
+  return (
+    <div
+      className={cn(
+        "flex max-w-full flex-wrap items-center gap-1.5 rounded-md border bg-muted px-2 py-1.5 text-xs",
+        tool.toolCallId.startsWith("gateway-mcp:") && "self-start",
+      )}
+    >
+      <Wrench className="size-3.5" />
+      <bdi className="wrap-anywhere">{visible(title ?? tool.kind ?? "Tool")}</bdi>
+      <span className="text-muted-foreground">{status?.replace("_", " ")}</span>
+    </div>
+  );
+}
+
 export function Activity({ turn, id, runtimeId }: { turn: Turn; id: string; runtimeId: string }) {
   const position = turn.messageIds.indexOf(id) + 1;
   const last = position === turn.messageIds.length;
@@ -156,14 +199,7 @@ export function Activity({ turn, id, runtimeId }: { turn: Turn; id: string; runt
       {turn.tools
         .filter((tool) => tool.position === position)
         .map((tool) => (
-          <div
-            key={tool.toolCallId}
-            className="flex max-w-full flex-wrap items-center gap-1.5 rounded-md border bg-muted px-2 py-1.5 text-xs"
-          >
-            <Wrench className="size-3.5" />
-            <bdi className="wrap-anywhere">{visible(tool.title ?? tool.kind ?? "Tool")}</bdi>
-            <span className="text-muted-foreground">{tool.status?.replace("_", " ")}</span>
-          </div>
+          <ToolActivity key={tool.toolCallId} tool={tool} />
         ))}
       {last && (
         <p
